@@ -115,7 +115,16 @@ function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
   };
 }
 
-async function callGemini(apiKey: string, model: string, systemInstruction: string, prompt: string): Promise<string> {
+export function classifyLinkHeuristic(url: string, note: string): ClassifiedLinkResult {
+  return heuristicClassify(url, note);
+}
+
+async function callGemini(
+  apiKey: string,
+  model: string,
+  systemInstruction: string,
+  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
+): Promise<string> {
   const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || 'gemini-2.5-flash';
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
 
@@ -129,12 +138,7 @@ async function callGemini(apiKey: string, model: string, systemInstruction: stri
       systemInstruction: {
         parts: [{ text: systemInstruction }],
       },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: prompt }],
-        },
-      ],
+      contents,
       generationConfig: {
         temperature: 0.5,
       },
@@ -180,12 +184,9 @@ Rules:
 - Route AI skills, prompts, MCP connectors, coding tricks, apps, or automation ideas to "datacenter".`;
 
   try {
-    const raw = await callGemini(
-      apiKey.trim(),
-      model || 'gemini-2.5-flash',
-      sys,
-      `URL: ${url || '(none)'}\nUser caption/notes: ${note || '(none)'}`
-    );
+    const raw = await callGemini(apiKey.trim(), model || 'gemini-2.5-flash', sys, [
+      { role: 'user', parts: [{ text: `URL: ${url || '(none)'}\nUser caption/notes: ${note || '(none)'}` }] },
+    ]);
     const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
     const parsed = JSON.parse(cleaned);
     return {
@@ -253,5 +254,17 @@ You know their active buildings: Gym (Caliber-style workouts + Casio GBD-H2000 s
 Current live snapshot:
 ${context}`;
 
-  return callGemini(apiKey, state.settings.geminiModel || 'gemini-2.5-flash', sys, userPrompt);
+  // Include recent conversation memory (last 8 turns) for real multi-turn coaching
+  const recent = state.chatHistory
+    .slice(-8)
+    .filter((m) => m.id !== 'msg-welcome')
+    .map((m) => ({
+      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
+      parts: [{ text: m.content }],
+    }));
+
+  return callGemini(apiKey, state.settings.geminiModel || 'gemini-2.5-flash', sys, [
+    ...recent,
+    { role: 'user', parts: [{ text: userPrompt }] },
+  ]);
 }

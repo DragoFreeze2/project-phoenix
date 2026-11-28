@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Droplets, ExternalLink, Plus, Trash2, Utensils } from 'lucide-react';
+import { Droplets, ExternalLink, Plus, Search, Trash2, Utensils } from 'lucide-react';
+import { FOOD_LIBRARY } from '../../data/foodLibrary';
 import { usePhoenix } from '../../store/phoenixContext';
 import { clampNumber, newId, sanitizeHttpUrl } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
@@ -9,6 +10,7 @@ type KitchenTab = 'nutrition' | 'recipes';
 export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOpenShareRouter }) => {
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<KitchenTab>('nutrition');
+  const [foodQuery, setFoodQuery] = useState('');
 
   const [foodName, setFoodName] = useState('');
   const [meal, setMeal] = useState<'breakfast' | 'lunch' | 'dinner' | 'snack'>('lunch');
@@ -117,6 +119,11 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
   };
 
   const staples = state.customStaples ?? [];
+  const remCals = Math.max(0, targets.calories - totals.calories);
+  const remProt = Math.max(0, targets.protein - totals.protein);
+  const libraryMatches = foodQuery.trim()
+    ? FOOD_LIBRARY.filter((f) => f.name.toLowerCase().includes(foodQuery.trim().toLowerCase())).slice(0, 6)
+    : [];
 
   return (
     <>
@@ -150,12 +157,12 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
               <div className="stat-cell">
                 <div className="stat-label">Calories</div>
                 <div className="stat-value">{totals.calories}</div>
-                <div className="stat-sub">/ {targets.calories} kcal</div>
+                <div className="stat-sub">{remCals} left</div>
               </div>
               <div className="stat-cell">
                 <div className="stat-label">Protein</div>
                 <div className="stat-value">{totals.protein}g</div>
-                <div className="stat-sub">/ {targets.protein}g</div>
+                <div className="stat-sub">{remProt}g left</div>
               </div>
               <div className="stat-cell">
                 <div className="stat-label">Carbs / Fat</div>
@@ -234,6 +241,56 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
                     }
                   />
                 </label>
+              </div>
+            )}
+          </div>
+
+          {/* Searchable Everyday / Kurdish / BBQ Food Library */}
+          <div className="surface-block field-group">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <Search size={15} color="var(--brass)" />
+              <span className="section-label" style={{ marginBottom: 0 }}>
+                Search food database (30 staples: chicken, kabab, brisket, eggs, rice...)
+              </span>
+            </div>
+            <input
+              className="input"
+              placeholder="Type e.g. chicken, kabab, brisket, shawarma, oats..."
+              value={foodQuery}
+              onChange={(e) => setFoodQuery(e.target.value)}
+            />
+            {libraryMatches.length > 0 && (
+              <div className="list-stack">
+                {libraryMatches.map((item) => (
+                  <div key={item.name} className="list-item" style={{ alignItems: 'center' }}>
+                    <div className="list-item-main">
+                      <div className="list-item-title">
+                        {item.name}{' '}
+                        <span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 400 }}>({item.serving})</span>
+                      </div>
+                      <div className="list-item-meta mono">
+                        {item.calories} kcal · {item.protein}g P · {item.carbs}g C · {item.fat}g F
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        logFood({
+                          name: `${item.name} (${item.serving})`,
+                          meal: item.meal,
+                          calories: item.calories,
+                          protein: item.protein,
+                          carbs: item.carbs,
+                          fat: item.fat,
+                        });
+                        setFoodQuery('');
+                      }}
+                    >
+                      + Log
+                    </button>
+                  </div>
+                ))}
               </div>
             )}
           </div>

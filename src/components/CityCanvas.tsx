@@ -38,9 +38,9 @@ interface BuildingSpec {
 }
 
 const BUILDING_SPECS: BuildingSpec[] = [
-  { id: 'townhall', pos: [0, 0, 0], labelHeight: 6.9, focusOffset: [6.0, 6.2, 8.2] },
+  { id: 'townhall', pos: [0, 0, 0], labelHeight: 7.45, focusOffset: [6.0, 6.2, 8.2] },
   { id: 'masjid', pos: [6.8, 0, -1.0], labelHeight: 5.5, focusOffset: [5.0, 5.2, 6.8] },
-  { id: 'gym', pos: [-6.0, 0, -3.8], labelHeight: 4.1, focusOffset: [-4.8, 5.0, 6.8] },
+  { id: 'gym', pos: [-6.0, 0, -3.8], labelHeight: 3.85, focusOffset: [-4.8, 5.0, 6.8] },
   { id: 'kitchen', pos: [-5.2, 0, 4.6], labelHeight: 3.4, focusOffset: [-4.6, 4.8, 6.5] },
   { id: 'restaurant', pos: [5.2, 0, 4.8], labelHeight: 3.3, focusOffset: [4.8, 4.9, 6.8] },
   { id: 'datacenter', pos: [3.6, 0, -6.4], labelHeight: 4.8, focusOffset: [4.8, 5.1, 6.4] },
@@ -362,11 +362,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     // Reflective Central Water Moat around Phoenix Citadel
     const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x16343c,
-      roughness: 0.08,
-      metalness: 0.82,
-      emissive: 0x183c45,
-      emissiveIntensity: 0.42,
+      color: 0x1a3d47,
+      roughness: 0.26,
+      metalness: 0.52,
+      emissive: 0x163842,
+      emissiveIntensity: 0.36,
     });
     const moat = new THREE.Mesh(new THREE.RingGeometry(2.45, 3.38, 48), waterMat);
     moat.rotation.x = -Math.PI / 2;
@@ -439,6 +439,58 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     ];
     for (const [lx, lz] of lampCoords) {
       islandGroup.add(createStreetLamp(lx, lz, lampBulbMats));
+    }
+
+    // Carved Stone & Cedar Park Benches around the plaza ring
+    const benchWood = new THREE.MeshStandardMaterial({ color: 0x6b4b34, roughness: 0.82 });
+    const benchStone = new THREE.MeshStandardMaterial({ color: 0x7b6e60, roughness: 0.85 });
+    for (const ang of [0.78, 2.35, 3.92, 5.5]) {
+      const bGrp = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.08, 0.34), benchWood);
+      seat.position.y = 0.28;
+      const leg1 = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 0.3), benchStone);
+      leg1.position.set(-0.36, 0.12, 0);
+      const leg2 = leg1.clone();
+      leg2.position.x = 0.36;
+      bGrp.add(seat, leg1, leg2);
+      bGrp.position.set(Math.cos(ang) * 4.2, 0.02, Math.sin(ang) * 4.2);
+      bGrp.rotation.y = -ang + Math.PI / 2;
+      islandGroup.add(bGrp);
+    }
+
+    // Glowing Data Packet Orb gliding between Data Center (3.6, -6.4) and Town Hall (0, 0)
+    const packetMat = new THREE.MeshStandardMaterial({
+      color: 0xa4f4b6,
+      emissive: 0x6ee08d,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+    });
+    const dataPacket = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 10), packetMat);
+    dataPacket.position.set(1.8, 0.18, -3.2);
+    islandGroup.add(dataPacket);
+
+    // Soft Drifting Sculpted Clouds around the floating citadel
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xe6d6c8,
+      transparent: true,
+      opacity: 0.22,
+      roughness: 1,
+    });
+    const clouds: Array<{ group: THREE.Group; radius: number; speed: number; angle: number; y: number }> = [];
+    for (let i = 0; i < 6; i++) {
+      const cg = new THREE.Group();
+      for (let p = 0; p < 3; p++) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2 - p * 0.22, 1), cloudMat);
+        puff.position.set((p - 1) * 0.95, p === 1 ? 0.35 : 0, (p % 2) * 0.3);
+        puff.scale.set(1.3, 0.58, 0.95);
+        cg.add(puff);
+      }
+      const rad = 26.5 + (i % 3) * 4.5;
+      const ang = (i / 6) * Math.PI * 2;
+      const cy = 9.5 + (i % 3) * 2.6;
+      cg.position.set(Math.cos(ang) * rad, cy, Math.sin(ang) * rad);
+      scene.add(cg);
+      clouds.push({ group: cg, radius: rad, speed: 0.025 + (i % 2) * 0.015, angle: ang, y: cy });
     }
 
     scene.add(islandGroup);
@@ -630,6 +682,14 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
       stars.rotation.y = t * 0.007;
       waterMat.emissiveIntensity = 0.32 + Math.sin(t * 1.7) * 0.12;
+      cloudMat.opacity = effectiveMode === 'day' ? 0.34 : effectiveMode === 'dusk' ? 0.2 : 0.08;
+      for (const cl of clouds) {
+        const a = cl.angle + t * cl.speed;
+        cl.group.position.set(Math.cos(a) * cl.radius, cl.y + Math.sin(t * 0.4 + cl.angle) * 0.25, Math.sin(a) * cl.radius);
+        cl.group.rotation.y = -a;
+      }
+      const pktT = (t * 0.42) % 1;
+      dataPacket.position.set(3.6 * (1 - pktT), 0.2 + Math.sin(pktT * Math.PI) * 0.22, -6.4 * (1 - pktT));
 
       const lampStrength = effectiveMode === 'day' ? 0.25 : effectiveMode === 'dusk' ? 1.8 : 2.5;
       for (const m of lampBulbMats) m.emissiveIntensity = lampStrength;

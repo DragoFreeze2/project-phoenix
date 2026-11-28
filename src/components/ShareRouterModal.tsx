@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChefHat, Link2, Server, Sparkles, X } from 'lucide-react';
-import { classifySharedVideo, type ClassifiedLinkResult } from '../services/gemini';
+import { Check, ChefHat, Layers, Link2, Server, Sparkles, X } from 'lucide-react';
+import { classifyLinkHeuristic, classifySharedVideo, type ClassifiedLinkResult } from '../services/gemini';
 import { usePhoenix } from '../store/phoenixContext';
 import type { BuildingId } from '../types/phoenix';
 import { extractFirstUrl, newId, sanitizeHttpUrl } from '../utils/safety';
+import { playWarmChime } from '../utils/sound';
 
 interface ShareRouterModalProps {
   initialUrl?: string;
@@ -19,10 +20,15 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
   onRouted,
 }) => {
   const { state, todayKey, updateState } = usePhoenix();
+  const [mode, setMode] = useState<'single' | 'bulk'>('single');
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [noteInput, setNoteInput] = useState(initialNote);
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState<ClassifiedLinkResult | null>(null);
+
+  // Bulk Telegram/WhatsApp Saved Messages paste
+  const [bulkText, setBulkText] = useState('');
+  const [bulkSummary, setBulkSummary] = useState('');
 
   const runClassify = async (u = urlInput, n = noteInput) => {
     const cleanUrl = sanitizeHttpUrl(u) || extractFirstUrl(n);
@@ -64,6 +70,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
   const commitRoute = () => {
     if (!result) return;
     const safeUrl = sanitizeHttpUrl(urlInput) || extractFirstUrl(noteInput);
+    playWarmChime(state.settings.soundEnabled);
 
     if (result.destination === 'kitchen') {
       updateState((prev) => ({
@@ -108,6 +115,59 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
     onClose();
   };
 
+  const commitBulkImport = () => {
+    const lines = bulkText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 3)
+      .slice(0, 40);
+    if (lines.length === 0) return;
+
+    let kitchenCount = 0;
+    let dcCount = 0;
+
+    updateState((prev) => {
+      const nextRecipes = [...prev.recipes];
+      const nextDc = [...prev.dataCenterItems];
+
+      for (const line of lines) {
+        const url = extractFirstUrl(line);
+        const note = line.replace(url, '').trim();
+        const cls = classifyLinkHeuristic(url, note);
+        if (cls.destination === 'kitchen') {
+          kitchenCount += 1;
+          nextRecipes.unshift({
+            id: newId('rec'),
+            title: cls.title,
+            sourceUrl: url,
+            tags: cls.tags,
+            ingredients: cls.ingredients ?? [],
+            notes: cls.summary,
+            createdAt: todayKey,
+          });
+        } else {
+          dcCount += 1;
+          nextDc.unshift({
+            id: newId('dc'),
+            title: cls.title,
+            url,
+            category: cls.dataCategory ?? 'skill',
+            targetAgent: cls.targetAgent ?? 'both',
+            summary: cls.summary,
+            promptSnippet: cls.promptSnippet ?? `Review "${cls.title}"`,
+            status: 'inbox',
+            createdAt: todayKey,
+          });
+        }
+      }
+      return { ...prev, recipes: nextRecipes, dataCenterItems: nextDc };
+    });
+
+    playWarmChime(state.settings.soundEnabled);
+    setBulkText('');
+    setBulkSummary(`Sorted ${lines.length} saved links → ${kitchenCount} to Kitchen, ${dcCount} to Data Center.`);
+  };
+
   return (
     <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Smart Video Link Router">
       <div className="modal-card">
@@ -127,86 +187,138 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
         </div>
 
         <div className="sheet-body">
-          <label className="field-group">
-            <span className="field-label">Video / Reel / Post URL</span>
-            <input
-              className="input"
-              placeholder="Paste Instagram Reel, TikTok, YouTube, or GitHub URL..."
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-            />
-          </label>
+          <div className="tabs-row" role="tablist" aria-label="Router mode">
+            <button type="button" className={`tab-btn ${mode === 'single' ? 'active' : ''}`} onClick={() => setMode('single')}>
+              Single Reel
+            </button>
+            <button type="button" className={`tab-btn ${mode === 'bulk' ? 'active' : ''}`} onClick={() => setMode('bulk')}>
+              Bulk Saved Messages
+            </button>
+          </div>
 
-          <label className="field-group">
-            <span className="field-label">Caption or quick note</span>
-            <textarea
-              className="textarea"
-              placeholder="e.g. High protein chicken marinade... OR New Claude MCP skill for browser automation..."
-              value={noteInput}
-              onChange={(e) => setNoteInput(e.target.value)}
-            />
-          </label>
-
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={analyzing || (!urlInput.trim() && !noteInput.trim())}
-            onClick={() => void runClassify()}
-          >
-            <Sparkles size={16} />
-            {analyzing
-              ? 'Analyzing link...'
-              : state.settings.geminiApiKey
-              ? 'Analyze & Route with Gemini'
-              : 'Auto-Classify Link'}
-          </button>
-
-          {result && (
-            <div className="surface-block field-group">
-              <div className="surface-row">
-                <span className="field-label">
-                  Suggested building {result.usedAI ? '(Gemini)' : '(Local smart match)'}
-                </span>
-                <div className="input-row">
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${result.destination === 'kitchen' ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => setResult({ ...result, destination: 'kitchen' })}
-                  >
-                    <ChefHat size={14} /> Kitchen
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${result.destination === 'datacenter' ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => setResult({ ...result, destination: 'datacenter' })}
-                  >
-                    <Server size={14} /> Data Center
-                  </button>
-                </div>
-              </div>
-
+          {mode === 'single' ? (
+            <>
               <label className="field-group">
-                <span className="field-label">Title</span>
+                <span className="field-label">Video / Reel / Post URL</span>
                 <input
                   className="input"
-                  value={result.title}
-                  onChange={(e) => setResult({ ...result, title: e.target.value })}
+                  placeholder="Paste Instagram Reel, TikTok, YouTube, or GitHub URL..."
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
                 />
               </label>
 
               <label className="field-group">
-                <span className="field-label">Summary / Notes</span>
+                <span className="field-label">Caption or quick note</span>
                 <textarea
                   className="textarea"
-                  value={result.summary}
-                  onChange={(e) => setResult({ ...result, summary: e.target.value })}
+                  placeholder="e.g. High protein chicken marinade... OR New Claude MCP skill for browser automation..."
+                  value={noteInput}
+                  onChange={(e) => setNoteInput(e.target.value)}
                 />
               </label>
 
-              <button type="button" className="btn btn-primary" onClick={commitRoute}>
-                <Check size={16} />
-                Save to {result.destination === 'kitchen' ? 'The Kitchen' : 'Data Center'}
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={analyzing || (!urlInput.trim() && !noteInput.trim())}
+                onClick={() => void runClassify()}
+              >
+                <Sparkles size={16} />
+                {analyzing
+                  ? 'Analyzing link...'
+                  : state.settings.geminiApiKey
+                  ? 'Analyze & Route with Gemini'
+                  : 'Auto-Classify Link'}
               </button>
+
+              {result && (
+                <div className="surface-block field-group">
+                  <div className="surface-row">
+                    <span className="field-label">
+                      Suggested building {result.usedAI ? '(Gemini)' : '(Local smart match)'}
+                    </span>
+                    <div className="input-row">
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${result.destination === 'kitchen' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setResult({ ...result, destination: 'kitchen' })}
+                      >
+                        <ChefHat size={14} /> Kitchen
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${result.destination === 'datacenter' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setResult({ ...result, destination: 'datacenter' })}
+                      >
+                        <Server size={14} /> Data Center
+                      </button>
+                    </div>
+                  </div>
+
+                  <label className="field-group">
+                    <span className="field-label">Title</span>
+                    <input
+                      className="input"
+                      value={result.title}
+                      onChange={(e) => setResult({ ...result, title: e.target.value })}
+                    />
+                  </label>
+
+                  <label className="field-group">
+                    <span className="field-label">Summary / Notes</span>
+                    <textarea
+                      className="textarea"
+                      value={result.summary}
+                      onChange={(e) => setResult({ ...result, summary: e.target.value })}
+                    />
+                  </label>
+
+                  <button type="button" className="btn btn-primary" onClick={commitRoute}>
+                    <Check size={16} />
+                    Save to {result.destination === 'kitchen' ? 'The Kitchen' : 'Data Center'}
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="surface-block field-group">
+              <div className="section-label" style={{ marginBottom: 2 }}>
+                Dump Telegram / WhatsApp Saved Messages (one link per line)
+              </div>
+              <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                Paste up to 40 links with optional notes on each line. Recipe videos auto-file into The Kitchen; AI skills, prompts & connectors go straight to The Data Center.
+              </p>
+              <textarea
+                className="textarea"
+                style={{ minHeight: 140 }}
+                placeholder={`https://instagram.com/reel/abc High protein chicken pasta recipe\nhttps://youtube.com/shorts/xyz New MCP connector prompt for AI Studio`}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!bulkText.trim()}
+                onClick={commitBulkImport}
+              >
+                <Layers size={16} /> Auto-Sort &amp; Import Batch
+              </button>
+              {bulkSummary && (
+                <div className="list-item" style={{ alignItems: 'center' }}>
+                  <span style={{ fontSize: 13.5, color: 'var(--sage-text)' }}>{bulkSummary}</span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      onRouted('datacenter');
+                      onClose();
+                    }}
+                  >
+                    View Vault
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

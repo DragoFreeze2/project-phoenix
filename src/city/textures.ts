@@ -187,3 +187,77 @@ export function createServerRackTexture(): THREE.CanvasTexture {
   }
   return toTexture(c, 1, 1, true);
 }
+
+/** Cozy paned culinary window texture with warm interior glow and hanging pot silhouettes. */
+export function createKitchenWindowTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#ffe9b8');
+  grad.addColorStop(0.65, '#f2b85c');
+  grad.addColorStop(1, '#b66e32');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle warm shelf & cookware silhouette
+  ctx.fillStyle = 'rgba(60, 34, 18, 0.28)';
+  ctx.fillRect(16, 104, 224, 8);
+  ctx.fillRect(40, 74, 34, 30);
+  ctx.fillRect(172, 68, 28, 36);
+  ctx.beginPath();
+  ctx.arc(128, 86, 18, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Warm timber window panes
+  ctx.fillStyle = '#472f1e';
+  ctx.fillRect(0, 0, 256, 14);
+  ctx.fillRect(0, 242, 256, 14);
+  ctx.fillRect(0, 0, 14, 256);
+  ctx.fillRect(242, 0, 14, 256);
+  ctx.fillRect(122, 0, 12, 256);
+  ctx.fillRect(0, 122, 256, 12);
+  return toTexture(c, 1, 1, true);
+}
+
+/** Warm tavern-style BBQ smokehouse storefront with dark iron mullions and hanging pendant glow. */
+export function createSmokehouseWindowTexture(): THREE.CanvasTexture {
+  const [c, ctx] = makeCanvas(256, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#ffcf86');
+  grad.addColorStop(0.55, '#eb8e3f');
+  grad.addColorStop(1, '#7a3418');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // 3 warm hanging industrial pendant lamps inside storefront
+  for (const px of [52, 128, 204]) {
+    ctx.fillStyle = 'rgba(32, 18, 12, 0.55)';
+    ctx.fillRect(px - 2, 0, 4, 62);
+    ctx.beginPath();
+    ctx.moveTo(px - 18, 82);
+    ctx.lineTo(px + 18, 82);
+    ctx.lineTo(px + 9, 60);
+    ctx.lineTo(px - 9, 60);
+    ctx.closePath();
+    ctx.fill();
+
+    const lampGlow = ctx.createRadialGradient(px, 88, 2, px, 88, 36);
+    lampGlow.addColorStop(0, 'rgba(255, 245, 200, 0.92)');
+    lampGlow.addColorStop(1, 'rgba(255, 165, 70, 0)');
+    ctx.fillStyle = lampGlow;
+    ctx.beginPath();
+    ctx.arc(px, 88, 36, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Dark iron storefront mullions
+  ctx.fillStyle = '#231b17';
+  ctx.fillRect(0, 0, 256, 12);
+  ctx.fillRect(0, 244, 256, 12);
+  ctx.fillRect(0, 0, 12, 256);
+  ctx.fillRect(244, 0, 12, 256);
+  ctx.fillRect(84, 0, 8, 256);
+  ctx.fillRect(164, 0, 8, 256);
+  ctx.fillRect(0, 168, 256, 8);
+  return toTexture(c, 1, 1, true);
+}
+

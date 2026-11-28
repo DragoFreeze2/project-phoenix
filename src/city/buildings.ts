@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import type { BuildingId } from '../types/phoenix';
 import {
   createBrickTexture,
+  createKitchenWindowTexture,
   createLoftWindowTexture,
   createServerRackTexture,
   createShojiTexture,
+  createSmokehouseWindowTexture,
   createWoodDeckTexture,
 } from './textures';
 
@@ -122,7 +124,18 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   const shojiTex = createShojiTexture();
   const loftWinTex = createLoftWindowTexture();
   const serverTex = createServerRackTexture();
-  disposables.push(brickRed, brickCharcoal, woodDeck, shojiTex, loftWinTex, serverTex);
+  const kitchenWinTex = createKitchenWindowTexture();
+  const smokeWinTex = createSmokehouseWindowTexture();
+  disposables.push(
+    brickRed,
+    brickCharcoal,
+    woodDeck,
+    shojiTex,
+    loftWinTex,
+    serverTex,
+    kitchenWinTex,
+    smokeWinTex
+  );
 
   const groups = {} as Record<BuildingId, THREE.Group>;
   const windowMats: Record<BuildingId, THREE.MeshStandardMaterial[]> = {
@@ -523,13 +536,19 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     }
 
     // Warm Glowing Paned Kitchen Windows (Front + Back for 360° detail)
-    const warmWin = mat(0xffe5ae, 0.22, 0, 0xf5b858, 1.55);
+    const warmWin = new THREE.MeshStandardMaterial({
+      map: kitchenWinTex,
+      emissiveMap: kitchenWinTex,
+      emissive: new THREE.Color(0xffbe5e),
+      emissiveIntensity: 1.45,
+      roughness: 0.28,
+    });
     windowMats.kitchen.push(warmWin);
-    const win = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.72, 0.1), warmWin);
-    win.position.set(-0.25, 1.05, 0.96);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.78, 0.1), warmWin);
+    win.position.set(-0.25, 1.06, 0.96);
     g.add(win);
-    const backWin = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.56, 0.08), warmWin);
-    backWin.position.set(-0.25, 1.05, -0.96);
+    const backWin = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.62, 0.08), warmWin);
+    backWin.position.set(-0.25, 1.06, -0.96);
     g.add(backWin);
 
     // Timber Pergola Frame over front patio
@@ -582,17 +601,23 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
       g.add(roof);
     }
 
-    // Glowing Storefront + Back Kitchen Pass-Through Window
-    const warmFront = mat(0xffc375, 0.2, 0, 0xea7c38, 1.65);
+    // Tavern Mullioned Storefront with Hanging Pendant Lamps + Back Window
+    const warmFront = new THREE.MeshStandardMaterial({
+      map: smokeWinTex,
+      emissiveMap: smokeWinTex,
+      emissive: new THREE.Color(0xff9b42),
+      emissiveIntensity: 1.55,
+      roughness: 0.25,
+    });
     windowMats.restaurant.push(warmFront);
-    const storefront = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.86, 0.1), warmFront);
-    storefront.position.set(-0.22, 0.96, 0.8);
+    const storefront = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.94, 0.1), warmFront);
+    storefront.position.set(-0.22, 0.98, 0.8);
     g.add(storefront);
-    const backWindow = new THREE.Mesh(new THREE.BoxGeometry(1.25, 0.54, 0.08), warmFront);
+    const backWindow = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.62, 0.08), warmFront);
     backWindow.position.set(-0.22, 1.15, -1.2);
     g.add(backWindow);
 
-    // Timber Patio Posts + Drooping Edison String Lights!
+    // Timber Patio Posts + Drooping Edison String Lights + Candlelit Patio Tables!
     const postMat = mat(0x473021, 0.85);
     const bulbMat = mat(0xffe7a8, 0.15, 0, 0xffaa44, 2.4);
     windowMats.restaurant.push(bulbMat);
@@ -608,6 +633,19 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.078, 8, 8), bulbMat);
       bulb.position.set(x, 1.82 - sag, 1.52);
       g.add(bulb);
+    }
+
+    // Two rustic wooden outdoor dining tables with glowing amber candles
+    for (const tx of [-0.75, 0.28]) {
+      const tableTop = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.07, 0.42), postMat);
+      tableTop.position.set(tx, 0.62, 1.24);
+      g.add(tableTop);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.05, 0.26, 6), postMat);
+      leg.position.set(tx, 0.48, 1.24);
+      g.add(leg);
+      const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.1, 6), bulbMat);
+      candle.position.set(tx, 0.7, 1.24);
+      g.add(candle);
     }
 
     // Heavy Iron Offset BBQ Barrel Smoker + Glowing Firebox + Firewood Stack

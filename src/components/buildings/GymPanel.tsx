@@ -237,6 +237,21 @@ export const GymPanel: React.FC = () => {
     .slice(0, 10)
     .reverse();
 
+  // Auto-compute Caliber-style Personal Records (heaviest weight & reps per exercise)
+  const prList = Object.entries(
+    state.workouts.reduce<Record<string, { weightKg: number; reps: number }>>((acc, w) => {
+      for (const ex of w.exercises) {
+        for (const st of ex.sets) {
+          const prev = acc[ex.name];
+          if (!prev || st.weightKg > prev.weightKg || (st.weightKg === prev.weightKg && st.reps > prev.reps)) {
+            acc[ex.name] = { weightKg: st.weightKg, reps: st.reps };
+          }
+        }
+      }
+      return acc;
+    }, {})
+  ).slice(0, 6);
+
   return (
     <>
       <div className="surface-block field-group">
@@ -293,6 +308,20 @@ export const GymPanel: React.FC = () => {
 
       {tab === 'workouts' && (
         <>
+          {prList.length > 0 && (
+            <div className="surface-block field-group">
+              <div className="section-label" style={{ marginBottom: 4 }}>
+                Personal Records (Progressive Overload)
+              </div>
+              <div className="tag-row">
+                {prList.map(([name, pr]) => (
+                  <span key={name} className="tag brass">
+                    {name}: {pr.weightKg}kg × {pr.reps}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
           {/* Rest Timer Strip */}
           <div className="surface-block surface-row">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

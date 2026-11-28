@@ -128,6 +128,32 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
             </svg>
           </div>
         </div>
+
+        {/* 7-Day Prayer Consistency Strip */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, marginTop: 12 }}>
+          {Array.from({ length: 7 }, (_, i) => {
+            const d = new Date(`${todayKey}T12:00:00`);
+            d.setDate(d.getDate() - (6 - i));
+            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+            const count = (state.prayersCompleted[key] ?? []).length;
+            const dayLabel = d.toLocaleDateString([], { weekday: 'narrow' });
+            return (
+              <div key={key} style={{ textAlign: 'center' }} title={`${key}: ${count}/5 prayers`}>
+                <div
+                  style={{
+                    height: 6,
+                    borderRadius: 4,
+                    background: count === 5 ? 'var(--sage)' : count > 0 ? 'var(--brass)' : 'var(--bg-track)',
+                    marginBottom: 4,
+                  }}
+                />
+                <span className="mono" style={{ fontSize: 10.5, color: key === todayKey ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                  {dayLabel} {count}/5
+                </span>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       <div className="surface-row">
