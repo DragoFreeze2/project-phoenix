@@ -1,6 +1,13 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { buildAllCityLandmarks } from '../city/buildings';
+import { createPlazaTexture } from '../city/textures';
 import type { BuildingId, TimeOfDayMode } from '../types/phoenix';
 
 export interface BuildingMarkerInfo {
@@ -18,6 +25,8 @@ interface CityCanvasProps {
   timeOfDay: TimeOfDayMode;
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
   showLabels: boolean;
+  autoOrbit: boolean;
+  resetSignal: number;
   markers: BuildingMarkerInfo[];
 }
 
@@ -29,80 +38,134 @@ interface BuildingSpec {
 }
 
 const BUILDING_SPECS: BuildingSpec[] = [
-  { id: 'townhall', pos: [0, 0, 0], labelHeight: 5.5, focusOffset: [5.5, 6.2, 7.5] },
-  { id: 'masjid', pos: [6.8, 0, -1.0], labelHeight: 4.8, focusOffset: [4.8, 5.2, 6.4] },
-  { id: 'gym', pos: [-6.0, 0, -3.8], labelHeight: 3.6, focusOffset: [-4.4, 5.0, 6.4] },
-  { id: 'kitchen', pos: [-5.2, 0, 4.6], labelHeight: 3.4, focusOffset: [-4.5, 4.8, 6.2] },
-  { id: 'restaurant', pos: [5.2, 0, 4.8], labelHeight: 3.8, focusOffset: [4.6, 5.0, 6.4] },
-  { id: 'datacenter', pos: [3.6, 0, -6.4], labelHeight: 4.1, focusOffset: [4.6, 5.0, 6.0] },
-  { id: 'dojo', pos: [-7.0, 0, 0.8], labelHeight: 3.8, focusOffset: [-5.0, 4.8, 6.0] },
+  { id: 'townhall', pos: [0, 0, 0], labelHeight: 6.9, focusOffset: [6.0, 6.2, 8.2] },
+  { id: 'masjid', pos: [6.8, 0, -1.0], labelHeight: 5.5, focusOffset: [5.0, 5.2, 6.8] },
+  { id: 'gym', pos: [-6.0, 0, -3.8], labelHeight: 4.1, focusOffset: [-4.8, 5.0, 6.8] },
+  { id: 'kitchen', pos: [-5.2, 0, 4.6], labelHeight: 3.4, focusOffset: [-4.6, 4.8, 6.5] },
+  { id: 'restaurant', pos: [5.2, 0, 4.8], labelHeight: 3.3, focusOffset: [4.8, 4.9, 6.8] },
+  { id: 'datacenter', pos: [3.6, 0, -6.4], labelHeight: 4.8, focusOffset: [4.8, 5.1, 6.4] },
+  { id: 'dojo', pos: [-7.0, 0, 0.8], labelHeight: 4.5, focusOffset: [-5.2, 5.0, 6.4] },
 ];
 
-const OVERVIEW_POS = new THREE.Vector3(14.5, 13.8, 17.2);
-const OVERVIEW_TARGET = new THREE.Vector3(0, 0.8, 0.4);
+const OVERVIEW_TARGET = new THREE.Vector3(0, 0.9, 0.4);
 
-function tagGroup(group: THREE.Object3D, buildingId: BuildingId) {
-  group.userData.buildingId = buildingId;
-  group.traverse((child) => {
-    child.userData.buildingId = buildingId;
-  });
+function getOverviewPos(width: number, height: number): THREE.Vector3 {
+  const aspect = width / Math.max(1, height);
+  const portraitScale = aspect < 0.85 ? Math.min(2.18, 0.98 / Math.max(0.42, aspect)) : 1;
+  return new THREE.Vector3(16.2 * portraitScale, 12.2 * portraitScale, 19.6 * portraitScale);
 }
 
-function makeMat(color: number, roughness = 0.78, metalness = 0.08, emissive = 0x000000, emissiveIntensity = 0) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness,
-    metalness,
-    emissive,
-    emissiveIntensity,
-  });
-}
+const SKY_VERTEX = `
+  varying vec3 vWorldPos;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
 
-function createTree(x: number, z: number, scale = 1): THREE.Group {
+const SKY_FRAGMENT = `
+  uniform vec3 uTopColor;
+  uniform vec3 uMidColor;
+  uniform vec3 uHorizonColor;
+  varying vec3 vWorldPos;
+  void main() {
+    float h = normalize(vWorldPos).y;
+    // Map downward camera view rays (-0.52 .. +0.28) across rich twilight/sky gradient
+    float t1 = smoothstep(-0.56, -0.14, h);
+    float t2 = smoothstep(-0.18, 0.24, h);
+    vec3 col = mix(uTopColor, uHorizonColor, t1);
+    col = mix(col, uMidColor, t2);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+function createOrganicTree(x: number, z: number, scale = 1): THREE.Group {
   const g = new THREE.Group();
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.11 * scale, 0.16 * scale, 0.85 * scale, 7),
-    makeMat(0x5c4330, 0.9)
+    new THREE.CylinderGeometry(0.08 * scale, 0.15 * scale, 0.9 * scale, 7),
+    new THREE.MeshStandardMaterial({ color: 0x563e2c, roughness: 0.9 })
   );
-  trunk.position.y = 0.42 * scale;
+  trunk.position.y = 0.45 * scale;
   trunk.castShadow = true;
   g.add(trunk);
 
-  const foliage1 = new THREE.Mesh(
-    new THREE.ConeGeometry(0.55 * scale, 1.3 * scale, 7),
-    makeMat(0x4b6b4d, 0.85)
-  );
-  foliage1.position.y = 1.25 * scale;
-  foliage1.castShadow = true;
-  g.add(foliage1);
+  const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x456647, roughness: 0.84 });
+  const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x5d825a, roughness: 0.82 });
 
-  const foliage2 = new THREE.Mesh(
-    new THREE.ConeGeometry(0.4 * scale, 0.95 * scale, 7),
-    makeMat(0x5d805c, 0.85)
-  );
-  foliage2.position.y = 1.8 * scale;
-  foliage2.castShadow = true;
-  g.add(foliage2);
-
+  const puffs: Array<[number, number, number, number, boolean]> = [
+    [0, 1.25, 0, 0.56, false],
+    [0.26, 1.08, 0.18, 0.4, true],
+    [-0.24, 1.12, -0.16, 0.38, false],
+    [0.05, 1.68, -0.05, 0.36, true],
+  ];
+  for (const [px, py, pz, r, alt] of puffs) {
+    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r * scale, 1), alt ? leafMat2 : leafMat1);
+    m.position.set(px * scale, py * scale, pz * scale);
+    m.castShadow = true;
+    g.add(m);
+  }
   g.position.set(x, 0, z);
   return g;
 }
 
-function createLamp(x: number, z: number, bulbMats: THREE.MeshStandardMaterial[]): THREE.Group {
+function createStreetLamp(x: number, z: number, bulbMats: THREE.MeshStandardMaterial[]): THREE.Group {
   const g = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 1.4, 6), makeMat(0x2a2623, 0.5, 0.5));
-  pole.position.y = 0.7;
+  const darkMetal = new THREE.MeshStandardMaterial({ color: 0x24201d, roughness: 0.45, metalness: 0.65 });
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.068, 1.55, 7), darkMetal);
+  pole.position.y = 0.78;
   pole.castShadow = true;
   g.add(pole);
 
-  const bulbMat = makeMat(0xffd28a, 0.2, 0, 0xffa64d, 1.4);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.14, 6), darkMetal);
+  cap.position.y = 1.66;
+  g.add(cap);
+
+  const bulbMat = new THREE.MeshStandardMaterial({
+    color: 0xffe4ad,
+    emissive: 0xffa84c,
+    emissiveIntensity: 1.9,
+    roughness: 0.15,
+  });
   bulbMats.push(bulbMat);
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 10), bulbMat);
-  bulb.position.y = 1.46;
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.125, 10, 10), bulbMat);
+  bulb.position.y = 1.52;
   g.add(bulb);
 
   g.position.set(x, 0, z);
   return g;
+}
+
+/** Sculpted rocky floating cliff underside so the island looks handcrafted, not a plain cylinder. */
+function createFloatingIslandBase(): THREE.Mesh {
+  const geo = new THREE.CylinderGeometry(12.0, 5.2, 3.6, 20, 4);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y < 1.55) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const ang = Math.atan2(z, x);
+      const n = Math.sin(ang * 5.0 + y * 1.4) * 0.65 + Math.cos(ang * 9.0 - y) * 0.35;
+      const radial = Math.hypot(x, z);
+      if (radial > 0.2) {
+        const scale = (radial + n) / radial;
+        pos.setX(i, x * scale);
+        pos.setZ(i, z * scale);
+      }
+      if (y < -1.5) {
+        pos.setY(i, y - Math.abs(Math.sin(ang * 3.0)) * 1.1);
+      }
+    }
+  }
+  geo.computeVertexNormals();
+  const rock = new THREE.Mesh(
+    geo,
+    new THREE.MeshStandardMaterial({ color: 0x26201b, roughness: 0.94, metalness: 0.04, flatShading: true })
+  );
+  rock.position.y = -2.05;
+  rock.receiveShadow = true;
+  return rock;
 }
 
 export const CityCanvas: React.FC<CityCanvasProps> = ({
@@ -113,39 +176,43 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   timeOfDay,
   solarPhase,
   showLabels,
+  autoOrbit,
+  resetSignal,
   markers,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const markerElsRef = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  // Keep reactive props in refs for the Three.js animation loop without rebuilding the scene
   const selectedRef = useRef<BuildingId | null>(selectedBuilding);
   const scoreRef = useRef<number>(phoenixScore);
   const vitalityRef = useRef<Record<BuildingId, number>>(buildingVitality);
   const timeModeRef = useRef<TimeOfDayMode>(timeOfDay);
   const solarPhaseRef = useRef<'night' | 'dawn' | 'day' | 'dusk'>(solarPhase);
+  const autoOrbitRef = useRef<boolean>(autoOrbit);
+  const resetSigRef = useRef<number>(resetSignal);
   const onSelectRef = useRef(onSelectBuilding);
 
   useEffect(() => {
     selectedRef.current = selectedBuilding;
   }, [selectedBuilding]);
-
   useEffect(() => {
     scoreRef.current = phoenixScore;
   }, [phoenixScore]);
-
   useEffect(() => {
     vitalityRef.current = buildingVitality;
   }, [buildingVitality]);
-
   useEffect(() => {
     timeModeRef.current = timeOfDay;
   }, [timeOfDay]);
-
   useEffect(() => {
     solarPhaseRef.current = solarPhase;
   }, [solarPhase]);
-
+  useEffect(() => {
+    autoOrbitRef.current = autoOrbit;
+  }, [autoOrbit]);
+  useEffect(() => {
+    resetSigRef.current = resetSignal;
+  }, [resetSignal]);
   useEffect(() => {
     onSelectRef.current = onSelectBuilding;
   }, [onSelectBuilding]);
@@ -155,606 +222,317 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     if (!host) return;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x161210, 0.017);
+    scene.fog = new THREE.FogExp2(0x1d1614, 0.0115);
 
-    const camera = new THREE.PerspectiveCamera(42, host.clientWidth / Math.max(1, host.clientHeight), 0.5, 140);
-    camera.position.copy(OVERVIEW_POS);
+    const width0 = Math.max(1, host.clientWidth);
+    const height0 = Math.max(1, host.clientHeight);
+    const camera = new THREE.PerspectiveCamera(40, width0 / height0, 0.5, 220);
+    camera.position.copy(getOverviewPos(width0, height0));
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(host.clientWidth, host.clientHeight);
+    renderer.setSize(width0, height0);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 0.96;
     host.appendChild(renderer.domElement);
+
+    // Real PBR Environment Map for reflections on Masjid gold dome, water moat, steel & glass
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    scene.environmentIntensity = 0.42;
+
+    // Selective Bloom Post-Processing (only glowing windows, flame & Edison bulbs > 1.14 bloom)
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(width0, height0), 0.34, 0.55, 1.14);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
     controls.target.copy(OVERVIEW_TARGET);
-    controls.minDistance = 9.5;
-    controls.maxDistance = 32;
-    controls.maxPolarAngle = Math.PI / 2.25;
-    controls.minPolarAngle = 0.34;
+    controls.minDistance = 9.2;
+    controls.maxDistance = 54;
+    controls.maxPolarAngle = Math.PI / 2.22;
+    controls.minPolarAngle = 0.32;
     controls.panSpeed = 0.65;
+    controls.autoRotateSpeed = 0.42;
 
-    // Lights
-    const hemiLight = new THREE.HemisphereLight(0xfde6c8, 0x2a2018, 0.72);
+    // ---- Custom GLSL Atmospheric Sky Dome ----
+    const skyUniforms = {
+      uTopColor: { value: new THREE.Color(0x141524) },
+      uMidColor: { value: new THREE.Color(0x2b222c) },
+      uHorizonColor: { value: new THREE.Color(0x5a3525) },
+    };
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(120, 32, 20),
+      new THREE.ShaderMaterial({
+        uniforms: skyUniforms,
+        vertexShader: SKY_VERTEX,
+        fragmentShader: SKY_FRAGMENT,
+        side: THREE.BackSide,
+        depthWrite: false,
+      })
+    );
+    scene.add(skyDome);
+
+    // ---- Lighting ----
+    const hemiLight = new THREE.HemisphereLight(0xffe7c7, 0x29201a, 0.72);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xffcb90, 1.55);
-    sunLight.position.set(16, 22, 12);
+    const sunLight = new THREE.DirectionalLight(0xffc98c, 1.8);
+    sunLight.position.set(17, 23, 12);
     sunLight.castShadow = true;
-    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.mapSize.set(2048, 2048);
     sunLight.shadow.camera.near = 2;
-    sunLight.shadow.camera.far = 60;
-    const d = 16;
+    sunLight.shadow.camera.far = 70;
+    const d = 17;
     sunLight.shadow.camera.left = -d;
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
-    sunLight.shadow.bias = -0.0005;
+    sunLight.shadow.bias = -0.0004;
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(0x88a4c4, 0.45);
-    rimLight.position.set(-14, 10, -14);
+    const rimLight = new THREE.DirectionalLight(0x7fa4d4, 0.52);
+    rimLight.position.set(-16, 12, -16);
     scene.add(rimLight);
 
-    // Central Ember Point Light (scales with Phoenix score)
-    const phoenixLight = new THREE.PointLight(0xe06b36, 3.2, 16, 1.5);
-    phoenixLight.position.set(0, 4.9, 0);
+    const phoenixLight = new THREE.PointLight(0xf07838, 4.2, 20, 1.4);
+    phoenixLight.position.set(0, 5.7, 0);
     scene.add(phoenixLight);
 
-    // ---- Ground Island ----
+    // Warm local accent lights at Masjid & BBQ Smokehouse
+    const masjidGlow = new THREE.PointLight(0xf0be60, 1.8, 10, 1.8);
+    masjidGlow.position.set(6.8, 2.8, -0.2);
+    scene.add(masjidGlow);
+
+    const bbqGlow = new THREE.PointLight(0xff8c42, 2.0, 10, 1.8);
+    bbqGlow.position.set(5.2, 2.2, 5.2);
+    scene.add(bbqGlow);
+
+    // ---- Starfield & Celestial Orb ----
+    const starGeo = new THREE.BufferGeometry();
+    const starCount = 280;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.46;
+      const radius = 78 + Math.random() * 14;
+      starPos[i * 3] = radius * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = radius * Math.cos(phi) + 4;
+      starPos[i * 3 + 2] = radius * Math.sin(phi) * Math.sin(theta);
+    }
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    const starMat = new THREE.PointsMaterial({ color: 0xfff0d6, size: 0.42, transparent: true, opacity: 0.72 });
+    const stars = new THREE.Points(starGeo, starMat);
+    scene.add(stars);
+
+    const celestialMat = new THREE.MeshBasicMaterial({ color: 0xffd292 });
+    const celestialOrb = new THREE.Mesh(new THREE.SphereGeometry(2.1, 20, 20), celestialMat);
+    celestialOrb.position.set(-28, 24, -34);
+    scene.add(celestialOrb);
+
+    // ---- Sculpted Floating Citadel Island ----
     const islandGroup = new THREE.Group();
+    const plazaTex = createPlazaTexture();
 
-    // Deep obsidian bedrock base
-    const baseRock = new THREE.Mesh(
-      new THREE.CylinderGeometry(11.8, 9.2, 2.2, 12),
-      makeMat(0x211c18, 0.92, 0.05)
-    );
-    baseRock.position.y = -1.3;
-    baseRock.receiveShadow = true;
-    islandGroup.add(baseRock);
+    islandGroup.add(createFloatingIslandBase());
 
-    // Warm sandstone plateau top
     const plateau = new THREE.Mesh(
-      new THREE.CylinderGeometry(12.2, 11.7, 0.52, 12),
-      makeMat(0x3a3229, 0.88, 0.04)
+      new THREE.CylinderGeometry(12.35, 11.9, 0.56, 48),
+      new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.82, metalness: 0.06 })
     );
     plateau.position.y = -0.26;
     plateau.receiveShadow = true;
     islandGroup.add(plateau);
 
-    // Subtle stone perimeter ring
-    const trimRing = new THREE.Mesh(
-      new THREE.TorusGeometry(11.95, 0.14, 8, 48),
-      makeMat(0x52473b, 0.82)
+    // Stone Curb Rim with Brass Cap
+    const curb = new THREE.Mesh(
+      new THREE.TorusGeometry(12.15, 0.18, 10, 64),
+      new THREE.MeshStandardMaterial({ color: 0x5c4f42, roughness: 0.75, metalness: 0.14 })
     );
-    trimRing.rotation.x = Math.PI / 2;
-    trimRing.position.y = 0.02;
-    islandGroup.add(trimRing);
+    curb.rotation.x = Math.PI / 2;
+    curb.position.y = 0.06;
+    islandGroup.add(curb);
 
-    // Central stone plaza disc
-    const plaza = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 3.35, 0.14, 16),
-      makeMat(0x4d4338, 0.84)
+    // Reflective Central Water Moat around Phoenix Citadel
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x16343c,
+      roughness: 0.08,
+      metalness: 0.82,
+      emissive: 0x183c45,
+      emissiveIntensity: 0.42,
+    });
+    const moat = new THREE.Mesh(new THREE.RingGeometry(2.45, 3.38, 48), waterMat);
+    moat.rotation.x = -Math.PI / 2;
+    moat.position.y = 0.05;
+    islandGroup.add(moat);
+
+    const moatRim = new THREE.Mesh(
+      new THREE.TorusGeometry(3.42, 0.09, 8, 48),
+      new THREE.MeshStandardMaterial({ color: 0x7a6a58, roughness: 0.72, metalness: 0.15 })
     );
-    plaza.position.y = 0.06;
-    plaza.receiveShadow = true;
-    islandGroup.add(plaza);
+    moatRim.rotation.x = Math.PI / 2;
+    moatRim.position.y = 0.09;
+    islandGroup.add(moatRim);
 
-    // Radial stone paths from Town Hall to each building
-    const pathMat = makeMat(0x594d40, 0.88);
+    // Radial Stone Avenues connecting Town Hall to all 6 outer districts
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0x625447, roughness: 0.82 });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x867563, roughness: 0.75 });
     for (const spec of BUILDING_SPECS) {
       if (spec.id === 'townhall') continue;
       const dx = spec.pos[0];
       const dz = spec.pos[2];
       const len = Math.hypot(dx, dz);
-      const path = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.07, len - 1.2), pathMat);
-      path.position.set(dx * 0.5, 0.03, dz * 0.5);
-      path.rotation.y = Math.atan2(dx, dz);
-      path.receiveShadow = true;
-      islandGroup.add(path);
+      const road = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.09, len - 1.2), roadMat);
+      road.position.set(dx * 0.5, 0.048, dz * 0.5);
+      road.rotation.y = Math.atan2(dx, dz);
+      road.receiveShadow = true;
+      islandGroup.add(road);
+
+      // Subtle stone bridge lip crossing the moat
+      const ux = dx / len;
+      const uz = dz / len;
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.15, 1.15), curbMat);
+      bridge.position.set(ux * 2.92, 0.09, uz * 2.92);
+      bridge.rotation.y = Math.atan2(dx, dz);
+      bridge.receiveShadow = true;
+      islandGroup.add(bridge);
     }
 
-    // Trees & Streetlamps around the city
+    // Lush Organic Trees & Glowing Street Lamps
     const lampBulbMats: THREE.MeshStandardMaterial[] = [];
     const treeCoords: Array<[number, number, number]> = [
-      [-2.8, -5.6, 1.05],
-      [-9.2, -2.0, 0.95],
-      [-8.5, 4.2, 1.0],
-      [-1.5, 7.2, 0.9],
-      [2.2, 7.6, 1.1],
-      [8.6, 3.0, 0.95],
-      [8.4, -4.4, 1.0],
-      [0.4, -8.4, 1.1],
-      [-3.2, 2.2, 0.72],
-      [3.1, 2.0, 0.72],
+      [-2.8, -6.0, 1.1],
+      [-9.4, -2.2, 0.98],
+      [-8.7, 4.4, 1.05],
+      [-1.7, 7.8, 0.96],
+      [2.4, 8.0, 1.14],
+      [9.0, 3.1, 0.98],
+      [8.6, -4.6, 1.06],
+      [0.3, -8.8, 1.15],
+      [-3.5, 2.3, 0.72],
+      [3.4, 2.2, 0.74],
+      [-9.3, 1.9, 0.85],
+      [9.5, -1.2, 0.86],
+      [-0.8, -6.5, 0.8],
+      [7.4, 6.2, 0.88],
     ];
     for (const [tx, tz, sc] of treeCoords) {
-      islandGroup.add(createTree(tx, tz, sc));
+      islandGroup.add(createOrganicTree(tx, tz, sc));
     }
 
     const lampCoords: Array<[number, number]> = [
-      [2.8, 0.4],
-      [-2.8, 0.4],
-      [0.4, 3.0],
-      [0.4, -3.0],
-      [4.2, 2.6],
-      [-4.0, -1.6],
+      [3.7, 0.7],
+      [-3.7, 0.7],
+      [0.7, 3.8],
+      [0.7, -3.8],
+      [4.3, 2.7],
+      [-4.1, -1.7],
+      [5.5, -3.6],
+      [-4.9, 2.6],
     ];
     for (const [lx, lz] of lampCoords) {
-      islandGroup.add(createLamp(lx, lz, lampBulbMats));
+      islandGroup.add(createStreetLamp(lx, lz, lampBulbMats));
     }
 
     scene.add(islandGroup);
 
-    // ---- Build the 7 Landmarks ----
-    const buildingGroups: Record<BuildingId, THREE.Group> = {} as Record<BuildingId, THREE.Group>;
-    const buildingWindowMats: Record<BuildingId, THREE.MeshStandardMaterial[]> = {
-      townhall: [],
-      masjid: [],
-      gym: [],
-      kitchen: [],
-      restaurant: [],
-      datacenter: [],
-      dojo: [],
-    };
-    const buildingRingMats: Record<BuildingId, THREE.MeshStandardMaterial> = {} as Record<
-      BuildingId,
-      THREE.MeshStandardMaterial
-    >;
-
-    const addBuildingPad = (parent: THREE.Group, id: BuildingId, radius: number, accentHex: number) => {
-      const pad = new THREE.Mesh(
-        new THREE.CylinderGeometry(radius, radius + 0.2, 0.2, 16),
-        makeMat(0x2b2520, 0.85)
-      );
-      pad.position.y = 0.1;
-      pad.receiveShadow = true;
-      parent.add(pad);
-
-      const ringMat = makeMat(accentHex, 0.35, 0.2, accentHex, 0.4);
-      buildingRingMats[id] = ringMat;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.04, 0.06, 8, 32), ringMat);
-      ring.rotation.x = Math.PI / 2;
-      ring.position.y = 0.21;
-      parent.add(ring);
-    };
-
-    // Animated parts references
-    let phoenixCrystal: THREE.Mesh | null = null;
-    const dcFans: THREE.Object3D[] = [];
-    let dcDish: THREE.Object3D | null = null;
-    const smokeParticles: Array<{ mesh: THREE.Mesh; origin: THREE.Vector3; speed: number; phase: number }> = [];
-
-    const addSmokeStack = (parent: THREE.Group, x: number, y: number, z: number, count: number) => {
-      for (let i = 0; i < count; i++) {
-        const p = new THREE.Mesh(
-          new THREE.SphereGeometry(0.16 + i * 0.04, 7, 7),
-          new THREE.MeshStandardMaterial({
-            color: 0xd9cec2,
-            transparent: true,
-            opacity: 0.35,
-            roughness: 1,
-          })
-        );
-        p.position.set(x, y, z);
-        parent.add(p);
-        smokeParticles.push({
-          mesh: p,
-          origin: new THREE.Vector3(x, y, z),
-          speed: 0.45 + Math.random() * 0.2,
-          phase: (i / count) * Math.PI * 2,
-        });
-      }
-    };
-
-    // 1. TOWN HALL / PHOENIX SPIRE
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'townhall', 2.4, 0xdf6a35);
-
-      const tier1 = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 2.0, 1.35, 8), makeMat(0x6e6255, 0.78));
-      tier1.position.y = 0.88;
-      tier1.castShadow = true;
-      tier1.receiveShadow = true;
-      g.add(tier1);
-
-      const tier2 = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.45, 1.5, 8), makeMat(0x877868, 0.72));
-      tier2.position.y = 2.25;
-      tier2.castShadow = true;
-      g.add(tier2);
-
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(1.22, 1.15, 8), makeMat(0xc55b2d, 0.55, 0.25));
-      crown.position.y = 3.55;
-      crown.castShadow = true;
-      g.add(crown);
-
-      // Spire & Hovering Phoenix Flame Crystal
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.22, 0.9, 6), makeMat(0xd2a258, 0.35, 0.7));
-      pillar.position.y = 4.25;
-      g.add(pillar);
-
-      const flameMat = makeMat(0xff9452, 0.2, 0.1, 0xdf6a35, 1.6);
-      buildingWindowMats.townhall.push(flameMat);
-      phoenixCrystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), flameMat);
-      phoenixCrystal.position.y = 5.0;
-      g.add(phoenixCrystal);
-
-      // Warm illuminated windows around octagon
-      const winMat = makeMat(0xffcf88, 0.3, 0, 0xffa24b, 0.95);
-      buildingWindowMats.townhall.push(winMat);
-      for (let i = 0; i < 4; i++) {
-        const angle = (i * Math.PI) / 2;
-        const win = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.12), winMat);
-        win.position.set(Math.sin(angle) * 1.32, 2.15, Math.cos(angle) * 1.32);
-        win.rotation.y = angle;
-        g.add(win);
-      }
-
-      g.position.set(0, 0, 0);
-      tagGroup(g, 'townhall');
-      scene.add(g);
-      buildingGroups.townhall = g;
+    // ---- Rising Phoenix Ember Fireflies ----
+    const emberCount = 60;
+    const emberGeo = new THREE.BufferGeometry();
+    const emberPos = new Float32Array(emberCount * 3);
+    const emberSeeds: Array<{ angle: number; radius: number; speed: number; offset: number }> = [];
+    for (let i = 0; i < emberCount; i++) {
+      emberSeeds.push({
+        angle: Math.random() * Math.PI * 2,
+        radius: 0.4 + Math.random() * 2.4,
+        speed: 0.34 + Math.random() * 0.45,
+        offset: Math.random() * 6,
+      });
     }
+    emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+    const emberMat = new THREE.PointsMaterial({
+      color: 0xffb262,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    scene.add(new THREE.Points(emberGeo, emberMat));
 
-    // 2. MASJID
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'masjid', 2.25, 0xd2a258);
+    // ---- Sculpted 7 Architectural Landmarks ----
+    const landmarks = buildAllCityLandmarks(scene);
 
-      const hall = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.55, 2.4), makeMat(0xd8cbb8, 0.78));
-      hall.position.y = 0.98;
-      hall.castShadow = true;
-      hall.receiveShadow = true;
-      g.add(hall);
-
-      // Main Burnished Gold Dome
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(1.05, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
-        makeMat(0xc99c4f, 0.36, 0.62)
-      );
-      dome.position.y = 1.72;
-      dome.castShadow = true;
-      g.add(dome);
-
-      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.05, 0.55, 6), makeMat(0xe7c47a, 0.25, 0.8));
-      finial.position.y = 2.95;
-      g.add(finial);
-
-      // Slender Minaret
-      const minaret = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 3.6, 10), makeMat(0xd8cbb8, 0.75));
-      minaret.position.set(-1.35, 2.0, -0.95);
-      minaret.castShadow = true;
-      g.add(minaret);
-
-      const balcony = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.34, 0.22, 10), makeMat(0xc99c4f, 0.4, 0.5));
-      balcony.position.set(-1.35, 3.25, -0.95);
-      g.add(balcony);
-
-      const minCap = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.72, 10), makeMat(0xc99c4f, 0.35, 0.6));
-      minCap.position.set(-1.35, 4.12, -0.95);
-      g.add(minCap);
-
-      // Arched Warm Sanctuary Door & Windows
-      const archMat = makeMat(0xffdca0, 0.3, 0, 0xe8b45c, 1.0);
-      buildingWindowMats.masjid.push(archMat);
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.75, 1.0, 0.14), archMat);
-      door.position.set(0, 0.7, 1.18);
-      g.add(door);
-
-      for (const sx of [-0.82, 0.82]) {
-        const w = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.58, 0.14), archMat);
-        w.position.set(sx, 1.05, 1.18);
-        g.add(w);
-      }
-
-      g.position.set(6.8, 0, -1.0);
-      g.rotation.y = -0.55;
-      tagGroup(g, 'masjid');
-      scene.add(g);
-      buildingGroups.masjid = g;
-    }
-
-    // 3. IRON LOFT GYM
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'gym', 2.15, 0xc76d42);
-
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.7, 1.65, 2.1), makeMat(0x3a3736, 0.74, 0.22));
-      body.position.y = 1.02;
-      body.castShadow = true;
-      body.receiveShadow = true;
-      g.add(body);
-
-      const roofAccent = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.22, 2.26), makeMat(0x252220, 0.6, 0.35));
-      roofAccent.position.y = 1.92;
-      g.add(roofAccent);
-
-      // Iconic Rooftop Barbell Monument
-      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.2, 8), makeMat(0xb8b2aa, 0.3, 0.8));
-      bar.rotation.z = Math.PI / 2;
-      bar.position.y = 2.55;
-      g.add(bar);
-
-      const plateMat = makeMat(0xdf6a35, 0.45, 0.35);
-      for (const px of [-0.88, -0.7, 0.7, 0.88]) {
-        const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.11, 14), plateMat);
-        plate.rotation.z = Math.PI / 2;
-        plate.position.set(px, 2.55, 0);
-        plate.castShadow = true;
-        g.add(plate);
-      }
-
-      // Loft Glass Front
-      const winMat = makeMat(0xffc785, 0.25, 0.1, 0xe88948, 0.9);
-      buildingWindowMats.gym.push(winMat);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.95, 0.12), winMat);
-      glass.position.set(0, 1.05, 1.04);
-      g.add(glass);
-
-      g.position.set(-6.0, 0, -3.8);
-      g.rotation.y = 0.68;
-      tagGroup(g, 'gym');
-      scene.add(g);
-      buildingGroups.gym = g;
-    }
-
-    // 4. THE KITCHEN (Hearth & Recipe Studio)
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'kitchen', 2.0, 0x7da87e);
-
-      const house = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.45, 2.0), makeMat(0xcbbda8, 0.82));
-      house.position.y = 0.92;
-      house.castShadow = true;
-      house.receiveShadow = true;
-      g.add(house);
-
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.9, 1.1, 4), makeMat(0xb85838, 0.72));
-      roof.rotation.y = Math.PI / 4;
-      roof.position.y = 2.18;
-      roof.castShadow = true;
-      g.add(roof);
-
-      // Stone Chimney + Rising Steam
-      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.2, 0.42), makeMat(0x5e5248, 0.88));
-      chimney.position.set(0.62, 2.32, -0.35);
-      chimney.castShadow = true;
-      g.add(chimney);
-      addSmokeStack(g, 0.62, 3.0, -0.35, 3);
-
-      // Herb Planter Box
-      const planter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.28, 0.45), makeMat(0x634733, 0.88));
-      planter.position.set(0, 0.34, 1.26);
-      g.add(planter);
-      const herbs = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.22, 0.32), makeMat(0x5d8d5e, 0.85));
-      herbs.position.set(0, 0.55, 1.26);
-      g.add(herbs);
-
-      const winMat = makeMat(0xffe1a6, 0.3, 0, 0xf2b75c, 0.9);
-      buildingWindowMats.kitchen.push(winMat);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.65, 0.12), winMat);
-      win.position.set(0, 1.05, 0.98);
-      g.add(win);
-
-      g.position.set(-5.2, 0, 4.6);
-      g.rotation.y = 2.3;
-      tagGroup(g, 'kitchen');
-      scene.add(g);
-      buildingGroups.kitchen = g;
-    }
-
-    // 5. RESTAURANT HQ — EMBER SMOKE & FLAVOR (BBQ Smokehouse)
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'restaurant', 2.25, 0xe06b36);
-
-      const main = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.5, 2.1), makeMat(0x593a2b, 0.82));
-      main.position.y = 0.95;
-      main.castShadow = true;
-      main.receiveShadow = true;
-      g.add(main);
-
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.24, 2.4), makeMat(0x2d241f, 0.72));
-      roof.position.y = 1.82;
-      roof.castShadow = true;
-      g.add(roof);
-
-      // Front Awning
-      const awning = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.85), makeMat(0xc9542b, 0.75));
-      awning.position.set(0, 1.48, 1.32);
-      awning.rotation.x = 0.28;
-      g.add(awning);
-
-      // Classic Offset BBQ Barrel Smoker + Tall Smokestack
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 1.25, 12), makeMat(0x1f1d1c, 0.42, 0.68));
-      barrel.rotation.z = Math.PI / 2;
-      barrel.position.set(1.58, 0.72, 0.2);
-      barrel.castShadow = true;
-      g.add(barrel);
-
-      const firebox = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.48, 0.52), makeMat(0x292422, 0.5, 0.5));
-      firebox.position.set(2.15, 0.52, 0.2);
-      g.add(firebox);
-
-      const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 1.8, 8), makeMat(0x1b1918, 0.45, 0.65));
-      stack.position.set(1.18, 1.65, 0.2);
-      stack.castShadow = true;
-      g.add(stack);
-      addSmokeStack(g, 1.18, 2.65, 0.2, 5);
-
-      const winMat = makeMat(0xffba6b, 0.28, 0, 0xe06b36, 1.05);
-      buildingWindowMats.restaurant.push(winMat);
-      const storefront = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.82, 0.12), winMat);
-      storefront.position.set(0, 0.86, 1.04);
-      g.add(storefront);
-
-      g.position.set(5.2, 0, 4.8);
-      g.rotation.y = -2.35;
-      tagGroup(g, 'restaurant');
-      scene.add(g);
-      buildingGroups.restaurant = g;
-    }
-
-    // 6. THE DATA CENTER (Ironic AI Vault)
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'datacenter', 2.1, 0x6f9e76);
-
-      const monolith = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.4, 2.0), makeMat(0x212326, 0.42, 0.48));
-      monolith.position.y = 1.4;
-      monolith.castShadow = true;
-      monolith.receiveShadow = true;
-      g.add(monolith);
-
-      // Server Rack Horizontal Status Bars
-      const ledMat = makeMat(0x88c994, 0.2, 0.2, 0x6f9e76, 1.25);
-      buildingWindowMats.datacenter.push(ledMat);
-      for (let i = 0; i < 4; i++) {
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.09, 0.08), ledMat);
-        bar.position.set(0, 0.72 + i * 0.45, 1.01);
-        g.add(bar);
-      }
-
-      // Twin Rotating Roof Cooling Fans
-      for (const fx of [-0.55, 0.55]) {
-        const housing = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 0.22, 12), makeMat(0x363a3e, 0.4, 0.6));
-        housing.position.set(fx, 2.71, 0);
-        g.add(housing);
-
-        const rotor = new THREE.Group();
-        const blade1 = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.05, 0.14), makeMat(0xd2a258, 0.35, 0.6));
-        const blade2 = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.05, 0.68), makeMat(0xd2a258, 0.35, 0.6));
-        rotor.add(blade1, blade2);
-        rotor.position.set(fx, 2.83, 0);
-        g.add(rotor);
-        dcFans.push(rotor);
-      }
-
-      // Sweeping Satellite Dish
-      const dishGroup = new THREE.Group();
-      const dish = new THREE.Mesh(
-        new THREE.SphereGeometry(0.46, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.45),
-        makeMat(0xcac4bc, 0.35, 0.45)
-      );
-      dish.rotation.x = Math.PI * 0.7;
-      dishGroup.add(dish);
-      dishGroup.position.set(0, 3.1, -0.5);
-      g.add(dishGroup);
-      dcDish = dishGroup;
-
-      g.position.set(3.6, 0, -6.4);
-      g.rotation.y = -0.45;
-      tagGroup(g, 'datacenter');
-      scene.add(g);
-      buildingGroups.datacenter = g;
-    }
-
-    // 7. THE DOJO (Boxing & Martial Arts)
-    {
-      const g = new THREE.Group();
-      addBuildingPad(g, 'dojo', 2.1, 0xc6534b);
-
-      const base = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.3, 2.2), makeMat(0x42352c, 0.8));
-      base.position.y = 0.85;
-      base.castShadow = true;
-      base.receiveShadow = true;
-      g.add(base);
-
-      // Tier 1 Pagoda Roof
-      const roof1 = new THREE.Mesh(new THREE.ConeGeometry(2.15, 0.72, 4), makeMat(0x2b2625, 0.65));
-      roof1.rotation.y = Math.PI / 4;
-      roof1.position.y = 1.85;
-      roof1.castShadow = true;
-      g.add(roof1);
-
-      // Upper Lantern Chamber
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.72, 1.35), makeMat(0x9a3d34, 0.72));
-      upper.position.y = 2.38;
-      upper.castShadow = true;
-      g.add(upper);
-
-      // Tier 2 Pagoda Roof
-      const roof2 = new THREE.Mesh(new THREE.ConeGeometry(1.35, 0.65, 4), makeMat(0x2b2625, 0.65));
-      roof2.rotation.y = Math.PI / 4;
-      roof2.position.y = 3.04;
-      roof2.castShadow = true;
-      g.add(roof2);
-
-      // Warm Shoji Paper Screens
-      const shojiMat = makeMat(0xffe6b8, 0.35, 0, 0xe8a45c, 0.9);
-      buildingWindowMats.dojo.push(shojiMat);
-      const screen = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.82, 0.12), shojiMat);
-      screen.position.set(0, 0.85, 1.09);
-      g.add(screen);
-
-      g.position.set(-7.0, 0, 0.8);
-      g.rotation.y = 1.45;
-      tagGroup(g, 'dojo');
-      scene.add(g);
-      buildingGroups.dojo = g;
-    }
-
-    // ---- Camera Transition State ----
+    // ---- Camera Transitions & Pointer Interaction ----
     let animatingCamera = false;
-    const desiredCamPos = OVERVIEW_POS.clone();
+    const desiredCamPos = getOverviewPos(width0, height0);
     const desiredTarget = OVERVIEW_TARGET.clone();
     let prevSelected: BuildingId | null = null;
+    let prevResetSig = resetSigRef.current;
+    let hoveredBuilding: BuildingId | null = null;
 
     controls.addEventListener('start', () => {
       animatingCamera = false;
     });
 
-    // ---- Raycasting Tap / Click Detection ----
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downX = 0;
     let downY = 0;
+
+    const getHitBuilding = (clientX: number, clientY: number): BuildingId | null => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(Object.values(landmarks.groups), true);
+      if (hits.length === 0) return null;
+      return (hits[0].object.userData.buildingId as BuildingId | undefined) ?? null;
+    };
 
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
     };
 
+    const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType !== 'mouse') return;
+      const hit = getHitBuilding(e.clientX, e.clientY);
+      hoveredBuilding = hit;
+      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+    };
+
     const onPointerUp = (e: PointerEvent) => {
-      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (dist > 8) return; // User dragged to orbit
-
-      const rect = renderer.domElement.getBoundingClientRect();
-      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-
-      raycaster.setFromCamera(pointer, camera);
-      const targets = Object.values(buildingGroups);
-      const hits = raycaster.intersectObjects(targets, true);
-      if (hits.length > 0) {
-        const hitId = hits[0].object.userData.buildingId as BuildingId | undefined;
-        if (hitId) {
-          onSelectRef.current(hitId);
-        }
-      }
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) return;
+      const hit = getHitBuilding(e.clientX, e.clientY);
+      if (hit) onSelectRef.current(hit);
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
-    // ---- Resize Observer ----
     const handleResize = () => {
       if (!host) return;
-      const w = host.clientWidth;
+      const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      composer.setSize(w, h);
+      bloomPass.resolution.set(w, h);
     };
     const resizeObs = new ResizeObserver(handleResize);
     resizeObs.observe(host);
 
-    // ---- Animation Loop ----
+    // ---- Main Render & Animation Loop ----
     const clock = new THREE.Clock();
     const tempVec = new THREE.Vector3();
     let rafId = 0;
@@ -763,14 +541,22 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       rafId = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
 
-      // Detect selection change to trigger smooth camera glide
+      controls.autoRotate = autoOrbitRef.current && !selectedRef.current;
+
+      if (resetSigRef.current !== prevResetSig) {
+        prevResetSig = resetSigRef.current;
+        desiredTarget.copy(OVERVIEW_TARGET);
+        desiredCamPos.copy(getOverviewPos(host.clientWidth, host.clientHeight));
+        animatingCamera = true;
+      }
+
       const sel = selectedRef.current;
       if (sel !== prevSelected) {
         prevSelected = sel;
         if (sel) {
           const spec = BUILDING_SPECS.find((b) => b.id === sel);
           if (spec) {
-            desiredTarget.set(spec.pos[0], 1.3, spec.pos[2]);
+            desiredTarget.set(spec.pos[0], 1.45, spec.pos[2]);
             desiredCamPos.set(
               spec.pos[0] + spec.focusOffset[0],
               spec.focusOffset[1],
@@ -780,7 +566,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           }
         } else {
           desiredTarget.copy(OVERVIEW_TARGET);
-          desiredCamPos.copy(OVERVIEW_POS);
+          desiredCamPos.copy(getOverviewPos(host.clientWidth, host.clientHeight));
           animatingCamera = true;
         }
       }
@@ -793,7 +579,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
-      // Dynamic Time-of-Day Atmosphere
+      // Dynamic Sky Dome & Atmospheric Mood
       const effectiveMode =
         timeModeRef.current === 'auto'
           ? solarPhaseRef.current === 'dawn'
@@ -801,87 +587,128 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
             : solarPhaseRef.current
           : timeModeRef.current;
 
-      const bgColor =
-        effectiveMode === 'day'
-          ? 0x2a2622
-          : effectiveMode === 'dusk'
-          ? 0x1d1613
-          : 0x111011;
-      scene.background = new THREE.Color(bgColor);
-      if (scene.fog instanceof THREE.FogExp2) {
-        scene.fog.color.setHex(bgColor);
-      }
-
       if (effectiveMode === 'day') {
-        sunLight.intensity = 2.05;
+        skyUniforms.uTopColor.value.setHex(0x28435e);
+        skyUniforms.uHorizonColor.value.setHex(0x527a9e);
+        skyUniforms.uMidColor.value.setHex(0xdcc7ab);
+        if (scene.fog instanceof THREE.FogExp2) scene.fog.color.setHex(0x6e8599);
+        sunLight.intensity = 1.75;
         sunLight.color.setHex(0xfff0d4);
-        hemiLight.intensity = 1.05;
+        hemiLight.intensity = 0.82;
+        scene.environmentIntensity = 0.52;
+        starMat.opacity = 0.0;
+        celestialMat.color.setHex(0xfff4cf);
+        celestialOrb.position.set(22, 34, -30);
+        bloomPass.strength = 0.2;
       } else if (effectiveMode === 'dusk') {
-        sunLight.intensity = 1.5;
-        sunLight.color.setHex(0xffa663);
-        hemiLight.intensity = 0.68;
+        skyUniforms.uTopColor.value.setHex(0x101322);
+        skyUniforms.uHorizonColor.value.setHex(0x2d202b);
+        skyUniforms.uMidColor.value.setHex(0x7c432b);
+        if (scene.fog instanceof THREE.FogExp2) scene.fog.color.setHex(0x241a1d);
+        sunLight.intensity = 1.38;
+        sunLight.color.setHex(0xffa458);
+        hemiLight.intensity = 0.58;
+        scene.environmentIntensity = 0.42;
+        starMat.opacity = 0.55;
+        celestialMat.color.setHex(0xff9c50);
+        celestialOrb.position.set(-28, 17, -36);
+        bloomPass.strength = 0.36;
       } else {
-        sunLight.intensity = 0.55;
-        sunLight.color.setHex(0x9ab4db);
-        hemiLight.intensity = 0.36;
+        skyUniforms.uTopColor.value.setHex(0x070912);
+        skyUniforms.uHorizonColor.value.setHex(0x111726);
+        skyUniforms.uMidColor.value.setHex(0x1c2030);
+        if (scene.fog instanceof THREE.FogExp2) scene.fog.color.setHex(0x0e111b);
+        sunLight.intensity = 0.62;
+        sunLight.color.setHex(0xa8c6ef);
+        hemiLight.intensity = 0.38;
+        scene.environmentIntensity = 0.3;
+        starMat.opacity = 0.95;
+        celestialMat.color.setHex(0xeaf3ff);
+        celestialOrb.position.set(-22, 30, -32);
+        bloomPass.strength = 0.46;
       }
 
-      // Lamps glow brighter at dusk/night
-      const lampStrength = effectiveMode === 'day' ? 0.2 : effectiveMode === 'dusk' ? 1.3 : 2.0;
-      for (const m of lampBulbMats) {
-        m.emissiveIntensity = lampStrength;
-      }
+      stars.rotation.y = t * 0.007;
+      waterMat.emissiveIntensity = 0.32 + Math.sin(t * 1.7) * 0.12;
 
-      // Phoenix Spire Flame Crystal animation scaled by daily Phoenix Score
-      const scoreNorm = Math.max(0.15, scoreRef.current / 100);
-      if (phoenixCrystal) {
-        phoenixCrystal.rotation.y = t * 0.9;
-        phoenixCrystal.position.y = 4.95 + Math.sin(t * 2.2) * 0.14;
-        const crystalScale = 0.78 + scoreNorm * 0.55;
-        phoenixCrystal.scale.setScalar(crystalScale);
-      }
-      phoenixLight.intensity = 1.8 + scoreNorm * 3.8 + Math.sin(t * 3.0) * 0.25;
+      const lampStrength = effectiveMode === 'day' ? 0.25 : effectiveMode === 'dusk' ? 1.8 : 2.5;
+      for (const m of lampBulbMats) m.emissiveIntensity = lampStrength;
 
-      // Building selection elevation & vitality glow
+      // Phoenix Spire Flame, Wings & Astrolabe Rings
+      const scoreNorm = Math.max(0.2, scoreRef.current / 100);
+      const anim = landmarks.animated;
+      anim.phoenixCrystal.rotation.y = t * 1.05;
+      anim.phoenixCrystal.position.y = 5.6 + Math.sin(t * 2.2) * 0.15;
+      anim.phoenixCrystal.scale.setScalar(0.8 + scoreNorm * 0.55);
+      anim.phoenixWings.position.y = 5.45 + Math.sin(t * 1.5) * 0.06;
+      anim.astrolabe1.rotation.x = t * 0.58;
+      anim.astrolabe1.rotation.y = t * 0.36;
+      anim.astrolabe2.rotation.y = -t * 0.72;
+      anim.astrolabe2.rotation.z = t * 0.44;
+      phoenixLight.intensity = 2.4 + scoreNorm * 4.4 + Math.sin(t * 3.1) * 0.3;
+
+      // Rising Phoenix Ember Particles
+      const posAttr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < emberCount; i++) {
+        const s = emberSeeds[i];
+        const cycle = ((t * s.speed + s.offset) % 5.5) / 5.5;
+        const a = s.angle + t * 0.28;
+        const r = s.radius * (1 - cycle * 0.38);
+        posAttr.setXYZ(i, Math.cos(a) * r, 0.9 + cycle * (5.0 + scoreNorm * 3.4), Math.sin(a) * r);
+      }
+      posAttr.needsUpdate = true;
+      emberMat.opacity = 0.38 + scoreNorm * 0.55;
+
+      // Drifting Sakura Petals beside Dojo
+      const sakAttr = anim.sakuraPetals.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < anim.sakuraSeeds.length; i++) {
+        const s = anim.sakuraSeeds[i];
+        const cyc = ((t * s.speed + s.phase) % 2.2) / 2.2;
+        sakAttr.setXYZ(
+          i,
+          s.x + Math.sin(t * 1.4 + s.phase) * 0.32,
+          2.1 - cyc * 1.7,
+          s.z + Math.cos(t * 1.1 + s.phase) * 0.28
+        );
+      }
+      sakAttr.needsUpdate = true;
+
+      // Building Elevation & Vitality Glow
       for (const spec of BUILDING_SPECS) {
-        const grp = buildingGroups[spec.id];
+        const grp = landmarks.groups[spec.id];
         const isSel = sel === spec.id;
-        const targetY = isSel ? 0.26 : 0;
-        grp.position.y += (targetY - grp.position.y) * 0.14;
+        const isHov = hoveredBuilding === spec.id;
+        const targetY = isSel ? 0.3 : isHov ? 0.14 : 0;
+        grp.position.y += (targetY - grp.position.y) * 0.15;
 
         const vit = vitalityRef.current[spec.id] ?? 0.25;
-        const winGlow = (effectiveMode === 'day' ? 0.25 : 0.65) + vit * 1.15;
-        for (const mat of buildingWindowMats[spec.id]) {
+        const winGlow = (effectiveMode === 'day' ? 0.32 : 0.85) + vit * 1.15;
+        for (const mat of landmarks.windowMats[spec.id]) {
           mat.emissiveIntensity = winGlow;
         }
-        buildingRingMats[spec.id].emissiveIntensity = isSel ? 1.5 : 0.25 + vit * 0.65;
+        landmarks.ringMats[spec.id].emissiveIntensity = isSel ? 1.9 : isHov ? 1.25 : 0.35 + vit * 0.7;
       }
 
-      // Data Center rotating fans & sweeping dish
-      for (const fan of dcFans) {
-        fan.rotation.y = t * 4.5;
-      }
-      if (dcDish) {
-        dcDish.rotation.y = Math.sin(t * 0.6) * 0.85;
-      }
+      anim.gymBarbell.rotation.y = Math.sin(t * 0.45) * 0.28;
+      for (const fan of anim.dcFans) fan.rotation.y = t * 5.0;
+      anim.dcDish.rotation.y = Math.sin(t * 0.65) * 0.9;
+      anim.dcBeacon.emissiveIntensity = Math.sin(t * 4.2) > 0.2 ? 2.6 : 0.25;
 
-      // Smoke & Kitchen steam wisps
-      for (const sp of smokeParticles) {
-        const cycle = ((t * sp.speed + sp.phase) % 2.4) / 2.4;
+      for (const sp of anim.smokeParticles) {
+        const cycle = ((t * sp.speed + sp.phase) % 2.5) / 2.5;
         sp.mesh.position.set(
-          sp.origin.x + Math.sin(t * 1.3 + sp.phase) * 0.16 * cycle,
-          sp.origin.y + cycle * 1.75,
-          sp.origin.z + Math.cos(t * 1.1 + sp.phase) * 0.12 * cycle
+          sp.origin.x + Math.sin(t * 1.25 + sp.phase) * sp.drift * cycle,
+          sp.origin.y + cycle * 2.1,
+          sp.origin.z + Math.cos(t * 1.1 + sp.phase) * sp.drift * 0.7 * cycle
         );
-        sp.mesh.scale.setScalar(0.65 + cycle * 1.25);
-        const mat = sp.mesh.material as THREE.MeshStandardMaterial;
-        mat.opacity = (1 - cycle) * 0.36;
+        sp.mesh.scale.setScalar(0.65 + cycle * 1.45);
+        (sp.mesh.material as THREE.MeshStandardMaterial).opacity = (1 - cycle) * 0.36;
       }
 
       controls.update();
-      renderer.render(scene, camera);
+      composer.render();
 
-      // Update 2D projected marker DOM positions smoothly without triggering React re-renders
+      // Update Projected 2D Architectural Markers
       const width = host.clientWidth;
       const height = host.clientHeight;
       for (const spec of BUILDING_SPECS) {
@@ -893,11 +720,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           el.style.opacity = '0';
           continue;
         }
-        const sx = (tempVec.x * 0.5 + 0.5) * width;
-        const sy = (-tempVec.y * 0.5 + 0.5) * height;
         el.style.opacity = '1';
-        el.style.left = `${sx}px`;
-        el.style.top = `${sy}px`;
+        el.style.left = `${(tempVec.x * 0.5 + 0.5) * width}px`;
+        el.style.top = `${(-tempVec.y * 0.5 + 0.5) * height}px`;
       }
     };
 
@@ -907,7 +732,13 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       cancelAnimationFrame(rafId);
       resizeObs.disconnect();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      plazaTex.dispose();
+      landmarks.disposables.forEach((tex) => tex.dispose());
+      envTex.dispose();
+      pmrem.dispose();
+      composer.dispose();
       controls.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {

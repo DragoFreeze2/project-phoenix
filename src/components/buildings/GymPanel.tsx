@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Check, Footprints, Plus, Trash2, Watch } from 'lucide-react';
+import { Camera, Check, Footprints, Plus, Timer, Trash2, Watch } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import {
   compressImageFile,
@@ -9,18 +9,42 @@ import {
 } from '../../store/photoDb';
 import type { WorkoutExercise } from '../../types/phoenix';
 import { clampNumber, newId } from '../../utils/safety';
+import { playWarmChime } from '../../utils/sound';
 
 type GymTab = 'workouts' | 'body' | 'photos';
+
+const WORKOUT_TEMPLATES: Record<string, Array<{ name: string; sets: number; reps: number; kg: number }>> = {
+  Push: [
+    { name: 'Incline Dumbbell Press', sets: 3, reps: 10, kg: 22.5 },
+    { name: 'Overhead Shoulder Press', sets: 3, reps: 10, kg: 17.5 },
+    { name: 'Cable / Dip Chest Press', sets: 3, reps: 12, kg: 25 },
+    { name: 'Triceps Rope Pushdown', sets: 3, reps: 12, kg: 20 },
+  ],
+  Pull: [
+    { name: 'Pull-Ups / Lat Pulldown', sets: 3, reps: 10, kg: 50 },
+    { name: 'Chest-Supported Row', sets: 3, reps: 10, kg: 45 },
+    { name: 'Face Pulls', sets: 3, reps: 15, kg: 18 },
+    { name: 'Incline Hammer Curls', sets: 3, reps: 12, kg: 12.5 },
+  ],
+  Legs: [
+    { name: 'Back Squat / Goblet Squat', sets: 3, reps: 8, kg: 60 },
+    { name: 'Romanian Deadlift', sets: 3, reps: 10, kg: 55 },
+    { name: 'Bulgarian Split Squat', sets: 3, reps: 10, kg: 15 },
+    { name: 'Standing Calf Raise', sets: 3, reps: 15, kg: 40 },
+  ],
+};
 
 export const GymPanel: React.FC = () => {
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<GymTab>('workouts');
 
-  // Casio GBD-H2000 step input
   const stepsToday = state.dailySteps[todayKey] ?? 0;
   const [stepDraft, setStepDraft] = useState(String(stepsToday));
 
-  // New workout form
+  // Rest timer
+  const [restSec, setRestSec] = useState(0);
+
+  // Workout builder
   const [woTitle, setWoTitle] = useState('');
   const [woSource, setWoSource] = useState<'manual' | 'casio-gbdh2000'>('manual');
   const [woDuration, setWoDuration] = useState('45');
@@ -39,11 +63,25 @@ export const GymPanel: React.FC = () => {
   const [goalTitle, setGoalTitle] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
 
-  // Progress photos from IndexedDB
+  // Progress photos
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
   const [photoNote, setPhotoNote] = useState('');
   const [photoWeight, setPhotoWeight] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
+
+  useEffect(() => {
+    if (restSec <= 0) return;
+    const id = window.setInterval(() => {
+      setRestSec((prev) => {
+        if (prev <= 1) {
+          playWarmChime(state.settings.soundEnabled);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [restSec, state.settings.soundEnabled]);
 
   useEffect(() => {
     if (tab !== 'photos') return;
@@ -59,6 +97,17 @@ export const GymPanel: React.FC = () => {
       ...prev,
       dailySteps: { ...prev.dailySteps, [todayKey]: clamped },
     }));
+  };
+
+  const loadTemplate = (name: keyof typeof WORKOUT_TEMPLATES) => {
+    setWoTitle(`${name} Day`);
+    setDraftExercises(
+      WORKOUT_TEMPLATES[name].map((t) => ({
+        id: newId('ex'),
+        name: t.name,
+        sets: Array.from({ length: t.sets }, () => ({ reps: t.reps, weightKg: t.kg })),
+      }))
+    );
   };
 
   const addDraftExercise = () => {
@@ -80,6 +129,7 @@ export const GymPanel: React.FC = () => {
 
   const saveWorkout = (e: React.FormEvent) => {
     e.preventDefault();
+    playWarmChime(state.settings.soundEnabled);
     const title = woTitle.trim() || 'Strength Session';
     updateState((prev) => ({
       ...prev,
@@ -182,6 +232,10 @@ export const GymPanel: React.FC = () => {
   };
 
   const stepRatio = Math.min(1, stepsToday / Math.max(1, state.settings.stepGoal));
+  const weightSeries = state.measurements
+    .filter((m): m is typeof m & { weightKg: number } => typeof m.weightKg === 'number')
+    .slice(0, 10)
+    .reverse();
 
   return (
     <>
@@ -239,8 +293,47 @@ export const GymPanel: React.FC = () => {
 
       {tab === 'workouts' && (
         <>
+          {/* Rest Timer Strip */}
+          <div className="surface-block surface-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Timer size={16} color="var(--brass)" />
+              <span style={{ fontWeight: 600, fontSize: 13.5 }}>
+                {restSec > 0 ? `Rest: ${Math.floor(restSec / 60)}:${String(restSec % 60).padStart(2, '0')}` : 'Set Rest Timer'}
+              </span>
+            </div>
+            <div className="input-row">
+              {[60, 90, 120].map((s) => (
+                <button key={s} type="button" className="btn btn-secondary btn-sm" onClick={() => setRestSec(s)}>
+                  {s}s
+                </button>
+              ))}
+              {restSec > 0 && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRestSec(0)}>
+                  Stop
+                </button>
+              )}
+            </div>
+          </div>
+
           <form className="surface-block field-group" onSubmit={saveWorkout}>
-            <div className="section-label">Log workout (Caliber / Casio GBD-H2000)</div>
+            <div className="surface-row">
+              <div className="section-label" style={{ marginBottom: 0 }}>
+                Log workout (Caliber / Casio)
+              </div>
+              <div className="tag-row">
+                {(['Push', 'Pull', 'Legs'] as const).map((tpl) => (
+                  <button
+                    key={tpl}
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => loadTemplate(tpl)}
+                  >
+                    {tpl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="input-grid-2">
               <input
                 className="input"
@@ -281,7 +374,7 @@ export const GymPanel: React.FC = () => {
             </div>
 
             <div className="section-label" style={{ marginTop: 4, marginBottom: 4 }}>
-              Add exercises
+              Add exercise
             </div>
             <input
               className="input"
@@ -290,31 +383,9 @@ export const GymPanel: React.FC = () => {
               onChange={(e) => setExName(e.target.value)}
             />
             <div className="input-grid-3">
-              <input
-                type="number"
-                className="input mono"
-                aria-label="Sets"
-                placeholder="Sets"
-                value={exSets}
-                onChange={(e) => setExSets(e.target.value)}
-              />
-              <input
-                type="number"
-                className="input mono"
-                aria-label="Reps"
-                placeholder="Reps"
-                value={exReps}
-                onChange={(e) => setExReps(e.target.value)}
-              />
-              <input
-                type="number"
-                step="0.5"
-                className="input mono"
-                aria-label="Weight kg"
-                placeholder="kg"
-                value={exWeight}
-                onChange={(e) => setExWeight(e.target.value)}
-              />
+              <input type="number" className="input mono" aria-label="Sets" placeholder="Sets" value={exSets} onChange={(e) => setExSets(e.target.value)} />
+              <input type="number" className="input mono" aria-label="Reps" placeholder="Reps" value={exReps} onChange={(e) => setExReps(e.target.value)} />
+              <input type="number" step="0.5" className="input mono" aria-label="Weight kg" placeholder="kg" value={exWeight} onChange={(e) => setExWeight(e.target.value)} />
             </div>
 
             <div className="input-row">
@@ -382,41 +453,43 @@ export const GymPanel: React.FC = () => {
 
       {tab === 'body' && (
         <>
+          {weightSeries.length >= 2 && (
+            <div className="surface-block field-group">
+              <div className="surface-row">
+                <span className="section-label" style={{ marginBottom: 0 }}>
+                  Body Weight Trend ({weightSeries.length} check-ins)
+                </span>
+                <span className="mono" style={{ fontSize: 13.5, color: 'var(--brass-text)' }}>
+                  Latest: {weightSeries[weightSeries.length - 1].weightKg} kg
+                </span>
+              </div>
+              {(() => {
+                const vals = weightSeries.map((x) => x.weightKg);
+                const min = Math.min(...vals) - 0.5;
+                const max = Math.max(...vals) + 0.5;
+                const pts = vals
+                  .map((v, i) => {
+                    const x = (i / Math.max(1, vals.length - 1)) * 280 + 10;
+                    const y = 62 - ((v - min) / Math.max(0.1, max - min)) * 50;
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(' ');
+                return (
+                  <svg viewBox="0 0 300 72" style={{ width: '100%', height: 72 }} aria-label="Body weight trend chart">
+                    <polyline fill="none" stroke="#df6a35" strokeWidth="2.5" strokeLinejoin="round" points={pts} />
+                  </svg>
+                );
+              })()}
+            </div>
+          )}
+
           <form className="surface-block field-group" onSubmit={saveMeasurement}>
             <div className="section-label">Log body measurements</div>
             <div className="input-grid-2">
-              <input
-                type="number"
-                step="0.1"
-                className="input mono"
-                placeholder="Weight (kg)"
-                value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value)}
-              />
-              <input
-                type="number"
-                step="0.1"
-                className="input mono"
-                placeholder="Body fat (%)"
-                value={bodyFat}
-                onChange={(e) => setBodyFat(e.target.value)}
-              />
-              <input
-                type="number"
-                step="0.5"
-                className="input mono"
-                placeholder="Waist (cm)"
-                value={waistCm}
-                onChange={(e) => setWaistCm(e.target.value)}
-              />
-              <input
-                type="number"
-                step="0.5"
-                className="input mono"
-                placeholder="Arms (cm)"
-                value={armCm}
-                onChange={(e) => setArmCm(e.target.value)}
-              />
+              <input type="number" step="0.1" className="input mono" placeholder="Weight (kg)" value={weightKg} onChange={(e) => setWeightKg(e.target.value)} />
+              <input type="number" step="0.1" className="input mono" placeholder="Body fat (%)" value={bodyFat} onChange={(e) => setBodyFat(e.target.value)} />
+              <input type="number" step="0.5" className="input mono" placeholder="Waist (cm)" value={waistCm} onChange={(e) => setWaistCm(e.target.value)} />
+              <input type="number" step="0.5" className="input mono" placeholder="Arms (cm)" value={armCm} onChange={(e) => setArmCm(e.target.value)} />
             </div>
             <button type="submit" className="btn btn-primary">
               Record Measurements
@@ -448,18 +521,8 @@ export const GymPanel: React.FC = () => {
           <form className="surface-block field-group" onSubmit={addGoal}>
             <div className="section-label">Gym & physique goals</div>
             <div className="input-grid-2">
-              <input
-                className="input"
-                placeholder="Goal (e.g. 10 clean pull-ups)"
-                value={goalTitle}
-                onChange={(e) => setGoalTitle(e.target.value)}
-              />
-              <input
-                className="input"
-                placeholder="Target (e.g. 10 reps)"
-                value={goalTarget}
-                onChange={(e) => setGoalTarget(e.target.value)}
-              />
+              <input className="input" placeholder="Goal (e.g. 10 clean pull-ups)" value={goalTitle} onChange={(e) => setGoalTitle(e.target.value)} />
+              <input className="input" placeholder="Target (e.g. 10 reps)" value={goalTarget} onChange={(e) => setGoalTarget(e.target.value)} />
             </div>
             <button type="submit" className="btn btn-secondary">
               <Plus size={15} /> Add Goal
@@ -473,12 +536,13 @@ export const GymPanel: React.FC = () => {
                   type="button"
                   aria-label={`Toggle goal ${g.title}`}
                   className={`check-circle ${g.completed ? 'checked' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!g.completed) playWarmChime(state.settings.soundEnabled);
                     updateState((prev) => ({
                       ...prev,
                       gymGoals: prev.gymGoals.map((x) => (x.id === g.id ? { ...x, completed: !x.completed } : x)),
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {g.completed && <Check size={14} />}
                 </button>
@@ -507,30 +571,12 @@ export const GymPanel: React.FC = () => {
           <div className="surface-block field-group">
             <div className="section-label">Private local progress photos (stored on device)</div>
             <div className="input-grid-2">
-              <input
-                className="input"
-                placeholder="Pose / note (e.g. Front relaxed)"
-                value={photoNote}
-                onChange={(e) => setPhotoNote(e.target.value)}
-              />
-              <input
-                type="number"
-                step="0.1"
-                className="input mono"
-                placeholder="Weight kg (opt)"
-                value={photoWeight}
-                onChange={(e) => setPhotoWeight(e.target.value)}
-              />
+              <input className="input" placeholder="Pose / note (e.g. Front relaxed)" value={photoNote} onChange={(e) => setPhotoNote(e.target.value)} />
+              <input type="number" step="0.1" className="input mono" placeholder="Weight kg (opt)" value={photoWeight} onChange={(e) => setPhotoWeight(e.target.value)} />
             </div>
             <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
               <Camera size={16} /> {photoBusy ? 'Compressing...' : 'Add Progress Photo'}
-              <input
-                type="file"
-                accept="image/*"
-                style={{ display: 'none' }}
-                disabled={photoBusy}
-                onChange={handlePhotoUpload}
-              />
+              <input type="file" accept="image/*" style={{ display: 'none' }} disabled={photoBusy} onChange={handlePhotoUpload} />
             </label>
           </div>
 
@@ -552,12 +598,7 @@ export const GymPanel: React.FC = () => {
                         {p.note} {p.weightKg ? `· ${p.weightKg}kg` : ''}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost btn-sm"
-                      aria-label="Delete photo"
-                      onClick={() => removePhoto(p.id)}
-                    >
+                    <button type="button" className="btn btn-ghost btn-sm" aria-label="Delete photo" onClick={() => removePhoto(p.id)}>
                       <Trash2 size={14} />
                     </button>
                   </div>

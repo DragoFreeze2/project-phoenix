@@ -24,6 +24,10 @@ async function runChecks() {
   const zMaghrib = zeroSchedule.prayers.find((p) => p.key === 'maghrib')!;
   const oMaghrib = offsetSchedule.prayers.find((p) => p.key === 'maghrib')!;
   assert.equal(oMaghrib.adjustedTime.getTime() - zMaghrib.adjustedTime.getTime(), -3 * 60_000, 'Maghrib -3m offset failed');
+  assert.ok(
+    zeroSchedule.qiblaDegrees > 185 && zeroSchedule.qiblaDegrees < 205,
+    `Expected Erbil Qibla ~194 deg SSW, got ${zeroSchedule.qiblaDegrees}`
+  );
 
   // 2. Smart Video Link Router offline classification
   const recipeRes = await classifySharedVideo(

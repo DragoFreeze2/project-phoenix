@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   ChefHat,
+  Compass,
   Dumbbell,
   Flame,
   Landmark,
@@ -123,6 +124,7 @@ const PhoenixAppShell: React.FC = () => {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [resetSignal, setResetSignal] = useState(0);
   const [now, setNow] = useState(() => new Date());
 
   // Tick every 30s so Masjid countdown & solar phase stay fresh
@@ -189,7 +191,10 @@ const PhoenixAppShell: React.FC = () => {
       {
         id: 'kitchen',
         name: 'Kitchen',
-        meta: todayCals > 0 ? `${todayCals} kcal` : `${state.recipes.length} recipes`,
+        meta:
+          todayCals > 0
+            ? `${todayCals} kcal`
+            : `${state.recipes.length} ${state.recipes.length === 1 ? 'recipe' : 'recipes'}`,
         color: '#7da87e',
       },
       {
@@ -292,28 +297,59 @@ const PhoenixAppShell: React.FC = () => {
         timeOfDay={state.settings.timeOfDay}
         solarPhase={prayerSchedule.solarPhase}
         showLabels={state.settings.show3DLabels}
+        autoOrbit={state.settings.autoOrbit}
+        resetSignal={resetSignal}
         markers={markers}
       />
 
       {/* Top HUD */}
       <header className="top-hud">
-        <button
-          type="button"
-          className="hud-brand"
-          onClick={() => setSelectedBuilding(selectedBuilding === 'townhall' ? null : 'townhall')}
-          aria-label="Open Town Hall Phoenix status"
-        >
-          <img className="hud-brand-icon" src="/icons/icon-192.png" alt="Project Phoenix crest" />
-          <div className="hud-brand-text" style={{ textAlign: 'left' }}>
-            <h1>Project Phoenix</h1>
-            <div className="hud-flame-row">
-              <div className="flame-bar" aria-hidden="true">
-                <div className="flame-bar-fill" style={{ transform: `scaleX(${phoenixScore / 100})` }} />
+        <div className="hud-left-col">
+          <button
+            type="button"
+            className="hud-brand"
+            onClick={() => setSelectedBuilding(selectedBuilding === 'townhall' ? null : 'townhall')}
+            aria-label="Open Town Hall Phoenix status"
+          >
+            <img className="hud-brand-icon" src="./icons/icon-192.png" alt="Project Phoenix crest" />
+            <div className="hud-brand-text" style={{ textAlign: 'left' }}>
+              <h1>Phoenix</h1>
+              <div className="hud-flame-row">
+                <div className="flame-bar" aria-hidden="true">
+                  <div className="flame-bar-fill" style={{ transform: `scaleX(${phoenixScore / 100})` }} />
+                </div>
+                <span className="mono">{phoenixScore}%</span>
               </div>
-              <span className="mono">{phoenixScore}%</span>
             </div>
+          </button>
+
+          <div className="hud-sub-controls">
+            <button
+              id="btn-reset-view"
+              type="button"
+              className="hud-icon-btn hud-mini-btn"
+              onClick={() => {
+                setSelectedBuilding(null);
+                setResetSignal((n) => n + 1);
+              }}
+              title="Reset 3D city overview"
+              aria-label="Reset 3D camera to city overview"
+            >
+              <Compass size={16} />
+            </button>
+
+            <button
+              id="btn-cycle-sky"
+              type="button"
+              className="hud-icon-btn hud-mini-btn"
+              onClick={cycleTimeMode}
+              title={`Atmosphere: ${state.settings.timeOfDay}`}
+              aria-label={`Switch 3D city lighting mode, currently ${state.settings.timeOfDay}`}
+            >
+              {renderTimeIcon()}
+            </button>
           </div>
-        </button>
+        </div>
 
         <div className="hud-actions">
           <button
@@ -343,17 +379,6 @@ const PhoenixAppShell: React.FC = () => {
           </button>
 
           <button
-            id="btn-cycle-sky"
-            type="button"
-            className="hud-icon-btn"
-            onClick={cycleTimeMode}
-            title={`Atmosphere: ${state.settings.timeOfDay}`}
-            aria-label={`Switch 3D city lighting mode, currently ${state.settings.timeOfDay}`}
-          >
-            {renderTimeIcon()}
-          </button>
-
-          <button
             id="btn-settings"
             type="button"
             className="hud-icon-btn"
@@ -366,7 +391,7 @@ const PhoenixAppShell: React.FC = () => {
       </header>
 
       {/* Bottom Thumb-Friendly Building Dock */}
-      <nav className="bottom-dock-wrap" aria-label="City buildings">
+      <nav className={`bottom-dock-wrap ${selectedBuilding ? 'sheet-open' : ''}`} aria-label="City buildings">
         <div className="bottom-dock">
           {BUILDINGS.map((b) => {
             const Icon = b.icon;

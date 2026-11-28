@@ -206,6 +206,13 @@ export function createInitialState(): PhoenixState {
     progressPhotos: [],
 
     foodEntries: [],
+    customStaples: [
+      { id: 'stp-1', name: '4 Whole Eggs', calories: 290, protein: 24, carbs: 2, fat: 20, meal: 'breakfast' },
+      { id: 'stp-2', name: '250g Chicken Breast', calories: 410, protein: 76, carbs: 0, fat: 9, meal: 'lunch' },
+      { id: 'stp-3', name: '200g Basmati Rice', calories: 260, protein: 5, carbs: 56, fat: 1, meal: 'lunch' },
+      { id: 'stp-4', name: 'Whey Protein Shake', calories: 130, protein: 26, carbs: 3, fat: 2, meal: 'snack' },
+      { id: 'stp-5', name: 'Smoked Brisket Plate (200g)', calories: 560, protein: 48, carbs: 4, fat: 38, meal: 'dinner' },
+    ],
     dailyWater: { [today]: 1.0 },
     nutritionTargets: {
       calories: 2400,
@@ -336,6 +343,8 @@ export function createInitialState(): PhoenixState {
       timeOfDay: 'auto',
       stepGoal: 10000,
       show3DLabels: true,
+      soundEnabled: true,
+      autoOrbit: false,
     },
   };
 }

@@ -1,15 +1,32 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Pause, Play, Plus, RotateCcw, Swords, Trash2 } from 'lucide-react';
+import { Check, Pause, Play, Plus, RotateCcw, Swords, Trash2, Volume2 } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import { clampNumber, newId } from '../../utils/safety';
+import { playBoxingBell, playWarmChime, playWarningClapper } from '../../utils/sound';
 
 type DojoTab = 'rounds' | 'kickup';
+
+const COMBOS = [
+  '1 – 2 (Jab, Cross)',
+  '1 – 1 – 2 (Double Jab, Cross)',
+  '1 – 2 – 3 (Jab, Cross, Lead Hook)',
+  '1 – 2 – Slip Right – 2',
+  '1 – 2 – 3 – Roll Under – 2',
+  'Jab to Body – Cross to Head – Pivot Out',
+  '1 – 2 – 5 – 2 (Uppercut Finish)',
+  'Check Hook + Angle Step',
+];
+
+const ROUND_PRESETS = [
+  { label: 'Boxing 5×3m', rounds: 5, work: 180, rest: 60 },
+  { label: 'HIIT 8×2m', rounds: 8, work: 120, rest: 30 },
+  { label: 'Warmup 3×2m', rounds: 3, work: 120, rest: 45 },
+];
 
 export const DojoPanel: React.FC = () => {
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<DojoTab>('rounds');
 
-  // Combat Round Timer
   const [totalRounds, setTotalRounds] = useState(5);
   const [workSecs, setWorkSecs] = useState(180);
   const [restSecs, setRestSecs] = useState(60);
@@ -17,8 +34,8 @@ export const DojoPanel: React.FC = () => {
   const [phase, setPhase] = useState<'work' | 'rest'>('work');
   const [timeLeft, setTimeLeft] = useState(180);
   const [running, setRunning] = useState(false);
+  const [comboIdx, setComboIdx] = useState(0);
 
-  // Session Log Form
   const [style, setStyle] = useState('Shadowboxing');
   const [focus, setFocus] = useState('Jab-cross footwork, head movement');
   const [notes, setNotes] = useState('');
@@ -27,7 +44,16 @@ export const DojoPanel: React.FC = () => {
     if (!running) return;
     const id = window.setInterval(() => {
       setTimeLeft((prev) => {
-        if (prev > 1) return prev - 1;
+        if (prev === 11 && phase === 'work') {
+          playWarningClapper(state.settings.soundEnabled);
+        }
+        if (prev > 1) {
+          if (phase === 'work' && prev % 12 === 0) {
+            setComboIdx((c) => (c + 1) % COMBOS.length);
+          }
+          return prev - 1;
+        }
+        playBoxingBell(state.settings.soundEnabled);
         if (phase === 'work') {
           if (currentRound >= totalRounds) {
             setRunning(false);
@@ -38,21 +64,33 @@ export const DojoPanel: React.FC = () => {
         }
         setPhase('work');
         setCurrentRound((r) => r + 1);
+        setComboIdx((c) => (c + 1) % COMBOS.length);
         return workSecs;
       });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [running, phase, currentRound, totalRounds, workSecs, restSecs]);
+  }, [running, phase, currentRound, totalRounds, workSecs, restSecs, state.settings.soundEnabled]);
 
-  const resetTimer = (w = workSecs) => {
+  const applyPreset = (rounds: number, work: number, rest: number) => {
     setRunning(false);
-    setPhase('work');
+    setTotalRounds(rounds);
+    setWorkSecs(work);
+    setRestSecs(rest);
     setCurrentRound(1);
-    setTimeLeft(w);
+    setPhase('work');
+    setTimeLeft(work);
+  };
+
+  const toggleBell = () => {
+    if (!running) {
+      playBoxingBell(state.settings.soundEnabled);
+    }
+    setRunning((r) => !r);
   };
 
   const logSession = (e: React.FormEvent) => {
     e.preventDefault();
+    playWarmChime(state.settings.soundEnabled);
     updateState((prev) => ({
       ...prev,
       dojoSessions: [
@@ -96,9 +134,49 @@ export const DojoPanel: React.FC = () => {
                   Round {currentRound}/{totalRounds} · {phase === 'work' ? 'WORK' : 'REST'}
                 </h3>
               </div>
-              <span className="mono" style={{ fontSize: 28, fontWeight: 700, color: phase === 'work' ? 'var(--ember-text)' : 'var(--sage-text)' }}>
+              <span
+                className="mono"
+                style={{
+                  fontSize: 30,
+                  fontWeight: 700,
+                  color: phase === 'work' ? 'var(--ember-text)' : 'var(--sage-text)',
+                }}
+              >
                 {mm}:{ss}
               </span>
+            </div>
+
+            {/* Live Combo Caller */}
+            <div className="list-item" style={{ alignItems: 'center' }}>
+              <div>
+                <div className="list-item-meta" style={{ marginTop: 0 }}>
+                  {phase === 'work' ? 'Live combo callout' : 'Breathe — Physiological Sigh recovery'}
+                </div>
+                <div className="list-item-title" style={{ color: 'var(--brass-text)', marginTop: 2 }}>
+                  {phase === 'work' ? COMBOS[comboIdx] : 'Hands loose · Double inhale nose → long exhale'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                title="Test gym bell"
+                onClick={() => playBoxingBell(true)}
+              >
+                <Volume2 size={15} />
+              </button>
+            </div>
+
+            <div className="tag-row">
+              {ROUND_PRESETS.map((pr) => (
+                <button
+                  key={pr.label}
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => applyPreset(pr.rounds, pr.work, pr.rest)}
+                >
+                  {pr.label}
+                </button>
+              ))}
             </div>
 
             <div className="input-grid-3">
@@ -108,10 +186,7 @@ export const DojoPanel: React.FC = () => {
                   type="number"
                   className="input mono"
                   value={totalRounds}
-                  onChange={(e) => {
-                    const v = Math.round(clampNumber(parseInt(e.target.value, 10), 1, 20, 5));
-                    setTotalRounds(v);
-                  }}
+                  onChange={(e) => setTotalRounds(Math.round(clampNumber(parseInt(e.target.value, 10), 1, 20, 5)))}
                 />
               </label>
               <label className="field-group">
@@ -139,11 +214,16 @@ export const DojoPanel: React.FC = () => {
             </div>
 
             <div className="input-row">
-              <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={() => setRunning((r) => !r)}>
+              <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={toggleBell}>
                 {running ? <Pause size={16} /> : <Play size={16} />}
-                {running ? 'Pause Bell' : 'Start Round'}
+                {running ? 'Pause Bell' : 'Ring Bell & Start'}
               </button>
-              <button type="button" className="btn btn-secondary" aria-label="Reset round timer" onClick={() => resetTimer()}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                aria-label="Reset round timer"
+                onClick={() => applyPreset(totalRounds, workSecs, restSecs)}
+              >
                 <RotateCcw size={16} />
               </button>
             </div>
@@ -178,7 +258,7 @@ export const DojoPanel: React.FC = () => {
 
           <div className="list-stack">
             {state.dojoSessions.length === 0 ? (
-              <div className="empty-state">No dojo rounds logged yet. Run 3 shadowboxing rounds to break the ice.</div>
+              <div className="empty-state">No dojo rounds logged yet. Ring the bell for 3 shadowboxing rounds.</div>
             ) : (
               state.dojoSessions.map((s) => (
                 <div key={s.id} className="list-item">
@@ -238,14 +318,15 @@ export const DojoPanel: React.FC = () => {
                   type="button"
                   aria-label={`Toggle milestone ${m.title}`}
                   className={`check-circle ${m.done ? 'checked' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!m.done) playWarmChime(state.settings.soundEnabled);
                     updateState((prev) => ({
                       ...prev,
                       kickUpMilestones: prev.kickUpMilestones.map((x) =>
                         x.id === m.id ? { ...x, done: !x.done } : x
                       ),
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {m.done && <Check size={14} />}
                 </button>

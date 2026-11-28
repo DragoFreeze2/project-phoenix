@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Check, Copy, ExternalLink, Plus, Send, Server, Sparkles, Trash2 } from 'lucide-react';
+import { Check, ClipboardList, Copy, ExternalLink, Plus, Send, Server, Sparkles, Trash2 } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { AIProjectLink, DataCenterItem } from '../../types/phoenix';
 import { newId, sanitizeHttpUrl } from '../../utils/safety';
@@ -18,15 +18,16 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<DcTab>('inbox');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [copiedDigest, setCopiedDigest] = useState(false);
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState<'all' | DataCenterItem['category']>('all');
 
-  // Manual Data Center item form
   const [dcTitle, setDcTitle] = useState('');
   const [dcUrl, setDcUrl] = useState('');
   const [dcCat, setDcCat] = useState<DataCenterItem['category']>('skill');
   const [dcTarget, setDcTarget] = useState<DataCenterItem['targetAgent']>('both');
   const [dcSummary, setDcSummary] = useState('');
 
-  // Project link form
   const [projName, setProjName] = useState('');
   const [projPlatform, setProjPlatform] = useState<AIProjectLink['platform']>('antigravity');
   const [projUrl, setProjUrl] = useState('');
@@ -87,27 +88,60 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId((curr) => (curr === item.id ? null : curr)), 1800);
     } catch {
-      // Clipboard blocked on non-HTTPS fallback
+      // Clipboard fallback
+    }
+  };
+
+  const copyInboxDigest = async () => {
+    const queued = state.dataCenterItems.filter((i) => i.status === 'inbox');
+    if (queued.length === 0) return;
+    const digest = [
+      `Here are ${queued.length} saved AI Reels/ideas from my Project Phoenix Data Center inbox — help me prioritize and implement the highest-leverage ones:`,
+      '',
+      ...queued.map(
+        (item, idx) =>
+          `${idx + 1}. [${item.category.toUpperCase()} → ${item.targetAgent}] ${item.title}\n   Notes: ${item.summary}${item.url ? `\n   Link: ${item.url}` : ''}`
+      ),
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(digest);
+      setCopiedDigest(true);
+      window.setTimeout(() => setCopiedDigest(false), 2000);
+    } catch {
+      // Clipboard fallback
     }
   };
 
   const inboxCount = state.dataCenterItems.filter((i) => i.status === 'inbox').length;
+  const filteredItems = state.dataCenterItems.filter((item) => {
+    if (catFilter !== 'all' && item.category !== catFilter) return false;
+    if (!search.trim()) return true;
+    const q = search.toLowerCase();
+    return item.title.toLowerCase().includes(q) || item.summary.toLowerCase().includes(q);
+  });
 
   return (
     <>
-      <div className="surface-block surface-row">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Server size={18} color="var(--sage)" />
-          <div>
-            <div style={{ fontWeight: 600, fontSize: 14.5 }}>Saved Reels → AI Vault</div>
-            <div className="list-item-meta">
-              {inboxCount} queued for Antigravity / AI Studio
+      <div className="surface-block field-group">
+        <div className="surface-row">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Server size={18} color="var(--sage)" />
+            <div>
+              <div style={{ fontWeight: 600, fontSize: 14.5 }}>Saved Reels → AI Vault</div>
+              <div className="list-item-meta">{inboxCount} queued for Antigravity / AI Studio</div>
             </div>
           </div>
+          <button type="button" className="btn btn-primary btn-sm" onClick={onOpenShareRouter}>
+            Route Link
+          </button>
         </div>
-        <button type="button" className="btn btn-primary btn-sm" onClick={onOpenShareRouter}>
-          Route Link
-        </button>
+
+        {inboxCount > 0 && (
+          <button type="button" className="btn btn-secondary btn-sm" onClick={copyInboxDigest}>
+            {copiedDigest ? <Check size={14} /> : <ClipboardList size={14} />}
+            {copiedDigest ? 'Copied Full Inbox Digest!' : `Copy All ${inboxCount} Queued Items for Antigravity`}
+          </button>
+        )}
       </div>
 
       <div className="tabs-row" role="tablist" aria-label="Data Center sections">
@@ -121,6 +155,27 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
 
       {tab === 'inbox' && (
         <>
+          <div className="field-group">
+            <input
+              className="input"
+              placeholder="Search saved skills, prompts, connectors..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <div className="tag-row">
+              {(['all', 'skill', 'prompt', 'connector', 'workflow', 'tool'] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  className={`btn btn-sm ${catFilter === c ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => setCatFilter(c)}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <form className="surface-block field-group" onSubmit={addItem}>
             <div className="section-label">Save AI skill, prompt, or connector reel</div>
             <input
@@ -171,7 +226,7 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
           </form>
 
           <div className="list-stack">
-            {state.dataCenterItems.map((item) => {
+            {filteredItems.map((item) => {
               const safeHref = sanitizeHttpUrl(item.url);
               return (
                 <div key={item.id} className="surface-block field-group">

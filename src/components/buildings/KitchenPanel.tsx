@@ -2,30 +2,23 @@ import React, { useState } from 'react';
 import { Droplets, ExternalLink, Plus, Trash2, Utensils } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import { clampNumber, newId, sanitizeHttpUrl } from '../../utils/safety';
+import { playWarmChime } from '../../utils/sound';
 
 type KitchenTab = 'nutrition' | 'recipes';
-
-const QUICK_STAPLES = [
-  { name: '4 Whole Eggs', calories: 290, protein: 24, carbs: 2, fat: 20, meal: 'breakfast' as const },
-  { name: '250g Chicken Breast', calories: 410, protein: 76, carbs: 0, fat: 9, meal: 'lunch' as const },
-  { name: '200g Cooked Rice', calories: 260, protein: 5, carbs: 56, fat: 1, meal: 'lunch' as const },
-  { name: 'Whey Protein Shake', calories: 130, protein: 26, carbs: 3, fat: 2, meal: 'snack' as const },
-];
 
 export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOpenShareRouter }) => {
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<KitchenTab>('nutrition');
 
-  // Food entry form
   const [foodName, setFoodName] = useState('');
   const [meal, setMeal] = useState<'breakfast' | 'lunch' | 'dinner' | 'snack'>('lunch');
   const [cals, setCals] = useState('');
   const [prot, setProt] = useState('');
   const [carbs, setCarbs] = useState('');
   const [fat, setFat] = useState('');
+  const [saveAsStaple, setSaveAsStaple] = useState(false);
   const [editingTargets, setEditingTargets] = useState(false);
 
-  // Manual recipe form
   const [recTitle, setRecTitle] = useState('');
   const [recUrl, setRecUrl] = useState('');
   const [recIng, setRecIng] = useState('');
@@ -52,6 +45,7 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
     carbs: number;
     fat: number;
   }) => {
+    playWarmChime(state.settings.soundEnabled);
     updateState((prev) => ({
       ...prev,
       foodEntries: [{ id: newId('food'), date: todayKey, ...item }, ...prev.foodEntries],
@@ -61,19 +55,27 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
   const handleFoodSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!foodName.trim()) return;
-    logFood({
+    const entry = {
       name: foodName.trim(),
       meal,
       calories: Math.round(clampNumber(parseFloat(cals), 0, 5000, 0)),
       protein: Math.round(clampNumber(parseFloat(prot), 0, 400, 0)),
       carbs: Math.round(clampNumber(parseFloat(carbs), 0, 800, 0)),
       fat: Math.round(clampNumber(parseFloat(fat), 0, 300, 0)),
-    });
+    };
+    logFood(entry);
+    if (saveAsStaple) {
+      updateState((prev) => ({
+        ...prev,
+        customStaples: [{ id: newId('stp'), ...entry }, ...(prev.customStaples ?? [])],
+      }));
+    }
     setFoodName('');
     setCals('');
     setProt('');
     setCarbs('');
     setFat('');
+    setSaveAsStaple(false);
   };
 
   const adjustWater = (delta: number) => {
@@ -113,6 +115,8 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
     setRecIng('');
     setRecNotes('');
   };
+
+  const staples = state.customStaples ?? [];
 
   return (
     <>
@@ -236,12 +240,12 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
 
           <div className="field-group">
             <div className="section-label" style={{ marginBottom: 4 }}>
-              Quick-add staples
+              Quick-add your staple meals
             </div>
             <div className="tag-row">
-              {QUICK_STAPLES.map((st) => (
+              {staples.map((st) => (
                 <button
-                  key={st.name}
+                  key={st.id}
                   type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => logFood(st)}
@@ -255,12 +259,7 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
           <form className="surface-block field-group" onSubmit={handleFoodSubmit}>
             <div className="section-label">Log food entry</div>
             <div className="input-grid-2">
-              <input
-                className="input"
-                placeholder="Food / meal name"
-                value={foodName}
-                onChange={(e) => setFoodName(e.target.value)}
-              />
+              <input className="input" placeholder="Food / meal name" value={foodName} onChange={(e) => setFoodName(e.target.value)} />
               <select
                 className="select"
                 aria-label="Meal category"
@@ -279,6 +278,14 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
               <input type="number" className="input mono" placeholder="Carbs (g)" value={carbs} onChange={(e) => setCarbs(e.target.value)} />
               <input type="number" className="input mono" placeholder="Fat (g)" value={fat} onChange={(e) => setFat(e.target.value)} />
             </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={saveAsStaple}
+                onChange={(e) => setSaveAsStaple(e.target.checked)}
+              />
+              Also save to my quick-add staples
+            </label>
             <button type="submit" className="btn btn-primary">
               <Plus size={15} /> Log Food
             </button>
@@ -327,30 +334,10 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
 
           <form className="surface-block field-group" onSubmit={addRecipe}>
             <div className="section-label">Add personal recipe manually</div>
-            <input
-              className="input"
-              placeholder="Recipe name"
-              value={recTitle}
-              onChange={(e) => setRecTitle(e.target.value)}
-            />
-            <input
-              className="input"
-              placeholder="Video / Reel URL (optional)"
-              value={recUrl}
-              onChange={(e) => setRecUrl(e.target.value)}
-            />
-            <input
-              className="input"
-              placeholder="Key ingredients (comma-separated)"
-              value={recIng}
-              onChange={(e) => setRecIng(e.target.value)}
-            />
-            <textarea
-              className="textarea"
-              placeholder="Steps, macros, or spice notes..."
-              value={recNotes}
-              onChange={(e) => setRecNotes(e.target.value)}
-            />
+            <input className="input" placeholder="Recipe name" value={recTitle} onChange={(e) => setRecTitle(e.target.value)} />
+            <input className="input" placeholder="Video / Reel URL (optional)" value={recUrl} onChange={(e) => setRecUrl(e.target.value)} />
+            <input className="input" placeholder="Key ingredients (comma-separated)" value={recIng} onChange={(e) => setRecIng(e.target.value)} />
+            <textarea className="textarea" placeholder="Steps, macros, or spice notes..." value={recNotes} onChange={(e) => setRecNotes(e.target.value)} />
             <button type="submit" className="btn btn-secondary">
               <Plus size={15} /> Save Recipe
             </button>
@@ -375,8 +362,27 @@ export const KitchenPanel: React.FC<{ onOpenShareRouter: () => void }> = ({ onOp
                     </button>
                   </div>
                   {(r.calories || r.protein) && (
-                    <div className="mono" style={{ fontSize: 12.5, color: 'var(--sage-text)' }}>
-                      {r.calories ? `${r.calories} kcal` : ''} {r.protein ? `· ${r.protein}g protein` : ''}
+                    <div className="surface-row">
+                      <div className="mono" style={{ fontSize: 12.5, color: 'var(--sage-text)' }}>
+                        {r.calories ? `${r.calories} kcal` : ''} {r.protein ? `· ${r.protein}g protein` : ''}
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => {
+                          logFood({
+                            name: r.title,
+                            meal: 'dinner',
+                            calories: r.calories ?? 0,
+                            protein: r.protein ?? 0,
+                            carbs: 0,
+                            fat: 0,
+                          });
+                          setTab('nutrition');
+                        }}
+                      >
+                        + Log to Today
+                      </button>
                     </div>
                   )}
                   {r.ingredients.length > 0 && (

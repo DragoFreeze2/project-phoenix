@@ -8,6 +8,7 @@ import {
 } from '../../services/prayers';
 import type { PrayerMethodKey, PrayerName } from '../../types/phoenix';
 import { clampNumber } from '../../utils/safety';
+import { playWarmChime } from '../../utils/sound';
 
 export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
   const { state, todayKey, updateState } = usePhoenix();
@@ -18,6 +19,8 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
   const prayedToday = state.prayersCompleted[todayKey] ?? [];
 
   const togglePrayed = (key: PrayerName) => {
+    const wasDone = prayedToday.includes(key);
+    if (!wasDone) playWarmChime(state.settings.soundEnabled);
     updateState((prev) => {
       const current = prev.prayersCompleted[todayKey] ?? [];
       const exists = current.includes(key);
@@ -103,11 +106,26 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
               </span>
             </div>
           </div>
-          <div style={{ textAlign: 'right' }}>
-            <div className="mono" style={{ fontSize: 22, fontWeight: 600, color: 'var(--sage-text)' }}>
-              {prayedToday.length}/5
+
+          {/* Crisp SVG Qibla Compass Dial */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div style={{ textAlign: 'right' }}>
+              <div className="mono" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--brass-text)' }}>
+                {schedule.qiblaDegrees}° {schedule.qiblaCardinal}
+              </div>
+              <div className="list-item-meta">Qibla · {prayedToday.length}/5</div>
             </div>
-            <div className="list-item-meta">Prayed today</div>
+            <svg width="46" height="46" viewBox="0 0 46 46" aria-label={`Qibla bearing ${schedule.qiblaDegrees} degrees`}>
+              <circle cx="23" cy="23" r="20" fill="none" stroke="rgba(210,162,88,0.28)" strokeWidth="1.5" />
+              <text x="23" y="9" textAnchor="middle" fill="#988e82" fontSize="7" fontWeight="600">
+                N
+              </text>
+              <g transform={`rotate(${schedule.qiblaDegrees} 23 23)`}>
+                <polygon points="23,7 26.5,23 23,20.5 19.5,23" fill="#d2a258" />
+                <polygon points="23,39 25.5,23 23,25.5 20.5,23" fill="rgba(244,238,230,0.22)" />
+              </g>
+              <circle cx="23" cy="23" r="2.2" fill="#f4eee6" />
+            </svg>
           </div>
         </div>
       </div>

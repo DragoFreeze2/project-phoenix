@@ -1,30 +1,77 @@
-import React, { useState } from 'react';
-import { Check, Flame, Mic, Plus, Trash2, Users } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Flame, Mic, Pause, Play, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { OutreachContact, RestaurantTask } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
+import { playWarmChime } from '../../utils/sound';
 
-type RestTab = 'tasks' | 'outreach' | 'skills';
+type RestTab = 'tasks' | 'outreach' | 'drills';
 
 const STATUS_ORDER: OutreachContact['status'][] = ['to-contact', 'pitched', 'booked', 'posted'];
+
+const VOICE_STEPS = [
+  { label: 'Diaphragmatic breathing', mins: 5, cue: 'Belly expands on inhale, shoulders relaxed, slow controlled hiss exhale.' },
+  { label: 'Humming & lip trills', mins: 5, cue: 'Feel vibration behind your lips & chest — zero throat tension.' },
+  { label: 'Lower-pitch read-aloud & playback', mins: 15, cue: 'Read 10% slower at your natural chest resonance, record & compare.' },
+  { label: 'Resonance placement wrap', mins: 5, cue: 'Stop at 30m hard cap — vocal strain slows progress.' },
+];
+
+const SALES_DRILLS = [
+  {
+    scenario: 'Customer asks: "Why is smoked brisket more expensive than regular grill?"',
+    framework: 'Chris Voss Labeling + Value Frame',
+    script:
+      '"It sounds like you want to know what actually makes smoked meat different from a quick grill. Regular kabab takes 10 minutes — this brisket sits over real wood smoke for 12+ hours and loses almost half its raw weight while rendering down. Want to try a small taste first?"',
+  },
+  {
+    scenario: 'Pitching an Erbil food reviewer for an Ember Smoke & Flavor tasting Reel',
+    framework: 'PREP + No-Oriented Question (Chris Voss)',
+    script:
+      '"Hey [Name], huge fan of your Erbil spot breakdowns. We’re running real low-and-slow wood-smoked BBQ at Ember Smoke & Flavor — almost nobody here does authentic pit smoking. Would you be opposed to stopping by for a private brisket pull on the house this week, zero obligation to post unless you genuinely love it?"',
+  },
+  {
+    scenario: 'Upselling a solo sandwich order into a full combo / family platter',
+    framework: 'Specific Contrast Anchor',
+    script:
+      '"Good choice on the brisket sandwich — most regulars pair it with our smoked mac or pickled sumac slaw because the acidity cuts right through the smoke. Want me to make it the full plate for just a little extra?"',
+  },
+];
 
 export const RestaurantPanel: React.FC = () => {
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<RestTab>('tasks');
 
-  // Task form
   const [taskTitle, setTaskTitle] = useState('');
   const [taskArea, setTaskArea] = useState<RestaurantTask['area']>('marketing');
 
-  // Outreach form
   const [contactName, setContactName] = useState('');
   const [contactHandle, setContactHandle] = useState('');
   const [contactRole, setContactRole] = useState<OutreachContact['role']>('reviewer');
   const [contactNotes, setContactNotes] = useState('');
 
+  // Voice routine live timer
+  const [voiceStepIdx, setVoiceStepIdx] = useState(0);
+  const [voiceSecLeft, setVoiceSecLeft] = useState(VOICE_STEPS[0].mins * 60);
+  const [voiceRunning, setVoiceRunning] = useState(false);
+  const [drillIdx, setDrillIdx] = useState(0);
+
+  useEffect(() => {
+    if (!voiceRunning) return;
+    const id = window.setInterval(() => {
+      setVoiceSecLeft((prev) => {
+        if (prev > 1) return prev - 1;
+        playWarmChime(state.settings.soundEnabled);
+        setVoiceRunning(false);
+        return 0;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [voiceRunning, state.settings.soundEnabled]);
+
   const restSkills = state.skills.filter((s) => s.track === 'restaurant');
 
   const logSkillMin = (id: string, delta: number) => {
+    playWarmChime(state.settings.soundEnabled);
     updateState((prev) => ({
       ...prev,
       skills: prev.skills.map((s) =>
@@ -80,6 +127,10 @@ export const RestaurantPanel: React.FC = () => {
   };
 
   const openTasks = state.restaurantTasks.filter((t) => !t.done).length;
+  const activeStep = VOICE_STEPS[voiceStepIdx];
+  const vMin = String(Math.floor(voiceSecLeft / 60)).padStart(2, '0');
+  const vSec = String(voiceSecLeft % 60).padStart(2, '0');
+  const activeDrill = SALES_DRILLS[drillIdx];
 
   return (
     <>
@@ -107,7 +158,10 @@ export const RestaurantPanel: React.FC = () => {
             <button
               type="button"
               className="btn btn-primary btn-sm"
-              onClick={() => updateState((prev) => ({ ...prev, salesRepsLogged: prev.salesRepsLogged + 1 }))}
+              onClick={() => {
+                playWarmChime(state.settings.soundEnabled);
+                updateState((prev) => ({ ...prev, salesRepsLogged: prev.salesRepsLogged + 1 }));
+              }}
             >
               +1 Live Rep
             </button>
@@ -128,13 +182,13 @@ export const RestaurantPanel: React.FC = () => {
 
       <div className="tabs-row" role="tablist" aria-label="Restaurant HQ sections">
         <button type="button" className={`tab-btn ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>
-          Action Tasks
+          Tasks
         </button>
         <button type="button" className={`tab-btn ${tab === 'outreach' ? 'active' : ''}`} onClick={() => setTab('outreach')}>
           Outreach ({state.outreachContacts.length})
         </button>
-        <button type="button" className={`tab-btn ${tab === 'skills' ? 'active' : ''}`} onClick={() => setTab('skills')}>
-          Voice & Sales
+        <button type="button" className={`tab-btn ${tab === 'drills' ? 'active' : ''}`} onClick={() => setTab('drills')}>
+          Voice & Sales Drills
         </button>
       </div>
 
@@ -173,12 +227,13 @@ export const RestaurantPanel: React.FC = () => {
                   type="button"
                   aria-label={`Toggle ${t.title}`}
                   className={`check-circle ${t.done ? 'checked' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
+                    if (!t.done) playWarmChime(state.settings.soundEnabled);
                     updateState((prev) => ({
                       ...prev,
                       restaurantTasks: prev.restaurantTasks.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)),
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {t.done && <Check size={14} />}
                 </button>
@@ -293,45 +348,121 @@ export const RestaurantPanel: React.FC = () => {
         </>
       )}
 
-      {tab === 'skills' && (
-        <div className="list-stack">
-          {restSkills.map((sk) => {
-            const hrs = sk.loggedMinutes / 60;
-            const ratio = Math.min(1, hrs / Math.max(1, sk.targetHours));
-            return (
-              <div key={sk.id} className="surface-block field-group">
-                <div className="surface-row">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {sk.id === 'sk-voice' ? <Mic size={16} color="var(--brass)" /> : <Flame size={16} color="var(--ember)" />}
-                    <h3 style={{ fontSize: 16 }}>{sk.name}</h3>
-                  </div>
-                  <span className="mono" style={{ color: 'var(--brass-text)', fontSize: 13.5 }}>
-                    {hrs.toFixed(1)} / {sk.targetHours}h
-                  </span>
-                </div>
-                <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>{sk.summary}</p>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ transform: `scaleX(${ratio})` }} />
-                </div>
-                <div className="tag-row">
-                  {sk.subtopics.map((st) => (
-                    <span key={st} className="tag">
-                      {st}
-                    </span>
-                  ))}
-                </div>
-                <div className="input-row">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => logSkillMin(sk.id, 15)}>
-                    +15m
-                  </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 30)}>
-                    +30m (Daily Cap for Voice)
-                  </button>
-                </div>
+      {tab === 'drills' && (
+        <>
+          {/* Guided Voice Training Daily Routine */}
+          <div className="surface-block field-group">
+            <div className="surface-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Mic size={17} color="var(--brass)" />
+                <h3 style={{ fontSize: 16 }}>Daily Voice Routine (30m Hard Cap)</h3>
               </div>
-            );
-          })}
-        </div>
+              <span className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--brass-text)' }}>
+                {vMin}:{vSec}
+              </span>
+            </div>
+
+            <div className="tag-row">
+              {VOICE_STEPS.map((st, idx) => (
+                <button
+                  key={st.label}
+                  type="button"
+                  className={`btn btn-sm ${voiceStepIdx === idx ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() => {
+                    setVoiceRunning(false);
+                    setVoiceStepIdx(idx);
+                    setVoiceSecLeft(st.mins * 60);
+                  }}
+                >
+                  {idx + 1}. {st.mins}m
+                </button>
+              ))}
+            </div>
+
+            <div className="list-item" style={{ flexDirection: 'column', gap: 4 }}>
+              <div className="list-item-title">{activeStep.label}</div>
+              <div className="list-item-meta">{activeStep.cue}</div>
+            </div>
+
+            <div className="input-row">
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1 }}
+                onClick={() => setVoiceRunning((r) => !r)}
+              >
+                {voiceRunning ? <Pause size={15} /> : <Play size={15} />}
+                {voiceRunning ? 'Pause Step' : 'Start Step'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => logSkillMin('sk-voice', activeStep.mins)}
+              >
+                Log +{activeStep.mins}m
+              </button>
+            </div>
+          </div>
+
+          {/* Chris Voss / ESF Sales Rehearsal Deck */}
+          <div className="surface-block field-group">
+            <div className="surface-row">
+              <h3 style={{ fontSize: 16 }}>ESF Live Sales Rehearsal</h3>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setDrillIdx((i) => (i + 1) % SALES_DRILLS.length)}
+              >
+                <RefreshCw size={13} /> Next Card ({drillIdx + 1}/{SALES_DRILLS.length})
+              </button>
+            </div>
+            <span className="tag brass" style={{ width: 'fit-content' }}>
+              {activeDrill.framework}
+            </span>
+            <div style={{ fontWeight: 600, fontSize: 14.5 }}>{activeDrill.scenario}</div>
+            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{activeDrill.script}</p>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => {
+                playWarmChime(state.settings.soundEnabled);
+                updateState((prev) => ({ ...prev, salesRepsLogged: prev.salesRepsLogged + 1 }));
+                setDrillIdx((i) => (i + 1) % SALES_DRILLS.length);
+              }}
+            >
+              Rehearsed Out Loud (+1 Live Rep)
+            </button>
+          </div>
+
+          {/* Linked Track Progress */}
+          <div className="list-stack">
+            {restSkills.map((sk) => {
+              const hrs = sk.loggedMinutes / 60;
+              const ratio = Math.min(1, hrs / Math.max(1, sk.targetHours));
+              return (
+                <div key={sk.id} className="surface-block field-group">
+                  <div className="surface-row">
+                    <h3 style={{ fontSize: 15.5 }}>{sk.name}</h3>
+                    <span className="mono" style={{ color: 'var(--brass-text)', fontSize: 13.5 }}>
+                      {hrs.toFixed(1)} / {sk.targetHours}h
+                    </span>
+                  </div>
+                  <div className="progress-track">
+                    <div className="progress-fill" style={{ transform: `scaleX(${ratio})` }} />
+                  </div>
+                  <div className="input-row">
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 15)}>
+                      +15m
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 30)}>
+                      +30m
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
       )}
     </>
   );

@@ -1,4 +1,4 @@
-import { CalculationMethod, Coordinates, Madhab, PrayerTimes } from 'adhan';
+import { CalculationMethod, Coordinates, Madhab, PrayerTimes, Qibla } from 'adhan';
 import type { PrayerMethodKey, PrayerName, PrayerSettings } from '../types/phoenix';
 
 export interface ComputedPrayer {
@@ -17,6 +17,13 @@ export interface PrayerSchedule {
   minutesToNext: number;
   countdownLabel: string;
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
+  qiblaDegrees: number;
+  qiblaCardinal: string;
+}
+
+function degreesToCardinal(deg: number): string {
+  const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  return dirs[Math.round((((deg % 360) + 360) % 360) / 22.5) % 16];
 }
 
 export const PRAYER_METHOD_LABELS: Record<PrayerMethodKey, string> = {
@@ -140,11 +147,15 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
     solarPhase = 'dusk';
   }
 
+  const qiblaDegrees = Number(Qibla(coords).toFixed(1));
+
   return {
     prayers,
     nextPrayer,
     minutesToNext,
     countdownLabel: formatCountdown(minutesToNext),
     solarPhase,
+    qiblaDegrees,
+    qiblaCardinal: degreesToCardinal(qiblaDegrees),
   };
 }

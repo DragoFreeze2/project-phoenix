@@ -218,12 +218,24 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+export interface FoodStaple {
+  id: string;
+  name: string;
+  meal: 'breakfast' | 'lunch' | 'dinner' | 'snack';
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+}
+
 export interface AppSettings {
   geminiApiKey: string;
   geminiModel: string;
   timeOfDay: TimeOfDayMode;
   stepGoal: number;
   show3DLabels: boolean;
+  soundEnabled: boolean;
+  autoOrbit: boolean;
 }
 
 /* ---- Root Persisted State ---- */
@@ -241,6 +253,7 @@ export interface PhoenixState {
   progressPhotos: ProgressPhotoMeta[];
 
   foodEntries: FoodEntry[];
+  customStaples: FoodStaple[];
   dailyWater: Record<string, number>; // liters
   nutritionTargets: NutritionTargets;
   recipes: RecipeItem[];

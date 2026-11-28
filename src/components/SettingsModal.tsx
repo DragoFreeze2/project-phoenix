@@ -164,6 +164,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 </button>
               </label>
             </div>
+
+            <div className="input-grid-2">
+              <label className="field-group">
+                <span className="field-label">Sound & Boxing Bell</span>
+                <button
+                  type="button"
+                  className={`btn ${state.settings.soundEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, soundEnabled: !prev.settings.soundEnabled },
+                    }))
+                  }
+                >
+                  {state.settings.soundEnabled ? 'Enabled' : 'Muted'}
+                </button>
+              </label>
+
+              <label className="field-group">
+                <span className="field-label">Cinematic Turntable</span>
+                <button
+                  type="button"
+                  className={`btn ${state.settings.autoOrbit ? 'btn-primary' : 'btn-secondary'}`}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, autoOrbit: !prev.settings.autoOrbit },
+                    }))
+                  }
+                >
+                  {state.settings.autoOrbit ? 'Orbiting' : 'Manual'}
+                </button>
+              </label>
+            </div>
           </div>
 
           <div className="surface-block field-group">

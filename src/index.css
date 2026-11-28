@@ -210,6 +210,18 @@ button {
   border-left: 1px solid var(--border-subtle);
 }
 
+@media (max-width: 520px) {
+  .building-marker {
+    padding: 4px 8px;
+    font-size: 11.5px;
+    min-height: 26px;
+  }
+
+  .building-marker .marker-meta {
+    display: none;
+  }
+}
+
 /* ==========================================================================
    Top HUD Bar
    ========================================================================== */
@@ -226,6 +238,27 @@ button {
   gap: 10px;
   padding: calc(12px + var(--safe-top)) 14px 10px;
   pointer-events: none;
+}
+
+.hud-left-col {
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.hud-sub-controls {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud-mini-btn {
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0 10px;
 }
 
 .hud-brand {
@@ -350,6 +383,13 @@ button {
   display: flex;
   justify-content: center;
   pointer-events: none;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 900px) {
+  .bottom-dock-wrap.sheet-open {
+    transform: translateX(-250px);
+  }
 }
 
 .bottom-dock {
