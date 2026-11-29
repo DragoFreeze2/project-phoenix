@@ -186,6 +186,7 @@ export interface PrayerSettings {
   cityLabel: string;
   latitude: number;
   longitude: number;
+  timeZone?: string;
   method: PrayerMethodKey;
   madhab: 'shafi' | 'hanafi';
   offsets: Record<PrayerName, number>; // minutes offset per prayer

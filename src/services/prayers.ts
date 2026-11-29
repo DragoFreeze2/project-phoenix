@@ -1,12 +1,16 @@
 import { CalculationMethod, Coordinates, Madhab, PrayerTimes, Qibla } from 'adhan';
 import type { PrayerMethodKey, PrayerName, PrayerSettings } from '../types/phoenix';
 
+export const DEFAULT_PRAYER_TIMEZONE = 'Asia/Baghdad';
+
 export interface ComputedPrayer {
   key: PrayerName;
   label: string;
   arabic: string;
   baseTime: Date;
   adjustedTime: Date;
+  baseTimeFormatted: string;
+  adjustedTimeFormatted: string;
   offsetMinutes: number;
   isObligatory: boolean;
 }
@@ -19,6 +23,7 @@ export interface PrayerSchedule {
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
   qiblaDegrees: number;
   qiblaCardinal: string;
+  timeZone: string;
 }
 
 function degreesToCardinal(deg: number): string {
@@ -35,6 +40,33 @@ export const PRAYER_METHOD_LABELS: Record<PrayerMethodKey, string> = {
   Karachi: 'University of Karachi',
   NorthAmerica: 'ISNA (North America)',
 };
+
+export function resolvePrayerTimeZone(timeZone?: string): string {
+  const candidate = timeZone?.trim();
+  if (candidate) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: candidate });
+      return candidate;
+    } catch {
+      // Invalid IANA timezone string — fall back safely to Erbil / Baghdad
+    }
+  }
+  return DEFAULT_PRAYER_TIMEZONE;
+}
+
+function getCalendarDateInTimeZone(now: Date, timeZone: string, dayOffset = 0): Date {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+
+  const year = Number(parts.find((p) => p.type === 'year')?.value ?? now.getFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value ?? now.getMonth() + 1);
+  const day = Number(parts.find((p) => p.type === 'day')?.value ?? now.getDate());
+  return new Date(year, month - 1, day + dayOffset);
+}
 
 function getParams(method: PrayerMethodKey, madhab: 'shafi' | 'hanafi') {
   const params = (() => {
@@ -65,8 +97,18 @@ function addMinutes(date: Date, minutes: number): Date {
   return new Date(date.getTime() + minutes * 60_000);
 }
 
-export function formatTime12h(date: Date): string {
-  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+export function formatTime12h(date: Date, timeZone?: string): string {
+  const resolvedTz = resolvePrayerTimeZone(timeZone);
+  try {
+    return date.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: resolvedTz,
+    });
+  } catch {
+    return date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  }
 }
 
 export function formatCountdown(totalMinutes: number): string {
@@ -78,9 +120,11 @@ export function formatCountdown(totalMinutes: number): string {
 }
 
 export function computePrayerSchedule(settings: PrayerSettings, now: Date = new Date()): PrayerSchedule {
+  const timeZone = resolvePrayerTimeZone(settings.timeZone);
   const coords = new Coordinates(settings.latitude, settings.longitude);
   const params = getParams(settings.method, settings.madhab);
-  const raw = new PrayerTimes(coords, now, params);
+  const localCalendarDate = getCalendarDateInTimeZone(now, timeZone, 0);
+  const raw = new PrayerTimes(coords, localCalendarDate, params);
 
   const defs: Array<{ key: PrayerName; label: string; arabic: string; base: Date; obligatory: boolean }> = [
     { key: 'fajr', label: 'Fajr', arabic: 'الفجر', base: raw.fajr, obligatory: true },
@@ -93,12 +137,15 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
 
   const prayers: ComputedPrayer[] = defs.map((d) => {
     const offset = settings.offsets[d.key] ?? 0;
+    const adjustedTime = addMinutes(d.base, offset);
     return {
       key: d.key,
       label: d.label,
       arabic: d.arabic,
       baseTime: d.base,
-      adjustedTime: addMinutes(d.base, offset),
+      adjustedTime,
+      baseTimeFormatted: formatTime12h(d.base, timeZone),
+      adjustedTimeFormatted: formatTime12h(adjustedTime, timeZone),
       offsetMinutes: offset,
       isObligatory: d.obligatory,
     };
@@ -111,9 +158,8 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
   if (nextPrayer) {
     minutesToNext = (nextPrayer.adjustedTime.getTime() - now.getTime()) / 60_000;
   } else {
-    const tomorrow = new Date(now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const tomorrowRaw = new PrayerTimes(coords, tomorrow, params);
+    const tomorrowDate = getCalendarDateInTimeZone(now, timeZone, 1);
+    const tomorrowRaw = new PrayerTimes(coords, tomorrowDate, params);
     const fajrOffset = settings.offsets.fajr ?? 0;
     const tomorrowFajr = addMinutes(tomorrowRaw.fajr, fajrOffset);
     nextPrayer = {
@@ -122,29 +168,39 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
       arabic: 'الفجر',
       baseTime: tomorrowRaw.fajr,
       adjustedTime: tomorrowFajr,
+      baseTimeFormatted: formatTime12h(tomorrowRaw.fajr, timeZone),
+      adjustedTimeFormatted: formatTime12h(tomorrowFajr, timeZone),
       offsetMinutes: fajrOffset,
       isObligatory: true,
     };
     minutesToNext = (tomorrowFajr.getTime() - now.getTime()) / 60_000;
   }
 
-  // Compute solar phase for the 3D City lighting
+  // Compute mathematically clean, non-overlapping 4-phase solar cycle for the 3D City lighting:
+  //   dawn:  [Fajr, Sunrise + 40m)
+  //   day:   [Sunrise + 40m, Maghrib - 45m)
+  //   dusk:  [Maghrib - 45m, Isha)
+  //   night: < Fajr or >= Isha
   const fajrMs = prayers[0].adjustedTime.getTime();
   const sunriseMs = prayers[1].adjustedTime.getTime();
-  const asrMs = prayers[3].adjustedTime.getTime();
   const maghribMs = prayers[4].adjustedTime.getTime();
   const ishaMs = prayers[5].adjustedTime.getTime();
   const nowMs = now.getTime();
 
+  const dawnStart = fajrMs;
+  const dayStart = Math.max(dawnStart, sunriseMs + 40 * 60_000);
+  const duskStart = Math.max(dayStart, maghribMs - 45 * 60_000);
+  const nightStart = Math.max(duskStart, ishaMs);
+
   let solarPhase: PrayerSchedule['solarPhase'] = 'night';
-  if (nowMs >= fajrMs && nowMs < sunriseMs + 40 * 60_000) {
+  if (nowMs >= dawnStart && nowMs < dayStart) {
     solarPhase = 'dawn';
-  } else if (nowMs >= sunriseMs + 40 * 60_000 && nowMs < asrMs + 45 * 60_000) {
+  } else if (nowMs >= dayStart && nowMs < duskStart) {
     solarPhase = 'day';
-  } else if (nowMs >= asrMs + 45 * 60_000 && nowMs < ishaMs) {
+  } else if (nowMs >= duskStart && nowMs < nightStart) {
     solarPhase = 'dusk';
-  } else if (nowMs >= maghribMs && nowMs < ishaMs) {
-    solarPhase = 'dusk';
+  } else {
+    solarPhase = 'night';
   }
 
   const qiblaDegrees = Number(Qibla(coords).toFixed(1));
@@ -157,5 +213,6 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
     solarPhase,
     qiblaDegrees,
     qiblaCardinal: degreesToCardinal(qiblaDegrees),
+    timeZone,
   };
 }

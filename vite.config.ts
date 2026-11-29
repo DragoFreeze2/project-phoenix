@@ -5,13 +5,32 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   build: {
-    rollupOptions: {
+    chunkSizeWarningLimit: 700,
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/three')) return 'three-vendor';
-          if (id.includes('node_modules/react') || id.includes('node_modules/lucide-react')) return 'ui-vendor';
-          if (id.includes('node_modules/adhan')) return 'prayer-vendor';
-          return undefined;
+        codeSplitting: {
+          groups: [
+            {
+              name: 'three-addons',
+              test: /node_modules[\\/]three[\\/]examples/,
+              priority: 20,
+            },
+            {
+              name: 'three-vendor',
+              test: /node_modules[\\/]three/,
+              priority: 10,
+            },
+            {
+              name: 'ui-vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler|lucide-react)/,
+              priority: 10,
+            },
+            {
+              name: 'prayer-vendor',
+              test: /node_modules[\\/]adhan/,
+              priority: 10,
+            },
+          ],
         },
       },
     },

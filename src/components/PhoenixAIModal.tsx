@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, ExternalLink, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { askPhoenixAI, buildCityContextSummary } from '../services/gemini';
 import { usePhoenix } from '../store/phoenixContext';
 import { newId } from '../utils/safety';
@@ -12,10 +13,24 @@ interface PhoenixAIModalProps {
   onOpenSettings: () => void;
 }
 
-const QUICK_PROMPTS = [
-  'Give me a realistic 3-step comeback plan for the rest of today based on my stats.',
-  'Turn my Data Center inbox items into one concrete Antigravity prompt.',
-  'Run a 2-minute Ember Smoke & Flavor sales pitch drill with me.',
+interface QuickPromptChip {
+  label: string;
+  prompt: string;
+}
+
+const QUICK_PROMPTS: QuickPromptChip[] = [
+  {
+    label: '3-Step Comeback Plan',
+    prompt: 'Give me a realistic 3-step comeback plan for the rest of today based on my stats.',
+  },
+  {
+    label: 'Turn Inbox Into Prompt',
+    prompt: 'Turn my Data Center inbox items into one concrete Antigravity prompt.',
+  },
+  {
+    label: '2-Min ESF Pitch Drill',
+    prompt: 'Run a 2-minute Ember Smoke & Flavor sales pitch drill with me.',
+  },
 ];
 
 export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
@@ -43,6 +58,9 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [state.chatHistory.length, open, loading]);
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useModalFocusTrap(dialogRef, open);
 
   if (!open) return null;
 
@@ -108,41 +126,56 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Phoenix AI Copilot">
-      <div className="modal-card">
+    <div
+      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="phoenix-ai-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} tabIndex={-1} className="modal-card" data-building="townhall">
         <div className="sheet-header">
           <div className="sheet-title-wrap">
             <div className="sheet-icon-box">
-              <Sparkles size={19} />
+              <Sparkles size={19} aria-hidden="true" />
             </div>
             <div>
-              <h2>Phoenix AI</h2>
-              <div className="sheet-subtitle">
-                {state.settings.geminiApiKey ? `Connected · ${state.settings.geminiModel}` : 'Connect Gemini key in Settings'}
+              <h2 id="phoenix-ai-title">Phoenix AI</h2>
+              <div className="sheet-subtitle meta-row">
+                {state.settings.geminiApiKey ? (
+                  <>
+                    <span>Connected</span>
+                    <span className="mono">{state.settings.geminiModel}</span>
+                  </>
+                ) : (
+                  <span>Connect Gemini key in Settings</span>
+                )}
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div className="row">
             <button
               type="button"
-              className="sheet-close-btn"
+              className="btn btn-ghost"
               aria-label="Clear chat history"
               title="Clear chat"
               onClick={() => updateState((prev) => ({ ...prev, chatHistory: prev.chatHistory.slice(0, 1) }))}
             >
-              <Trash2 size={16} />
+              <Trash2 size={16} aria-hidden="true" />
             </button>
             <button type="button" className="sheet-close-btn" aria-label="Close Phoenix AI" onClick={onClose}>
-              <X size={18} />
+              <X size={18} aria-hidden="true" />
             </button>
           </div>
         </div>
 
         <div className="sheet-body">
-          <div className="input-row" style={{ flexWrap: 'wrap' }}>
+          <div className="row-wrap">
             <button type="button" className="btn btn-secondary btn-sm" onClick={copyContextForExternalAI}>
-              {copiedCtx ? <Check size={14} /> : <Copy size={14} />}
-              {copiedCtx ? 'Snapshot Copied' : 'Copy City Context for Antigravity'}
+              {copiedCtx ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+              {copiedCtx ? 'Snapshot Copied' : 'Copy City Context'}
             </button>
             <a
               className="btn btn-secondary btn-sm"
@@ -151,7 +184,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               rel="noopener noreferrer"
               style={{ textDecoration: 'none' }}
             >
-              AI Studio <ExternalLink size={13} />
+              AI Studio <ExternalLink size={13} aria-hidden="true" />
             </a>
             {!state.settings.geminiApiKey && (
               <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSettings}>
@@ -169,20 +202,21 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
             {loading && <div className="chat-bubble assistant">Thinking with your live city stats...</div>}
           </div>
 
-          <div className="tag-row">
+          <div className="ai-prompt-chips" role="group" aria-label="Quick prompts">
             {QUICK_PROMPTS.map((qp) => (
               <button
-                key={qp}
+                key={qp.label}
                 type="button"
-                className="btn btn-secondary btn-sm"
-                style={{ fontSize: 12, textAlign: 'left' }}
-                onClick={() => void sendMessage(qp)}
+                className="ai-prompt-chip"
+                onClick={() => void sendMessage(qp.prompt)}
               >
-                {qp.slice(0, 48)}...
+                {qp.label}
               </button>
             ))}
           </div>
+        </div>
 
+        <div className="modal-footer">
           <form
             className="input-row"
             onSubmit={(e) => {
@@ -190,14 +224,18 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               void sendMessage();
             }}
           >
+            <label htmlFor="phoenix-ai-input" className="sr-only">
+              Message Phoenix AI
+            </label>
             <input
+              id="phoenix-ai-input"
               className="input"
               placeholder="Talk to Phoenix AI..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
             <button type="submit" className="btn btn-primary" disabled={loading || !input.trim()} aria-label="Send message">
-              <Send size={16} />
+              <Send size={16} aria-hidden="true" />
             </button>
           </form>
         </div>

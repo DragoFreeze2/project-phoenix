@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Download, ExternalLink, KeyRound, RotateCcw, Settings, Upload, X } from 'lucide-react';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { usePhoenix } from '../store/phoenixContext';
 import type { TimeOfDayMode } from '../types/phoenix';
 import { clampNumber } from '../utils/safety';
@@ -13,8 +14,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const { state, updateState, importJsonState, resetAllData } = usePhoenix();
   const [importMsg, setImportMsg] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
+  const [stepGoalDraft, setStepGoalDraft] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useModalFocusTrap(dialogRef, open);
 
   if (!open) return null;
+
+  const commitStepGoal = (raw: string) => {
+    const parsed = parseInt(raw, 10);
+    const clamped = Math.round(clampNumber(parsed, 1000, 50000, state.settings.stepGoal || 10000));
+    setStepGoalDraft(null);
+    if (clamped !== state.settings.stepGoal) {
+      updateState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, stepGoal: clamped },
+      }));
+    }
+  };
 
   const exportBackup = () => {
     const safeCopy = {
@@ -28,7 +45,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     a.href = url;
     a.download = `project-phoenix-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -41,29 +58,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Project Phoenix Settings">
-      <div className="modal-card">
+    <div
+      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="settings-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} tabIndex={-1} className="modal-card" data-building="townhall">
         <div className="sheet-header">
           <div className="sheet-title-wrap">
             <div className="sheet-icon-box">
-              <Settings size={19} />
+              <Settings size={19} aria-hidden="true" />
             </div>
             <div>
-              <h2>City Settings</h2>
-              <div className="sheet-subtitle">Gemini AI key, 3D lighting & local backup</div>
+              <h2 id="settings-modal-title">City Settings</h2>
+              <div className="sheet-subtitle">Gemini AI key, 3D lighting &amp; local backup</div>
             </div>
           </div>
           <button type="button" className="sheet-close-btn" aria-label="Close settings" onClick={onClose}>
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
         <div className="sheet-body">
-          <div className="surface-block field-group">
-            <div className="surface-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                <KeyRound size={16} color="var(--brass)" />
-                <span style={{ fontWeight: 600 }}>Gemini / AI Studio Key</span>
+          <div className="panel-section">
+            <div className="row-between">
+              <div className="settings-key-title">
+                <KeyRound size={16} className="settings-key-icon" aria-hidden="true" />
+                <span>Gemini API Key</span>
               </div>
               <a
                 className="inline-link"
@@ -71,24 +96,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Get free key <ExternalLink size={12} />
+                Get free key <ExternalLink size={12} aria-hidden="true" />
               </a>
             </div>
-            <p style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              Stored locally in your browser only and sent via request header directly to Google Gemini. Never included in JSON backups.
+            <p className="modal-help-copy">
+              Stored locally in your browser only and sent directly to Google Gemini. Never included in JSON backups.
             </p>
-            <input
-              type="password"
-              className="input mono"
-              placeholder="AIza..."
-              value={state.settings.geminiApiKey}
-              onChange={(e) =>
-                updateState((prev) => ({
-                  ...prev,
-                  settings: { ...prev.settings, geminiApiKey: e.target.value.trim() },
-                }))
-              }
-            />
+            <form onSubmit={(e) => e.preventDefault()}>
+              <label className="field-group">
+                <span className="sr-only">Gemini API Key</span>
+                <input
+                  type="password"
+                  name="gemini_api_key"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="input mono"
+                  placeholder="AIza…"
+                  value={state.settings.geminiApiKey}
+                  onChange={(e) =>
+                    updateState((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, geminiApiKey: e.target.value.trim() },
+                    }))
+                  }
+                />
+              </label>
+            </form>
             <label className="field-group">
               <span className="field-label">Gemini Model</span>
               <select
@@ -101,15 +134,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   }))
                 }
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Fast & free-tier friendly)</option>
-                <option value="gemini-2.5-pro">gemini-2.5-pro (Deeper coaching)</option>
-                <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast)</option>
+                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deep)</option>
+                <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
               </select>
             </label>
           </div>
 
-          <div className="surface-block field-group">
-            <div className="section-label">3D City & Goals</div>
+          <div className="panel-section">
+            <div className="field-label">3D City &amp; Goals</div>
             <label className="field-group">
               <span className="field-label">City Atmosphere</span>
               <select
@@ -122,37 +155,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   }))
                 }
               >
-                <option value="auto">Auto (Synced to Masjid solar phase)</option>
+                <option value="auto">Auto (Prayer solar phase)</option>
                 <option value="day">Sandstone Daylight</option>
                 <option value="dusk">Ember Golden Dusk</option>
                 <option value="night">Lantern-Lit Night</option>
               </select>
             </label>
 
-            <div className="input-grid-2">
+            <div className="grid-2">
               <label className="field-group">
-                <span className="field-label">Daily Step Goal (Casio)</span>
+                <span className="field-label">Daily Step Goal</span>
                 <input
                   type="number"
+                  inputMode="numeric"
+                  min={1000}
+                  max={50000}
                   className="input mono"
-                  value={state.settings.stepGoal}
-                  onChange={(e) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      settings: {
-                        ...prev.settings,
-                        stepGoal: Math.round(clampNumber(parseInt(e.target.value, 10), 1000, 50000, 10000)),
-                      },
-                    }))
-                  }
+                  value={stepGoalDraft ?? String(state.settings.stepGoal)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setStepGoalDraft(next);
+                    const parsed = parseInt(next, 10);
+                    if (Number.isFinite(parsed) && parsed >= 1000 && parsed <= 50000) {
+                      updateState((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, stepGoal: parsed },
+                      }));
+                    }
+                  }}
+                  onBlur={(e) => commitStepGoal(e.target.value)}
                 />
               </label>
 
-              <label className="field-group">
+              <div className="field-group">
                 <span className="field-label">3D Building Labels</span>
                 <button
                   type="button"
                   className={`btn ${state.settings.show3DLabels ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={state.settings.show3DLabels}
                   onClick={() =>
                     updateState((prev) => ({
                       ...prev,
@@ -162,15 +202,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 >
                   {state.settings.show3DLabels ? 'Visible' : 'Hidden'}
                 </button>
-              </label>
+              </div>
             </div>
 
-            <div className="input-grid-2">
-              <label className="field-group">
-                <span className="field-label">Sound & Boxing Bell</span>
+            <div className="grid-2">
+              <div className="field-group">
+                <span className="field-label">Sound &amp; Bell</span>
                 <button
                   type="button"
                   className={`btn ${state.settings.soundEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={state.settings.soundEnabled}
                   onClick={() =>
                     updateState((prev) => ({
                       ...prev,
@@ -180,13 +221,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 >
                   {state.settings.soundEnabled ? 'Enabled' : 'Muted'}
                 </button>
-              </label>
+              </div>
 
-              <label className="field-group">
-                <span className="field-label">Cinematic Turntable</span>
+              <div className="field-group">
+                <span className="field-label">Turntable Orbit</span>
                 <button
                   type="button"
                   className={`btn ${state.settings.autoOrbit ? 'btn-primary' : 'btn-secondary'}`}
+                  aria-pressed={state.settings.autoOrbit}
                   onClick={() =>
                     updateState((prev) => ({
                       ...prev,
@@ -196,33 +238,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 >
                   {state.settings.autoOrbit ? 'Orbiting' : 'Manual'}
                 </button>
-              </label>
+              </div>
             </div>
           </div>
 
-          <div className="surface-block field-group">
-            <div className="section-label">Local Backup & Restore</div>
-            <div className="input-row">
-              <button type="button" className="btn btn-secondary" style={{ flex: 1 }} onClick={exportBackup}>
-                <Download size={15} /> Export JSON
+          <div className="panel-section">
+            <div className="field-label">Local Backup &amp; Restore</div>
+            <div className="grid-2">
+              <button type="button" className="btn btn-secondary" onClick={exportBackup}>
+                <Download size={15} aria-hidden="true" /> Export JSON
               </button>
-              <label className="btn btn-secondary" style={{ flex: 1, cursor: 'pointer' }}>
-                <Upload size={15} /> Import JSON
-                <input type="file" accept="application/json" style={{ display: 'none' }} onChange={handleImport} />
+              <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+                <Upload size={15} aria-hidden="true" /> Import JSON
+                <input type="file" accept="application/json" className="sr-only" onChange={handleImport} />
               </label>
             </div>
-            {importMsg && <div className="list-item-meta">{importMsg}</div>}
+            {importMsg && (
+              <div className="list-item-meta" role="status" aria-live="polite">
+                {importMsg}
+              </div>
+            )}
 
             {!confirmReset ? (
               <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirmReset(true)}>
-                <RotateCcw size={14} /> Reset City to Fresh Start
+                <RotateCcw size={14} aria-hidden="true" /> Reset City to Fresh Start
               </button>
             ) : (
-              <div className="input-row">
+              <div className="grid-2">
                 <button
                   type="button"
                   className="btn btn-danger btn-sm"
-                  style={{ flex: 1 }}
                   onClick={() => {
                     resetAllData();
                     setConfirmReset(false);

@@ -1,11 +1,43 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Flame, Pause, Play, Plus, RotateCcw, Square, Trash2, Wind, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Flame,
+  ListChecks,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Square,
+  Trash2,
+  Wind,
+  X,
+} from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { BuildingId } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
 
 type TownTab = 'promises' | 'habits' | 'skills' | 'tools';
+
+const TOWN_TABS: Array<{ id: TownTab; label: string }> = [
+  { id: 'promises', label: 'Promises' },
+  { id: 'habits', label: 'Habits' },
+  { id: 'skills', label: '10 Skills' },
+  { id: 'tools', label: 'Focus Tools' },
+];
+
+const BUILDING_LABELS: Record<BuildingId, string> = {
+  townhall: 'Town Hall',
+  masjid: 'Masjid',
+  gym: 'Iron Loft Gym',
+  kitchen: 'Kitchen',
+  restaurant: 'ESF HQ',
+  datacenter: 'Data Center',
+  dojo: 'Dojo',
+};
 
 function getLast7Days(todayKey: string): string[] {
   const days: string[] = [];
@@ -43,8 +75,14 @@ export const TownHallPanel: React.FC = () => {
 
   const [promiseText, setPromiseText] = useState('');
   const [promiseCat, setPromiseCat] = useState<BuildingId>('townhall');
+  const [showReflection, setShowReflection] = useState(false);
+
   const [habitName, setHabitName] = useState('');
   const [skillFilter, setSkillFilter] = useState<'all' | 'restaurant' | 'personal'>('all');
+  const [expandedSkillId, setExpandedSkillId] = useState<string | null>(null);
+
+  const promiseInputRef = useRef<HTMLInputElement | null>(null);
+  const habitInputRef = useRef<HTMLInputElement | null>(null);
 
   // Live skill stopwatch
   const [activeSkillId, setActiveSkillId] = useState<string | null>(null);
@@ -55,10 +93,20 @@ export const TownHallPanel: React.FC = () => {
   const [breathActive, setBreathActive] = useState(false);
   const [breathTick, setBreathTick] = useState(0);
 
-  // Ultradian Focus Timer
+  // Ultradian Focus Timer (StrictMode-safe ref-backed countdown)
   const [focusPresetMin, setFocusPresetMin] = useState(45);
   const [focusLeftSec, setFocusLeftSec] = useState(45 * 60);
   const [focusRunning, setFocusRunning] = useState(false);
+  const focusLeftRef = useRef(focusLeftSec);
+  const soundEnabledRef = useRef(state.settings.soundEnabled);
+
+  useEffect(() => {
+    focusLeftRef.current = focusLeftSec;
+  }, [focusLeftSec]);
+
+  useEffect(() => {
+    soundEnabledRef.current = state.settings.soundEnabled;
+  }, [state.settings.soundEnabled]);
 
   useEffect(() => {
     if (!activeSkillId) return;
@@ -75,26 +123,45 @@ export const TownHallPanel: React.FC = () => {
   useEffect(() => {
     if (!focusRunning) return;
     const id = window.setInterval(() => {
-      setFocusLeftSec((prev) => {
-        if (prev <= 1) {
-          playWarmChime(state.settings.soundEnabled);
-          setFocusRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
+      const next = focusLeftRef.current - 1;
+      if (next <= 0) {
+        focusLeftRef.current = 0;
+        setFocusLeftSec(0);
+        setFocusRunning(false);
+        playWarmChime(soundEnabledRef.current);
+      } else {
+        focusLeftRef.current = next;
+        setFocusLeftSec(next);
+      }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [focusRunning, state.settings.soundEnabled]);
+  }, [focusRunning]);
 
   const todayPromises = state.promises.filter((p) => p.date === todayKey);
   const keptCount = todayPromises.filter((p) => p.status === 'kept').length;
+  const totalSkillHours = state.skills.reduce((a, s) => a + s.loggedMinutes, 0) / 60;
   const last7 = getLast7Days(todayKey);
+
   const reflection = state.reflections[todayKey] ?? {
     date: todayKey,
     wins: '',
     slipped: '',
     tomorrowFocus: '',
+  };
+  const reflectionFilledToday = Boolean(
+    reflection.wins.trim() || reflection.slipped.trim() || reflection.tomorrowFocus.trim()
+  );
+  const pastReflections = Object.values(state.reflections)
+    .filter((r) => r.date !== todayKey && Boolean(r.wins.trim() || r.slipped.trim() || r.tomorrowFocus.trim()))
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 3);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const idx = TOWN_TABS.findIndex((t) => t.id === tab);
+    const nextIdx = e.key === 'ArrowRight' ? (idx + 1) % TOWN_TABS.length : (idx - 1 + TOWN_TABS.length) % TOWN_TABS.length;
+    setTab(TOWN_TABS[nextIdx].id);
   };
 
   const addPromise = (e: React.FormEvent) => {
@@ -191,6 +258,20 @@ export const TownHallPanel: React.FC = () => {
     setSkillElapsedSec(0);
   };
 
+  const cancelSkillTimer = () => {
+    setActiveSkillId(null);
+    setSkillElapsedSec(0);
+  };
+
+  const toggleFocusTimer = () => {
+    if (!focusRunning && focusLeftSec === 0) {
+      const fullSec = focusPresetMin * 60;
+      focusLeftRef.current = fullSec;
+      setFocusLeftSec(fullSec);
+    }
+    setFocusRunning((r) => !r);
+  };
+
   const breathCycle =
     breathMode === 'sigh'
       ? [
@@ -217,133 +298,238 @@ export const TownHallPanel: React.FC = () => {
     modSec -= ph.secs;
   }
 
+  const esfSkillCount = state.skills.filter((s) => s.track === 'restaurant').length;
+  const personalSkillCount = state.skills.filter((s) => s.track === 'personal').length;
   const filteredSkills = state.skills.filter((s) => (skillFilter === 'all' ? true : s.track === skillFilter));
   const focusMinStr = String(Math.floor(focusLeftSec / 60)).padStart(2, '0');
   const focusSecStr = String(focusLeftSec % 60).padStart(2, '0');
+  const activeSkillObj = activeSkillId ? state.skills.find((s) => s.id === activeSkillId) : null;
 
   return (
-    <>
-      <div className="stat-strip">
-        <div className="stat-cell">
-          <div className="stat-label">Phoenix Flame</div>
-          <div className="stat-value">{phoenixScore}%</div>
-          <div className="stat-sub">City momentum</div>
-        </div>
-        <div className="stat-cell">
-          <div className="stat-label">Promises</div>
-          <div className="stat-value">
-            {keptCount}/{todayPromises.length}
+    <div className="panel-stack">
+      {/* Sleek Inline Momentum Strip */}
+      <div className="momentum-strip">
+        <div className="row" style={{ flex: '1 1 130px', minWidth: 0 }}>
+          <Flame size={16} color="var(--b-accent)" style={{ flexShrink: 0 }} aria-hidden="true" />
+          <span className="mono" style={{ fontSize: 'var(--text-sm)', fontWeight: 700, color: 'var(--b-accent-text)' }}>
+            {phoenixScore}%
+          </span>
+          <div className="progress-track" style={{ flex: 1, minWidth: 56 }}>
+            <div className="progress-fill" style={{ transform: `scaleX(${Math.min(1, phoenixScore / 100)})` }} />
           </div>
-          <div className="stat-sub">Kept today</div>
         </div>
-        <div className="stat-cell">
-          <div className="stat-label">Skills Tracked</div>
-          <div className="stat-value">{state.skills.length}</div>
-          <div className="stat-sub">
-            {(state.skills.reduce((a, s) => a + s.loggedMinutes, 0) / 60).toFixed(1)}h logged
-          </div>
+        <div className="meta-row">
+          <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-primary)' }}>
+            {keptCount}/{todayPromises.length} promises
+          </span>
+          <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+            {totalSkillHours.toFixed(1)}h skills
+          </span>
         </div>
       </div>
 
-      <div className="tabs-row" role="tablist" aria-label="Town Hall sections">
-        <button type="button" className={`tab-btn ${tab === 'promises' ? 'active' : ''}`} onClick={() => setTab('promises')}>
-          Promises
-        </button>
-        <button type="button" className={`tab-btn ${tab === 'habits' ? 'active' : ''}`} onClick={() => setTab('habits')}>
-          Habits
-        </button>
-        <button type="button" className={`tab-btn ${tab === 'skills' ? 'active' : ''}`} onClick={() => setTab('skills')}>
-          10 Skills
-        </button>
-        <button type="button" className={`tab-btn ${tab === 'tools' ? 'active' : ''}`} onClick={() => setTab('tools')}>
-          Focus Tools
-        </button>
+      {/* WAI-ARIA Tablist */}
+      <div className="tab-bar" role="tablist" aria-label="Town Hall sections" onKeyDown={handleTabKeyDown}>
+        {TOWN_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            className={`tab-btn ${tab === item.id ? 'active' : ''}`}
+            onClick={() => setTab(item.id)}
+          >
+            {item.label}
+          </button>
+        ))}
       </div>
 
       {tab === 'promises' && (
         <>
-          <form className="surface-block field-group" onSubmit={addPromise}>
-            <div className="section-label">Make a promise to yourself today</div>
-            <input
-              className="input"
-              placeholder="e.g. Finish 25m voice drill before Maghrib..."
-              value={promiseText}
-              onChange={(e) => setPromiseText(e.target.value)}
-            />
+          {/* Compact Inline Quick-Add Promise Bar */}
+          <form className="panel-section" style={{ gap: 'var(--sp-2)', padding: 'var(--sp-3)' }} onSubmit={addPromise}>
             <div className="input-row">
+              <input
+                ref={promiseInputRef}
+                className="input"
+                aria-label="New daily promise"
+                placeholder="Add a concrete promise for today..."
+                value={promiseText}
+                onChange={(e) => setPromiseText(e.target.value)}
+              />
+              <button type="submit" className="btn btn-primary btn-sm">
+                <Plus size={15} aria-hidden="true" /> Add
+              </button>
+            </div>
+            <div className="row-between">
+              <label className="field-label" htmlFor="promise-cat-select">
+                District
+              </label>
               <select
+                id="promise-cat-select"
                 className="select"
-                aria-label="Promise building category"
+                style={{ width: 'auto', minHeight: 40, padding: '6px 10px', fontSize: 'var(--text-sm)' }}
                 value={promiseCat}
                 onChange={(e) => setPromiseCat(e.target.value as BuildingId)}
               >
-                <option value="townhall">Town Hall</option>
-                <option value="masjid">Masjid</option>
-                <option value="gym">Gym</option>
-                <option value="kitchen">Kitchen</option>
-                <option value="restaurant">Restaurant HQ</option>
-                <option value="datacenter">Data Center</option>
-                <option value="dojo">Dojo</option>
+                {(Object.keys(BUILDING_LABELS) as BuildingId[]).map((bId) => (
+                  <option key={bId} value={bId}>
+                    {BUILDING_LABELS[bId]}
+                  </option>
+                ))}
               </select>
-              <button type="submit" className="btn btn-primary" style={{ flexShrink: 0 }}>
-                <Plus size={16} /> Add
-              </button>
             </div>
           </form>
 
-          <div className="list-stack">
-            {todayPromises.length === 0 ? (
-              <div className="empty-state">No promises set for today yet. Add 2 to 4 concrete ones you will keep.</div>
-            ) : (
-              todayPromises.map((p) => (
-                <div key={p.id} className="list-item">
-                  <button
-                    type="button"
-                    aria-label={p.status === 'kept' ? 'Mark promise pending' : 'Mark promise kept'}
-                    className={`check-circle ${p.status === 'kept' ? 'checked' : p.status === 'missed' ? 'missed' : ''}`}
-                    onClick={() => setPromiseStatus(p.id, p.status === 'kept' ? 'pending' : 'kept')}
-                  >
-                    {p.status === 'kept' && <Check size={14} />}
-                    {p.status === 'missed' && <X size={14} />}
-                  </button>
-                  <div className="list-item-main">
-                    <div className={`list-item-title ${p.status === 'kept' ? 'done' : ''}`}>{p.text}</div>
-                    <div className="list-item-meta">
-                      {p.category} — {p.status === 'kept' ? 'Kept' : p.status === 'missed' ? 'Missed' : 'In progress'}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 4 }}>
+          {/* Promises Hairline List */}
+          {todayPromises.length === 0 ? (
+            <div className="empty-state">
+              <Flame size={22} color="var(--b-accent)" aria-hidden="true" />
+              <div>No promises set for today yet. Pick 2 to 4 concrete ones you will keep.</div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => promiseInputRef.current?.focus()}
+              >
+                <Plus size={14} aria-hidden="true" /> Write First Promise
+              </button>
+            </div>
+          ) : (
+            <div className="panel-section">
+              <div className="hairline-list">
+                {todayPromises.map((p) => (
+                  <div key={p.id} className="hairline-row">
                     <button
                       type="button"
-                      className="btn btn-ghost btn-sm"
-                      title="Mark honestly missed"
-                      onClick={() => setPromiseStatus(p.id, p.status === 'missed' ? 'pending' : 'missed')}
+                      className="check-hit"
+                      aria-label={p.status === 'kept' ? `Mark "${p.text}" pending` : `Mark "${p.text}" kept`}
+                      onClick={() => setPromiseStatus(p.id, p.status === 'kept' ? 'pending' : 'kept')}
                     >
-                      Missed
+                      <span className={`check-circle ${p.status === 'kept' ? 'checked' : p.status === 'missed' ? 'missed' : ''}`}>
+                        {p.status === 'kept' && <Check size={13} aria-hidden="true" />}
+                        {p.status === 'missed' && <X size={13} aria-hidden="true" />}
+                      </span>
                     </button>
-                    <button type="button" className="btn btn-ghost btn-sm" aria-label="Delete promise" onClick={() => deletePromise(p.id)}>
-                      <Trash2 size={14} />
-                    </button>
+                    <div className="list-item-main">
+                      <div className={`list-item-title ${p.status === 'kept' ? 'done' : ''}`}>{p.text}</div>
+                      <div className="meta-row" style={{ marginTop: 4 }}>
+                        <span className="tag">{BUILDING_LABELS[p.category] ?? p.category}</span>
+                        <span
+                          className={`tag ${
+                            p.status === 'kept' ? 'tag-ok' : p.status === 'missed' ? 'tag-danger' : 'tag-accent'
+                          }`}
+                        >
+                          {p.status === 'kept' ? 'Kept' : p.status === 'missed' ? 'Missed' : 'In Progress'}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="row" style={{ gap: 2, flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-pressed={p.status === 'missed'}
+                        title="Mark honestly missed"
+                        onClick={() => setPromiseStatus(p.id, p.status === 'missed' ? 'pending' : 'missed')}
+                      >
+                        Missed
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        aria-label={`Delete promise ${p.text}`}
+                        onClick={() => deletePromise(p.id)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))
-            )}
-          </div>
+                ))}
+              </div>
+            </div>
+          )}
 
-          <div className="surface-block field-group">
-            <div className="section-label">Honest end-of-day log ({todayKey})</div>
-            <label className="field-group">
-              <span className="field-label">What I followed through on</span>
-              <textarea className="textarea" placeholder="Even small wins count..." value={reflection.wins} onChange={(e) => updateReflection('wins', e.target.value)} />
-            </label>
-            <label className="field-group">
-              <span className="field-label">Where I slacked or broke a promise</span>
-              <textarea className="textarea" placeholder="Be direct with yourself, no excuses..." value={reflection.slipped} onChange={(e) => updateReflection('slipped', e.target.value)} />
-            </label>
-            <label className="field-group">
-              <span className="field-label">Tomorrow’s #1 non-negotiable</span>
-              <input className="input" placeholder="One thing that makes tomorrow a win" value={reflection.tomorrowFocus} onChange={(e) => updateReflection('tomorrowFocus', e.target.value)} />
-            </label>
+          {/* Collapsible End-of-Day Honest Reflection Accordion */}
+          <div className="panel-section">
+            <button
+              type="button"
+              className="disclosure-bar"
+              aria-expanded={showReflection}
+              onClick={() => setShowReflection((v) => !v)}
+            >
+              <span className="row">
+                <BookOpen size={15} color="var(--b-accent-text)" aria-hidden="true" />
+                <span>End-of-Day Honest Log</span>
+              </span>
+              <span className="row">
+                <span className={`tag ${reflectionFilledToday ? 'tag-ok' : ''}`}>
+                  {reflectionFilledToday ? 'Filled' : 'Open'}
+                </span>
+                {showReflection ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+              </span>
+            </button>
+
+            {showReflection && (
+              <div className="disclosure-body">
+                <div className="meta-row">
+                  <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                    Log date: {todayKey}
+                  </span>
+                </div>
+                <label className="field-group">
+                  <span className="field-label">What I followed through on</span>
+                  <textarea
+                    className="textarea"
+                    placeholder="Even small wins count..."
+                    value={reflection.wins}
+                    onChange={(e) => updateReflection('wins', e.target.value)}
+                  />
+                </label>
+                <label className="field-group">
+                  <span className="field-label">Where I slacked or broke a promise</span>
+                  <textarea
+                    className="textarea"
+                    placeholder="Be direct with yourself, no excuses..."
+                    value={reflection.slipped}
+                    onChange={(e) => updateReflection('slipped', e.target.value)}
+                  />
+                </label>
+                <label className="field-group">
+                  <span className="field-label">Tomorrow’s #1 non-negotiable</span>
+                  <input
+                    className="input"
+                    placeholder="One thing that makes tomorrow a win"
+                    value={reflection.tomorrowFocus}
+                    onChange={(e) => updateReflection('tomorrowFocus', e.target.value)}
+                  />
+                </label>
+
+                {pastReflections.length > 0 && (
+                  <div className="field-group" style={{ paddingTop: 'var(--sp-2)', borderTop: '1px solid var(--line-subtle)' }}>
+                    <span className="field-label">Recent Past Reflections</span>
+                    <div className="hairline-list">
+                      {pastReflections.map((r) => (
+                        <div key={r.date} className="hairline-row" style={{ flexDirection: 'column', gap: 4 }}>
+                          <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--b-accent-text)' }}>
+                            {r.date}
+                          </span>
+                          {r.wins && (
+                            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>Wins: {r.wins}</p>
+                          )}
+                          {r.slipped && (
+                            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>Slipped: {r.slipped}</p>
+                          )}
+                          {r.tomorrowFocus && (
+                            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-muted)' }}>
+                              Focus: {r.tomorrowFocus}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </>
       )}
@@ -351,180 +537,292 @@ export const TownHallPanel: React.FC = () => {
       {tab === 'habits' && (
         <>
           <form className="input-row" onSubmit={addHabit}>
-            <input className="input" placeholder="New daily habit..." value={habitName} onChange={(e) => setHabitName(e.target.value)} />
-            <button type="submit" className="btn btn-primary" style={{ flexShrink: 0 }}>
-              <Plus size={16} /> Add
+            <input
+              ref={habitInputRef}
+              className="input"
+              aria-label="New daily habit"
+              placeholder="New daily habit..."
+              value={habitName}
+              onChange={(e) => setHabitName(e.target.value)}
+            />
+            <button type="submit" className="btn btn-primary btn-sm">
+              <Plus size={15} aria-hidden="true" /> Add
             </button>
           </form>
 
-          <div className="list-stack">
-            {state.habits.map((h) => {
-              const doneToday = h.completedDates.includes(todayKey);
-              const streak = calcStreak(h.completedDates, todayKey);
-              return (
-                <div key={h.id} className="list-item">
-                  <button
-                    type="button"
-                    aria-label={`Toggle ${h.name}`}
-                    className={`check-circle ${doneToday ? 'checked' : ''}`}
-                    onClick={() => toggleHabitToday(h.id)}
-                  >
-                    {doneToday && <Check size={14} />}
-                  </button>
-                  <div className="list-item-main">
-                    <div className={`list-item-title ${doneToday ? 'done' : ''}`}>{h.name}</div>
-                    <div className="list-item-meta">
-                      Streak: <span className="mono">{streak}d</span> · Total: <span className="mono">{h.completedDates.length}</span>
+          {state.habits.length === 0 ? (
+            <div className="empty-state">
+              <ListChecks size={22} color="var(--b-accent)" aria-hidden="true" />
+              <div>No daily habits tracked yet. Start with one anchor habit you do every day.</div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => habitInputRef.current?.focus()}
+              >
+                <Plus size={14} aria-hidden="true" /> Add First Habit
+              </button>
+            </div>
+          ) : (
+            <div className="panel-section">
+              <div className="hairline-list">
+                {state.habits.map((h) => {
+                  const doneToday = h.completedDates.includes(todayKey);
+                  const streak = calcStreak(h.completedDates, todayKey);
+                  return (
+                    <div key={h.id} className="hairline-row">
+                      <button
+                        type="button"
+                        className="check-hit"
+                        aria-label={`Toggle ${h.name}`}
+                        onClick={() => toggleHabitToday(h.id)}
+                      >
+                        <span className={`check-circle ${doneToday ? 'checked' : ''}`}>
+                          {doneToday && <Check size={13} aria-hidden="true" />}
+                        </span>
+                      </button>
+                      <div className="list-item-main">
+                        <div className={`list-item-title ${doneToday ? 'done' : ''}`}>{h.name}</div>
+                        <div className="meta-row" style={{ marginTop: 3 }}>
+                          <span className="mono" style={{ fontSize: 'var(--text-xs)' }}>
+                            Streak {streak}d
+                          </span>
+                          <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                            Total {h.completedDates.length}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: 5, marginTop: 7 }} aria-label="Last 7 days completion">
+                          {last7.map((d) => {
+                            const hit = h.completedDates.includes(d);
+                            return (
+                              <span
+                                key={d}
+                                title={`${d}: ${hit ? 'Done' : 'Missed'}`}
+                                style={{
+                                  width: 14,
+                                  height: 6,
+                                  borderRadius: 3,
+                                  background: hit ? 'var(--semantic-ok)' : 'var(--bg-track)',
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        aria-label={`Delete ${h.name}`}
+                        onClick={() =>
+                          updateState((prev) => ({ ...prev, habits: prev.habits.filter((x) => x.id !== h.id) }))
+                        }
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
                     </div>
-                    {/* 7-Day Visual Habit Consistency Strip */}
-                    <div style={{ display: 'flex', gap: 5, marginTop: 7 }} aria-label="Last 7 days completion">
-                      {last7.map((d) => {
-                        const hit = h.completedDates.includes(d);
-                        return (
-                          <span
-                            key={d}
-                            title={`${d}: ${hit ? 'Done' : 'Missed'}`}
-                            style={{
-                              width: 14,
-                              height: 6,
-                              borderRadius: 3,
-                              background: hit ? 'var(--sage)' : 'var(--bg-track)',
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    aria-label={`Delete ${h.name}`}
-                    onClick={() =>
-                      updateState((prev) => ({ ...prev, habits: prev.habits.filter((x) => x.id !== h.id) }))
-                    }
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </>
       )}
 
       {tab === 'skills' && (
         <>
-          {activeSkillId && (
-            <div className="surface-block surface-row">
-              <div>
-                <div className="list-item-meta" style={{ marginTop: 0 }}>
-                  Live session · {state.skills.find((s) => s.id === activeSkillId)?.name}
+          {activeSkillObj && (
+            <div className="surface-block surface-row stack-xs">
+              <div style={{ minWidth: 0 }}>
+                <div className="meta-row">
+                  <span className="tag tag-accent">Live Timer</span>
+                  <span style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>{activeSkillObj.name}</span>
                 </div>
-                <div className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--ember-text)' }}>
+                <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--b-accent-text)', marginTop: 4 }}>
                   {String(Math.floor(skillElapsedSec / 60)).padStart(2, '0')}:
                   {String(skillElapsedSec % 60).padStart(2, '0')}
                 </div>
               </div>
-              <button type="button" className="btn btn-primary btn-sm" onClick={stopAndLogSkill}>
-                <Square size={14} /> Stop & Log
-              </button>
+              <div className="row">
+                <button type="button" className="btn btn-primary btn-sm" onClick={stopAndLogSkill}>
+                  <Square size={13} aria-hidden="true" /> Stop & Log
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={cancelSkillTimer}>
+                  Cancel
+                </button>
+              </div>
             </div>
           )}
 
-          <div className="tag-row">
-            {(['all', 'restaurant', 'personal'] as const).map((f) => (
+          {/* Single-Row Segmented Track Filter */}
+          <div className="grid-3" role="group" aria-label="Filter skills by track">
+            {(
+              [
+                { id: 'all', label: `All (${state.skills.length})` },
+                { id: 'restaurant', label: `ESF (${esfSkillCount})` },
+                { id: 'personal', label: `Personal (${personalSkillCount})` },
+              ] as const
+            ).map((f) => (
               <button
-                key={f}
+                key={f.id}
                 type="button"
-                className={`btn btn-sm ${skillFilter === f ? 'btn-primary' : 'btn-secondary'}`}
-                onClick={() => setSkillFilter(f)}
+                aria-pressed={skillFilter === f.id}
+                className={`btn btn-sm ${skillFilter === f.id ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setSkillFilter(f.id)}
               >
-                {f === 'all' ? 'All 10 Skills' : f === 'restaurant' ? 'Restaurant Track (2)' : 'Personal Track (8)'}
+                {f.label}
               </button>
             ))}
           </div>
 
-          <div className="list-stack">
-            {filteredSkills.map((sk) => {
-              const hrs = sk.loggedMinutes / 60;
-              const pct = Math.min(1, hrs / Math.max(1, sk.targetHours));
-              const isTiming = activeSkillId === sk.id;
-              return (
-                <div key={sk.id} className="surface-block field-group">
-                  <div className="surface-row">
-                    <div style={{ minWidth: 0 }}>
-                      <h3 style={{ fontSize: 15.5 }}>{sk.name}</h3>
-                      <div className="list-item-meta">
-                        {sk.track === 'restaurant' ? 'Ember Smoke & Flavor' : 'Personal'} · Cap {sk.dailyCapMinutes}m/day
-                      </div>
-                    </div>
-                    <div className="mono" style={{ fontSize: 13.5, color: 'var(--brass-text)', flexShrink: 0 }}>
-                      {hrs.toFixed(1)} / {sk.targetHours}h
-                    </div>
-                  </div>
-
-                  <p style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>{sk.summary}</p>
-
-                  <div className="progress-track">
-                    <div
-                      className={`progress-fill ${sk.track === 'restaurant' ? '' : 'brass'}`}
-                      style={{ transform: `scaleX(${pct})` }}
-                    />
-                  </div>
-
-                  <div className="tag-row">
-                    {sk.subtopics.map((st) => (
-                      <span key={st} className="tag">
-                        {st}
-                      </span>
-                    ))}
-                  </div>
-
-                  <div className="input-row" style={{ flexWrap: 'wrap' }}>
-                    {!isTiming ? (
+          {/* Compact Expandable Skill Rows (fits 5-6 per mobile screen) */}
+          <div className="panel-section">
+            <div className="hairline-list">
+              {filteredSkills.map((sk) => {
+                const hrs = sk.loggedMinutes / 60;
+                const pct = Math.min(1, hrs / Math.max(1, sk.targetHours));
+                const isTiming = activeSkillId === sk.id;
+                const isExpanded = expandedSkillId === sk.id;
+                return (
+                  <div key={sk.id} className="hairline-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-2)' }}>
+                    <div className="row-between" style={{ gap: 'var(--sp-2)' }}>
                       <button
                         type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          setActiveSkillId(sk.id);
-                          setSkillElapsedSec(0);
+                        aria-expanded={isExpanded}
+                        onClick={() => setExpandedSkillId(isExpanded ? null : sk.id)}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          textAlign: 'left',
+                          padding: '2px 0',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 3,
                         }}
                       >
-                        <Play size={13} /> Start Timer
+                        <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                          <span
+                            style={{
+                              fontSize: 'var(--text-base)',
+                              fontWeight: 600,
+                              color: 'var(--ink-primary)',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {sk.name}
+                          </span>
+                        </div>
+                        <div className="meta-row" style={{ gap: 6 }}>
+                          <span className={`tag ${sk.track === 'restaurant' ? 'tag-accent' : ''}`}>
+                            {sk.track === 'restaurant' ? 'ESF' : 'Personal'}
+                          </span>
+                          <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                            {hrs.toFixed(1)}/{sk.targetHours}h
+                          </span>
+                          <span style={{ color: 'var(--ink-muted)', display: 'inline-flex', alignItems: 'center' }}>
+                            {isExpanded ? <ChevronUp size={13} aria-hidden="true" /> : <ChevronDown size={13} aria-hidden="true" />}
+                          </span>
+                        </div>
                       </button>
-                    ) : (
-                      <button type="button" className="btn btn-danger btn-sm" onClick={stopAndLogSkill}>
-                        <Square size={13} /> Log Session
-                      </button>
-                    )}
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMinutes(sk.id, 15)}>
-                      +15m
-                    </button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMinutes(sk.id, 30)}>
-                      +30m
-                    </button>
-                    {sk.dailyCapMinutes >= 60 && (
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMinutes(sk.id, 60)}>
-                        +1h
-                      </button>
+
+                      <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                        {!isTiming ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            aria-label={`Start timer for ${sk.name}`}
+                            onClick={() => {
+                              setActiveSkillId(sk.id);
+                              setSkillElapsedSec(0);
+                            }}
+                            style={{ padding: '0 10px' }}
+                          >
+                            <Play size={13} aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            aria-label={`Stop and log ${sk.name}`}
+                            onClick={stopAndLogSkill}
+                            style={{ padding: '0 10px' }}
+                          >
+                            <Square size={13} aria-hidden="true" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => logSkillMinutes(sk.id, 15)}
+                        >
+                          +15m
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="progress-track">
+                      <div
+                        className={`progress-fill ${sk.track === 'restaurant' ? '' : 'warn'}`}
+                        style={{ transform: `scaleX(${pct})` }}
+                      />
+                    </div>
+
+                    {isExpanded && (
+                      <div className="disclosure-body" style={{ paddingTop: 'var(--sp-2)', gap: 'var(--sp-2)' }}>
+                        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{sk.summary}</p>
+                        <div className="meta-row">
+                          <span className="tag">Cap {sk.dailyCapMinutes}m/day</span>
+                          {sk.lastPracticed && (
+                            <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                              Last {sk.lastPracticed}
+                            </span>
+                          )}
+                        </div>
+                        <div className="tag-row">
+                          {sk.subtopics.map((st) => (
+                            <span key={st} className="tag">
+                              {st}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="row-wrap">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => logSkillMinutes(sk.id, 30)}
+                          >
+                            +30m
+                          </button>
+                          {sk.dailyCapMinutes >= 60 && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => logSkillMinutes(sk.id, 60)}
+                            >
+                              +1h
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     )}
                   </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </>
       )}
 
       {tab === 'tools' && (
         <>
-          <div className="surface-block field-group">
-            <div className="surface-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Wind size={18} color="var(--ember)" />
-                <h3 style={{ fontSize: 16 }}>Composure Breathing Pacer</h3>
+          {/* Composure Breathing Pacer */}
+          <div className="panel-section">
+            <div className="surface-row stack-xs">
+              <div className="row">
+                <Wind size={18} color="var(--b-accent)" aria-hidden="true" />
+                <h3 style={{ fontSize: 'var(--text-md)' }}>Composure Breathing Pacer</h3>
               </div>
-              <div className="input-row">
+              <div className="row">
                 <button
                   type="button"
                   className={`btn btn-sm ${breathMode === 'sigh' ? 'btn-primary' : 'btn-secondary'}`}
@@ -555,8 +853,12 @@ export const TownHallPanel: React.FC = () => {
               >
                 {breathActive ? `${phaseCountdown}s` : 'Ready'}
               </div>
-              <div style={{ fontSize: 15, fontWeight: 600 }}>
-                {breathActive ? activePhase.label : breathMode === 'sigh' ? 'Double inhale nose → long exhale' : 'Inhale 4 · Hold 4 · Exhale 4 · Hold 4'}
+              <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, textAlign: 'center' }}>
+                {breathActive
+                  ? activePhase.label
+                  : breathMode === 'sigh'
+                  ? 'Double inhale nose, then long exhale'
+                  : 'Inhale 4s / Hold 4s / Exhale 4s / Hold 4s'}
               </div>
               <button
                 type="button"
@@ -566,23 +868,25 @@ export const TownHallPanel: React.FC = () => {
                   if (!breathActive) setBreathTick(0);
                 }}
               >
-                {breathActive ? <Pause size={16} /> : <Play size={16} />}
+                {breathActive ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
                 {breathActive ? 'Pause Pacer' : 'Start Pacer'}
               </button>
             </div>
           </div>
 
-          <div className="surface-block field-group">
+          {/* Ultradian Deep Work Timer */}
+          <div className="panel-section">
             <div className="surface-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Flame size={18} color="var(--brass)" />
-                <h3 style={{ fontSize: 16 }}>Ultradian Deep Work Timer</h3>
+              <div className="row">
+                <Flame size={18} color="var(--semantic-warn)" aria-hidden="true" />
+                <h3 style={{ fontSize: 'var(--text-md)' }}>Ultradian Deep Work</h3>
               </div>
-              <div className="mono" style={{ fontSize: 22, fontWeight: 600 }}>
+              <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--b-accent-text)' }}>
                 {focusMinStr}:{focusSecStr}
               </div>
             </div>
-            <div className="tag-row">
+
+            <div className="grid-3">
               {[25, 45, 90].map((m) => (
                 <button
                   key={m}
@@ -591,6 +895,7 @@ export const TownHallPanel: React.FC = () => {
                   onClick={() => {
                     setFocusRunning(false);
                     setFocusPresetMin(m);
+                    focusLeftRef.current = m * 60;
                     setFocusLeftSec(m * 60);
                   }}
                 >
@@ -598,9 +903,10 @@ export const TownHallPanel: React.FC = () => {
                 </button>
               ))}
             </div>
+
             <div className="input-row">
-              <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={() => setFocusRunning((r) => !r)}>
-                {focusRunning ? <Pause size={16} /> : <Play size={16} />}
+              <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={toggleFocusTimer}>
+                {focusRunning ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
                 {focusRunning ? 'Pause' : 'Start Focus Block'}
               </button>
               <button
@@ -609,15 +915,16 @@ export const TownHallPanel: React.FC = () => {
                 aria-label="Reset focus timer"
                 onClick={() => {
                   setFocusRunning(false);
+                  focusLeftRef.current = focusPresetMin * 60;
                   setFocusLeftSec(focusPresetMin * 60);
                 }}
               >
-                <RotateCcw size={16} />
+                <RotateCcw size={16} aria-hidden="true" />
               </button>
             </div>
           </div>
         </>
       )}
-    </>
+    </div>
   );
 };

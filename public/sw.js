@@ -1,5 +1,12 @@
-const CACHE_NAME = 'project-phoenix-v2';
-const CORE_ASSETS = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
+const CACHE_NAME = 'project-phoenix-v3';
+const CORE_ASSETS = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './favicon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -22,6 +29,19 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Never pollute cache with transient Web Share Target query URLs (?share_title, ?share_text, ?share_url)
+  const hasShareParams = Array.from(url.searchParams.keys()).some((k) => k.startsWith('share_'));
+  if (hasShareParams) {
+    event.respondWith(
+      fetch(request).catch(() =>
+        request.mode === 'navigate'
+          ? caches.match('./index.html').then((cached) => cached || Response.error())
+          : Response.error()
+      )
+    );
+    return;
+  }
+
   event.respondWith(
     fetch(request)
       .then((response) => {
@@ -31,6 +51,14 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('./index.html')))
+      .catch(() =>
+        caches.match(request).then((cached) => {
+          if (cached) return cached;
+          if (request.mode === 'navigate') {
+            return caches.match('./index.html').then((fallback) => fallback || Response.error());
+          }
+          return Response.error();
+        })
+      )
   );
 });

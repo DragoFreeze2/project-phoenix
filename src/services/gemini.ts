@@ -1,4 +1,4 @@
-import type { PhoenixState } from '../types/phoenix';
+import type { ChatMessage, DataCenterItem, PhoenixState } from '../types/phoenix';
 
 export interface ClassifiedLinkResult {
   destination: 'kitchen' | 'datacenter';
@@ -10,53 +10,112 @@ export interface ClassifiedLinkResult {
   estimatedCalories?: number;
   estimatedProtein?: number;
   // Data Center-specific
-  dataCategory?: 'skill' | 'prompt' | 'connector' | 'workflow' | 'tool';
-  targetAgent?: 'antigravity' | 'ai-studio' | 'both';
+  dataCategory?: DataCenterItem['category'];
+  targetAgent?: DataCenterItem['targetAgent'];
   promptSnippet?: string;
   usedAI: boolean;
+  /** Optional reason when Gemini API failed/rejected and local smart match was used instead */
+  errorReason?: string;
 }
+
+export type ClassificationResult = ClassifiedLinkResult;
+
+const VALID_DESTINATIONS = new Set<ClassifiedLinkResult['destination']>(['kitchen', 'datacenter']);
+const VALID_DATA_CATEGORIES = new Set<DataCenterItem['category']>([
+  'skill',
+  'prompt',
+  'connector',
+  'workflow',
+  'tool',
+]);
+const VALID_TARGET_AGENTS = new Set<DataCenterItem['targetAgent']>(['antigravity', 'ai-studio', 'both']);
 
 const RECIPE_KEYWORDS = [
   'recipe',
+  'recipes',
   'cook',
+  'cooking',
   'kitchen',
   'chicken',
   'beef',
   'steak',
   'brisket',
+  'lamb',
+  'meat',
+  'salmon',
+  'tuna',
+  'tilapia',
+  'shrimp',
+  'fish',
+  'egg',
+  'eggs',
+  'turkey',
+  'shawarma',
+  'kabab',
+  'kebab',
   'bbq',
   'smoke',
+  'smoked',
+  'grill',
+  'grilled',
+  'braise',
+  'braised',
+  'roast',
+  'roasted',
   'protein',
   'pasta',
   'rice',
+  'taco',
+  'tacos',
+  'meal',
   'meal prep',
   'calories',
   'macro',
+  'macros',
+  'nutrition',
+  'ingredients',
   'bake',
+  'baking',
   'sauce',
   'marinade',
+  'seasoning',
+  'rub',
   'food',
   'breakfast',
+  'lunch',
   'dinner',
+  'snack',
   'salad',
   'wrap',
   'burger',
   'smoothie',
   'oats',
+  'oatmeal',
+  'apple',
+  'dairy',
+  'thai',
+  'soup',
+  'sandwich',
+  'air fryer',
 ];
 
 const AI_KEYWORDS = [
   'ai',
   'prompt',
+  'prompts',
   'claude',
   'gemini',
   'chatgpt',
   'gpt',
   'mcp',
   'connector',
+  'connectors',
   'agent',
+  'agents',
   'skill',
+  'skills',
   'workflow',
+  'workflows',
   'n8n',
   'cursor',
   'antigravity',
@@ -66,16 +125,46 @@ const AI_KEYWORDS = [
   'api',
   'automation',
   'llm',
+  'llms',
   'vercel',
   'react',
   'app',
   'saas',
+  'typescript',
+  'python',
+  'openai',
+  'anthropic',
+  'notebooklm',
 ];
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildWordBoundaryRegex(keyword: string): RegExp {
+  // Match whole word/phrase bounded by non-alphanumeric characters so short tokens
+  // like 'ai', 'app', 'api' never false-match inside 'thai', 'braised', 'apple', 'tilapia', 'dairy'.
+  return new RegExp(`(^|[^a-z0-9])${escapeRegExp(keyword)}([^a-z0-9]|$)`, 'i');
+}
+
+const RECIPE_PATTERNS = RECIPE_KEYWORDS.map(buildWordBoundaryRegex);
+const AI_PATTERNS = AI_KEYWORDS.map(buildWordBoundaryRegex);
+
+const PROMPT_RE = buildWordBoundaryRegex('prompt');
+const PROMPTS_RE = buildWordBoundaryRegex('prompts');
+const MCP_RE = buildWordBoundaryRegex('mcp');
+const CONNECTOR_RE = buildWordBoundaryRegex('connector');
+const WORKFLOW_RE = buildWordBoundaryRegex('workflow');
+const N8N_RE = buildWordBoundaryRegex('n8n');
+const AUTOMATION_RE = buildWordBoundaryRegex('automation');
+const TOOL_RE = buildWordBoundaryRegex('tool');
+const AI_STUDIO_RE = buildWordBoundaryRegex('ai studio');
+const ANTIGRAVITY_RE = buildWordBoundaryRegex('antigravity');
 
 function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
   const combined = `${url} ${note}`.toLowerCase();
-  const recipeScore = RECIPE_KEYWORDS.reduce((acc, kw) => acc + (combined.includes(kw) ? 1 : 0), 0);
-  const aiScore = AI_KEYWORDS.reduce((acc, kw) => acc + (combined.includes(kw) ? 1 : 0), 0);
+  const recipeScore = RECIPE_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
+  const aiScore = AI_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
 
   const isRecipe = recipeScore > aiScore;
   const cleanNote = note.trim();
@@ -97,11 +186,19 @@ function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
     };
   }
 
-  let dataCategory: ClassifiedLinkResult['dataCategory'] = 'skill';
-  if (combined.includes('prompt')) dataCategory = 'prompt';
-  else if (combined.includes('mcp') || combined.includes('connector')) dataCategory = 'connector';
-  else if (combined.includes('workflow') || combined.includes('n8n') || combined.includes('automation'))
+  let dataCategory: DataCenterItem['category'] = 'skill';
+  if (PROMPT_RE.test(combined) || PROMPTS_RE.test(combined)) dataCategory = 'prompt';
+  else if (MCP_RE.test(combined) || CONNECTOR_RE.test(combined)) dataCategory = 'connector';
+  else if (WORKFLOW_RE.test(combined) || N8N_RE.test(combined) || AUTOMATION_RE.test(combined))
     dataCategory = 'workflow';
+  else if (TOOL_RE.test(combined)) dataCategory = 'tool';
+
+  let targetAgent: DataCenterItem['targetAgent'] = 'both';
+  if (AI_STUDIO_RE.test(combined) && !ANTIGRAVITY_RE.test(combined)) {
+    targetAgent = 'ai-studio';
+  } else if (ANTIGRAVITY_RE.test(combined) && !AI_STUDIO_RE.test(combined)) {
+    targetAgent = 'antigravity';
+  }
 
   return {
     destination: 'datacenter',
@@ -109,7 +206,7 @@ function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
     summary: cleanNote || 'Queued in Data Center for Antigravity / AI Studio.',
     tags: ['ai-vault', dataCategory],
     dataCategory,
-    targetAgent: combined.includes('ai studio') ? 'ai-studio' : 'both',
+    targetAgent,
     promptSnippet: `Analyze this idea/video (${url || 'saved note'}) and help me apply "${fallbackTitle}" to my workflow or Project Phoenix.`,
     usedAI: false,
   };
@@ -119,11 +216,77 @@ export function classifyLinkHeuristic(url: string, note: string): ClassifiedLink
   return heuristicClassify(url, note);
 }
 
+export interface GeminiContentTurn {
+  role: 'user' | 'model';
+  parts: Array<{ text: string }>;
+}
+
+/**
+ * Sanitizes persisted Phoenix chat history for Gemini REST multi-turn payloads:
+ * - Drops welcome message, empty turns, and persisted error/offline notices.
+ * - Ensures conversation strictly begins with a 'user' turn.
+ * - Merges consecutive same-role turns so roles strictly alternate ('user' <-> 'model')
+ *   and ends cleanly with the new user prompt.
+ */
+export function sanitizeGeminiChatHistory(
+  chatHistory: ChatMessage[],
+  userPrompt: string
+): GeminiContentTurn[] {
+  const cleanPrompt = userPrompt.trim();
+  const filtered = chatHistory
+    .filter((m) => {
+      if (m.id === 'msg-welcome') return false;
+      const text = m.content.trim();
+      if (!text) return false;
+      if (m.role === 'assistant') {
+        if (/^Error talking to Gemini:/i.test(text)) return false;
+        if (/^Gemini API key isn't connected yet/i.test(text)) return false;
+      }
+      return true;
+    })
+    .slice(-12);
+
+  const turns: GeminiContentTurn[] = [];
+  for (const msg of filtered) {
+    const role: 'user' | 'model' = msg.role === 'assistant' ? 'model' : 'user';
+    const text = msg.content.trim();
+    if (turns.length === 0 && role !== 'user') {
+      // Drop leading model turns so payload strictly begins with 'user'
+      continue;
+    }
+    const last = turns[turns.length - 1];
+    if (last && last.role === role) {
+      last.parts[0].text = `${last.parts[0].text}\n\n${text}`;
+    } else {
+      turns.push({ role, parts: [{ text }] });
+    }
+  }
+
+  // Keep at most the last 8 turns while still starting on a 'user' turn
+  let bounded = turns.slice(-8);
+  while (bounded.length > 0 && bounded[0].role !== 'user') {
+    bounded = bounded.slice(1);
+  }
+
+  if (cleanPrompt) {
+    const last = bounded[bounded.length - 1];
+    if (last && last.role === 'user') {
+      if (last.parts[0].text !== cleanPrompt) {
+        last.parts[0].text = `${last.parts[0].text}\n\n${cleanPrompt}`;
+      }
+    } else {
+      bounded.push({ role: 'user', parts: [{ text: cleanPrompt }] });
+    }
+  }
+
+  return bounded;
+}
+
 async function callGemini(
   apiKey: string,
   model: string,
   systemInstruction: string,
-  contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>
+  contents: GeminiContentTurn[]
 ): Promise<string> {
   const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || 'gemini-2.5-flash';
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
@@ -188,22 +351,72 @@ Rules:
       { role: 'user', parts: [{ text: `URL: ${url || '(none)'}\nUser caption/notes: ${note || '(none)'}` }] },
     ]);
     const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
-    const parsed = JSON.parse(cleaned);
+    const parsed: unknown = JSON.parse(cleaned);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Gemini returned non-object JSON.');
+    }
+    const obj = parsed as Record<string, unknown>;
+
+    const rawDest = typeof obj.destination === 'string' ? obj.destination.trim().toLowerCase() : '';
+    const destination: ClassifiedLinkResult['destination'] = VALID_DESTINATIONS.has(
+      rawDest as ClassifiedLinkResult['destination']
+    )
+      ? (rawDest as ClassifiedLinkResult['destination'])
+      : fallback.destination;
+
+    const rawCat = typeof obj.dataCategory === 'string' ? obj.dataCategory.trim().toLowerCase() : '';
+    const dataCategory: DataCenterItem['category'] = VALID_DATA_CATEGORIES.has(
+      rawCat as DataCenterItem['category']
+    )
+      ? (rawCat as DataCenterItem['category'])
+      : (fallback.dataCategory ?? 'skill');
+
+    const rawTarget =
+      typeof obj.targetAgent === 'string'
+        ? obj.targetAgent.trim().toLowerCase()
+        : typeof obj.suggestedTarget === 'string'
+          ? obj.suggestedTarget.trim().toLowerCase()
+          : '';
+    const targetAgent: DataCenterItem['targetAgent'] = VALID_TARGET_AGENTS.has(
+      rawTarget as DataCenterItem['targetAgent']
+    )
+      ? (rawTarget as DataCenterItem['targetAgent'])
+      : (fallback.targetAgent ?? 'both');
+
+    const estimatedCalories =
+      typeof obj.estimatedCalories === 'number' && Number.isFinite(obj.estimatedCalories) && obj.estimatedCalories >= 0
+        ? Math.round(obj.estimatedCalories)
+        : undefined;
+    const estimatedProtein =
+      typeof obj.estimatedProtein === 'number' && Number.isFinite(obj.estimatedProtein) && obj.estimatedProtein >= 0
+        ? Math.round(obj.estimatedProtein)
+        : undefined;
+
     return {
-      destination: parsed.destination === 'kitchen' ? 'kitchen' : 'datacenter',
-      title: String(parsed.title || fallback.title),
-      summary: String(parsed.summary || fallback.summary),
-      tags: Array.isArray(parsed.tags) ? parsed.tags.map(String).slice(0, 5) : fallback.tags,
-      ingredients: Array.isArray(parsed.ingredients) ? parsed.ingredients.map(String) : fallback.ingredients,
-      estimatedCalories: typeof parsed.estimatedCalories === 'number' ? parsed.estimatedCalories : undefined,
-      estimatedProtein: typeof parsed.estimatedProtein === 'number' ? parsed.estimatedProtein : undefined,
-      dataCategory: parsed.dataCategory || fallback.dataCategory,
-      targetAgent: parsed.targetAgent || 'both',
-      promptSnippet: parsed.promptSnippet || fallback.promptSnippet,
+      destination,
+      title: typeof obj.title === 'string' && obj.title.trim() ? obj.title.trim() : fallback.title,
+      summary: typeof obj.summary === 'string' && obj.summary.trim() ? obj.summary.trim() : fallback.summary,
+      tags: Array.isArray(obj.tags)
+        ? obj.tags.map(String).filter((t) => t.trim().length > 0).slice(0, 5)
+        : fallback.tags,
+      ingredients: Array.isArray(obj.ingredients)
+        ? obj.ingredients.map(String).filter((i) => i.trim().length > 0)
+        : fallback.ingredients,
+      estimatedCalories,
+      estimatedProtein,
+      dataCategory,
+      targetAgent,
+      promptSnippet:
+        typeof obj.promptSnippet === 'string' && obj.promptSnippet.trim()
+          ? obj.promptSnippet.trim()
+          : fallback.promptSnippet,
       usedAI: true,
     };
-  } catch {
-    return fallback;
+  } catch (err) {
+    return {
+      ...fallback,
+      errorReason: err instanceof Error ? err.message : 'Gemini request failed — fell back to local smart match.',
+    };
   }
 }
 
@@ -254,17 +467,6 @@ You know their active buildings: Gym (Caliber-style workouts + Casio GBD-H2000 s
 Current live snapshot:
 ${context}`;
 
-  // Include recent conversation memory (last 8 turns) for real multi-turn coaching
-  const recent = state.chatHistory
-    .slice(-8)
-    .filter((m) => m.id !== 'msg-welcome')
-    .map((m) => ({
-      role: (m.role === 'assistant' ? 'model' : 'user') as 'user' | 'model',
-      parts: [{ text: m.content }],
-    }));
-
-  return callGemini(apiKey, state.settings.geminiModel || 'gemini-2.5-flash', sys, [
-    ...recent,
-    { role: 'user', parts: [{ text: userPrompt }] },
-  ]);
+  const contents = sanitizeGeminiChatHistory(state.chatHistory, userPrompt);
+  return callGemini(apiKey, state.settings.geminiModel || 'gemini-2.5-flash', sys, contents);
 }

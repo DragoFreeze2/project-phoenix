@@ -165,43 +165,12 @@ export function createInitialState(): PhoenixState {
       },
     ],
 
-    workouts: [
-      {
-        id: 'wo-sample',
-        date: today,
-        title: 'Phoenix Day 1 — Upper Strength',
-        source: 'manual',
-        durationMinutes: 45,
-        notes: 'Rebuild consistency first. Controlled reps, clean form.',
-        exercises: [
-          {
-            id: 'ex-1',
-            name: 'Incline Dumbbell Press',
-            sets: [
-              { reps: 10, weightKg: 20 },
-              { reps: 10, weightKg: 20 },
-              { reps: 8, weightKg: 22.5 },
-            ],
-          },
-          {
-            id: 'ex-2',
-            name: 'Lat Pulldown / Pull-Ups',
-            sets: [
-              { reps: 10, weightKg: 45 },
-              { reps: 10, weightKg: 45 },
-              { reps: 9, weightKg: 50 },
-            ],
-          },
-        ],
-      },
-    ],
-    dailySteps: {
-      [today]: 4200,
-    },
+    workouts: [],
+    dailySteps: {},
     measurements: [],
     gymGoals: [
-      { id: 'gg-1', title: 'Hit 10,000 steps/day (Casio GBD-H2000)', target: '10,000 steps', current: '4,200 today', completed: false },
-      { id: 'gg-2', title: '4 strength workouts per week (Caliber style)', target: '4 / week', current: '1 / 4', completed: false },
+      { id: 'gg-1', title: 'Hit 10,000 steps/day (Casio GBD-H2000)', target: '10,000 steps', current: '0 today', completed: false },
+      { id: 'gg-2', title: '4 strength workouts per week (Caliber style)', target: '4 / week', current: '0 / 4', completed: false },
     ],
     progressPhotos: [],
 
@@ -213,7 +182,7 @@ export function createInitialState(): PhoenixState {
       { id: 'stp-4', name: 'Whey Protein Shake', calories: 130, protein: 26, carbs: 3, fat: 2, meal: 'snack' },
       { id: 'stp-5', name: 'Smoked Brisket Plate (200g)', calories: 560, protein: 48, carbs: 4, fat: 38, meal: 'dinner' },
     ],
-    dailyWater: { [today]: 1.0 },
+    dailyWater: {},
     nutritionTargets: {
       calories: 2400,
       protein: 170,
@@ -313,6 +282,7 @@ export function createInitialState(): PhoenixState {
       cityLabel: 'Erbil, Kurdistan',
       latitude: 36.1911,
       longitude: 44.0092,
+      timeZone: 'Asia/Baghdad',
       method: 'MuslimWorldLeague',
       madhab: 'shafi',
       offsets: {
@@ -355,4 +325,215 @@ export function createInitialState(): PhoenixState {
       autoOrbit: false,
     },
   };
+}
+
+function isPlainRecord(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+/**
+ * Safely merges partial persisted/imported state onto a fresh baseline, validating arrays/records,
+ * safely merging nutritionTargets & prayerSettings, and optionally preserving the live Gemini API key.
+ */
+export function mergePhoenixState(
+  parsed: Partial<PhoenixState>,
+  preserveGeminiApiKey?: string
+): PhoenixState {
+  const base = createInitialState();
+
+  const incomingNutrition: Record<string, unknown> = isPlainRecord(parsed.nutritionTargets)
+    ? parsed.nutritionTargets
+    : {};
+  const incomingPrayer: Record<string, unknown> = isPlainRecord(parsed.prayerSettings)
+    ? parsed.prayerSettings
+    : {};
+  const incomingOffsets: Record<string, unknown> = isPlainRecord(incomingPrayer.offsets)
+    ? incomingPrayer.offsets
+    : {};
+  const incomingSettings: Record<string, unknown> = isPlainRecord(parsed.settings)
+    ? parsed.settings
+    : {};
+
+  const incomingKey =
+    typeof incomingSettings.geminiApiKey === 'string' ? incomingSettings.geminiApiKey.trim() : '';
+  const finalApiKey = incomingKey || (preserveGeminiApiKey?.trim() ?? '');
+
+  const incomingTimeZone =
+    typeof incomingPrayer.timeZone === 'string' && incomingPrayer.timeZone.trim()
+      ? incomingPrayer.timeZone.trim()
+      : base.prayerSettings.timeZone;
+
+  const cleanRecords = <T,>(arr: unknown, fallback: T[]): T[] =>
+    Array.isArray(arr) ? (arr.filter((item) => isPlainRecord(item)) as T[]) : fallback;
+
+  const incomingSkills = cleanRecords<PhoenixState['skills'][number]>(parsed.skills, []);
+
+  return {
+    promises: cleanRecords(parsed.promises, base.promises),
+    habits: cleanRecords(parsed.habits, base.habits),
+    reflections: isPlainRecord(parsed.reflections)
+      ? (parsed.reflections as PhoenixState['reflections'])
+      : base.reflections,
+    skills: incomingSkills.length > 0 ? incomingSkills : base.skills,
+
+    workouts: cleanRecords(parsed.workouts, base.workouts),
+    dailySteps: isPlainRecord(parsed.dailySteps)
+      ? (parsed.dailySteps as PhoenixState['dailySteps'])
+      : base.dailySteps,
+    measurements: cleanRecords(parsed.measurements, base.measurements),
+    gymGoals: cleanRecords(parsed.gymGoals, base.gymGoals),
+    progressPhotos: cleanRecords(parsed.progressPhotos, base.progressPhotos),
+
+    foodEntries: cleanRecords(parsed.foodEntries, base.foodEntries),
+    customStaples: cleanRecords(parsed.customStaples, base.customStaples),
+    dailyWater: isPlainRecord(parsed.dailyWater)
+      ? (parsed.dailyWater as PhoenixState['dailyWater'])
+      : base.dailyWater,
+    nutritionTargets: {
+      ...base.nutritionTargets,
+      ...(incomingNutrition as Partial<PhoenixState['nutritionTargets']>),
+    },
+    recipes: cleanRecords(parsed.recipes, base.recipes),
+
+    restaurantTasks: cleanRecords(parsed.restaurantTasks, base.restaurantTasks),
+    outreachContacts: cleanRecords(parsed.outreachContacts, base.outreachContacts),
+    salesRepsLogged:
+      typeof parsed.salesRepsLogged === 'number' && Number.isFinite(parsed.salesRepsLogged) && parsed.salesRepsLogged >= 0
+        ? parsed.salesRepsLogged
+        : base.salesRepsLogged,
+
+    dataCenterItems: cleanRecords(parsed.dataCenterItems, base.dataCenterItems),
+    aiProjects: cleanRecords(parsed.aiProjects, base.aiProjects),
+
+    prayerSettings: {
+      ...base.prayerSettings,
+      ...(incomingPrayer as Partial<PhoenixState['prayerSettings']>),
+      timeZone: incomingTimeZone,
+      offsets: {
+        ...base.prayerSettings.offsets,
+        ...(incomingOffsets as Partial<PhoenixState['prayerSettings']['offsets']>),
+      },
+    },
+    prayersCompleted: isPlainRecord(parsed.prayersCompleted)
+      ? (parsed.prayersCompleted as PhoenixState['prayersCompleted'])
+      : base.prayersCompleted,
+
+    dojoSessions: cleanRecords(parsed.dojoSessions, base.dojoSessions),
+    kickUpMilestones: cleanRecords(parsed.kickUpMilestones, base.kickUpMilestones),
+
+    chatHistory: cleanRecords(parsed.chatHistory, base.chatHistory),
+    settings: {
+      ...base.settings,
+      ...(incomingSettings as Partial<PhoenixState['settings']>),
+      geminiApiKey: finalApiKey,
+    },
+  };
+}
+
+export function parseAndMergeBackup(
+  jsonStr: string,
+  liveGeminiApiKey = ''
+): { ok: true; state: PhoenixState } | { ok: false; error: string } {
+  if (jsonStr.length > 2_000_000) {
+    return { ok: false, error: 'Backup file exceeds 2 MB limit.' };
+  }
+  try {
+    const parsed: unknown = JSON.parse(jsonStr, (key, val) =>
+      key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : val
+    );
+    if (!isPlainRecord(parsed) || !Array.isArray(parsed.skills)) {
+      return { ok: false, error: 'File does not look like a Project Phoenix backup.' };
+    }
+    const merged = mergePhoenixState(parsed as Partial<PhoenixState>, liveGeminiApiKey);
+    return { ok: true, state: merged };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Invalid JSON file.' };
+  }
+}
+
+export function computePhoenixMetrics(
+  state: PhoenixState,
+  todayKey: string
+): {
+  phoenixScore: number;
+  buildingVitality: Record<PhoenixState['promises'][number]['category'], number>;
+} {
+  const todayPromises = state.promises.filter((p) => p.date === todayKey);
+  const promisesRatio =
+    todayPromises.length > 0
+      ? todayPromises.filter((p) => p.status === 'kept').length / todayPromises.length
+      : 0;
+
+  const habitsDone = state.habits.filter((h) => h.completedDates.includes(todayKey)).length;
+  const habitsRatio = state.habits.length > 0 ? habitsDone / state.habits.length : 0;
+  const townhallRatio = Math.min(1, promisesRatio * 0.6 + habitsRatio * 0.4);
+
+  const prayersDone = (state.prayersCompleted[todayKey] ?? []).length;
+  const masjidRatio = Math.min(1, prayersDone / 5);
+
+  const stepsToday = state.dailySteps[todayKey] ?? 0;
+  const workedOutToday = state.workouts.some((w) => w.date === todayKey);
+  const gymRatio = Math.min(
+    1,
+    (stepsToday / Math.max(1, state.settings.stepGoal)) * 0.6 + (workedOutToday ? 0.5 : 0)
+  );
+
+  const todayFoods = state.foodEntries.filter((f) => f.date === todayKey);
+  const protein = todayFoods.reduce((s, f) => s + f.protein, 0);
+  const kitchenRatio = Math.min(
+    1,
+    (protein / Math.max(1, state.nutritionTargets.protein)) * 0.7 + (todayFoods.length > 0 ? 0.3 : 0)
+  );
+
+  // Restaurant HQ: tasks + sales reps + Erbil outreach engagement + voice/restaurant skill practice
+  const doneRest = state.restaurantTasks.filter((t) => t.done).length;
+  const taskRatio = state.restaurantTasks.length > 0 ? doneRest / state.restaurantTasks.length : 0;
+  const repsRatio = Math.min(1, Math.max(0, state.salesRepsLogged) / 5);
+  const activeOutreach = state.outreachContacts.filter((c) => c.status !== 'to-contact').length;
+  const outreachRatio =
+    state.outreachContacts.length > 0 ? Math.min(1, activeOutreach / state.outreachContacts.length) : 0;
+  const voiceSkill = state.skills.find((s) => s.id === 'sk-voice');
+  const restPracticedToday = state.skills.some((s) => s.track === 'restaurant' && s.lastPracticed === todayKey);
+  const voiceRatio = restPracticedToday ? 1 : Math.min(1, (voiceSkill?.loggedMinutes ?? 0) / 30);
+  const restaurantRatio = Math.min(
+    1,
+    taskRatio * 0.45 + repsRatio * 0.25 + outreachRatio * 0.15 + voiceRatio * 0.25
+  );
+
+  // Data Center: sent/archived inbox items + routed items + shipped AI projects
+  const processedDc = state.dataCenterItems.filter((d) => d.status === 'sent' || d.status === 'archived').length;
+  const processedRatio = state.dataCenterItems.length > 0 ? processedDc / state.dataCenterItems.length : 0;
+  const userRoutedBonus = Math.min(1, Math.max(0, state.dataCenterItems.length - 1) / 3) * 0.35;
+  const shippedProjectBonus = state.aiProjects.some((p) => p.status === 'shipped') ? 0.25 : 0;
+  const datacenterRatio = Math.min(1, processedRatio * 0.65 + userRoutedBonus + shippedProjectBonus);
+
+  const dojoToday = state.dojoSessions.some((s) => s.date === todayKey);
+  const kuDone = state.kickUpMilestones.filter((m) => m.done).length;
+  const dojoRatio = Math.min(
+    1,
+    (dojoToday ? 0.6 : 0) + (kuDone / Math.max(1, state.kickUpMilestones.length)) * 0.5
+  );
+
+  const vitality = {
+    townhall: townhallRatio,
+    masjid: masjidRatio,
+    gym: gymRatio,
+    kitchen: kitchenRatio,
+    restaurant: restaurantRatio,
+    datacenter: datacenterRatio,
+    dojo: dojoRatio,
+  };
+
+  // All 7 buildings contribute to the 0-100 Phoenix momentum score (weights sum to 100)
+  const score = Math.round(
+    townhallRatio * 25 +
+      masjidRatio * 23 +
+      gymRatio * 14 +
+      kitchenRatio * 13 +
+      restaurantRatio * 10 +
+      datacenterRatio * 8 +
+      dojoRatio * 7
+  );
+
+  return { phoenixScore: Math.min(100, Math.max(0, score)), buildingVitality: vitality };
 }

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Check, Compass, MapPin, RotateCcw } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Compass, MapPin, RotateCcw } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import {
   computePrayerSchedule,
+  DEFAULT_PRAYER_TIMEZONE,
   formatTime12h,
   PRAYER_METHOD_LABELS,
 } from '../../services/prayers';
@@ -12,11 +13,20 @@ import { playWarmChime } from '../../utils/sound';
 
 export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
   const { state, todayKey, updateState } = usePhoenix();
-  const [locStatus, setLocStatus] = useState<string>('');
+  const [locStatus, setLocStatus] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+
+  // Non-snapping local draft overrides for coordinates & IANA timezone
+  const [latOverride, setLatDraft] = useState<string | null>(null);
+  const [lonOverride, setLonDraft] = useState<string | null>(null);
+  const [tzOverride, setTzDraft] = useState<string | null>(null);
+  const latDraft = latOverride ?? String(state.prayerSettings.latitude);
+  const lonDraft = lonOverride ?? String(state.prayerSettings.longitude);
+  const tzDraft = tzOverride ?? (state.prayerSettings.timeZone ?? DEFAULT_PRAYER_TIMEZONE);
 
   const schedule = computePrayerSchedule(state.prayerSettings, now);
   const prayedToday = state.prayersCompleted[todayKey] ?? [];
+  const activeTimeZone = schedule.timeZone;
 
   const togglePrayed = (key: PrayerName) => {
     const wasDone = prayedToday.includes(key);
@@ -60,6 +70,43 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
     }));
   };
 
+  const commitLatitude = (raw: string) => {
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed)) {
+      setLatDraft(null);
+      return;
+    }
+    const clamped = Number(clampNumber(parsed, -90, 90, state.prayerSettings.latitude).toFixed(4));
+    setLatDraft(null);
+    updateState((prev) => ({
+      ...prev,
+      prayerSettings: { ...prev.prayerSettings, latitude: clamped },
+    }));
+  };
+
+  const commitLongitude = (raw: string) => {
+    const parsed = parseFloat(raw);
+    if (!Number.isFinite(parsed)) {
+      setLonDraft(null);
+      return;
+    }
+    const clamped = Number(clampNumber(parsed, -180, 180, state.prayerSettings.longitude).toFixed(4));
+    setLonDraft(null);
+    updateState((prev) => ({
+      ...prev,
+      prayerSettings: { ...prev.prayerSettings, longitude: clamped },
+    }));
+  };
+
+  const commitTimeZone = (raw: string) => {
+    const trimmed = raw.trim() || DEFAULT_PRAYER_TIMEZONE;
+    setTzDraft(null);
+    updateState((prev) => ({
+      ...prev,
+      prayerSettings: { ...prev.prayerSettings, timeZone: trimmed },
+    }));
+  };
+
   const detectGps = () => {
     if (!navigator.geolocation) {
       setLocStatus('Geolocation is unavailable in this browser.');
@@ -70,6 +117,10 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
       (pos) => {
         const lat = Number(pos.coords.latitude.toFixed(4));
         const lon = Number(pos.coords.longitude.toFixed(4));
+        const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_PRAYER_TIMEZONE;
+        setLatDraft(String(lat));
+        setLonDraft(String(lon));
+        setTzDraft(detectedTz);
         updateState((prev) => ({
           ...prev,
           prayerSettings: {
@@ -77,6 +128,7 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
             cityLabel: `GPS (${lat}, ${lon})`,
             latitude: lat,
             longitude: lon,
+            timeZone: detectedTz,
           },
         }));
         setLocStatus('Location updated to your current GPS.');
@@ -89,48 +141,56 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
   };
 
   return (
-    <>
-      <div className="surface-block">
+    <div className="panel-stack">
+      {/* Atmospheric Next Prayer Hero Card */}
+      <div className="surface-block" style={{ borderColor: 'var(--b-accent-border)' }}>
         <div className="surface-row">
-          <div>
-            <div className="section-label" style={{ marginBottom: 4 }}>
-              Next prayer · {state.prayerSettings.cityLabel}
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div className="meta-row" style={{ marginBottom: 6 }}>
+              <span style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>{state.prayerSettings.cityLabel}</span>
+              <span className="tag tag-accent mono">{activeTimeZone}</span>
             </div>
-            <h3 style={{ fontSize: 22 }}>
+            <h3 style={{ fontSize: 'var(--text-xl)', lineHeight: 1.15 }}>
               {schedule.nextPrayer ? schedule.nextPrayer.label : 'Fajr'}
             </h3>
-            <div className="list-item-meta">
-              {schedule.nextPrayer ? formatTime12h(schedule.nextPrayer.adjustedTime) : ''} · in{' '}
-              <span className="mono" style={{ color: 'var(--brass-text)' }}>
-                {schedule.countdownLabel}
+            <div className="meta-row" style={{ marginTop: 6 }}>
+              <span className="mono" style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-primary)' }}>
+                {schedule.nextPrayer ? formatTime12h(schedule.nextPrayer.adjustedTime, activeTimeZone) : ''}
               </span>
+              <span className="tag tag-accent mono">in {schedule.countdownLabel}</span>
             </div>
           </div>
 
-          {/* Crisp SVG Qibla Compass Dial */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          {/* Fully Tokenized Qibla SVG Compass */}
+          <div className="row" style={{ gap: 'var(--sp-3)', flexShrink: 0 }}>
             <div style={{ textAlign: 'right' }}>
-              <div className="mono" style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--brass-text)' }}>
+              <div className="mono" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--b-accent-text)' }}>
                 {schedule.qiblaDegrees}° {schedule.qiblaCardinal}
               </div>
-              <div className="list-item-meta">Qibla · {prayedToday.length}/5</div>
+              <div className="meta-row" style={{ justifyContent: 'flex-end', marginTop: 3 }}>
+                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Qibla</span>
+                <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
+                  {prayedToday.length}/5
+                </span>
+              </div>
             </div>
-            <svg width="46" height="46" viewBox="0 0 46 46" aria-label={`Qibla bearing ${schedule.qiblaDegrees} degrees`}>
-              <circle cx="23" cy="23" r="20" fill="none" stroke="rgba(210,162,88,0.28)" strokeWidth="1.5" />
-              <text x="23" y="9" textAnchor="middle" fill="#988e82" fontSize="7" fontWeight="600">
+            <svg width="48" height="48" viewBox="0 0 48 48" aria-label={`Qibla bearing ${schedule.qiblaDegrees} degrees ${schedule.qiblaCardinal}`}>
+              <circle cx="24" cy="24" r="21" fill="none" stroke="var(--b-accent-border)" strokeWidth="1.5" />
+              <circle cx="24" cy="24" r="17" fill="none" stroke="var(--line-subtle)" strokeWidth="1" />
+              <text x="24" y="9.5" textAnchor="middle" fill="var(--ink-muted)" fontSize="7" fontWeight="600">
                 N
               </text>
-              <g transform={`rotate(${schedule.qiblaDegrees} 23 23)`}>
-                <polygon points="23,7 26.5,23 23,20.5 19.5,23" fill="#d2a258" />
-                <polygon points="23,39 25.5,23 23,25.5 20.5,23" fill="rgba(244,238,230,0.22)" />
+              <g transform={`rotate(${schedule.qiblaDegrees} 24 24)`}>
+                <polygon points="24,8 27.5,24 24,21.5 20.5,24" fill="var(--b-accent)" />
+                <polygon points="24,40 26.5,24 24,26.5 21.5,24" fill="var(--line-strong)" />
               </g>
-              <circle cx="23" cy="23" r="2.2" fill="#f4eee6" />
+              <circle cx="24" cy="24" r="2.2" fill="var(--ink-primary)" />
             </svg>
           </div>
         </div>
 
         {/* 7-Day Prayer Consistency Strip */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 6, marginTop: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6, marginTop: 'var(--sp-4)' }}>
           {Array.from({ length: 7 }, (_, i) => {
             const d = new Date(`${todayKey}T12:00:00`);
             d.setDate(d.getDate() - (6 - i));
@@ -143,11 +203,17 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
                   style={{
                     height: 6,
                     borderRadius: 4,
-                    background: count === 5 ? 'var(--sage)' : count > 0 ? 'var(--brass)' : 'var(--bg-track)',
+                    background: count === 5 ? 'var(--semantic-ok)' : count > 0 ? 'var(--b-accent)' : 'var(--bg-track)',
                     marginBottom: 4,
                   }}
                 />
-                <span className="mono" style={{ fontSize: 10.5, color: key === todayKey ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 'var(--text-xs)',
+                    color: key === todayKey ? 'var(--ink-primary)' : 'var(--ink-muted)',
+                  }}
+                >
                   {dayLabel} {count}/5
                 </span>
               </div>
@@ -156,49 +222,78 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
         </div>
       </div>
 
+      {/* Prayer Timetable Header */}
       <div className="surface-row">
-        <div className="section-label" style={{ marginBottom: 0 }}>
-          Today’s times & per-prayer minute offsets
-        </div>
+        <span className="field-label">Today’s Timetable & Offsets</span>
         <button type="button" className="btn btn-ghost btn-sm" onClick={resetOffsets}>
-          <RotateCcw size={13} /> Reset offsets
+          <RotateCcw size={13} aria-hidden="true" /> Reset offsets
         </button>
       </div>
 
+      {/* 6-Row Prayer Timetable */}
       <div className="list-stack">
         {schedule.prayers.map((p) => {
           const isNext = schedule.nextPrayer?.key === p.key && !schedule.nextPrayer.label.includes('Tomorrow');
           const isDone = prayedToday.includes(p.key);
           const offsetStr = p.offsetMinutes === 0 ? '0m' : `${p.offsetMinutes > 0 ? '+' : ''}${p.offsetMinutes}m`;
+          const adjustedText = formatTime12h(p.adjustedTime, activeTimeZone);
+          const baseText = formatTime12h(p.baseTime, activeTimeZone);
 
           return (
             <div key={p.key} className={`prayer-row ${isNext ? 'next' : ''}`}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+              <div className="row" style={{ gap: 'var(--sp-2)', minWidth: 0, flex: 1 }}>
                 {p.isObligatory ? (
                   <button
                     type="button"
+                    className="check-hit"
                     aria-label={`Mark ${p.label} prayed`}
-                    className={`check-circle ${isDone ? 'checked' : ''}`}
                     onClick={() => togglePrayed(p.key)}
                   >
-                    {isDone && <Check size={14} />}
+                    <span className={`check-circle ${isDone ? 'checked' : ''}`}>
+                      {isDone && <Check size={13} aria-hidden="true" />}
+                    </span>
                   </button>
                 ) : (
-                  <div style={{ width: 26, display: 'flex', justifyContent: 'center', color: 'var(--text-muted)' }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      margin: '-9px 0 -9px -9px',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--ink-muted)',
+                      flexShrink: 0,
+                    }}
+                    aria-hidden="true"
+                  >
                     <Compass size={16} />
                   </div>
                 )}
 
-                <div>
-                  <div style={{ fontWeight: 600, fontSize: 15 }}>
-                    {p.label}{' '}
-                    <span style={{ color: 'var(--text-muted)', fontWeight: 400, marginLeft: 4 }}>{p.arabic}</span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="row" style={{ gap: 8 }}>
+                    <span style={{ fontWeight: 600, fontSize: 'var(--text-base)', color: 'var(--ink-primary)' }}>
+                      {p.label}
+                    </span>
+                    <span className="arabic-text" style={{ fontSize: 'var(--text-base)', color: 'var(--ink-muted)' }}>
+                      {p.arabic}
+                    </span>
                   </div>
-                  <div className="mono" style={{ fontSize: 14, color: isNext ? 'var(--brass-text)' : 'var(--text-secondary)' }}>
-                    {formatTime12h(p.adjustedTime)}
+                  <div className="meta-row" style={{ marginTop: 2 }}>
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: 'var(--text-sm)',
+                        fontWeight: 600,
+                        color: isNext ? 'var(--b-accent-text)' : 'var(--ink-secondary)',
+                      }}
+                    >
+                      {adjustedText}
+                    </span>
                     {p.offsetMinutes !== 0 && (
-                      <span style={{ fontSize: 11.5, color: 'var(--text-muted)', marginLeft: 6 }}>
-                        (base {formatTime12h(p.baseTime)})
+                      <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                        base {baseText}
                       </span>
                     )}
                   </div>
@@ -229,116 +324,143 @@ export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
         })}
       </div>
 
-      <button
-        type="button"
-        className="btn btn-secondary"
-        onClick={() => setShowSettings((s) => !s)}
-      >
-        <MapPin size={16} />
-        {showSettings ? 'Hide Location & Calculation Method' : 'Location & Calculation Settings'}
-      </button>
+      {/* Collapsible Location & Calculation Settings */}
+      <div className="panel-section">
+        <button
+          type="button"
+          className="disclosure-bar"
+          aria-expanded={showSettings}
+          onClick={() => setShowSettings((s) => !s)}
+        >
+          <span className="row">
+            <MapPin size={15} color="var(--b-accent-text)" aria-hidden="true" />
+            <span>Location & Calculation Settings</span>
+          </span>
+          {showSettings ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+        </button>
 
-      {showSettings && (
-        <div className="surface-block field-group">
-          <div className="surface-row">
-            <span className="field-label">Coordinates & City</span>
-            <button type="button" className="btn btn-primary btn-sm" onClick={detectGps}>
-              <MapPin size={14} /> Use GPS
-            </button>
-          </div>
-          {locStatus && <div className="list-item-meta">{locStatus}</div>}
+        {showSettings && (
+          <div className="disclosure-body">
+            <div className="surface-row">
+              <span className="field-label">Coordinates & City</span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={detectGps}>
+                <MapPin size={14} aria-hidden="true" /> Use GPS
+              </button>
+            </div>
+            {locStatus && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{locStatus}</div>}
 
-          <label className="field-group">
-            <span className="field-label">City Label</span>
-            <input
-              className="input"
-              value={state.prayerSettings.cityLabel}
-              onChange={(e) =>
-                updateState((prev) => ({
-                  ...prev,
-                  prayerSettings: { ...prev.prayerSettings, cityLabel: e.target.value },
-                }))
-              }
-            />
-          </label>
-
-          <div className="input-grid-2">
             <label className="field-group">
-              <span className="field-label">Latitude</span>
+              <span className="field-label">City Label</span>
               <input
-                type="number"
-                step="0.0001"
-                className="input mono"
-                value={state.prayerSettings.latitude}
+                className="input"
+                value={state.prayerSettings.cityLabel}
                 onChange={(e) =>
                   updateState((prev) => ({
                     ...prev,
-                    prayerSettings: {
-                      ...prev.prayerSettings,
-                      latitude: clampNumber(parseFloat(e.target.value), -90, 90, prev.prayerSettings.latitude),
-                    },
+                    prayerSettings: { ...prev.prayerSettings, cityLabel: e.target.value },
                   }))
                 }
               />
             </label>
+
+            <div className="grid-2">
+              <label className="field-group">
+                <span className="field-label">Latitude</span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  className="input mono"
+                  value={latDraft}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLatDraft(val);
+                    const parsed = parseFloat(val);
+                    if (Number.isFinite(parsed) && parsed >= -90 && parsed <= 90) {
+                      updateState((prev) => ({
+                        ...prev,
+                        prayerSettings: { ...prev.prayerSettings, latitude: parsed },
+                      }));
+                    }
+                  }}
+                  onBlur={() => commitLatitude(latDraft)}
+                />
+              </label>
+              <label className="field-group">
+                <span className="field-label">Longitude</span>
+                <input
+                  type="number"
+                  step="0.0001"
+                  className="input mono"
+                  value={lonDraft}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setLonDraft(val);
+                    const parsed = parseFloat(val);
+                    if (Number.isFinite(parsed) && parsed >= -180 && parsed <= 180) {
+                      updateState((prev) => ({
+                        ...prev,
+                        prayerSettings: { ...prev.prayerSettings, longitude: parsed },
+                      }));
+                    }
+                  }}
+                  onBlur={() => commitLongitude(lonDraft)}
+                />
+              </label>
+            </div>
+
             <label className="field-group">
-              <span className="field-label">Longitude</span>
+              <span className="field-label">Timezone (IANA)</span>
               <input
-                type="number"
-                step="0.0001"
                 className="input mono"
-                value={state.prayerSettings.longitude}
+                placeholder={DEFAULT_PRAYER_TIMEZONE}
+                value={tzDraft}
+                onChange={(e) => setTzDraft(e.target.value)}
+                onBlur={() => commitTimeZone(tzDraft)}
+              />
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                Active zone: {activeTimeZone}
+              </span>
+            </label>
+
+            <label className="field-group">
+              <span className="field-label">Calculation Method</span>
+              <select
+                className="select"
+                value={state.prayerSettings.method}
                 onChange={(e) =>
                   updateState((prev) => ({
                     ...prev,
-                    prayerSettings: {
-                      ...prev.prayerSettings,
-                      longitude: clampNumber(parseFloat(e.target.value), -180, 180, prev.prayerSettings.longitude),
-                    },
+                    prayerSettings: { ...prev.prayerSettings, method: e.target.value as PrayerMethodKey },
                   }))
                 }
-              />
+              >
+                {(Object.keys(PRAYER_METHOD_LABELS) as PrayerMethodKey[]).map((k) => (
+                  <option key={k} value={k}>
+                    {PRAYER_METHOD_LABELS[k]}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="field-group">
+              <span className="field-label">Asr Madhab</span>
+              <select
+                className="select"
+                value={state.prayerSettings.madhab}
+                onChange={(e) =>
+                  updateState((prev) => ({
+                    ...prev,
+                    prayerSettings: { ...prev.prayerSettings, madhab: e.target.value as 'shafi' | 'hanafi' },
+                  }))
+                }
+              >
+                <option value="shafi">Standard (Shafi / Maliki / Hanbali)</option>
+                <option value="hanafi">Hanafi</option>
+              </select>
             </label>
           </div>
-
-          <label className="field-group">
-            <span className="field-label">Calculation Method</span>
-            <select
-              className="select"
-              value={state.prayerSettings.method}
-              onChange={(e) =>
-                updateState((prev) => ({
-                  ...prev,
-                  prayerSettings: { ...prev.prayerSettings, method: e.target.value as PrayerMethodKey },
-                }))
-              }
-            >
-              {(Object.keys(PRAYER_METHOD_LABELS) as PrayerMethodKey[]).map((k) => (
-                <option key={k} value={k}>
-                  {PRAYER_METHOD_LABELS[k]}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="field-group">
-            <span className="field-label">Asr Madhab</span>
-            <select
-              className="select"
-              value={state.prayerSettings.madhab}
-              onChange={(e) =>
-                updateState((prev) => ({
-                  ...prev,
-                  prayerSettings: { ...prev.prayerSettings, madhab: e.target.value as 'shafi' | 'hanafi' },
-                }))
-              }
-            >
-              <option value="shafi">Standard (Shafi / Maliki / Hanbali)</option>
-              <option value="hanafi">Hanafi</option>
-            </select>
-          </label>
-        </div>
-      )}
-    </>
+        )}
+      </div>
+    </div>
   );
 };

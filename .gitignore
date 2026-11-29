@@ -25,3 +25,9 @@ dist-ssr
 
 graphify-out/
 .graphify_*
+.agents/
+__pycache__/
+*.pyc
+PROJECT.md
+TEST_INFRA.md
+TEST_READY.md

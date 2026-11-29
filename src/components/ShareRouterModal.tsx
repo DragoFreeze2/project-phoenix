@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChefHat, Layers, Link2, Server, Sparkles, X } from 'lucide-react';
+import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { classifyLinkHeuristic, classifySharedVideo, type ClassifiedLinkResult } from '../services/gemini';
 import { usePhoenix } from '../store/phoenixContext';
-import type { BuildingId } from '../types/phoenix';
+import type { BuildingId, DataCenterItem, RecipeItem } from '../types/phoenix';
 import { extractFirstUrl, newId, sanitizeHttpUrl } from '../utils/safety';
 import { playWarmChime } from '../utils/sound';
 
@@ -12,6 +13,8 @@ interface ShareRouterModalProps {
   onClose: () => void;
   onRouted: (building: BuildingId) => void;
 }
+
+type ClassificationWithOptionalReason = ClassifiedLinkResult & { errorReason?: string };
 
 export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
   initialUrl = '',
@@ -24,7 +27,10 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [noteInput, setNoteInput] = useState(initialNote);
   const [analyzing, setAnalyzing] = useState(false);
-  const [result, setResult] = useState<ClassifiedLinkResult | null>(null);
+  const [result, setResult] = useState<ClassificationWithOptionalReason | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useModalFocusTrap(dialogRef, true);
 
   // Bulk Telegram/WhatsApp Saved Messages paste
   const [bulkText, setBulkText] = useState('');
@@ -35,12 +41,12 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
     if (!cleanUrl && !n.trim()) return;
     setAnalyzing(true);
     try {
-      const classified = await classifySharedVideo(
+      const classified = (await classifySharedVideo(
         cleanUrl,
         n.trim(),
         state.settings.geminiApiKey,
         state.settings.geminiModel
-      );
+      )) as ClassificationWithOptionalReason;
       setResult(classified);
       if (cleanUrl && !u) setUrlInput(cleanUrl);
     } finally {
@@ -60,7 +66,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
       state.settings.geminiApiKey,
       state.settings.geminiModel
     ).then((classified) => {
-      if (!cancelled) setResult(classified);
+      if (!cancelled) setResult(classified as ClassificationWithOptionalReason);
     });
     return () => {
       cancelled = true;
@@ -73,42 +79,38 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
     playWarmChime(state.settings.soundEnabled);
 
     if (result.destination === 'kitchen') {
+      const newRecipe: RecipeItem = {
+        id: newId('rec'),
+        title: result.title,
+        sourceUrl: safeUrl,
+        tags: result.tags,
+        ingredients: result.ingredients ?? [],
+        notes: result.summary,
+        calories: result.estimatedCalories,
+        protein: result.estimatedProtein,
+        createdAt: todayKey,
+      };
       updateState((prev) => ({
         ...prev,
-        recipes: [
-          {
-            id: newId('rec'),
-            title: result.title,
-            sourceUrl: safeUrl,
-            tags: result.tags,
-            ingredients: result.ingredients ?? [],
-            notes: result.summary,
-            calories: result.estimatedCalories,
-            protein: result.estimatedProtein,
-            createdAt: todayKey,
-          },
-          ...prev.recipes,
-        ],
+        recipes: [newRecipe, ...prev.recipes],
       }));
       onRouted('kitchen');
     } else {
+      const newItem: DataCenterItem = {
+        id: newId('dc'),
+        title: result.title,
+        url: safeUrl,
+        category: result.dataCategory ?? 'skill',
+        targetAgent: result.targetAgent ?? 'both',
+        summary: result.summary,
+        promptSnippet:
+          result.promptSnippet ?? `Review "${result.title}" and apply it to my workflow.`,
+        status: 'inbox',
+        createdAt: todayKey,
+      };
       updateState((prev) => ({
         ...prev,
-        dataCenterItems: [
-          {
-            id: newId('dc'),
-            title: result.title,
-            url: safeUrl,
-            category: result.dataCategory ?? 'skill',
-            targetAgent: result.targetAgent ?? 'both',
-            summary: result.summary,
-            promptSnippet:
-              result.promptSnippet ?? `Review "${result.title}" and apply it to my workflow.`,
-            status: 'inbox',
-            createdAt: todayKey,
-          },
-          ...prev.dataCenterItems,
-        ],
+        dataCenterItems: [newItem, ...prev.dataCenterItems],
       }));
       onRouted('datacenter');
     }
@@ -123,75 +125,108 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
       .slice(0, 40);
     if (lines.length === 0) return;
 
-    let kitchenCount = 0;
-    let dcCount = 0;
+    const addedRecipes: RecipeItem[] = [];
+    const addedDc: DataCenterItem[] = [];
 
-    updateState((prev) => {
-      const nextRecipes = [...prev.recipes];
-      const nextDc = [...prev.dataCenterItems];
+    for (const line of lines) {
+      const url = extractFirstUrl(line);
+      const rawMatch = line.match(/https?:\/\/[^\s<>"']+/i)?.[0] ?? url;
+      const note = rawMatch ? line.replace(rawMatch, '').trim() : line;
+      const cls = classifyLinkHeuristic(url, note);
 
-      for (const line of lines) {
-        const url = extractFirstUrl(line);
-        const note = line.replace(url, '').trim();
-        const cls = classifyLinkHeuristic(url, note);
-        if (cls.destination === 'kitchen') {
-          kitchenCount += 1;
-          nextRecipes.unshift({
-            id: newId('rec'),
-            title: cls.title,
-            sourceUrl: url,
-            tags: cls.tags,
-            ingredients: cls.ingredients ?? [],
-            notes: cls.summary,
-            createdAt: todayKey,
-          });
-        } else {
-          dcCount += 1;
-          nextDc.unshift({
-            id: newId('dc'),
-            title: cls.title,
-            url,
-            category: cls.dataCategory ?? 'skill',
-            targetAgent: cls.targetAgent ?? 'both',
-            summary: cls.summary,
-            promptSnippet: cls.promptSnippet ?? `Review "${cls.title}"`,
-            status: 'inbox',
-            createdAt: todayKey,
-          });
-        }
+      if (cls.destination === 'kitchen') {
+        addedRecipes.unshift({
+          id: newId('rec'),
+          title: cls.title,
+          sourceUrl: url,
+          tags: cls.tags,
+          ingredients: cls.ingredients ?? [],
+          notes: cls.summary,
+          createdAt: todayKey,
+        });
+      } else {
+        addedDc.unshift({
+          id: newId('dc'),
+          title: cls.title,
+          url,
+          category: cls.dataCategory ?? 'skill',
+          targetAgent: cls.targetAgent ?? 'both',
+          summary: cls.summary,
+          promptSnippet: cls.promptSnippet ?? `Review "${cls.title}"`,
+          status: 'inbox',
+          createdAt: todayKey,
+        });
       }
-      return { ...prev, recipes: nextRecipes, dataCenterItems: nextDc };
-    });
+    }
+
+    const kitchenCount = addedRecipes.length;
+    const dcCount = addedDc.length;
+
+    updateState((prev) => ({
+      ...prev,
+      recipes: [...addedRecipes, ...prev.recipes],
+      dataCenterItems: [...addedDc, ...prev.dataCenterItems],
+    }));
 
     playWarmChime(state.settings.soundEnabled);
     setBulkText('');
-    setBulkSummary(`Sorted ${lines.length} saved links → ${kitchenCount} to Kitchen, ${dcCount} to Data Center.`);
+    setBulkSummary(`Sorted ${lines.length} saved links: ${kitchenCount} to Kitchen, ${dcCount} to Data Center.`);
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Smart Video Link Router">
-      <div className="modal-card">
+    <div
+      className="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-router-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} tabIndex={-1} className="modal-card" data-building={result?.destination ?? 'townhall'}>
         <div className="sheet-header">
           <div className="sheet-title-wrap">
             <div className="sheet-icon-box">
-              <Link2 size={19} />
+              <Link2 size={19} aria-hidden="true" />
             </div>
             <div>
-              <h2>Smart Reel Router</h2>
+              <h2 id="share-router-title">Smart Reel Router</h2>
               <div className="sheet-subtitle">Auto-sort shared links to Kitchen or Data Center</div>
             </div>
           </div>
           <button type="button" className="sheet-close-btn" aria-label="Close router" onClick={onClose}>
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
         <div className="sheet-body">
-          <div className="tabs-row" role="tablist" aria-label="Router mode">
-            <button type="button" className={`tab-btn ${mode === 'single' ? 'active' : ''}`} onClick={() => setMode('single')}>
+          <div
+            className="tab-bar"
+            role="tablist"
+            aria-label="Router mode"
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                e.preventDefault();
+                setMode((prev) => (prev === 'single' ? 'bulk' : 'single'));
+              }
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'single'}
+              className={`tab-btn ${mode === 'single' ? 'active' : ''}`}
+              onClick={() => setMode('single')}
+            >
               Single Reel
             </button>
-            <button type="button" className={`tab-btn ${mode === 'bulk' ? 'active' : ''}`} onClick={() => setMode('bulk')}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'bulk'}
+              className={`tab-btn ${mode === 'bulk' ? 'active' : ''}`}
+              onClick={() => setMode('bulk')}
+            >
               Bulk Saved Messages
             </button>
           </div>
@@ -201,8 +236,9 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
               <label className="field-group">
                 <span className="field-label">Video / Reel / Post URL</span>
                 <input
+                  type="url"
                   className="input"
-                  placeholder="Paste Instagram Reel, TikTok, YouTube, or GitHub URL..."
+                  placeholder="Instagram, TikTok, YouTube, GitHub URL"
                   value={urlInput}
                   onChange={(e) => setUrlInput(e.target.value)}
                 />
@@ -212,7 +248,8 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                 <span className="field-label">Caption or quick note</span>
                 <textarea
                   className="textarea"
-                  placeholder="e.g. High protein chicken marinade... OR New Claude MCP skill for browser automation..."
+                  rows={2}
+                  placeholder="e.g. High protein chicken marinade... or Claude MCP workflow skill..."
                   value={noteInput}
                   onChange={(e) => setNoteInput(e.target.value)}
                 />
@@ -224,37 +261,43 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                 disabled={analyzing || (!urlInput.trim() && !noteInput.trim())}
                 onClick={() => void runClassify()}
               >
-                <Sparkles size={16} />
+                <Sparkles size={16} aria-hidden="true" />
                 {analyzing
                   ? 'Analyzing link...'
                   : state.settings.geminiApiKey
-                  ? 'Analyze & Route with Gemini'
+                  ? 'Analyze with Gemini'
                   : 'Auto-Classify Link'}
               </button>
 
               {result && (
-                <div className="surface-block field-group">
-                  <div className="surface-row">
+                <div className="panel-section">
+                  <div className="router-dest-header">
                     <span className="field-label">
-                      Suggested building {result.usedAI ? '(Gemini)' : '(Local smart match)'}
+                      Destination ({result.usedAI ? 'Gemini' : 'Local smart match'})
                     </span>
-                    <div className="input-row">
+                    <div className="router-dest-grid">
                       <button
                         type="button"
                         className={`btn btn-sm ${result.destination === 'kitchen' ? 'btn-primary' : 'btn-secondary'}`}
                         onClick={() => setResult({ ...result, destination: 'kitchen' })}
                       >
-                        <ChefHat size={14} /> Kitchen
+                        <ChefHat size={14} aria-hidden="true" /> Kitchen
                       </button>
                       <button
                         type="button"
                         className={`btn btn-sm ${result.destination === 'datacenter' ? 'btn-primary' : 'btn-secondary'}`}
                         onClick={() => setResult({ ...result, destination: 'datacenter' })}
                       >
-                        <Server size={14} /> Data Center
+                        <Server size={14} aria-hidden="true" /> Data Center
                       </button>
                     </div>
                   </div>
+
+                  {result.errorReason && (
+                    <p className="router-fallback-note">
+                      Gemini fallback: {result.errorReason}
+                    </p>
+                  )}
 
                   <label className="field-group">
                     <span className="field-label">Title</span>
@@ -269,29 +312,25 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                     <span className="field-label">Summary / Notes</span>
                     <textarea
                       className="textarea"
+                      rows={2}
                       value={result.summary}
                       onChange={(e) => setResult({ ...result, summary: e.target.value })}
                     />
                   </label>
-
-                  <button type="button" className="btn btn-primary" onClick={commitRoute}>
-                    <Check size={16} />
-                    Save to {result.destination === 'kitchen' ? 'The Kitchen' : 'Data Center'}
-                  </button>
                 </div>
               )}
             </>
           ) : (
-            <div className="surface-block field-group">
-              <div className="section-label" style={{ marginBottom: 2 }}>
+            <div className="panel-section">
+              <div className="field-label">
                 Dump Telegram / WhatsApp Saved Messages (one link per line)
               </div>
-              <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                Paste up to 40 links with optional notes on each line. Recipe videos auto-file into The Kitchen; AI skills, prompts & connectors go straight to The Data Center.
+              <p className="modal-help-copy">
+                Paste up to 40 links with optional notes on each line. Recipe videos file into The Kitchen; AI skills, prompts &amp; connectors go straight to The Data Center.
               </p>
               <textarea
                 className="textarea"
-                style={{ minHeight: 140 }}
+                rows={5}
                 placeholder={`https://instagram.com/reel/abc High protein chicken pasta recipe\nhttps://youtube.com/shorts/xyz New MCP connector prompt for AI Studio`}
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
@@ -302,11 +341,11 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                 disabled={!bulkText.trim()}
                 onClick={commitBulkImport}
               >
-                <Layers size={16} /> Auto-Sort &amp; Import Batch
+                <Layers size={16} aria-hidden="true" /> Auto-Sort &amp; Import Batch
               </button>
               {bulkSummary && (
-                <div className="list-item" style={{ alignItems: 'center' }}>
-                  <span style={{ fontSize: 13.5, color: 'var(--sage-text)' }}>{bulkSummary}</span>
+                <div className="router-bulk-result" role="status" aria-live="polite">
+                  <span className="router-bulk-text">{bulkSummary}</span>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -322,6 +361,15 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
             </div>
           )}
         </div>
+
+        {mode === 'single' && result && (
+          <div className="modal-footer">
+            <button type="button" className="btn btn-primary" onClick={commitRoute}>
+              <Check size={16} aria-hidden="true" />
+              Save to {result.destination === 'kitchen' ? 'The Kitchen' : 'Data Center'}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

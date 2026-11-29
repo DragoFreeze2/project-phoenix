@@ -1,5 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { Check, Flame, Mic, Pause, Play, Plus, RefreshCw, Trash2, Users } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCheck,
+  Flame,
+  Mic,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Users,
+} from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { OutreachContact, RestaurantTask } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
@@ -7,12 +20,39 @@ import { playWarmChime } from '../../utils/sound';
 
 type RestTab = 'tasks' | 'outreach' | 'drills';
 
+const REST_TABS: Array<{ id: RestTab; label: string }> = [
+  { id: 'tasks', label: 'Tasks' },
+  { id: 'outreach', label: 'Outreach' },
+  { id: 'drills', label: 'Voice & Drills' },
+];
+
+const AREA_LABELS: Record<RestaurantTask['area'], string> = {
+  marketing: 'Marketing',
+  sales: 'Sales',
+  voice: 'Voice',
+  ops: 'Ops',
+};
+
+const ROLE_LABELS: Record<OutreachContact['role'], string> = {
+  reviewer: 'Food Reviewer',
+  influencer: 'Influencer',
+  'local-page': 'Local Page',
+  customer: 'Customer',
+};
+
 const STATUS_ORDER: OutreachContact['status'][] = ['to-contact', 'pitched', 'booked', 'posted'];
+
+const STATUS_LABELS: Record<OutreachContact['status'], string> = {
+  'to-contact': 'To Contact',
+  pitched: 'Pitched',
+  booked: 'Booked',
+  posted: 'Posted',
+};
 
 const VOICE_STEPS = [
   { label: 'Diaphragmatic breathing', mins: 5, cue: 'Belly expands on inhale, shoulders relaxed, slow controlled hiss exhale.' },
-  { label: 'Humming & lip trills', mins: 5, cue: 'Feel vibration behind your lips & chest — zero throat tension.' },
-  { label: 'Lower-pitch read-aloud & playback', mins: 15, cue: 'Read 10% slower at your natural chest resonance, record & compare.' },
+  { label: 'Humming & lip trills', mins: 5, cue: 'Feel vibration behind your lips and chest with zero throat tension.' },
+  { label: 'Lower-pitch read-aloud & playback', mins: 15, cue: 'Read 10% slower at your natural chest resonance, record and compare.' },
   { label: 'Resonance placement wrap', mins: 5, cue: 'Stop at 30m hard cap — vocal strain slows progress.' },
 ];
 
@@ -41,32 +81,60 @@ export const RestaurantPanel: React.FC = () => {
   const { state, todayKey, updateState } = usePhoenix();
   const [tab, setTab] = useState<RestTab>('tasks');
 
+  // Collapsible drawers (Data First)
+  const [showTaskForm, setShowTaskForm] = useState(false);
+  const [showContactForm, setShowContactForm] = useState(false);
+
   const [taskTitle, setTaskTitle] = useState('');
   const [taskArea, setTaskArea] = useState<RestaurantTask['area']>('marketing');
+  const [taskNotes, setTaskNotes] = useState('');
 
   const [contactName, setContactName] = useState('');
   const [contactHandle, setContactHandle] = useState('');
   const [contactRole, setContactRole] = useState<OutreachContact['role']>('reviewer');
   const [contactNotes, setContactNotes] = useState('');
 
-  // Voice routine live timer
+  // StrictMode-safe Voice Routine timer
   const [voiceStepIdx, setVoiceStepIdx] = useState(0);
   const [voiceSecLeft, setVoiceSecLeft] = useState(VOICE_STEPS[0].mins * 60);
   const [voiceRunning, setVoiceRunning] = useState(false);
   const [drillIdx, setDrillIdx] = useState(0);
 
+  const voiceSecRef = useRef(voiceSecLeft);
+  const soundEnabledRef = useRef(state.settings.soundEnabled);
+
+  useEffect(() => {
+    voiceSecRef.current = voiceSecLeft;
+  }, [voiceSecLeft]);
+
+  useEffect(() => {
+    soundEnabledRef.current = state.settings.soundEnabled;
+  }, [state.settings.soundEnabled]);
+
   useEffect(() => {
     if (!voiceRunning) return;
     const id = window.setInterval(() => {
-      setVoiceSecLeft((prev) => {
-        if (prev > 1) return prev - 1;
-        playWarmChime(state.settings.soundEnabled);
+      const next = voiceSecRef.current - 1;
+      if (next <= 0) {
+        voiceSecRef.current = 0;
+        setVoiceSecLeft(0);
         setVoiceRunning(false);
-        return 0;
-      });
+        playWarmChime(soundEnabledRef.current);
+      } else {
+        voiceSecRef.current = next;
+        setVoiceSecLeft(next);
+      }
     }, 1000);
     return () => window.clearInterval(id);
-  }, [voiceRunning, state.settings.soundEnabled]);
+  }, [voiceRunning]);
+
+  const handleTabKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    const idx = REST_TABS.findIndex((t) => t.id === tab);
+    const nextIdx = e.key === 'ArrowRight' ? (idx + 1) % REST_TABS.length : (idx - 1 + REST_TABS.length) % REST_TABS.length;
+    setTab(REST_TABS[nextIdx].id);
+  };
 
   const restSkills = state.skills.filter((s) => s.track === 'restaurant');
 
@@ -86,11 +154,19 @@ export const RestaurantPanel: React.FC = () => {
     updateState((prev) => ({
       ...prev,
       restaurantTasks: [
-        { id: newId('rt'), title: taskTitle.trim(), area: taskArea, done: false },
+        {
+          id: newId('rt'),
+          title: taskTitle.trim(),
+          area: taskArea,
+          done: false,
+          notes: taskNotes.trim() || undefined,
+        },
         ...prev.restaurantTasks,
       ],
     }));
     setTaskTitle('');
+    setTaskNotes('');
+    setShowTaskForm(false);
   };
 
   const addContact = (e: React.FormEvent) => {
@@ -113,6 +189,7 @@ export const RestaurantPanel: React.FC = () => {
     setContactName('');
     setContactHandle('');
     setContactNotes('');
+    setShowContactForm(false);
   };
 
   const cycleContactStatus = (id: string) => {
@@ -126,6 +203,15 @@ export const RestaurantPanel: React.FC = () => {
     }));
   };
 
+  const toggleVoiceTimer = () => {
+    if (!voiceRunning && voiceSecLeft === 0) {
+      const fullSec = VOICE_STEPS[voiceStepIdx].mins * 60;
+      voiceSecRef.current = fullSec;
+      setVoiceSecLeft(fullSec);
+    }
+    setVoiceRunning((r) => !r);
+  };
+
   const openTasks = state.restaurantTasks.filter((t) => !t.done).length;
   const activeStep = VOICE_STEPS[voiceStepIdx];
   const vMin = String(Math.floor(voiceSecLeft / 60)).padStart(2, '0');
@@ -133,244 +219,358 @@ export const RestaurantPanel: React.FC = () => {
   const activeDrill = SALES_DRILLS[drillIdx];
 
   return (
-    <>
-      <div className="surface-block field-group">
-        <div className="surface-row">
+    <div className="panel-stack">
+      {/* Compact ESF Sales Reps Strip (no redundant double header) */}
+      <div className="surface-block surface-row stack-xs">
+        <div className="row" style={{ gap: 'var(--sp-3)' }}>
+          <Flame size={18} color="var(--b-accent)" style={{ flexShrink: 0 }} aria-hidden="true" />
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              <Flame size={17} color="var(--ember)" />
-              <h3 style={{ fontSize: 16 }}>Ember Smoke & Flavor · Erbil</h3>
+            <div className="meta-row">
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Sales & Pitch Reps</span>
+              <span className="tag">{openTasks} open</span>
             </div>
-            <div className="list-item-meta">
-              Active tracks: Marketing & Sales + Voice Training · {openTasks} open tasks
-            </div>
-          </div>
-        </div>
-
-        <div className="surface-row" style={{ paddingTop: 4 }}>
-          <div>
-            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Live sales & pitch reps</div>
-            <div className="mono" style={{ fontSize: 22, fontWeight: 600, color: 'var(--brass-text)' }}>
+            <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--b-accent-text)' }}>
               {state.salesRepsLogged} reps
             </div>
           </div>
-          <div className="input-row">
+        </div>
+        <div className="row">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => {
+              playWarmChime(state.settings.soundEnabled);
+              updateState((prev) => ({ ...prev, salesRepsLogged: prev.salesRepsLogged + 1 }));
+            }}
+          >
+            +1 Rep
+          </button>
+          {state.salesRepsLogged > 0 && (
             <button
               type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => {
-                playWarmChime(state.settings.soundEnabled);
-                updateState((prev) => ({ ...prev, salesRepsLogged: prev.salesRepsLogged + 1 }));
-              }}
+              className="btn btn-secondary btn-sm"
+              aria-label="Decrement sales reps"
+              onClick={() =>
+                updateState((prev) => ({ ...prev, salesRepsLogged: Math.max(0, prev.salesRepsLogged - 1) }))
+              }
             >
-              +1 Live Rep
+              −1
             </button>
-            {state.salesRepsLogged > 0 && (
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() =>
-                  updateState((prev) => ({ ...prev, salesRepsLogged: Math.max(0, prev.salesRepsLogged - 1) }))
-                }
-              >
-                −1
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
 
-      <div className="tabs-row" role="tablist" aria-label="Restaurant HQ sections">
-        <button type="button" className={`tab-btn ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>
-          Tasks
-        </button>
-        <button type="button" className={`tab-btn ${tab === 'outreach' ? 'active' : ''}`} onClick={() => setTab('outreach')}>
-          Outreach ({state.outreachContacts.length})
-        </button>
-        <button type="button" className={`tab-btn ${tab === 'drills' ? 'active' : ''}`} onClick={() => setTab('drills')}>
-          Voice & Sales Drills
-        </button>
+      {/* WAI-ARIA Tab Bar */}
+      <div className="tab-bar" role="tablist" aria-label="Restaurant HQ sections" onKeyDown={handleTabKeyDown}>
+        {REST_TABS.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={tab === item.id}
+            className={`tab-btn ${tab === item.id ? 'active' : ''}`}
+            onClick={() => setTab(item.id)}
+          >
+            {item.id === 'outreach' ? `Outreach (${state.outreachContacts.length})` : item.label}
+          </button>
+        ))}
       </div>
 
       {tab === 'tasks' && (
         <>
-          <form className="surface-block field-group" onSubmit={addTask}>
-            <div className="section-label">Add restaurant task</div>
-            <input
-              className="input"
-              placeholder="e.g. Film brisket pull hook or DM 3 Erbil reviewers..."
-              value={taskTitle}
-              onChange={(e) => setTaskTitle(e.target.value)}
-            />
-            <div className="input-row">
-              <select
-                className="select"
-                aria-label="Task area"
-                value={taskArea}
-                onChange={(e) => setTaskArea(e.target.value as RestaurantTask['area'])}
-              >
-                <option value="marketing">Marketing</option>
-                <option value="sales">Sales</option>
-                <option value="voice">Voiceover / Speaking</option>
-                <option value="ops">Restaurant Ops</option>
-              </select>
-              <button type="submit" className="btn btn-primary" style={{ flexShrink: 0 }}>
-                <Plus size={15} /> Add
+          {/* Collapsible + New Task Drawer */}
+          <div className="panel-section">
+            <button
+              type="button"
+              className="disclosure-bar"
+              aria-expanded={showTaskForm}
+              onClick={() => setShowTaskForm((v) => !v)}
+            >
+              <span className="row">
+                <Plus size={15} color="var(--b-accent-text)" aria-hidden="true" />
+                <span>New Task</span>
+              </span>
+              {showTaskForm ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+            </button>
+
+            {showTaskForm && (
+              <form className="disclosure-body" onSubmit={addTask}>
+                <label className="field-group">
+                  <span className="field-label">Task</span>
+                  <input
+                    className="input"
+                    placeholder="e.g. Film brisket pull hook or DM 3 reviewers"
+                    value={taskTitle}
+                    onChange={(e) => setTaskTitle(e.target.value)}
+                  />
+                </label>
+                <label className="field-group">
+                  <span className="field-label">Area</span>
+                  <select
+                    className="select"
+                    value={taskArea}
+                    onChange={(e) => setTaskArea(e.target.value as RestaurantTask['area'])}
+                  >
+                    <option value="marketing">Marketing</option>
+                    <option value="sales">Sales</option>
+                    <option value="voice">Voice</option>
+                    <option value="ops">Ops</option>
+                  </select>
+                </label>
+                <label className="field-group">
+                  <span className="field-label">Notes (optional)</span>
+                  <input
+                    className="input"
+                    placeholder="Shot list, angle, or key detail..."
+                    value={taskNotes}
+                    onChange={(e) => setTaskNotes(e.target.value)}
+                  />
+                </label>
+                <button type="submit" className="btn btn-primary">
+                  <Plus size={15} aria-hidden="true" /> Add Task
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Active Tasks Hairline List FIRST */}
+          {state.restaurantTasks.length === 0 ? (
+            <div className="empty-state">
+              <ClipboardCheck size={22} color="var(--b-accent)" aria-hidden="true" />
+              <div>No restaurant tasks queued yet. Add your next marketing, sales, or ops move.</div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowTaskForm(true)}>
+                <Plus size={14} aria-hidden="true" /> New Task
               </button>
             </div>
-          </form>
-
-          <div className="list-stack">
-            {state.restaurantTasks.map((t) => (
-              <div key={t.id} className="list-item">
-                <button
-                  type="button"
-                  aria-label={`Toggle ${t.title}`}
-                  className={`check-circle ${t.done ? 'checked' : ''}`}
-                  onClick={() => {
-                    if (!t.done) playWarmChime(state.settings.soundEnabled);
-                    updateState((prev) => ({
-                      ...prev,
-                      restaurantTasks: prev.restaurantTasks.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)),
-                    }));
-                  }}
-                >
-                  {t.done && <Check size={14} />}
-                </button>
-                <div className="list-item-main">
-                  <div className={`list-item-title ${t.done ? 'done' : ''}`}>{t.title}</div>
-                  <div className="list-item-meta">
-                    <span className="tag ember" style={{ marginRight: 6 }}>
-                      {t.area}
-                    </span>
-                    {t.notes}
+          ) : (
+            <div className="panel-section">
+              <div className="hairline-list">
+                {state.restaurantTasks.map((t) => (
+                  <div key={t.id} className="hairline-row">
+                    <button
+                      type="button"
+                      className="check-hit"
+                      aria-label={`Toggle ${t.title}`}
+                      onClick={() => {
+                        if (!t.done) playWarmChime(state.settings.soundEnabled);
+                        updateState((prev) => ({
+                          ...prev,
+                          restaurantTasks: prev.restaurantTasks.map((x) =>
+                            x.id === t.id ? { ...x, done: !x.done } : x
+                          ),
+                        }));
+                      }}
+                    >
+                      <span className={`check-circle ${t.done ? 'checked' : ''}`}>
+                        {t.done && <Check size={13} aria-hidden="true" />}
+                      </span>
+                    </button>
+                    <div className="list-item-main">
+                      <div className={`list-item-title ${t.done ? 'done' : ''}`}>{t.title}</div>
+                      <div className="meta-row" style={{ marginTop: 4 }}>
+                        <span className="tag tag-accent">{AREA_LABELS[t.area]}</span>
+                        {t.notes && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{t.notes}</span>}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      aria-label={`Delete task ${t.title}`}
+                      onClick={() =>
+                        updateState((prev) => ({
+                          ...prev,
+                          restaurantTasks: prev.restaurantTasks.filter((x) => x.id !== t.id),
+                        }))
+                      }
+                    >
+                      <Trash2 size={15} aria-hidden="true" />
+                    </button>
                   </div>
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  aria-label="Delete task"
-                  onClick={() =>
-                    updateState((prev) => ({
-                      ...prev,
-                      restaurantTasks: prev.restaurantTasks.filter((x) => x.id !== t.id),
-                    }))
-                  }
-                >
-                  <Trash2 size={14} />
-                </button>
+                ))}
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </>
       )}
 
       {tab === 'outreach' && (
         <>
-          <form className="surface-block field-group" onSubmit={addContact}>
-            <div className="section-label">Track Erbil reviewers, influencers & local pages</div>
-            <div className="input-grid-2">
-              <input
-                className="input"
-                placeholder="Name / Page"
-                value={contactName}
-                onChange={(e) => setContactName(e.target.value)}
-              />
-              <input
-                className="input"
-                placeholder="@handle"
-                value={contactHandle}
-                onChange={(e) => setContactHandle(e.target.value)}
-              />
-            </div>
-            <div className="input-grid-2">
-              <select
-                className="select"
-                aria-label="Contact role"
-                value={contactRole}
-                onChange={(e) => setContactRole(e.target.value as OutreachContact['role'])}
-              >
-                <option value="reviewer">Food Reviewer</option>
-                <option value="influencer">Influencer</option>
-                <option value="local-page">Local Erbil Page</option>
-                <option value="customer">VIP Customer</option>
-              </select>
-              <input
-                className="input"
-                placeholder="Pitch note"
-                value={contactNotes}
-                onChange={(e) => setContactNotes(e.target.value)}
-              />
-            </div>
-            <button type="submit" className="btn btn-primary">
-              <Users size={15} /> Add Contact
+          {/* Collapsible + Add Contact Drawer */}
+          <div className="panel-section">
+            <button
+              type="button"
+              className="disclosure-bar"
+              aria-expanded={showContactForm}
+              onClick={() => setShowContactForm((v) => !v)}
+            >
+              <span className="row">
+                <Users size={15} color="var(--b-accent-text)" aria-hidden="true" />
+                <span>Add Erbil Outreach Contact</span>
+              </span>
+              {showContactForm ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
             </button>
-          </form>
 
-          <div className="list-stack">
-            {state.outreachContacts.map((c) => (
-              <div key={c.id} className="list-item">
-                <div className="list-item-main">
-                  <div className="list-item-title">
-                    {c.name}{' '}
-                    {c.handle && <span className="mono" style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>{c.handle}</span>}
-                  </div>
-                  <div className="list-item-meta">
-                    {c.role} {c.notes ? `· ${c.notes}` : ''}
-                  </div>
+            {showContactForm && (
+              <form className="disclosure-body" onSubmit={addContact}>
+                <div className="grid-2">
+                  <label className="field-group">
+                    <span className="field-label">Name / Page</span>
+                    <input
+                      className="input"
+                      placeholder="e.g. Erbil Foodies"
+                      value={contactName}
+                      onChange={(e) => setContactName(e.target.value)}
+                    />
+                  </label>
+                  <label className="field-group">
+                    <span className="field-label">Handle</span>
+                    <input
+                      className="input"
+                      placeholder="@handle"
+                      value={contactHandle}
+                      onChange={(e) => setContactHandle(e.target.value)}
+                    />
+                  </label>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${c.status === 'posted' ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => cycleContactStatus(c.id)}
-                    title="Tap to advance outreach stage"
-                  >
-                    {c.status}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    aria-label="Delete contact"
-                    onClick={() =>
-                      updateState((prev) => ({
-                        ...prev,
-                        outreachContacts: prev.outreachContacts.filter((x) => x.id !== c.id),
-                      }))
-                    }
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                <div className="grid-2">
+                  <label className="field-group">
+                    <span className="field-label">Contact Type</span>
+                    <select
+                      className="select"
+                      value={contactRole}
+                      onChange={(e) => setContactRole(e.target.value as OutreachContact['role'])}
+                    >
+                      <option value="reviewer">Food Reviewer</option>
+                      <option value="influencer">Influencer</option>
+                      <option value="local-page">Local Page</option>
+                      <option value="customer">Customer</option>
+                    </select>
+                  </label>
+                  <label className="field-group">
+                    <span className="field-label">Pitch Note</span>
+                    <input
+                      className="input"
+                      placeholder="Brisket tasting invite"
+                      value={contactNotes}
+                      onChange={(e) => setContactNotes(e.target.value)}
+                    />
+                  </label>
                 </div>
-              </div>
-            ))}
+                <button type="submit" className="btn btn-primary">
+                  <Plus size={15} aria-hidden="true" /> Add Contact
+                </button>
+              </form>
+            )}
           </div>
+
+          {/* Active Outreach Contacts FIRST */}
+          {state.outreachContacts.length === 0 ? (
+            <div className="empty-state">
+              <Users size={22} color="var(--b-accent)" aria-hidden="true" />
+              <div>No Erbil reviewers or local pages tracked yet. Add your first tasting pitch target.</div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowContactForm(true)}>
+                <Plus size={14} aria-hidden="true" /> Add Contact
+              </button>
+            </div>
+          ) : (
+            <div className="panel-section">
+              <div className="hairline-list">
+                {state.outreachContacts.map((c) => {
+                  const stageBtnStyle: React.CSSProperties =
+                    c.status === 'posted'
+                      ? {
+                          background: 'var(--semantic-ok-soft)',
+                          color: 'var(--semantic-ok-text)',
+                          border: '1px solid var(--semantic-ok-border)',
+                        }
+                      : c.status === 'booked'
+                      ? {
+                          background: 'var(--b-accent-soft)',
+                          color: 'var(--b-accent-text)',
+                          border: '1px solid var(--b-accent-border)',
+                        }
+                      : c.status === 'pitched'
+                      ? {
+                          background: 'var(--semantic-warn-soft)',
+                          color: 'var(--semantic-warn-text)',
+                          border: '1px solid var(--semantic-warn-border)',
+                        }
+                      : {};
+
+                  return (
+                    <div key={c.id} className="hairline-row">
+                      <div className="list-item-main">
+                        <div className="list-item-title">
+                          {c.name}{' '}
+                          {c.handle && (
+                            <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', fontWeight: 400 }}>
+                              {c.handle}
+                            </span>
+                          )}
+                        </div>
+                        <div className="meta-row" style={{ marginTop: 4 }}>
+                          <span className="tag">{ROLE_LABELS[c.role]}</span>
+                          {c.notes && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{c.notes}</span>}
+                        </div>
+                      </div>
+                      <div className="row" style={{ gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          style={stageBtnStyle}
+                          onClick={() => cycleContactStatus(c.id)}
+                          title="Tap to advance outreach stage"
+                        >
+                          {STATUS_LABELS[c.status]}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-ghost"
+                          aria-label={`Delete contact ${c.name}`}
+                          onClick={() =>
+                            updateState((prev) => ({
+                              ...prev,
+                              outreachContacts: prev.outreachContacts.filter((x) => x.id !== c.id),
+                            }))
+                          }
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </>
       )}
 
       {tab === 'drills' && (
         <>
-          {/* Guided Voice Training Daily Routine */}
-          <div className="surface-block field-group">
+          {/* Integrated 30m 4-Step Voice Routine Timer (zero nested card!) */}
+          <div className="panel-section">
             <div className="surface-row">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Mic size={17} color="var(--brass)" />
-                <h3 style={{ fontSize: 16 }}>Daily Voice Routine (30m Hard Cap)</h3>
+              <div className="row">
+                <Mic size={17} color="var(--b-accent)" aria-hidden="true" />
+                <h3 style={{ fontSize: 'var(--text-md)' }}>Daily Voice Routine (30m)</h3>
               </div>
-              <span className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--brass-text)' }}>
+              <span className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--b-accent-text)' }}>
                 {vMin}:{vSec}
               </span>
             </div>
 
-            <div className="tag-row">
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 6 }}>
               {VOICE_STEPS.map((st, idx) => (
                 <button
                   key={st.label}
                   type="button"
                   className={`btn btn-sm ${voiceStepIdx === idx ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ padding: '0 6px' }}
                   onClick={() => {
                     setVoiceRunning(false);
                     setVoiceStepIdx(idx);
+                    voiceSecRef.current = st.mins * 60;
                     setVoiceSecLeft(st.mins * 60);
                   }}
                 >
@@ -379,20 +579,18 @@ export const RestaurantPanel: React.FC = () => {
               ))}
             </div>
 
-            <div className="list-item" style={{ flexDirection: 'column', gap: 4 }}>
-              <div className="list-item-title">{activeStep.label}</div>
-              <div className="list-item-meta">{activeStep.cue}</div>
+            {/* Integrated Step Cue separated by hairline (NO nested .list-item) */}
+            <div style={{ paddingTop: 'var(--sp-3)', borderTop: '1px solid var(--line-subtle)' }}>
+              <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-primary)' }}>
+                {activeStep.label}
+              </div>
+              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)', marginTop: 4 }}>{activeStep.cue}</p>
             </div>
 
             <div className="input-row">
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ flex: 1 }}
-                onClick={() => setVoiceRunning((r) => !r)}
-              >
-                {voiceRunning ? <Pause size={15} /> : <Play size={15} />}
-                {voiceRunning ? 'Pause Step' : 'Start Step'}
+              <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={toggleVoiceTimer}>
+                {voiceRunning ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+                {voiceRunning ? 'Pause Step' : voiceSecLeft === 0 ? 'Restart Step' : 'Start Step'}
               </button>
               <button
                 type="button"
@@ -405,22 +603,22 @@ export const RestaurantPanel: React.FC = () => {
           </div>
 
           {/* Chris Voss / ESF Sales Rehearsal Deck */}
-          <div className="surface-block field-group">
-            <div className="surface-row">
-              <h3 style={{ fontSize: 16 }}>ESF Live Sales Rehearsal</h3>
+          <div className="panel-section">
+            <div className="surface-row stack-xs">
+              <h3 style={{ fontSize: 'var(--text-md)' }}>ESF Live Sales Rehearsal</h3>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setDrillIdx((i) => (i + 1) % SALES_DRILLS.length)}
               >
-                <RefreshCw size={13} /> Next Card ({drillIdx + 1}/{SALES_DRILLS.length})
+                <RefreshCw size={13} aria-hidden="true" /> Next Card ({drillIdx + 1}/{SALES_DRILLS.length})
               </button>
             </div>
-            <span className="tag brass" style={{ width: 'fit-content' }}>
+            <span className="tag tag-warn" style={{ width: 'fit-content' }}>
               {activeDrill.framework}
             </span>
-            <div style={{ fontWeight: 600, fontSize: 14.5 }}>{activeDrill.scenario}</div>
-            <p style={{ fontSize: 13.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{activeDrill.script}</p>
+            <div style={{ fontWeight: 600, fontSize: 'var(--text-base)' }}>{activeDrill.scenario}</div>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)', lineHeight: 1.55 }}>{activeDrill.script}</p>
             <button
               type="button"
               className="btn btn-primary btn-sm"
@@ -430,40 +628,43 @@ export const RestaurantPanel: React.FC = () => {
                 setDrillIdx((i) => (i + 1) % SALES_DRILLS.length);
               }}
             >
-              Rehearsed Out Loud (+1 Live Rep)
+              Rehearsed Out Loud (+1 Rep)
             </button>
           </div>
 
-          {/* Linked Track Progress */}
-          <div className="list-stack">
-            {restSkills.map((sk) => {
-              const hrs = sk.loggedMinutes / 60;
-              const ratio = Math.min(1, hrs / Math.max(1, sk.targetHours));
-              return (
-                <div key={sk.id} className="surface-block field-group">
-                  <div className="surface-row">
-                    <h3 style={{ fontSize: 15.5 }}>{sk.name}</h3>
-                    <span className="mono" style={{ color: 'var(--brass-text)', fontSize: 13.5 }}>
-                      {hrs.toFixed(1)} / {sk.targetHours}h
-                    </span>
+          {/* Linked Restaurant Track Skills */}
+          <div className="panel-section">
+            <span className="field-label">Restaurant Track Skills</span>
+            <div className="hairline-list">
+              {restSkills.map((sk) => {
+                const hrs = sk.loggedMinutes / 60;
+                const ratio = Math.min(1, hrs / Math.max(1, sk.targetHours));
+                return (
+                  <div key={sk.id} className="hairline-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-2)' }}>
+                    <div className="row-between">
+                      <span style={{ fontWeight: 600, fontSize: 'var(--text-base)' }}>{sk.name}</span>
+                      <span className="mono" style={{ color: 'var(--b-accent-text)', fontSize: 'var(--text-sm)' }}>
+                        {hrs.toFixed(1)} / {sk.targetHours}h
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ transform: `scaleX(${ratio})` }} />
+                    </div>
+                    <div className="row">
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 15)}>
+                        +15m
+                      </button>
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 30)}>
+                        +30m
+                      </button>
+                    </div>
                   </div>
-                  <div className="progress-track">
-                    <div className="progress-fill" style={{ transform: `scaleX(${ratio})` }} />
-                  </div>
-                  <div className="input-row">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 15)}>
-                      +15m
-                    </button>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 30)}>
-                      +30m
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+                );
+              })}
+            </div>
           </div>
         </>
       )}
-    </>
+    </div>
   );
 };

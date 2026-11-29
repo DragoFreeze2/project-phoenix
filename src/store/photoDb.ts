@@ -21,8 +21,14 @@ export async function saveProgressPhotoData(id: string, dataUrl: string): Promis
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).put(dataUrl, id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
   });
 }
 
@@ -39,10 +45,14 @@ export async function getAllProgressPhotoData(): Promise<Record<string, string>>
         result[String(cursor.key)] = String(cursor.value);
         cursor.continue();
       } else {
+        db.close();
         resolve(result);
       }
     };
-    cursorReq.onerror = () => reject(cursorReq.error);
+    cursorReq.onerror = () => {
+      db.close();
+      reject(cursorReq.error);
+    };
   });
 }
 
@@ -51,8 +61,32 @@ export async function deleteProgressPhotoData(id: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     tx.objectStore(STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+/** Clears all stored progress photo blobs from IndexedDB (invoked on full app reset). */
+export async function clearAllProgressPhotos(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await openPhotoDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    tx.objectStore(STORE_NAME).clear();
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
   });
 }
 
