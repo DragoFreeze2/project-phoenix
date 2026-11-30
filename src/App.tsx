@@ -6,7 +6,9 @@ import {
   Flame,
   Landmark,
   Link2,
+  Minus,
   Moon,
+  Plus,
   Server,
   Settings,
   Sparkles,
@@ -16,7 +18,7 @@ import {
   Swords,
   X,
 } from 'lucide-react';
-import { CityCanvas, type BuildingMarkerInfo } from './components/CityCanvas';
+import { CityCanvas, type BuildingMarkerInfo, type CameraCommand } from './components/CityCanvas';
 import { DataCenterPanel } from './components/buildings/DataCenterPanel';
 import { DojoPanel } from './components/buildings/DojoPanel';
 import { GymPanel } from './components/buildings/GymPanel';
@@ -144,6 +146,12 @@ const PhoenixAppShell: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
+  const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
+  const [isTopDown, setIsTopDown] = useState(false);
+  const compassNeedleRef = useRef<SVGSVGElement | null>(null);
+  const sendCameraCommand = useCallback((type: CameraCommand['type']) => {
+    setCameraCommand((prev) => ({ id: (prev?.id ?? 0) + 1, type }));
+  }, []);
   const [now, setNow] = useState(() => new Date());
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 900px)').matches : false
@@ -578,6 +586,9 @@ const PhoenixAppShell: React.FC = () => {
           showLabels={state.settings.show3DLabels}
           autoOrbit={state.settings.autoOrbit}
           resetSignal={resetSignal}
+          cameraCommand={cameraCommand}
+          compassNeedleRef={compassNeedleRef}
+          onTopDownChange={setIsTopDown}
           markers={markers}
           isOverlayOpen={isOverlayOpen}
           desktopDrawerWidth={desktopDrawerWidth}
@@ -654,8 +665,12 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Corner Stage Controls (Reset View + Sky Mode) */}
-      <div className="stage-controls" role="group" aria-label="3D stage controls">
+      {/* Floating Corner Camera & Stage Controls (Live Compass, 3D/Top Tilt, +/- Zoom, Sky Mode) */}
+      <div
+        className={`stage-controls ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
+        role="group"
+        aria-label="3D camera and stage controls"
+      >
         <button
           id="btn-reset-view"
           type="button"
@@ -664,11 +679,47 @@ const PhoenixAppShell: React.FC = () => {
             navigateToBuilding(null);
             setResetSignal((n) => n + 1);
           }}
-          title="Reset 3D city overview"
+          title="Reset 3D city overview (R or double-tap sky)"
           aria-label="Reset 3D camera to city overview"
         >
-          <Compass size={18} aria-hidden="true" />
+          <Compass ref={compassNeedleRef} size={18} className="stage-compass-icon" aria-hidden="true" />
         </button>
+
+        <button
+          id="btn-tilt-view"
+          type="button"
+          className={`stage-ctrl-btn ${isTopDown ? 'active' : ''}`}
+          onClick={() => sendCameraCommand('toggleTilt')}
+          title={isTopDown ? 'Switch to 3D diorama view (T)' : 'Switch to top-down bird’s-eye view (T)'}
+          aria-label={isTopDown ? 'Switch to 3D diorama camera angle' : 'Switch to top-down bird’s-eye camera angle'}
+          aria-pressed={isTopDown}
+        >
+          <span className="stage-tilt-tag">{isTopDown ? '3D' : 'TOP'}</span>
+        </button>
+
+        <button
+          id="btn-zoom-in"
+          type="button"
+          className="stage-ctrl-btn"
+          onClick={() => sendCameraCommand('zoomIn')}
+          title="Zoom in (+)"
+          aria-label="Zoom camera in"
+        >
+          <Plus size={16} aria-hidden="true" />
+        </button>
+
+        <button
+          id="btn-zoom-out"
+          type="button"
+          className="stage-ctrl-btn"
+          onClick={() => sendCameraCommand('zoomOut')}
+          title="Zoom out (-)"
+          aria-label="Zoom camera out"
+        >
+          <Minus size={16} aria-hidden="true" />
+        </button>
+
+        <span className="stage-ctrl-divider" aria-hidden="true" />
 
         <button
           id="btn-cycle-sky"

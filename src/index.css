@@ -582,6 +582,7 @@ button {
   z-index: 10;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 2px;
   padding: 3px;
   border-radius: var(--rad-pill);
@@ -590,11 +591,18 @@ button {
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--line-default);
   box-shadow: var(--shadow-float);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.stage-controls.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
 }
 
 .stage-ctrl-btn {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 38px;
+  min-height: 38px;
   padding: 4px 6px;
   border-radius: var(--rad-pill);
   color: var(--ink-primary);
@@ -611,12 +619,36 @@ button {
 }
 
 .stage-ctrl-btn:active {
-  transform: scale(0.95);
+  transform: scale(0.94);
+}
+
+.stage-ctrl-btn.active {
+  background: rgba(240, 134, 62, 0.2);
+  color: var(--accent-phoenix);
+}
+
+.stage-compass-icon {
+  will-change: transform;
+}
+
+.stage-tilt-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.stage-ctrl-divider {
+  width: 22px;
+  height: 1px;
+  background: var(--line-default);
+  margin: 2px 0;
 }
 
 .stage-mode-tag {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
   line-height: 1;
   letter-spacing: 0.01em;
@@ -630,6 +662,17 @@ button {
     right: auto;
     z-index: 22;
     flex-direction: row;
+  }
+
+  .stage-ctrl-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .stage-ctrl-divider {
+    width: 1px;
+    height: 22px;
+    margin: 0 2px;
   }
 }
 

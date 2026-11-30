@@ -17,6 +17,11 @@ export interface BuildingMarkerInfo {
   color: string;
 }
 
+export interface CameraCommand {
+  id: number;
+  type: 'reset' | 'zoomIn' | 'zoomOut' | 'toggleTilt';
+}
+
 export interface CityCanvasProps {
   selectedBuilding: BuildingId | null;
   onSelectBuilding: (id: BuildingId) => void;
@@ -29,6 +34,12 @@ export interface CityCanvasProps {
   showLabels: boolean;
   autoOrbit: boolean;
   resetSignal: number;
+  /** Optional imperative camera command (zoomIn, zoomOut, toggleTilt, reset) */
+  cameraCommand?: CameraCommand | null;
+  /** Direct DOM ref to rotate the HUD compass icon with live camera azimuth (zero React re-renders) */
+  compassNeedleRef?: React.RefObject<SVGSVGElement | null>;
+  /** Fires only when camera pitch crosses between 3D diorama and Top-down bird's-eye angle */
+  onTopDownChange?: (isTopDown: boolean) => void;
   markers: BuildingMarkerInfo[];
   /** True when any modal or building sheet is open — hides 3D labels cleanly and throttles background GPU load on mobile */
   isOverlayOpen?: boolean;
@@ -37,7 +48,12 @@ export interface CityCanvasProps {
 }
 
 const OVERVIEW_TARGET = new THREE.Vector3(0, 1.35, 0.1);
-const OVERVIEW_AZIMUTH = (22 * Math.PI) / 180; // ~22 deg South-Southeast so all 7 buildings sit in distinct screen columns
+const OVERVIEW_AZIMUTH = (22 * Math.PI) / 180; // ~22 deg South-Southeast so all landmarks sit in distinct screen columns
+const MAX_PAN_RADIUS = 17.5;
+const MIN_TARGET_Y = 0.45;
+const MAX_TARGET_Y = 4.2;
+const MIN_CAM_Y = 1.65;
+const AUTO_ORBIT_IDLE_MS = 4500;
 
 function getCameraFov(width: number, height: number): number {
   const aspect = width / Math.max(1, height);
@@ -133,6 +149,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   showLabels,
   autoOrbit,
   resetSignal,
+  cameraCommand = null,
+  compassNeedleRef,
+  onTopDownChange,
   markers,
   isOverlayOpen = false,
   desktopDrawerWidth = 0,
@@ -150,6 +169,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const showLabelsRef = useRef<boolean>(showLabels);
   const autoOrbitRef = useRef<boolean>(autoOrbit);
   const resetSigRef = useRef<number>(resetSignal);
+  const cameraCmdRef = useRef<CameraCommand | null>(cameraCommand);
+  const compassRefRef = useRef<React.RefObject<SVGSVGElement | null> | undefined>(compassNeedleRef);
+  const onTopDownRef = useRef(onTopDownChange);
   const isOverlayOpenRef = useRef<boolean>(isOverlayOpen);
   const drawerWidthRef = useRef<number>(desktopDrawerWidth);
   const onSelectRef = useRef(onSelectBuilding);
@@ -182,6 +204,15 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   useEffect(() => {
     resetSigRef.current = resetSignal;
   }, [resetSignal]);
+  useEffect(() => {
+    cameraCmdRef.current = cameraCommand;
+  }, [cameraCommand]);
+  useEffect(() => {
+    compassRefRef.current = compassNeedleRef;
+  }, [compassNeedleRef]);
+  useEffect(() => {
+    onTopDownRef.current = onTopDownChange;
+  }, [onTopDownChange]);
   useEffect(() => {
     isOverlayOpenRef.current = isOverlayOpen;
   }, [isOverlayOpen]);
@@ -261,14 +292,22 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.07;
+    controls.dampingFactor = 0.065;
+    controls.screenSpacePanning = false; // Pan smoothly along the horizontal island plane (never into the sky/underground)
+    controls.zoomToCursor = true;
     controls.target.copy(OVERVIEW_TARGET);
-    controls.minDistance = 6.2;
+    controls.minDistance = 5.4;
     controls.maxDistance = Math.max(85, frame0.dist * 1.45);
-    controls.maxPolarAngle = Math.PI / 2.18;
-    controls.minPolarAngle = 0.28;
-    controls.panSpeed = 0.65;
-    controls.autoRotateSpeed = 0.36;
+    controls.maxPolarAngle = Math.PI / 2.15;
+    controls.minPolarAngle = 0.14; // Allows crisp bird's-eye top-down inspection
+    controls.rotateSpeed = isNarrow0 ? 0.65 : 0.78;
+    controls.zoomSpeed = 1.15;
+    controls.panSpeed = 0.85;
+    controls.autoRotateSpeed = 0.34;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
 
     // ---- 7 Handcrafted Landmarks ----
     const landmarks = buildAllCityLandmarks(scene);
@@ -348,38 +387,89 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
     motionQuery.addEventListener('change', onMotionChange);
 
-    // ---- Camera Transitions, Drawer Offset & Pointer Interaction ----
+    // ---- Camera Transitions, Drawer Offset, Multi-Touch Guard & Keyboard Nav ----
     let animatingCamera = false;
     let flightStartNow = 0;
     let flightDurationMs = 850;
+    let flightArcLift = 0;
     let flightTargetBuilding: BuildingId | null = null;
     const flightStartPos = frame0.pos.clone();
     const flightStartTarget = OVERVIEW_TARGET.clone();
     const desiredCamPos = frame0.pos.clone();
     const desiredTarget = OVERVIEW_TARGET.clone();
+    const tmpSpherical = new THREE.Spherical();
+    const tmpOffset = new THREE.Vector3();
+    const tmpForward = new THREE.Vector3();
+    const tmpRight = new THREE.Vector3();
+    const upAxis = new THREE.Vector3(0, 1, 0);
     let currentDrawerOffset = 0;
     let prevSelected: BuildingId | null = null;
     let prevResetSig = resetSigRef.current;
+    let prevCameraCmdId = cameraCmdRef.current?.id ?? 0;
     let hoveredBuilding: BuildingId | null = null;
+    let userInteracting = false;
+    let lastUserInteractNow = 0;
+    let lastCompassDeg = Number.NaN;
+    let prevIsTopDown: boolean | null = null;
 
     const startCameraFlight = (
       toPos: THREE.Vector3,
       toTarget: THREE.Vector3,
       durationSec: number,
       arrivingId: BuildingId | null,
-      nowMs: number
+      nowMs: number,
+      allowArc = true
     ) => {
       flightStartPos.copy(camera.position);
       flightStartTarget.copy(controls.target);
       desiredCamPos.copy(toPos);
       desiredTarget.copy(toTarget);
+      const travelDist = flightStartPos.distanceTo(toPos);
+      flightArcLift = allowArc ? Math.min(3.8, Math.max(0, (travelDist - 7) * 0.16)) : 0;
       flightStartNow = nowMs;
       flightDurationMs = Math.max(50, durationSec * 1000);
       flightTargetBuilding = arrivingId;
       animatingCamera = true;
     };
 
+    const runZoomStep = (factor: number, nowMs: number) => {
+      tmpOffset.copy(camera.position).sub(controls.target);
+      const curDist = tmpOffset.length();
+      const nextDist = Math.max(controls.minDistance, Math.min(controls.maxDistance, curDist * factor));
+      if (Math.abs(nextDist - curDist) < 0.05) return;
+      tmpOffset.setLength(nextDist);
+      const nextPos = controls.target.clone().add(tmpOffset);
+      nextPos.y = Math.max(MIN_CAM_Y, nextPos.y);
+      startCameraFlight(nextPos, controls.target.clone(), 0.34, null, nowMs, false);
+    };
+
+    const runToggleTilt = (nowMs: number, narrow: boolean) => {
+      tmpOffset.copy(camera.position).sub(controls.target);
+      tmpSpherical.setFromVector3(tmpOffset);
+      const goingTopDown = tmpSpherical.phi > 0.72;
+      tmpSpherical.phi = goingTopDown ? 0.42 : narrow ? 1.18 : 1.24;
+      if (goingTopDown) {
+        const minTopDist = narrow ? 30 : 26;
+        if (tmpSpherical.radius < minTopDist) {
+          tmpSpherical.radius = Math.min(controls.maxDistance, minTopDist);
+        }
+      }
+      tmpOffset.setFromSpherical(tmpSpherical);
+      const nextPos = controls.target.clone().add(tmpOffset);
+      nextPos.y = Math.max(MIN_CAM_Y, nextPos.y);
+      startCameraFlight(nextPos, controls.target.clone(), 0.52, null, nowMs, false);
+    };
+
+    const runOverviewReset = (nowMs: number) => {
+      const w = Math.max(1, host.clientWidth);
+      const h = Math.max(1, host.clientHeight);
+      const ov = getOverviewFrame(w, h);
+      controls.maxDistance = Math.max(85, ov.dist * 1.45);
+      startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.72, null, nowMs, true);
+    };
+
     controls.addEventListener('start', () => {
+      userInteracting = true;
       animatingCamera = false;
       if (flightTargetBuilding) {
         const pending = flightTargetBuilding;
@@ -388,10 +478,22 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
     });
 
+    controls.addEventListener('end', () => {
+      userInteracting = false;
+      lastUserInteractNow = performance.now();
+    });
+
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
+    const activePointers = new Set<number>();
+    let wasMultiTouch = false;
+    let isPointerDragging = false;
     let downX = 0;
     let downY = 0;
+    let downTime = 0;
+    let lastEmptyTapTime = 0;
+    let lastEmptyTapX = 0;
+    let lastEmptyTapY = 0;
 
     const getHitBuilding = (clientX: number, clientY: number): BuildingId | null => {
       const rect = renderer.domElement.getBoundingClientRect();
@@ -404,12 +506,25 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      downX = e.clientX;
-      downY = e.clientY;
+      activePointers.add(e.pointerId);
+      if (activePointers.size > 1) {
+        wasMultiTouch = true;
+      } else {
+        downX = e.clientX;
+        downY = e.clientY;
+        downTime = performance.now();
+        isPointerDragging = false;
+      }
+      if (e.pointerType === 'mouse') {
+        renderer.domElement.style.cursor = 'grabbing';
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerType !== 'mouse') return;
+      if (activePointers.size >= 1 && Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
+        isPointerDragging = true;
+      }
+      if (e.pointerType !== 'mouse' || activePointers.size > 0) return;
       if (isOverlayOpenRef.current && host.clientWidth < 900) return;
       const hit = getHitBuilding(e.clientX, e.clientY);
       hoveredBuilding = hit;
@@ -417,14 +532,99 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8) return;
-      const hit = getHitBuilding(e.clientX, e.clientY);
-      if (hit) onSelectRef.current(hit);
+      activePointers.delete(e.pointerId);
+      if (e.pointerType === 'mouse' && activePointers.size === 0) {
+        renderer.domElement.style.cursor = hoveredBuilding ? 'pointer' : 'grab';
+      }
+
+      const cleanSingleTap =
+        e.type === 'pointerup' &&
+        !wasMultiTouch &&
+        !isPointerDragging &&
+        activePointers.size === 0 &&
+        Math.hypot(e.clientX - downX, e.clientY - downY) <= 8 &&
+        performance.now() - downTime < 450;
+
+      if (cleanSingleTap) {
+        const hit = getHitBuilding(e.clientX, e.clientY);
+        if (hit) {
+          lastEmptyTapTime = 0;
+          onSelectRef.current(hit);
+        } else {
+          // Double-tap empty sky/water/ground -> smooth reset to full city overview!
+          const nowMs = performance.now();
+          if (
+            nowMs - lastEmptyTapTime < 340 &&
+            Math.hypot(e.clientX - lastEmptyTapX, e.clientY - lastEmptyTapY) < 30
+          ) {
+            lastEmptyTapTime = 0;
+            runOverviewReset(nowMs);
+          } else {
+            lastEmptyTapTime = nowMs;
+            lastEmptyTapX = e.clientX;
+            lastEmptyTapY = e.clientY;
+          }
+        }
+      }
+
+      if (activePointers.size === 0) {
+        wasMultiTouch = false;
+        isPointerDragging = false;
+      }
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
+    renderer.domElement.addEventListener('pointercancel', onPointerUp);
+
+    // Desktop keyboard navigation (WASD / Arrows pan, Q/E orbit, +/- zoom, R reset, T tilt)
+    const pressedKeys = new Set<string>();
+    const isTypingTarget = (target: EventTarget | null): boolean => {
+      const el = target as HTMLElement | null;
+      const tag = el?.tagName ?? '';
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el?.isContentEditable);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isOverlayOpenRef.current || isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+        pressedKeys.add(key);
+        animatingCamera = false;
+        lastUserInteractNow = performance.now();
+        if (key.startsWith('arrow')) e.preventDefault();
+      } else if (key === '+' || key === '=') {
+        e.preventDefault();
+        runZoomStep(0.76, performance.now());
+      } else if (key === '-' || key === '_') {
+        e.preventDefault();
+        runZoomStep(1.32, performance.now());
+      } else if (key === 'r') {
+        e.preventDefault();
+        runOverviewReset(performance.now());
+      } else if (key === 't') {
+        e.preventDefault();
+        runToggleTilt(performance.now(), host.clientWidth < 900);
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      pressedKeys.delete(e.key.toLowerCase());
+    };
+
+    const onWindowBlur = () => {
+      pressedKeys.clear();
+      activePointers.clear();
+      wasMultiTouch = false;
+      isPointerDragging = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
 
     const handleResize = () => {
       if (!host) return;
@@ -442,6 +642,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
       camera.updateProjectionMatrix();
 
+      controls.rotateSpeed = narrow ? 0.65 : 0.78;
       controls.maxDistance = Math.max(85, nextFrame.dist * 1.45);
       renderer.setPixelRatio(dprCap(narrow));
       renderer.setSize(w, h);
@@ -506,9 +707,17 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const sel = selectedRef.current;
       const targetMood = resolveMood(timeModeRef.current, solarPhaseRef.current);
 
+      const activeCmd = cameraCmdRef.current;
+      const hasNewCmd = activeCmd !== null && activeCmd.id !== prevCameraCmdId;
+
       // GPU Saver: throttle background 3D redraws while an overlay/drawer is open & camera is settled
       const stateChanged =
-        animatingCamera || sel !== prevSelected || targetMood !== prevMood || resetSigRef.current !== prevResetSig;
+        animatingCamera ||
+        sel !== prevSelected ||
+        targetMood !== prevMood ||
+        resetSigRef.current !== prevResetSig ||
+        hasNewCmd ||
+        pressedKeys.size > 0;
       const throttleMs = isNarrow ? 280 : 65;
       if (overlayOpen && !stateChanged && now - lastRenderNow < throttleMs) {
         return;
@@ -520,13 +729,34 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         elapsed += dt;
       }
 
-      controls.autoRotate = autoOrbitRef.current && !sel && !reducedMotion && !overlayOpen;
+      const idleEnoughForAutoOrbit = now - lastUserInteractNow > AUTO_ORBIT_IDLE_MS;
+      controls.autoRotate =
+        autoOrbitRef.current &&
+        !sel &&
+        !reducedMotion &&
+        !overlayOpen &&
+        !userInteracting &&
+        !animatingCamera &&
+        pressedKeys.size === 0 &&
+        idleEnoughForAutoOrbit;
 
       if (resetSigRef.current !== prevResetSig) {
         prevResetSig = resetSigRef.current;
-        const ov = getOverviewFrame(width, height);
-        controls.maxDistance = Math.max(85, ov.dist * 1.45);
-        startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.72, null, now);
+        runOverviewReset(now);
+      }
+
+      if (hasNewCmd && activeCmd) {
+        prevCameraCmdId = activeCmd.id;
+        lastUserInteractNow = now;
+        if (activeCmd.type === 'reset') {
+          runOverviewReset(now);
+        } else if (activeCmd.type === 'zoomIn') {
+          runZoomStep(0.74, now);
+        } else if (activeCmd.type === 'zoomOut') {
+          runZoomStep(1.34, now);
+        } else if (activeCmd.type === 'toggleTilt') {
+          runToggleTilt(now, isNarrow);
+        }
       }
 
       if (sel !== prevSelected) {
@@ -540,16 +770,52 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
               spec.pos[1] + spec.focusOffset[1],
               spec.pos[2] + spec.focusOffset[2]
             );
-            startCameraFlight(camVec, targetVec, 0.85, sel, now);
+            startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
           }
         } else {
           const ov = getOverviewFrame(width, height);
           controls.maxDistance = Math.max(85, ov.dist * 1.45);
-          startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now);
+          startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now, true);
         }
       }
 
-      // Smooth eased cinematic flight to the front of the selected building (wall-clock synced)
+      // Smooth keyboard pan (WASD / Arrows) & orbit (Q / E) on desktop
+      if (pressedKeys.size > 0 && !overlayOpen) {
+        const panDist = Math.max(6, camera.position.distanceTo(controls.target) * 0.52) * dt;
+        camera.getWorldDirection(tmpForward);
+        tmpForward.y = 0;
+        if (tmpForward.lengthSq() > 1e-5) {
+          tmpForward.normalize();
+          tmpRight.crossVectors(tmpForward, upAxis).normalize();
+          let moveF = 0;
+          let moveR = 0;
+          if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveF += 1;
+          if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) moveF -= 1;
+          if (pressedKeys.has('d') || pressedKeys.has('arrowright')) moveR += 1;
+          if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) moveR -= 1;
+          if (moveF !== 0 || moveR !== 0) {
+            const len = Math.hypot(moveF, moveR);
+            const dx = (tmpForward.x * (moveF / len) + tmpRight.x * (moveR / len)) * panDist;
+            const dz = (tmpForward.z * (moveF / len) + tmpRight.z * (moveR / len)) * panDist;
+            controls.target.x += dx;
+            controls.target.z += dz;
+            camera.position.x += dx;
+            camera.position.z += dz;
+          }
+        }
+        let orbitDir = 0;
+        if (pressedKeys.has('q')) orbitDir -= 1;
+        if (pressedKeys.has('e')) orbitDir += 1;
+        if (orbitDir !== 0) {
+          tmpOffset.copy(camera.position).sub(controls.target);
+          tmpSpherical.setFromVector3(tmpOffset);
+          tmpSpherical.theta += orbitDir * dt * 1.35;
+          tmpOffset.setFromSpherical(tmpSpherical);
+          camera.position.copy(controls.target).add(tmpOffset);
+        }
+      }
+
+      // Smooth eased curved drone-arc flight to the front of the selected building (wall-clock synced)
       if (animatingCamera) {
         if (reducedMotion) {
           camera.position.copy(desiredCamPos);
@@ -565,6 +831,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           // Smooth cubic ease-in-out
           const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
           camera.position.lerpVectors(flightStartPos, desiredCamPos, eased);
+          if (flightArcLift > 0) {
+            camera.position.y += Math.sin(Math.PI * eased) * flightArcLift;
+          }
           controls.target.lerpVectors(flightStartTarget, desiredTarget, eased);
           if (rawT >= 1) {
             camera.position.copy(desiredCamPos);
@@ -686,7 +955,48 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         (sp.sprite.material as THREE.SpriteMaterial).opacity = fadeIn * fadeOut * sp.maxOpacity;
       }
 
+      controls.enableDamping = !animatingCamera;
       controls.update();
+
+      // Softly keep camera target grounded over the Erbil Citadel island (never lost in empty sea/sky)
+      const prevTx = controls.target.x;
+      const prevTy = controls.target.y;
+      const prevTz = controls.target.z;
+      const targetRad = Math.hypot(prevTx, prevTz);
+      if (targetRad > MAX_PAN_RADIUS) {
+        const s = MAX_PAN_RADIUS / targetRad;
+        controls.target.x = prevTx * s;
+        controls.target.z = prevTz * s;
+      }
+      controls.target.y = Math.max(MIN_TARGET_Y, Math.min(MAX_TARGET_Y, prevTy));
+      const dTx = controls.target.x - prevTx;
+      const dTy = controls.target.y - prevTy;
+      const dTz = controls.target.z - prevTz;
+      if (dTx !== 0 || dTy !== 0 || dTz !== 0) {
+        camera.position.x += dTx;
+        camera.position.y += dTy;
+        camera.position.z += dTz;
+      }
+      if (camera.position.y < MIN_CAM_Y) {
+        camera.position.y = MIN_CAM_Y;
+      }
+
+      // Live 60fps HUD Compass needle rotation (zero React re-renders!)
+      const compassEl = compassRefRef.current?.current;
+      if (compassEl) {
+        const deg = ((controls.getAzimuthalAngle() - OVERVIEW_AZIMUTH) * 180) / Math.PI;
+        if (Number.isNaN(lastCompassDeg) || Math.abs(deg - lastCompassDeg) > 0.35) {
+          lastCompassDeg = deg;
+          compassEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        }
+      }
+
+      const isTopDownNow = controls.getPolarAngle() < 0.72;
+      if (isTopDownNow !== prevIsTopDown) {
+        prevIsTopDown = isTopDownNow;
+        onTopDownRef.current?.(isTopDownNow);
+      }
+
       composer.render();
 
       // ---- Clamped, Collision-Free GPU translate3d 2D Markers ----
@@ -808,6 +1118,10 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
