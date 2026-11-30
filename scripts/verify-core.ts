@@ -30,9 +30,14 @@ import {
   estimate1RM,
   inferMusclesForExercise,
 } from '../src/data/muscleAnatomy.ts';
+import {
+  calculatePortionMacros,
+  searchLocalWholeFoods,
+  sumMealMacros,
+} from '../src/services/foodLookup.ts';
 
 async function runChecks() {
-  const TOTAL_GROUPS = 6;
+  const TOTAL_GROUPS = 7;
   let passedGroups = 0;
 
   // 1. Erbil prayer schedule offsets + Qibla + Asia/Baghdad timezone formatting + all 4 solar phases
@@ -406,6 +411,48 @@ async function runChecks() {
     ];
     const activeBal = computeStrengthBalance(balancedWorkouts);
     assert.ok(activeBal.score !== null && activeBal.score >= 85, `Balanced workout should score >=85, got ${activeBal.score}`);
+
+    passedGroups += 1;
+  }
+
+  // 7. Zero-Manual-Math Nutrition: Whole-Food Search + Portion Calculator + Meal Builder (eggs + rice + oil)
+  {
+    const eggMatches = searchLocalWholeFoods('egg');
+    assert.ok(eggMatches.length > 0, 'Searching "egg" should return Whole Egg');
+    const wholeEgg = eggMatches.find((f) => f.name === 'Whole Egg')!;
+    assert.ok(wholeEgg, 'Whole Egg must exist in local catalog');
+
+    const riceMatches = searchLocalWholeFoods('white rice');
+    const whiteRice = riceMatches.find((f) => f.name.includes('White Rice (Cooked)'))!;
+    assert.ok(whiteRice, 'Cooked White Rice must exist in local catalog');
+
+    const oilMatches = searchLocalWholeFoods('olive oil');
+    const oliveOil = oilMatches.find((f) => f.name.includes('Olive Oil'))!;
+    assert.ok(oliveOil, 'Extra Virgin Olive Oil must exist in local catalog');
+
+    // 3 large eggs (150g) + 200g cooked white rice + 1 tbsp olive oil (13.5g)
+    const eggUnit = wholeEgg.units.find((u) => u.label.includes('egg'))!;
+    const riceUnit = whiteRice.units.find((u) => u.label === 'g')!;
+    const oilUnit = oliveOil.units.find((u) => u.label === 'tbsp')!;
+
+    const eggMacros = calculatePortionMacros(wholeEgg, 3, eggUnit);
+    const riceMacros = calculatePortionMacros(whiteRice, 200, riceUnit);
+    const oilMacros = calculatePortionMacros(oliveOil, 1, oilUnit);
+
+    assert.equal(eggMacros.grams, 150, '3 large eggs should equal 150g');
+    assert.ok(eggMacros.calories >= 225 && eggMacros.calories <= 240, `Expected ~233 kcal for 3 eggs, got ${eggMacros.calories}`);
+    assert.ok(riceMacros.calories >= 255 && riceMacros.calories <= 265, `Expected ~260 kcal for 200g cooked white rice, got ${riceMacros.calories}`);
+    assert.ok(oilMacros.calories >= 115 && oilMacros.calories <= 125, `Expected ~119 kcal for 1 tbsp olive oil, got ${oilMacros.calories}`);
+
+    const total = sumMealMacros([
+      { id: '1', item: wholeEgg, qty: 3, unit: eggUnit, macros: eggMacros },
+      { id: '2', item: whiteRice, qty: 200, unit: riceUnit, macros: riceMacros },
+      { id: '3', item: oliveOil, qty: 1, unit: oilUnit, macros: oilMacros },
+    ]);
+    assert.ok(total.calories >= 605 && total.calories <= 625, `Expected ~612 kcal for eggs+rice+oil meal, got ${total.calories}`);
+    assert.ok(total.protein >= 23 && total.protein <= 26, `Expected ~24g protein, got ${total.protein}`);
+    assert.ok(total.carbs >= 56 && total.carbs <= 60, `Expected ~58g carbs, got ${total.carbs}`);
+    assert.ok(total.fat >= 28 && total.fat <= 31, `Expected ~30g fat, got ${total.fat}`);
 
     passedGroups += 1;
   }

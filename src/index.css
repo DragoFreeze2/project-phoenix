@@ -3924,6 +3924,116 @@ button.cal-ex-card:hover {
   padding-top: 8px;
 }
 
+/* Smart Nutrition: Barcode Camera, Portion Calculator & Search */
+.cal-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.cal-search-icon {
+  position: absolute;
+  left: 13px;
+  color: var(--cal-muted);
+  pointer-events: none;
+}
+
+.cal-camera-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #060911;
+  border: 1px solid var(--cal-line-strong);
+  padding: 8px;
+}
+
+.cal-camera-video {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  border-radius: 10px;
+  background: #000;
+}
+
+.cal-camera-reticle {
+  position: absolute;
+  top: 40%;
+  left: 14%;
+  right: 14%;
+  height: 54px;
+  transform: translateY(-50%);
+  border: 2px solid rgba(94, 160, 255, 0.9);
+  border-radius: 10px;
+  box-shadow: 0 0 0 999px rgba(6, 9, 17, 0.35);
+  pointer-events: none;
+}
+
+.cal-portion-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: 14px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line-strong);
+}
+
+.cal-macro-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(94, 160, 255, 0.12);
+  border: 1px solid rgba(94, 160, 255, 0.28);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cal-ink);
+}
+
+.cal-macro-preview span {
+  font-weight: 600;
+  color: var(--cal-ink-soft);
+}
+
+/* Apple Health 4-Step iPhone Setup Guide */
+.cal-steps-list {
+  margin: 0;
+  padding: 12px 14px 12px 28px;
+  border-radius: 12px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 12.8px;
+  line-height: 1.5;
+  color: var(--cal-ink-soft);
+}
+
+.cal-steps-list strong {
+  color: var(--cal-ink);
+}
+
+.cal-steps-list em {
+  color: var(--cal-blue);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.cal-steps-list code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(94, 160, 255, 0.14);
+  color: var(--cal-ink);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

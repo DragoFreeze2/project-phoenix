@@ -21,6 +21,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
+  ScanBarcode,
   SlidersHorizontal,
   Trash2,
   User,
@@ -43,10 +44,12 @@ import {
 } from '../../store/photoDb';
 import type {
   FoodEntry,
+  FoodStaple,
   GymPlan,
   GymPlanExercise,
   GymPlanWorkout,
   MuscleGroup,
+  NutritionTargets,
   ProgressPhotoMeta,
   WorkoutDifficulty,
   WorkoutExercise,
@@ -61,6 +64,7 @@ import {
   MusclesInvolvedCard,
 } from '../gym/MuscleMapSvg';
 import { ProgressChartsView } from '../gym/ProgressChartsView';
+import { SmartNutritionView } from '../gym/SmartNutritionView';
 import { WorkoutFinishFlow } from '../gym/WorkoutFinishFlow';
 
 interface GymPanelProps {
@@ -188,22 +192,8 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
   const [quickAddSessionExName, setQuickAddSessionExName] = useState('');
   const [showQuickAddSessionEx, setShowQuickAddSessionEx] = useState(false);
 
-  // Nutrition state (Plans -> Nutrition)
-  const [showFoodForm, setShowFoodForm] = useState(false);
-  const [showTargetsForm, setShowTargetsForm] = useState(false);
-  const [foodMeal, setFoodMeal] = useState<FoodEntry['meal']>('lunch');
-  const [foodName, setFoodName] = useState('');
-  const [foodCal, setFoodCal] = useState('');
-  const [foodPro, setFoodPro] = useState('');
-  const [foodCarbs, setFoodCarbs] = useState('');
-  const [foodFat, setFoodFat] = useState('');
-  const [saveAsStaple, setSaveAsStaple] = useState(false);
-
-  const [targetCalDraft, setTargetCalDraft] = useState<string | null>(null);
-  const [targetProDraft, setTargetProDraft] = useState<string | null>(null);
-  const [targetCarbDraft, setTargetCarbDraft] = useState<string | null>(null);
-  const [targetFatDraft, setTargetFatDraft] = useState<string | null>(null);
-  const [targetWaterDraft, setTargetWaterDraft] = useState<string | null>(null);
+  // Nutrition state (Plans -> Nutrition via SmartNutritionView)
+  const [nutritionInitMode, setNutritionInitMode] = useState<'overview' | 'builder' | 'scanner'>('overview');
 
   // Progress Photos state (Menu -> Progress Photo Gallery)
   const [photoDataMap, setPhotoDataMap] = useState<Record<string, string>>({});
@@ -292,19 +282,6 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
   const todayFoods = useMemo(
     () => state.foodEntries.filter((f) => f.date === todayKey),
     [state.foodEntries, todayKey]
-  );
-  const todayMacros = useMemo(
-    () =>
-      todayFoods.reduce(
-        (acc, f) => ({
-          calories: acc.calories + f.calories,
-          protein: acc.protein + f.protein,
-          carbs: acc.carbs + f.carbs,
-          fat: acc.fat + f.fat,
-        }),
-        { calories: 0, protein: 0, carbs: 0, fat: 0 }
-      ),
-    [todayFoods]
   );
   const waterToday = state.dailyWater[todayKey] ?? 0;
 
@@ -633,52 +610,17 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
     setNavTab('home');
   };
 
-  /* ---------------- Nutrition CRUD ---------------- */
+  /* ---------------- Nutrition CRUD (Zero-Manual-Math via SmartNutritionView) ---------------- */
 
-  const handleLogFood = (e: React.FormEvent) => {
-    e.preventDefault();
-    const name = foodName.trim();
-    if (!name) return;
-    const entry: FoodEntry = {
-      id: newId('food'),
-      date: todayKey,
-      meal: foodMeal,
-      name,
-      calories: Math.round(clampNumber(parseFloat(foodCal) || 0, 0, 5000, 0)),
-      protein: Math.round(clampNumber(parseFloat(foodPro) || 0, 0, 350, 0)),
-      carbs: Math.round(clampNumber(parseFloat(foodCarbs) || 0, 0, 600, 0)),
-      fat: Math.round(clampNumber(parseFloat(foodFat) || 0, 0, 250, 0)),
-    };
+  const handleSmartLogFood = (entry: FoodEntry, saveAsMeal?: FoodStaple) => {
     updateState((prev) => ({
       ...prev,
       foodEntries: [entry, ...prev.foodEntries],
-      customStaples: saveAsStaple
-        ? [
-            {
-              id: newId('staple'),
-              name: entry.name,
-              meal: entry.meal,
-              calories: entry.calories,
-              protein: entry.protein,
-              carbs: entry.carbs,
-              fat: entry.fat,
-            },
-            ...prev.customStaples,
-          ]
-        : prev.customStaples,
+      customStaples: saveAsMeal ? [saveAsMeal, ...prev.customStaples] : prev.customStaples,
     }));
-    setFoodName('');
-    setFoodCal('');
-    setFoodPro('');
-    setFoodCarbs('');
-    setFoodFat('');
-    setSaveAsStaple(false);
-    setShowFoodForm(false);
   };
 
-  const handleQuickLogStaple = (stapleId: string) => {
-    const st = state.customStaples.find((s) => s.id === stapleId);
-    if (!st) return;
+  const handleQuickLogStaple = (st: FoodStaple) => {
     const entry: FoodEntry = {
       id: newId('food'),
       date: todayKey,
@@ -699,24 +641,11 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
     });
   };
 
-  const handleSaveTargets = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSaveTargets = (targets: NutritionTargets) => {
     updateState((prev) => ({
       ...prev,
-      nutritionTargets: {
-        calories: Math.round(clampNumber(parseFloat(targetCalDraft ?? String(prev.nutritionTargets.calories)) || 2200, 1000, 6000, 2200)),
-        protein: Math.round(clampNumber(parseFloat(targetProDraft ?? String(prev.nutritionTargets.protein)) || 160, 40, 400, 160)),
-        carbs: Math.round(clampNumber(parseFloat(targetCarbDraft ?? String(prev.nutritionTargets.carbs)) || 220, 0, 800, 220)),
-        fat: Math.round(clampNumber(parseFloat(targetFatDraft ?? String(prev.nutritionTargets.fat)) || 70, 20, 250, 70)),
-        waterLiters: Number(clampNumber(parseFloat(targetWaterDraft ?? String(prev.nutritionTargets.waterLiters)) || 3, 0.5, 10, 3).toFixed(1)),
-      },
+      nutritionTargets: targets,
     }));
-    setTargetCalDraft(null);
-    setTargetProDraft(null);
-    setTargetCarbDraft(null);
-    setTargetFatDraft(null);
-    setTargetWaterDraft(null);
-    setShowTargetsForm(false);
   };
 
   /* ---------------- Progress Photos CRUD ---------------- */
@@ -1852,237 +1781,31 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                     )}
                   </>
                 ) : (
-                  /* PLANS -> NUTRITION */
-                  <>
-                    <div className="cal-card">
-                      <div className="cal-row-between">
-                        <div>
-                          <h3 className="cal-card-title">Today&apos;s Nutrition</h3>
-                          <p className="cal-card-sub">
-                            {todayMacros.calories} / {state.nutritionTargets.calories} kcal
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          className="cal-text-btn"
-                          onClick={() => setShowTargetsForm((v) => !v)}
-                        >
-                          {showTargetsForm ? 'Close' : 'Edit Targets'}
-                        </button>
-                      </div>
-
-                      {(
-                        [
-                          { label: 'Calories', cur: todayMacros.calories, goal: state.nutritionTargets.calories, unit: 'kcal', color: '#2f6fed' },
-                          { label: 'Protein', cur: todayMacros.protein, goal: state.nutritionTargets.protein, unit: 'g', color: '#28b96d' },
-                          { label: 'Carbs', cur: todayMacros.carbs, goal: state.nutritionTargets.carbs, unit: 'g', color: '#f59842' },
-                          { label: 'Fat', cur: todayMacros.fat, goal: state.nutritionTargets.fat, unit: 'g', color: '#a78bfa' },
-                        ] as const
-                      ).map((m) => {
-                        const pct = Math.min(100, Math.round((m.cur / Math.max(1, m.goal)) * 100));
-                        return (
-                          <div key={m.label} className="cal-macro-row">
-                            <div className="cal-row-between" style={{ fontSize: 13 }}>
-                              <span style={{ fontWeight: 600, color: 'var(--cal-ink)' }}>{m.label}</span>
-                              <span className="cal-muted-text">
-                                {m.cur} / {m.goal} {m.unit}
-                              </span>
-                            </div>
-                            <div className="cal-bar-track">
-                              <div className="cal-bar-fill" style={{ width: `${pct}%`, background: m.color }} />
-                            </div>
-                          </div>
-                        );
-                      })}
-
-                      <div className="cal-row-between" style={{ paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
-                        <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--cal-ink)' }}>
-                          Water: {waterToday.toFixed(2)} / {state.nutritionTargets.waterLiters} L
-                        </span>
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <button type="button" className="cal-soft-pill-btn" onClick={() => handleAddWater(0.25)}>
-                            +250 ml
-                          </button>
-                          <button type="button" className="cal-soft-pill-btn" onClick={() => handleAddWater(0.5)}>
-                            +500 ml
-                          </button>
-                        </div>
-                      </div>
-
-                      {showTargetsForm && (
-                        <form className="cal-stack" style={{ gap: 10, paddingTop: 10 }} onSubmit={handleSaveTargets}>
-                          <div className="cal-grid-2">
-                            <label className="cal-field">
-                              <span className="cal-field-label">Calories (kcal)</span>
-                              <input
-                                type="number"
-                                className="cal-input"
-                                value={targetCalDraft ?? String(state.nutritionTargets.calories)}
-                                onChange={(e) => setTargetCalDraft(e.target.value)}
-                              />
-                            </label>
-                            <label className="cal-field">
-                              <span className="cal-field-label">Protein (g)</span>
-                              <input
-                                type="number"
-                                className="cal-input"
-                                value={targetProDraft ?? String(state.nutritionTargets.protein)}
-                                onChange={(e) => setTargetProDraft(e.target.value)}
-                              />
-                            </label>
-                            <label className="cal-field">
-                              <span className="cal-field-label">Carbs (g)</span>
-                              <input
-                                type="number"
-                                className="cal-input"
-                                value={targetCarbDraft ?? String(state.nutritionTargets.carbs)}
-                                onChange={(e) => setTargetCarbDraft(e.target.value)}
-                              />
-                            </label>
-                            <label className="cal-field">
-                              <span className="cal-field-label">Fat (g)</span>
-                              <input
-                                type="number"
-                                className="cal-input"
-                                value={targetFatDraft ?? String(state.nutritionTargets.fat)}
-                                onChange={(e) => setTargetFatDraft(e.target.value)}
-                              />
-                            </label>
-                          </div>
-                          <label className="cal-field">
-                            <span className="cal-field-label">Water Goal (L)</span>
-                            <input
-                              type="number"
-                              step="0.1"
-                              className="cal-input"
-                              value={targetWaterDraft ?? String(state.nutritionTargets.waterLiters)}
-                              onChange={(e) => setTargetWaterDraft(e.target.value)}
-                            />
-                          </label>
-                          <button type="submit" className="cal-blue-btn">
-                            Save Targets
-                          </button>
-                        </form>
-                      )}
-                    </div>
-
-                    {state.customStaples.length > 0 && (
-                      <div className="cal-card">
-                        <div className="cal-section-eyebrow" style={{ marginTop: 0 }}>Quick-Log Staples</div>
-                        <div className="cal-chip-wrap">
-                          {state.customStaples.map((st) => (
-                            <button
-                              key={st.id}
-                              type="button"
-                              className="cal-soft-pill-btn"
-                              onClick={() => handleQuickLogStaple(st.id)}
-                            >
-                              + {st.name} ({st.protein}g P)
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {showFoodForm ? (
-                      <form className="cal-card cal-stack" style={{ gap: 10 }} onSubmit={handleLogFood}>
-                        <div className="cal-row-between">
-                          <h3 className="cal-card-title">Log Meal</h3>
-                          <button type="button" className="cal-text-btn" onClick={() => setShowFoodForm(false)}>
-                            Cancel
-                          </button>
-                        </div>
-                        <div className="cal-grid-2">
-                          <label className="cal-field">
-                            <span className="cal-field-label">Meal</span>
-                            <select
-                              className="cal-input"
-                              value={foodMeal}
-                              onChange={(e) => setFoodMeal(e.target.value as FoodEntry['meal'])}
-                            >
-                              <option value="breakfast">Breakfast</option>
-                              <option value="lunch">Lunch</option>
-                              <option value="dinner">Dinner</option>
-                              <option value="snack">Snack</option>
-                            </select>
-                          </label>
-                          <label className="cal-field">
-                            <span className="cal-field-label">Food Name</span>
-                            <input
-                              className="cal-input"
-                              placeholder="Chicken & rice"
-                              value={foodName}
-                              onChange={(e) => setFoodName(e.target.value)}
-                              required
-                            />
-                          </label>
-                        </div>
-                        <div className="cal-grid-2">
-                          <label className="cal-field">
-                            <span className="cal-field-label">Calories</span>
-                            <input type="number" className="cal-input" placeholder="550" value={foodCal} onChange={(e) => setFoodCal(e.target.value)} />
-                          </label>
-                          <label className="cal-field">
-                            <span className="cal-field-label">Protein (g)</span>
-                            <input type="number" className="cal-input" placeholder="48" value={foodPro} onChange={(e) => setFoodPro(e.target.value)} />
-                          </label>
-                          <label className="cal-field">
-                            <span className="cal-field-label">Carbs (g)</span>
-                            <input type="number" className="cal-input" placeholder="60" value={foodCarbs} onChange={(e) => setFoodCarbs(e.target.value)} />
-                          </label>
-                          <label className="cal-field">
-                            <span className="cal-field-label">Fat (g)</span>
-                            <input type="number" className="cal-input" placeholder="12" value={foodFat} onChange={(e) => setFoodFat(e.target.value)} />
-                          </label>
-                        </div>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13.5, color: '#6b7896' }}>
-                          <input type="checkbox" checked={saveAsStaple} onChange={(e) => setSaveAsStaple(e.target.checked)} />
-                          <span>Save as quick-log staple</span>
-                        </label>
-                        <button type="submit" className="cal-blue-btn">
-                          Log Food
-                        </button>
-                      </form>
-                    ) : (
-                      <button type="button" className="cal-white-action-btn" onClick={() => setShowFoodForm(true)}>
-                        <Plus size={16} aria-hidden="true" />
-                        <span>Log Food</span>
-                      </button>
-                    )}
-
-                    <div className="cal-card">
-                      <h3 className="cal-card-title">Logged Today ({todayFoods.length})</h3>
-                      {todayFoods.length === 0 ? (
-                        <p className="cal-muted-text" style={{ margin: '6px 0 0' }}>No meals logged today yet.</p>
-                      ) : (
-                        <div className="cal-hairline-list">
-                          {todayFoods.map((f) => (
-                            <div key={f.id} className="cal-hairline-row">
-                              <div>
-                                <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>{f.name}</strong>
-                                <span className="cal-tiny-date">
-                                  {f.meal} · {f.calories} kcal · P {f.protein}g · C {f.carbs}g · F {f.fat}g
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                className="cal-icon-quiet"
-                                aria-label={`Delete ${f.name}`}
-                                onClick={() =>
-                                  updateState((prev) => ({
-                                    ...prev,
-                                    foodEntries: prev.foodEntries.filter((x) => x.id !== f.id),
-                                  }))
-                                }
-                              >
-                                <Trash2 size={14} aria-hidden="true" />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </>
+                  /* PLANS -> NUTRITION (Zero-Manual-Math Barcode + Meal Builder) */
+                  <SmartNutritionView
+                    todayKey={todayKey}
+                    todayFoods={todayFoods}
+                    customStaples={state.customStaples}
+                    nutritionTargets={state.nutritionTargets}
+                    waterToday={waterToday}
+                    initialMode={nutritionInitMode}
+                    onLogFood={handleSmartLogFood}
+                    onDeleteFood={(id) =>
+                      updateState((prev) => ({
+                        ...prev,
+                        foodEntries: prev.foodEntries.filter((x) => x.id !== id),
+                      }))
+                    }
+                    onDeleteStaple={(id) =>
+                      updateState((prev) => ({
+                        ...prev,
+                        customStaples: prev.customStaples.filter((x) => x.id !== id),
+                      }))
+                    }
+                    onQuickLogStaple={handleQuickLogStaple}
+                    onAddWater={handleAddWater}
+                    onSaveTargets={handleSaveTargets}
+                  />
                 )}
               </div>
             </>
@@ -2392,13 +2115,26 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                 className="cal-sheet-row-btn"
                 onClick={() => {
                   setShowFabMenu(false);
+                  setNutritionInitMode('scanner');
                   setNavTab('plans');
                   setPlansSubTab('nutrition');
-                  setShowFoodForm(true);
                 }}
               >
-                <Utensils size={18} style={{ color: '#28b96d' }} aria-hidden="true" />
-                <span>Log Nutrition</span>
+                <ScanBarcode size={18} style={{ color: '#5ea0ff' }} aria-hidden="true" />
+                <span>Scan Barcode</span>
+              </button>
+              <button
+                type="button"
+                className="cal-sheet-row-btn"
+                onClick={() => {
+                  setShowFabMenu(false);
+                  setNutritionInitMode('builder');
+                  setNavTab('plans');
+                  setPlansSubTab('nutrition');
+                }}
+              >
+                <Utensils size={18} style={{ color: '#28c273' }} aria-hidden="true" />
+                <span>Build Meal (Auto-Calc)</span>
               </button>
               <button
                 type="button"

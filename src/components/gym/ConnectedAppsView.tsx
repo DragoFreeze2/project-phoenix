@@ -227,6 +227,29 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
 
             {showAppleSetup && (
               <div className="cal-stack" style={{ gap: 10, paddingTop: 6 }}>
+                <ol className="cal-steps-list">
+                  <li>
+                    <strong>Turn on Apple Health in both apps:</strong> open <em>EufyLife</em> (Me → Settings → Third-party Services → Apple Health) and <em>Casio Watches</em> (Settings → Apple Health), and allow writing Weight, Body Fat %, and Steps.
+                  </li>
+                  <li>
+                    <strong>Copy your Sync URL below</strong> — it already points to your live Phoenix app.
+                  </li>
+                  <li>
+                    <strong>Build a 1-minute iPhone Shortcut:</strong> open Apple&apos;s <em>Shortcuts</em> app → tap <strong>+</strong> → add:
+                    <br />
+                    • <code>Find Health Samples</code> → Type: <em>Weight</em> (kg), Sort: Start Date (Latest), Limit: 1
+                    <br />
+                    • <code>Find Health Samples</code> → Type: <em>Body Fat Percentage</em>, Sort: Start Date (Latest), Limit: 1
+                    <br />
+                    • <code>Find Health Samples</code> → Type: <em>Steps</em> (Start Date is Today) → <code>Calculate Statistics</code> (Sum)
+                    <br />
+                    • <code>Open URLs</code> → paste your Sync URL and replace the 3 placeholders with those 3 results.
+                  </li>
+                  <li>
+                    <strong>Make it automatic (optional):</strong> in <em>Shortcuts → Automation → +</em>, pick <em>Time of Day</em> (e.g. 9:00 PM) → Run Immediately → select your Phoenix shortcut.
+                  </li>
+                </ol>
+
                 <div className="cal-code-box">{shortcutUrl}</div>
                 <div className="cal-seg-row">
                   <button
@@ -288,12 +311,12 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
                   </div>
                 </form>
 
-                {syncStatus && <div className="cal-card-sub" style={{ color: '#2f6fed' }}>{syncStatus}</div>}
+                {syncStatus && <div className="cal-card-sub" style={{ color: 'var(--cal-blue)' }}>{syncStatus}</div>}
               </div>
             )}
           </div>
           <p className="cal-connect-caption">
-            Chain EufyLife (weight kg, body fat %) and Casio GBD-H2000 (steps, walking) through Apple Health + an iOS Shortcut Automation so your metrics import automatically.
+            Apple restricts Safari from reading HealthKit directly, so Apple Shortcuts acts as the private on-device bridge from EufyLife &amp; Casio GBD-H2000 into Phoenix.
           </p>
         </div>
 
