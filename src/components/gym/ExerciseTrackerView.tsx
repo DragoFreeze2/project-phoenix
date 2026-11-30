@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   Calculator,
   Check,
-  Clock,
   ExternalLink,
   History,
   Play,
@@ -102,7 +101,7 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
     setRestLeft(sec);
   };
 
-  // Precision Stopwatch (00:00.000)
+  // Precision Stopwatch (00:00.000 — Caliber IMG_3211 bottom sheet)
   const [swMs, setSwMs] = useState(0);
   const [swRunning, setSwRunning] = useState(false);
   const swStartRef = useRef(0);
@@ -140,7 +139,7 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
         ? planExercise.secondaryMuscles
         : inferred.secondary;
 
-  // Historical sessions for this exact exercise (most recent first)
+  // Historical sessions for this exact exercise
   const historySessions = useMemo(() => {
     const key = exercise.name.trim().toLowerCase();
     const list: Array<{ date: string; sets: WorkoutSet[] }> = [];
@@ -156,7 +155,6 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
 
   const lastSessionSets = historySessions[0]?.sets ?? [];
 
-  // Personal Bests (Estimated 1RM, Max Weight, Max Reps, Max Volume)
   const personalBests = useMemo(() => {
     let best1RM = { val: 0, date: '' };
     let bestWeight = { val: 0, date: '' };
@@ -244,36 +242,31 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
   const latestWeight = exercise.sets.find((s) => s.weightKg > 0)?.weightKg ?? lastSessionSets[0]?.weightKg ?? 60;
 
   return (
-    <div className="panel-stack">
-      {/* Sub-view Header */}
-      <div className="row-between">
-        <button type="button" className="btn btn-ghost btn-sm" onClick={onBack}>
-          <ArrowLeft size={15} aria-hidden="true" />
-          <span>Back to Workout</span>
+    <div className="cal-screen">
+      {/* Caliber White Top Bar */}
+      <header className="cal-topbar">
+        <button type="button" className="cal-circle-btn" aria-label="Back to Workout" onClick={onBack}>
+          <ArrowLeft size={18} aria-hidden="true" />
         </button>
-        {restActive && (
-          <button
-            type="button"
-            className="tag accent mono"
-            onClick={() => startRest(0)}
-            title="Tap to stop rest timer"
-          >
-            Rest {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')} ×
-          </button>
-        )}
-      </div>
-
-      {/* Exercise Title & Target Meta */}
-      <div>
-        <h3 style={{ margin: 0, fontSize: 'var(--text-lg)', fontWeight: 700 }}>{exercise.name}</h3>
-        <div className="meta-row" style={{ marginTop: 4 }}>
-          <span>Reps: {exercise.repRange || planExercise?.repRange || inferred.defaultRepRange}</span>
-          <span>Rest: {formatRestDuration(targetRest)}</span>
+        <h2 className="cal-topbar-title">{exercise.name}</h2>
+        <div className="cal-topbar-right">
+          {restActive ? (
+            <button
+              type="button"
+              className="cal-rest-pill"
+              onClick={() => startRest(0)}
+              title="Tap to stop rest timer"
+            >
+              {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')} ×
+            </button>
+          ) : (
+            <span style={{ width: 38 }} aria-hidden="true" />
+          )}
         </div>
-      </div>
+      </header>
 
-      {/* 4-Tab Bar: Track | Overview | History | Notes */}
-      <div className="tab-bar" role="tablist" aria-label="Exercise tracker views">
+      {/* Caliber Underline Tab Bar: Track | Overview | History | Notes */}
+      <div className="cal-underline-tabs" role="tablist" aria-label="Exercise tracker views">
         {(
           [
             { id: 'track', label: 'Track' },
@@ -287,7 +280,7 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
             type="button"
             role="tab"
             aria-selected={tab === t.id}
-            className={`tab-btn ${tab === t.id ? 'active' : ''}`}
+            className={`cal-underline-tab ${tab === t.id ? 'active' : ''}`}
             onClick={() => setTab(t.id)}
           >
             {t.label}
@@ -295,125 +288,102 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
         ))}
       </div>
 
-      {/* TRACK TAB */}
-      {tab === 'track' && (
-        <>
-          {/* 3 Quick Tool Buttons: Rest Timer, Stopwatch, Metric Plate Calculator (NO video recorder) */}
-          <div className="exercise-tools-row">
-            <button
-              type="button"
-              className={`exercise-tool-btn ${restActive ? 'active' : ''}`}
-              aria-label={`Start ${formatRestDuration(targetRest)} rest timer`}
-              onClick={() => startRest(restActive ? 0 : targetRest)}
-            >
-              <Timer size={18} aria-hidden="true" />
-              <span>{restActive ? `${Math.floor(restLeft / 60)}:${String(restLeft % 60).padStart(2, '0')}` : formatRestDuration(targetRest)}</span>
-            </button>
-            <button
-              type="button"
-              className={`exercise-tool-btn ${showStopwatch ? 'active' : ''}`}
-              aria-label="Open stopwatch"
-              onClick={() => setShowStopwatch((v) => !v)}
-            >
-              <Clock size={18} aria-hidden="true" />
-              <span>Stopwatch</span>
-            </button>
-            <button
-              type="button"
-              className="exercise-tool-btn"
-              aria-label="Open metric barbell plate calculator"
-              onClick={() => setShowPlateCalc(true)}
-            >
-              <Calculator size={18} aria-hidden="true" />
-              <span>Plates (kg)</span>
-            </button>
-          </div>
-
-          {/* Inline Stopwatch Drawer (00:00.000) */}
-          {showStopwatch && (
-            <div className="panel-section">
-              <div className="row-between">
-                <span className="section-label">Stopwatch</span>
-                <button type="button" className="btn btn-ghost btn-sm" aria-label="Close stopwatch" onClick={() => setShowStopwatch(false)}>
-                  <X size={14} aria-hidden="true" />
-                </button>
+      {/* Scrollable Body */}
+      <div className="cal-scroll-body">
+        {tab === 'track' && (
+          <>
+            {/* Caliber Exercise Info + 3 Blue Tool Pills Card (IMG_3209) */}
+            <div className="cal-card cal-track-header-card">
+              <h3 className="cal-track-title">{exercise.name}</h3>
+              <div className="cal-track-meta">
+                <span>Reps: {exercise.repRange || planExercise?.repRange || inferred.defaultRepRange}</span>
+                <span>Rest: {formatRestDuration(targetRest)}</span>
               </div>
-              <div className="stopwatch-readout mono">{formatStopwatch(swMs)}</div>
-              <div className="row" style={{ gap: 8 }}>
+
+              <div className="cal-tool-pills">
                 <button
                   type="button"
-                  className={`btn btn-sm ${swRunning ? 'btn-secondary' : 'btn-primary'}`}
-                  style={{ flex: 1 }}
-                  onClick={() => setSwRunning((r) => !r)}
+                  className={`cal-tool-pill ${restActive ? 'active' : ''}`}
+                  aria-label={`Start ${formatRestDuration(targetRest)} rest timer`}
+                  onClick={() => startRest(restActive ? 0 : targetRest)}
                 >
-                  {swRunning ? <Square size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
-                  <span>{swRunning ? 'Stop' : 'Start'}</span>
+                  <Timer size={20} aria-hidden="true" />
+                  {restActive && (
+                    <span className="cal-tool-badge">
+                      {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setSwRunning(false);
-                    setSwMs(0);
-                  }}
+                  className={`cal-tool-pill ${showStopwatch ? 'active' : ''}`}
+                  aria-label="Open stopwatch"
+                  onClick={() => setShowStopwatch(true)}
                 >
-                  <RotateCcw size={14} aria-hidden="true" />
-                  <span>Reset</span>
+                  <History size={20} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="cal-tool-pill"
+                  aria-label="Open metric barbell plate calculator"
+                  onClick={() => setShowPlateCalc(true)}
+                >
+                  <Calculator size={20} aria-hidden="true" />
                 </button>
               </div>
             </div>
-          )}
 
-          {/* Per-Set Cards with "Last: X kg | Last: Y reps" right below each input */}
-          <div className="list-stack">
+            {/* Per-Set White Cards (Exact Caliber IMG_3209 layout) */}
             {exercise.sets.map((st, idx) => {
               const lastSet = lastSessionSets[idx];
               return (
-                <div key={idx} className={`set-track-card ${st.completed ? 'completed' : ''}`}>
-                  <div className="set-track-top">
-                    <button
-                      type="button"
-                      className={`check-circle ${st.completed ? 'done' : ''}`}
-                      aria-label={`Mark set ${idx + 1} ${st.completed ? 'incomplete' : 'complete'}`}
-                      onClick={() => toggleSetDone(idx)}
-                    >
-                      {st.completed && <Check size={14} aria-hidden="true" />}
-                    </button>
-                    <strong className="set-track-label">Set {idx + 1}</strong>
+                <div key={idx} className={`cal-set-card ${st.completed ? 'done' : ''}`}>
+                  <div className="cal-set-row">
+                    <div className="cal-set-left">
+                      <button
+                        type="button"
+                        className={`cal-check-circle ${st.completed ? 'checked' : ''}`}
+                        aria-label={`Mark set ${idx + 1} ${st.completed ? 'incomplete' : 'complete'}`}
+                        onClick={() => toggleSetDone(idx)}
+                      >
+                        {st.completed && <Check size={14} aria-hidden="true" />}
+                      </button>
+                      <strong className="cal-set-num">Set {idx + 1}</strong>
+                    </div>
 
-                    <div className="set-input-pair">
-                      <label className="set-input-box">
+                    <div className="cal-set-inputs">
+                      <label className="cal-set-pill-box">
                         <input
                           type="number"
                           inputMode="decimal"
                           step="0.5"
-                          className="set-num-input mono"
+                          className="cal-set-inner-input"
                           aria-label={`Set ${idx + 1} weight in kilograms`}
-                          placeholder={lastSet ? String(lastSet.weightKg) : '0'}
+                          placeholder={lastSet ? String(lastSet.weightKg) : ''}
                           value={st.weightKg === 0 ? '' : st.weightKg}
                           onChange={(e) => updateSetField(idx, 'weightKg', e.target.value)}
                         />
-                        <span className="set-unit">kg</span>
+                        <span className="cal-set-unit">kg</span>
                       </label>
-                      <label className="set-input-box">
+
+                      <label className="cal-set-pill-box">
                         <input
                           type="number"
                           inputMode="numeric"
-                          className="set-num-input mono"
+                          className="cal-set-inner-input"
                           aria-label={`Set ${idx + 1} repetitions`}
-                          placeholder={lastSet ? String(lastSet.reps) : '0'}
+                          placeholder={lastSet ? String(lastSet.reps) : ''}
                           value={st.reps === 0 ? '' : st.reps}
                           onChange={(e) => updateSetField(idx, 'reps', e.target.value)}
                         />
-                        <span className="set-unit">reps</span>
+                        <span className="cal-set-unit">reps</span>
                       </label>
                     </div>
 
                     {exercise.sets.length > 1 && (
                       <button
                         type="button"
-                        className="btn btn-ghost"
-                        style={{ minWidth: 36, minHeight: 36, padding: 4 }}
+                        className="cal-icon-quiet"
                         aria-label={`Remove set ${idx + 1}`}
                         onClick={() => removeSet(idx)}
                       >
@@ -423,7 +393,7 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
                   </div>
 
                   {lastSet && (
-                    <div className="set-last-row mono">
+                    <div className="cal-set-last">
                       <span>
                         <History size={11} aria-hidden="true" /> Last: {lastSet.weightKg} kg
                       </span>
@@ -435,207 +405,253 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
                 </div>
               );
             })}
-          </div>
 
-          <button type="button" className="btn btn-secondary" onClick={addSet}>
-            <Plus size={15} aria-hidden="true" />
-            <span>Add Set</span>
-          </button>
-        </>
-      )}
+            {/* Full-width White "+ Add Set" Button (IMG_3209) */}
+            <button type="button" className="cal-white-action-btn" onClick={addSet}>
+              <Plus size={16} aria-hidden="true" />
+              <span>Add Set</span>
+            </button>
+          </>
+        )}
 
-      {/* OVERVIEW TAB */}
-      {tab === 'overview' && (
-        <>
-          <MusclesInvolvedCard primary={primaryMuscles} secondary={secondaryMuscles} />
+        {tab === 'overview' && (
+          <>
+            <div className="cal-card">
+              <div className="cal-row-between">
+                <h3 className="cal-card-title">Instructions</h3>
+                {onUpdatePlanOverview && (
+                  <button
+                    type="button"
+                    className="cal-text-btn"
+                    onClick={() => setEditingOverview((v) => !v)}
+                  >
+                    {editingOverview ? 'Cancel' : 'Edit Guide'}
+                  </button>
+                )}
+              </div>
 
-          <div className="panel-section">
-            <div className="row-between">
-              <span className="section-label">Form Guide &amp; Tutorial Link</span>
-              {onUpdatePlanOverview && (
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => setEditingOverview((v) => !v)}
-                >
-                  {editingOverview ? 'Cancel' : 'Edit Guide'}
-                </button>
+              {editingOverview ? (
+                <form className="cal-stack" style={{ gap: 12 }} onSubmit={saveOverview}>
+                  <label className="cal-field">
+                    <span className="cal-field-label">Instructions</span>
+                    <textarea
+                      className="cal-textarea"
+                      rows={3}
+                      placeholder="Setup cues, tempo, and movement path…"
+                      value={instrDraft}
+                      onChange={(e) => setInstrDraft(e.target.value)}
+                    />
+                  </label>
+                  <label className="cal-field">
+                    <span className="cal-field-label">Tutorial Video Link (YouTube / Reel)</span>
+                    <input
+                      type="url"
+                      className="cal-input"
+                      placeholder="https://youtube.com/watch?v=…"
+                      value={videoDraft}
+                      onChange={(e) => setVideoDraft(e.target.value)}
+                    />
+                  </label>
+                  <label className="cal-field">
+                    <span className="cal-field-label">Chapters (one per line: 00:12 Setup)</span>
+                    <textarea
+                      className="cal-textarea"
+                      rows={2}
+                      placeholder={'00:00 Intro\n00:12 Setup\n00:51 Movement'}
+                      value={chaptersDraft}
+                      onChange={(e) => setChaptersDraft(e.target.value)}
+                    />
+                  </label>
+                  <label className="cal-field">
+                    <span className="cal-field-label">Key Takeaways (one per line)</span>
+                    <textarea
+                      className="cal-textarea"
+                      rows={3}
+                      placeholder={'Retract shoulder blades into bench\nDrive feet firmly into floor'}
+                      value={takeawaysDraft}
+                      onChange={(e) => setTakeawaysDraft(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" className="cal-blue-btn">
+                    Save Guide
+                  </button>
+                </form>
+              ) : (
+                <div className="cal-stack" style={{ gap: 10 }}>
+                  {planExercise?.instructions ? (
+                    <p className="cal-body-copy">{planExercise.instructions}</p>
+                  ) : (
+                    <p className="cal-muted-text">No instructions saved yet. Tap Edit Guide to paste your form cues or tutorial link.</p>
+                  )}
+
+                  {safeVideoHref && (
+                    <a
+                      href={safeVideoHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cal-soft-link"
+                    >
+                      <Play size={14} aria-hidden="true" />
+                      <span>Open Video Tutorial</span>
+                      <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  )}
+
+                  {planExercise?.videoChapters && planExercise.videoChapters.length > 0 && (
+                    <div className="cal-hairline-list">
+                      {planExercise.videoChapters.map((ch, i) => (
+                        <div key={i} className="cal-hairline-row">
+                          <span>{ch.label}</span>
+                          <span className="cal-muted-text">{ch.time}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {planExercise?.keyTakeaways && planExercise.keyTakeaways.length > 0 && (
+                    <div>
+                      <div className="cal-section-eyebrow">Key Takeaways</div>
+                      <ol className="cal-takeaways">
+                        {planExercise.keyTakeaways.map((item, i) => (
+                          <li key={i}>{item}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 
-            {editingOverview ? (
-              <form className="panel-stack" style={{ gap: 10 }} onSubmit={saveOverview}>
-                <label className="field-group">
-                  <span className="field-label">Instructions</span>
-                  <textarea
-                    className="textarea"
-                    rows={3}
-                    placeholder="Setup cues, tempo, and movement path…"
-                    value={instrDraft}
-                    onChange={(e) => setInstrDraft(e.target.value)}
-                  />
-                </label>
-                <label className="field-group">
-                  <span className="field-label">Tutorial Video Link (YouTube / Reel)</span>
-                  <input
-                    type="url"
-                    className="input"
-                    placeholder="https://youtube.com/watch?v=…"
-                    value={videoDraft}
-                    onChange={(e) => setVideoDraft(e.target.value)}
-                  />
-                </label>
-                <label className="field-group">
-                  <span className="field-label">Chapters (one per line: 00:12 Setup)</span>
-                  <textarea
-                    className="textarea"
-                    rows={2}
-                    placeholder={'00:00 Intro\n00:12 Setup\n00:51 Movement'}
-                    value={chaptersDraft}
-                    onChange={(e) => setChaptersDraft(e.target.value)}
-                  />
-                </label>
-                <label className="field-group">
-                  <span className="field-label">Key Takeaways (one per line)</span>
-                  <textarea
-                    className="textarea"
-                    rows={3}
-                    placeholder={'Retract shoulder blades into bench\nDrive feet firmly into floor'}
-                    value={takeawaysDraft}
-                    onChange={(e) => setTakeawaysDraft(e.target.value)}
-                  />
-                </label>
-                <button type="submit" className="btn btn-primary btn-sm">
-                  Save Overview
-                </button>
-              </form>
-            ) : (
-              <div className="panel-stack" style={{ gap: 10 }}>
-                {planExercise?.instructions ? (
-                  <p style={{ margin: 0, fontSize: 'var(--text-sm)', lineHeight: 1.55, color: 'var(--ink-secondary)' }}>
-                    {planExercise.instructions}
-                  </p>
-                ) : (
-                  <div className="meta-row">No custom instructions saved yet.</div>
-                )}
+            <MusclesInvolvedCard primary={primaryMuscles} secondary={secondaryMuscles} />
+          </>
+        )}
 
-                {safeVideoHref && (
-                  <a
-                    href={safeVideoHref}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn btn-secondary btn-sm"
-                    style={{ alignSelf: 'flex-start' }}
-                  >
-                    <Play size={14} aria-hidden="true" />
-                    <span>Open Video Tutorial</span>
-                    <ExternalLink size={12} aria-hidden="true" />
-                  </a>
-                )}
-
-                {planExercise?.videoChapters && planExercise.videoChapters.length > 0 && (
-                  <div className="hairline-list">
-                    {planExercise.videoChapters.map((ch, i) => (
-                      <div key={i} className="hairline-row">
-                        <span style={{ fontSize: 'var(--text-sm)' }}>{ch.label}</span>
-                        <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                          {ch.time}
-                        </span>
-                      </div>
-                    ))}
+        {tab === 'history' && (
+          <>
+            <div className="cal-card">
+              <h3 className="cal-card-title">Personal Bests</h3>
+              <div className="cal-hairline-list">
+                <div className="cal-hairline-row">
+                  <span>Estimated 1 Rep Max</span>
+                  <div style={{ textAlign: 'right' }}>
+                    <strong>{personalBests.best1RM.val > 0 ? `${personalBests.best1RM.val} kg` : '—'}</strong>
+                    {personalBests.best1RM.date && <div className="cal-tiny-date">{personalBests.best1RM.date}</div>}
                   </div>
-                )}
-
-                {planExercise?.keyTakeaways && planExercise.keyTakeaways.length > 0 && (
-                  <div>
-                    <div className="section-label" style={{ marginBottom: 6 }}>
-                      Key Takeaways
-                    </div>
-                    <ol className="takeaways-list">
-                      {planExercise.keyTakeaways.map((item, i) => (
-                        <li key={i}>{item}</li>
-                      ))}
-                    </ol>
+                </div>
+                <div className="cal-hairline-row">
+                  <span>Max Weight</span>
+                  <div style={{ textAlign: 'right' }}>
+                    <strong>{personalBests.bestWeight.val > 0 ? `${personalBests.bestWeight.val} kg` : '—'}</strong>
+                    {personalBests.bestWeight.date && <div className="cal-tiny-date">{personalBests.bestWeight.date}</div>}
                   </div>
-                )}
-              </div>
-            )}
-          </div>
-        </>
-      )}
-
-      {/* HISTORY TAB */}
-      {tab === 'history' && (
-        <>
-          <div className="panel-section">
-            <div className="section-label">Personal Bests</div>
-            <div className="hairline-list">
-              <div className="hairline-row">
-                <span>Estimated 1 Rep Max</span>
-                <div style={{ textAlign: 'right' }}>
-                  <strong className="mono">{personalBests.best1RM.val > 0 ? `${personalBests.best1RM.val} kg` : '—'}</strong>
-                  {personalBests.best1RM.date && <div className="meta-row">{personalBests.best1RM.date}</div>}
                 </div>
-              </div>
-              <div className="hairline-row">
-                <span>Max Weight</span>
-                <div style={{ textAlign: 'right' }}>
-                  <strong className="mono">{personalBests.bestWeight.val > 0 ? `${personalBests.bestWeight.val} kg` : '—'}</strong>
-                  {personalBests.bestWeight.date && <div className="meta-row">{personalBests.bestWeight.date}</div>}
+                <div className="cal-hairline-row">
+                  <span>Max Reps</span>
+                  <div style={{ textAlign: 'right' }}>
+                    <strong>{personalBests.bestReps.val > 0 ? `${personalBests.bestReps.val} Reps` : '—'}</strong>
+                    {personalBests.bestReps.date && <div className="cal-tiny-date">{personalBests.bestReps.date}</div>}
+                  </div>
                 </div>
-              </div>
-              <div className="hairline-row">
-                <span>Max Reps</span>
-                <div style={{ textAlign: 'right' }}>
-                  <strong className="mono">{personalBests.bestReps.val > 0 ? `${personalBests.bestReps.val} Reps` : '—'}</strong>
-                  {personalBests.bestReps.date && <div className="meta-row">{personalBests.bestReps.date}</div>}
-                </div>
-              </div>
-              <div className="hairline-row">
-                <span>Max Set Volume</span>
-                <div style={{ textAlign: 'right' }}>
-                  <strong className="mono">{personalBests.bestVol.val > 0 ? `${personalBests.bestVol.val} kg` : '—'}</strong>
-                  {personalBests.bestVol.date && <div className="meta-row">{personalBests.bestVol.date}</div>}
+                <div className="cal-hairline-row">
+                  <span>Max Set Volume</span>
+                  <div style={{ textAlign: 'right' }}>
+                    <strong>{personalBests.bestVol.val > 0 ? `${personalBests.bestVol.val} kg` : '—'}</strong>
+                    {personalBests.bestVol.date && <div className="cal-tiny-date">{personalBests.bestVol.date}</div>}
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          {historySessions.length === 0 ? (
-            <div className="empty-state">No logged history for {exercise.name} yet.</div>
-          ) : (
-            historySessions.map((sess, sIdx) => (
-              <div key={`${sess.date}-${sIdx}`} className="panel-section">
-                <div className="section-label">{sess.date}</div>
-                <div className="hairline-list">
-                  {sess.sets.map((st, idx) => (
-                    <div key={idx} className="hairline-row">
-                      <span>Set {idx + 1}</span>
-                      <span className="mono" style={{ color: 'var(--ink-primary)' }}>
-                        {st.weightKg} kg × {st.reps} reps
-                      </span>
-                    </div>
-                  ))}
-                </div>
+            {historySessions.length === 0 ? (
+              <div className="cal-card cal-empty-card">
+                <p className="cal-muted-text">No logged history for {exercise.name} yet.</p>
               </div>
-            ))
-          )}
-        </>
-      )}
+            ) : (
+              historySessions.map((sess, sIdx) => (
+                <div key={`${sess.date}-${sIdx}`} className="cal-card">
+                  <div className="cal-section-eyebrow">{sess.date}</div>
+                  <div className="cal-hairline-list">
+                    {sess.sets.map((st, idx) => (
+                      <div key={idx} className="cal-hairline-row">
+                        <span>Set {idx + 1}</span>
+                        <strong>
+                          {st.weightKg} kg × {st.reps} reps
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </>
+        )}
 
-      {/* NOTES TAB */}
-      {tab === 'notes' && (
-        <div className="panel-section">
-          <label className="field-group">
-            <span className="section-label">Private Exercise Notes</span>
-            <textarea
-              className="textarea"
-              rows={6}
-              placeholder="Leave yourself a note about this exercise (seat height, grip width, cues)…"
-              value={note}
-              onChange={(e) => onChangeNote(e.target.value)}
-            />
-          </label>
+        {tab === 'notes' && (
+          <div className="cal-card">
+            <label className="cal-field">
+              <span className="cal-card-title">Notes</span>
+              <textarea
+                className="cal-textarea"
+                rows={6}
+                placeholder="Leave yourself a note about this exercise (seat height, grip width, cues)…"
+                value={note}
+                onChange={(e) => onChangeNote(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* Caliber White Stopwatch Bottom Sheet (Exact IMG_3211) */}
+      {showStopwatch && (
+        <div
+          className="cal-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Stopwatch"
+          onClick={() => setShowStopwatch(false)}
+        >
+          <div className="cal-modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cal-sheet-grabber" aria-hidden="true" />
+            <div className="cal-row-between">
+              <span style={{ width: 34 }} aria-hidden="true" />
+              <h3 className="cal-card-title">Stopwatch</h3>
+              <button
+                type="button"
+                className="cal-circle-btn"
+                aria-label="Close stopwatch"
+                onClick={() => setShowStopwatch(false)}
+              >
+                <X size={16} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="cal-stopwatch-time">{formatStopwatch(swMs)}</div>
+
+            <div className="cal-hairline-list">
+              <button
+                type="button"
+                className="cal-sheet-row-btn"
+                style={{ color: swRunning ? '#f44348' : '#10b981' }}
+                onClick={() => setSwRunning((r) => !r)}
+              >
+                {swRunning ? <Square size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+                <span>{swRunning ? 'Stop' : 'Start'}</span>
+              </button>
+              <button
+                type="button"
+                className="cal-sheet-row-btn"
+                style={{ color: '#6b7896' }}
+                onClick={() => {
+                  setSwRunning(false);
+                  setSwMs(0);
+                }}
+              >
+                <RotateCcw size={16} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

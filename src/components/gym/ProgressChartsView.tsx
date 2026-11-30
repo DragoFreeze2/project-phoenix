@@ -12,16 +12,17 @@ interface ProgressChartsViewProps {
   state: PhoenixState;
   onAddPin: (pin: ProgressChartPin) => void;
   onRemovePin: (id: string) => void;
+  onCloseBuilding?: () => void;
 }
 
 type RangeKey = '1M' | '3M' | 'ALL';
 
-const CATEGORIES: Array<{ id: ProgressChartCategory; label: string }> = [
-  { id: 'exercises', label: 'Exercises' },
-  { id: 'cardio', label: 'Cardio' },
-  { id: 'nutrition', label: 'Nutrition' },
-  { id: 'body-stats', label: 'Body Stats' },
-  { id: 'habits', label: 'Habits' },
+const CATEGORIES: Array<{ id: ProgressChartCategory; label: string; emptyLabel: string }> = [
+  { id: 'exercises', label: 'Exercises', emptyLabel: 'exercise' },
+  { id: 'cardio', label: 'Cardio', emptyLabel: 'cardio' },
+  { id: 'nutrition', label: 'Nutrition', emptyLabel: 'nutrition' },
+  { id: 'body-stats', label: 'Body Stats', emptyLabel: 'body stat' },
+  { id: 'habits', label: 'Habits', emptyLabel: 'habit' },
 ];
 
 interface DataPoint {
@@ -124,7 +125,6 @@ function getSeriesForPin(
     return { points, unit, subtitle: 'Synced via Eufy / Apple Health' };
   }
 
-  // habits (Steps)
   const points = Object.entries(state.dailySteps)
     .filter(([, v]) => v > 0)
     .map(([date, value]) => ({ date, value }))
@@ -132,7 +132,7 @@ function getSeriesForPin(
   return { points, unit: 'steps', subtitle: 'Synced via Casio / Apple Health' };
 }
 
-const SparkChartCard: React.FC<{
+const CaliberChartCard: React.FC<{
   pin: ProgressChartPin;
   state: PhoenixState;
   range: RangeKey;
@@ -149,7 +149,7 @@ const SparkChartCard: React.FC<{
   const delta = latest && first && points.length > 1 ? Number((latest.value - first.value).toFixed(1)) : null;
 
   const w = 320;
-  const h = 112;
+  const h = 114;
   const padX = 12;
   const padY = 14;
 
@@ -161,10 +161,7 @@ const SparkChartCard: React.FC<{
     const span = max - min || 1;
 
     const pts = points.map((p, idx) => {
-      const x =
-        points.length === 1
-          ? w / 2
-          : padX + (idx / (points.length - 1)) * (w - padX * 2);
+      const x = points.length === 1 ? w / 2 : padX + (idx / (points.length - 1)) * (w - padX * 2);
       const y = h - padY - ((p.value - min) / span) * (h - padY * 2);
       return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), p };
     });
@@ -179,16 +176,15 @@ const SparkChartCard: React.FC<{
   }, [points]);
 
   return (
-    <div className="panel-section">
-      <div className="row-between">
+    <div className="cal-card">
+      <div className="cal-row-between">
         <div>
-          <strong style={{ fontSize: 'var(--text-base)' }}>{pin.label}</strong>
-          <div className="meta-row" style={{ marginTop: 2 }}>{subtitle}</div>
+          <h3 className="cal-card-title">{pin.label}</h3>
+          <p className="cal-card-sub">{subtitle}</p>
         </div>
         <button
           type="button"
-          className="btn btn-ghost"
-          style={{ minWidth: 36, minHeight: 36, padding: 6 }}
+          className="cal-icon-quiet"
           aria-label={`Remove ${pin.label} chart`}
           onClick={onRemove}
         >
@@ -198,15 +194,17 @@ const SparkChartCard: React.FC<{
 
       {latest ? (
         <>
-          <div className="row-between" style={{ alignItems: 'baseline' }}>
-            <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700 }}>
-              {latest.value.toLocaleString()} <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{unit}</span>
+          <div className="cal-row-between" style={{ alignItems: 'baseline' }}>
+            <div style={{ fontSize: 26, fontWeight: 800, color: '#0b122b', letterSpacing: '-0.02em' }}>
+              {latest.value.toLocaleString()}{' '}
+              <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7896' }}>{unit}</span>
             </div>
             {delta !== null && (
               <span
-                className="tag mono"
+                className="cal-soft-pill"
                 style={{
-                  color: delta >= 0 ? 'var(--semantic-ok-text)' : 'var(--semantic-danger-text)',
+                  background: delta >= 0 ? '#e5f9ef' : '#feecee',
+                  color: delta >= 0 ? '#159958' : '#e0353b',
                 }}
               >
                 {delta > 0 ? `+${delta}` : delta} {unit}
@@ -214,17 +212,17 @@ const SparkChartCard: React.FC<{
             )}
           </div>
 
-          <svg viewBox={`0 0 ${w} ${h}`} className="chart-svg" role="img" aria-label={`${pin.label} progress trend`}>
-            <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="var(--line-subtle)" strokeDasharray="3 4" />
-            <line x1={padX} y1={h / 2} x2={w - padX} y2={h / 2} stroke="var(--line-subtle)" strokeDasharray="3 4" />
-            <line x1={padX} y1={h - padY} x2={w - padX} y2={h - padY} stroke="var(--line-subtle)" />
-            {areaPath && <path d={areaPath} fill="var(--b-accent-soft)" opacity="0.55" />}
+          <svg viewBox={`0 0 ${w} ${h}`} className="cal-chart-svg" role="img" aria-label={`${pin.label} progress trend`}>
+            <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="#e7ecf5" strokeDasharray="3 4" />
+            <line x1={padX} y1={h / 2} x2={w - padX} y2={h / 2} stroke="#e7ecf5" strokeDasharray="3 4" />
+            <line x1={padX} y1={h - padY} x2={w - padX} y2={h - padY} stroke="#e7ecf5" />
+            {areaPath && <path d={areaPath} fill="rgba(47, 111, 237, 0.1)" />}
             {linePath && (
               <path
                 d={linePath}
                 fill="none"
-                stroke="var(--b-accent)"
-                strokeWidth="2.4"
+                stroke="#2f6fed"
+                strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -234,25 +232,25 @@ const SparkChartCard: React.FC<{
                 key={`${pt.p.date}-${i}`}
                 cx={pt.x}
                 cy={pt.y}
-                r={coords.length === 1 ? 5 : 3.2}
-                fill="var(--bg-surface)"
-                stroke="var(--b-accent)"
-                strokeWidth="2"
+                r={coords.length === 1 ? 5 : 3.5}
+                fill="#ffffff"
+                stroke="#2f6fed"
+                strokeWidth="2.4"
               >
                 <title>{`${pt.p.date}: ${pt.p.value} ${unit}`}</title>
               </circle>
             ))}
           </svg>
 
-          <div className="row-between mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+          <div className="cal-row-between cal-tiny-date">
             <span>{points[0]?.date}</span>
             <span>{latest.date}</span>
           </div>
         </>
       ) : (
-        <div className="meta-row" style={{ padding: '12px 0' }}>
+        <p className="cal-muted-text" style={{ padding: '12px 0' }}>
           No data logged in this range yet.
-        </div>
+        </p>
       )}
     </div>
   );
@@ -262,22 +260,22 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
   state,
   onAddPin,
   onRemovePin,
+  onCloseBuilding,
 }) => {
   const [category, setCategory] = useState<ProgressChartCategory>('exercises');
   const [range, setRange] = useState<RangeKey>('3M');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const categoryMeta = CATEGORIES.find((c) => c.id === category) ?? CATEGORIES[0];
   const categoryPins = useMemo(
     () => state.pinnedCharts.filter((p) => p.category === category),
     [state.pinnedCharts, category]
   );
 
-  // Build available metrics for the active category with "Last logged: YYYY-MM-DD"
   const availableOptions = useMemo<MetricOption[]>(() => {
     if (category === 'exercises') {
       const seen = new Map<string, { label: string; lastDate?: string }>();
-      // From logged workouts
       for (const w of state.workouts) {
         for (const ex of w.exercises) {
           const k = ex.name.trim().toLowerCase();
@@ -288,7 +286,6 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
           }
         }
       }
-      // Also include exercises from the user's custom plans
       for (const p of state.gymPlans) {
         for (const wo of p.workouts) {
           for (const ex of wo.exercises) {
@@ -361,7 +358,6 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
       ];
     }
 
-    // habits
     const lastStepDate = Object.entries(state.dailySteps)
       .filter(([, v]) => v > 0)
       .map(([d]) => d)
@@ -393,101 +389,117 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
   };
 
   return (
-    <div className="panel-stack">
-      {/* Category Sub-Tabs: Exercises | Cardio | Nutrition | Body Stats | Habits */}
-      <div className="row-between" style={{ gap: 8 }}>
-        <div className="tab-bar" role="tablist" aria-label="Progress categories" style={{ flex: 1 }}>
-          {CATEGORIES.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              role="tab"
-              aria-selected={category === c.id}
-              className={`tab-btn ${category === c.id ? 'active' : ''}`}
-              onClick={() => setCategory(c.id)}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
+    <div className="cal-screen">
+      {/* Caliber White Progress Header (IMG_3188) */}
+      <header className="cal-topbar">
+        {onCloseBuilding ? (
+          <button
+            type="button"
+            className="cal-circle-btn"
+            aria-label="Return to 3D city"
+            onClick={onCloseBuilding}
+          >
+            <X size={17} aria-hidden="true" />
+          </button>
+        ) : (
+          <span style={{ width: 38 }} aria-hidden="true" />
+        )}
+        <h2 className="cal-topbar-title">Progress</h2>
         <button
           type="button"
-          className="btn btn-secondary"
-          style={{ minWidth: 44, minHeight: 44, padding: 0, flexShrink: 0 }}
+          className="cal-circle-btn"
           aria-label="Add progress chart"
           onClick={() => setPickerOpen(true)}
         >
           <Plus size={18} aria-hidden="true" />
         </button>
+      </header>
+
+      {/* Scrollable Crimson-Underline Category Bar (IMG_3188) */}
+      <div className="cal-underline-tabs scrollable" role="tablist" aria-label="Progress categories">
+        {CATEGORIES.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            role="tab"
+            aria-selected={category === c.id}
+            className={`cal-underline-tab ${category === c.id ? 'active' : ''}`}
+            onClick={() => setCategory(c.id)}
+          >
+            {c.label}
+          </button>
+        ))}
       </div>
 
-      {/* Timeframe selector when charts exist */}
-      {categoryPins.length > 0 && (
-        <div className="row-between">
-          <span className="section-label" style={{ margin: 0 }}>
-            Pinned Charts ({categoryPins.length})
-          </span>
-          <div className="row" style={{ gap: 4 }}>
-            {(['1M', '3M', 'ALL'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={`btn btn-sm ${range === r ? 'btn-primary' : 'btn-ghost'}`}
-                style={{ minHeight: 32, padding: '4px 10px' }}
-                onClick={() => setRange(r)}
-              >
-                {r}
-              </button>
-            ))}
+      <div className="cal-scroll-body">
+        {categoryPins.length > 0 && (
+          <div className="cal-row-between">
+            <span className="cal-section-eyebrow" style={{ margin: 0 }}>
+              Charts ({categoryPins.length})
+            </span>
+            <div className="cal-range-pills">
+              {(['1M', '3M', 'ALL'] as const).map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  className={`cal-range-pill ${range === r ? 'active' : ''}`}
+                  onClick={() => setRange(r)}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Pinned Charts or Clean Empty State */}
-      {categoryPins.length === 0 ? (
-        <div className="empty-state">
-          <LineChart size={30} style={{ color: 'var(--ink-muted)' }} aria-hidden="true" />
-          <strong style={{ color: 'var(--ink-primary)' }}>No {CATEGORIES.find((c) => c.id === category)?.label} Charts</strong>
-          <span>Pin the metrics you care about to track real progression over time.</span>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            style={{ marginTop: 6 }}
-            onClick={() => setPickerOpen(true)}
-          >
-            <Plus size={15} aria-hidden="true" />
-            <span>Add Chart</span>
-          </button>
-        </div>
-      ) : (
-        categoryPins.map((pin) => (
-          <SparkChartCard
-            key={pin.id}
-            pin={pin}
-            state={state}
-            range={range}
-            onRemove={() => onRemovePin(pin.id)}
-          />
-        ))
-      )}
+        {/* Exact Caliber Empty State Card (IMG_3188) */}
+        {categoryPins.length === 0 ? (
+          <div className="cal-card cal-empty-card">
+            <div className="cal-empty-icon-ring" aria-hidden="true">
+              <LineChart size={22} />
+            </div>
+            <p className="cal-muted-text" style={{ margin: 0 }}>
+              You haven&apos;t added any {categoryMeta.emptyLabel} charts yet.
+            </p>
+            <button
+              type="button"
+              className="cal-blue-btn"
+              style={{ minWidth: 184, marginTop: 6 }}
+              onClick={() => setPickerOpen(true)}
+            >
+              <Plus size={16} aria-hidden="true" />
+              <span>Add Chart</span>
+            </button>
+          </div>
+        ) : (
+          categoryPins.map((pin) => (
+            <CaliberChartCard
+              key={pin.id}
+              pin={pin}
+              state={state}
+              range={range}
+              onRemove={() => onRemovePin(pin.id)}
+            />
+          ))
+        )}
+      </div>
 
-      {/* Add Chart Picker Modal */}
+      {/* Add Chart Modal */}
       {pickerOpen && (
         <div
-          className="gym-submodal-backdrop"
+          className="cal-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label="Add progress chart"
           onClick={() => setPickerOpen(false)}
         >
-          <div className="gym-submodal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="row-between">
-              <strong style={{ fontSize: 'var(--text-base)' }}>
-                Add {CATEGORIES.find((c) => c.id === category)?.label} Chart
-              </strong>
+          <div className="cal-modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cal-sheet-grabber" aria-hidden="true" />
+            <div className="cal-row-between">
+              <h3 className="cal-card-title">Add {categoryMeta.label} Chart</h3>
               <button
                 type="button"
-                className="sheet-close-btn"
+                className="cal-circle-btn"
                 aria-label="Close chart picker"
                 onClick={() => setPickerOpen(false)}
               >
@@ -496,34 +508,26 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
             </div>
 
             {category === 'exercises' && (
-              <label className="field-group">
-                <div className="row" style={{ position: 'relative' }}>
-                  <Search
-                    size={15}
-                    aria-hidden="true"
-                    style={{ position: 'absolute', left: 12, color: 'var(--ink-muted)', pointerEvents: 'none' }}
-                  />
-                  <input
-                    className="input"
-                    style={{ paddingLeft: 36 }}
-                    placeholder="Search your exercises…"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-              </label>
+              <div className="cal-search-wrap">
+                <Search size={16} aria-hidden="true" className="cal-search-icon" />
+                <input
+                  className="cal-input"
+                  style={{ paddingLeft: 38 }}
+                  placeholder="Search your exercises…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
             )}
 
             {filteredOptions.length === 0 ? (
-              <div className="empty-state" style={{ padding: '20px 14px' }}>
-                <span>
-                  {category === 'exercises'
-                    ? 'Create a workout plan or log an exercise first, then pin it here.'
-                    : 'No matching metrics found.'}
-                </span>
-              </div>
+              <p className="cal-muted-text" style={{ textAlign: 'center', padding: '18px 0' }}>
+                {category === 'exercises'
+                  ? 'Create a workout plan or log an exercise first, then pin it here.'
+                  : 'No matching metrics found.'}
+              </p>
             ) : (
-              <div className="hairline-list" style={{ maxHeight: 300, overflowY: 'auto' }}>
+              <div className="cal-hairline-list" style={{ maxHeight: 300, overflowY: 'auto' }}>
                 {filteredOptions.map((opt) => {
                   const alreadyPinned = state.pinnedCharts.some(
                     (p) => p.category === category && p.metricKey.toLowerCase() === opt.metricKey.toLowerCase()
@@ -532,24 +536,19 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
                     <button
                       key={opt.metricKey}
                       type="button"
-                      className="hairline-row"
-                      style={{
-                        width: '100%',
-                        textAlign: 'left',
-                        background: 'transparent',
-                        cursor: alreadyPinned ? 'default' : 'pointer',
-                        opacity: alreadyPinned ? 0.55 : 1,
-                      }}
+                      className="cal-hairline-btn"
                       disabled={alreadyPinned}
                       onClick={() => handleSelectOption(opt)}
                     >
-                      <div>
-                        <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-primary)' }}>{opt.label}</strong>
-                        <div className="meta-row" style={{ marginTop: 2 }}>
+                      <div style={{ textAlign: 'left' }}>
+                        <strong style={{ display: 'block', fontSize: 15, color: '#0b122b' }}>{opt.label}</strong>
+                        <span className="cal-tiny-date">
                           {opt.lastLogged ? `Last logged: ${opt.lastLogged}` : 'Not logged yet'}
-                        </div>
+                        </span>
                       </div>
-                      <span className="tag">{alreadyPinned ? 'Pinned' : 'Pin'}</span>
+                      <span className="cal-soft-pill" style={{ color: alreadyPinned ? '#6b7896' : '#2f6fed' }}>
+                        {alreadyPinned ? 'Added' : '+ Add'}
+                      </span>
                     </button>
                   );
                 })}

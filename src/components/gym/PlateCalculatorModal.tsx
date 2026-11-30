@@ -7,13 +7,13 @@ interface PlateCalculatorModalProps {
 }
 
 const METRIC_PLATES: Array<{ kg: number; color: string; heightPx: number }> = [
-  { kg: 25, color: '#d94848', heightPx: 64 },
-  { kg: 20, color: '#3b82d6', heightPx: 60 },
-  { kg: 15, color: '#d4a63a', heightPx: 54 },
-  { kg: 10, color: '#3ea367', heightPx: 48 },
-  { kg: 5, color: '#d8dde6', heightPx: 40 },
-  { kg: 2.5, color: '#586272', heightPx: 34 },
-  { kg: 1.25, color: '#8f98a8', heightPx: 28 },
+  { kg: 25, color: '#eb4348', heightPx: 64 },
+  { kg: 20, color: '#2f6fed', heightPx: 58 },
+  { kg: 15, color: '#eab938', heightPx: 52 },
+  { kg: 10, color: '#2eb872', heightPx: 46 },
+  { kg: 5, color: '#cbd4e4', heightPx: 40 },
+  { kg: 2.5, color: '#6b7896', heightPx: 34 },
+  { kg: 1.25, color: '#9aa6bf', heightPx: 28 },
 ];
 
 export const PlateCalculatorModal: React.FC<PlateCalculatorModalProps> = ({
@@ -48,39 +48,50 @@ export const PlateCalculatorModal: React.FC<PlateCalculatorModalProps> = ({
   }, [result.perSide]);
 
   return (
-    <div className="gym-submodal-backdrop" role="dialog" aria-modal="true" aria-label="Barbell plate calculator">
-      <div className="gym-submodal-card">
-        <div className="row-between">
+    <div
+      className="cal-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Barbell plate calculator"
+      onClick={onClose}
+    >
+      <div className="cal-modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="cal-sheet-grabber" aria-hidden="true" />
+        <div className="cal-row-between">
           <div>
-            <strong style={{ fontSize: 'var(--text-base)' }}>Barbell Plate Calculator</strong>
-            <div className="meta-row">Metric plates per side (kg)</div>
+            <h3 className="cal-card-title">Barbell Plate Calculator</h3>
+            <p className="cal-card-sub">Metric plates per side (kg)</p>
           </div>
-          <button type="button" className="sheet-close-btn" aria-label="Close plate calculator" onClick={onClose}>
+          <button
+            type="button"
+            className="cal-circle-btn"
+            aria-label="Close plate calculator"
+            onClick={onClose}
+          >
             <X size={16} aria-hidden="true" />
           </button>
         </div>
 
-        <div className="panel-stack" style={{ gap: 10, marginTop: 8 }}>
-          <label className="field-group">
-            <span className="field-label">Target Weight (kg)</span>
+        <div className="cal-stack" style={{ gap: 12 }}>
+          <label className="cal-field">
+            <span className="cal-field-label">Target Weight (kg)</span>
             <input
               type="number"
               step="1.25"
-              className="input mono"
+              className="cal-input"
               value={targetDraft}
               onChange={(e) => setTargetDraft(e.target.value)}
             />
           </label>
-          <div className="field-group">
-            <span className="field-label">Barbell (kg)</span>
-            <div className="row" style={{ gap: 6 }}>
+          <div className="cal-field">
+            <span className="cal-field-label">Barbell (kg)</span>
+            <div className="cal-seg-row">
               {[20, 15, 10].map((w) => (
                 <button
                   key={w}
                   type="button"
                   aria-pressed={barKg === w}
-                  className={`btn btn-sm ${barKg === w ? 'btn-primary' : 'btn-secondary'}`}
-                  style={{ flex: 1 }}
+                  className={`cal-seg-btn ${barKg === w ? 'active' : ''}`}
                   onClick={() => setBarKg(w)}
                 >
                   {w} kg
@@ -91,17 +102,19 @@ export const PlateCalculatorModal: React.FC<PlateCalculatorModalProps> = ({
         </div>
 
         {/* Visual Metric Barbell Sleeve */}
-        <div className="barbell-visual" aria-label={`Loaded ${result.loadedTotal} kilograms`}>
-          <div className="barbell-shaft" />
-          <div className="barbell-collar" />
-          <div className="barbell-plates">
+        <div className="cal-barbell-stage" aria-label={`Loaded ${result.loadedTotal} kilograms`}>
+          <div className="cal-barbell-shaft" />
+          <div className="cal-barbell-collar" />
+          <div className="cal-barbell-plates">
             {result.perSide.length === 0 ? (
-              <span className="meta-row" style={{ marginLeft: 10 }}>Empty bar ({barKg} kg)</span>
+              <span className="cal-muted-text" style={{ marginLeft: 10 }}>
+                Empty bar ({barKg} kg)
+              </span>
             ) : (
               result.perSide.map((p, idx) => (
                 <div
                   key={`${p.kg}-${idx}`}
-                  className="barbell-plate"
+                  className="cal-barbell-plate"
                   style={{ height: p.heightPx, backgroundColor: p.color }}
                   title={`${p.kg} kg`}
                 >
@@ -112,24 +125,22 @@ export const PlateCalculatorModal: React.FC<PlateCalculatorModalProps> = ({
           </div>
         </div>
 
-        <div className="row-between" style={{ marginTop: 8 }}>
-          <span className="meta-row">Load per side</span>
-          <strong className="mono" style={{ color: 'var(--b-accent-text)' }}>
-            {result.loadedTotal} kg total
-          </strong>
+        <div className="cal-row-between">
+          <span className="cal-muted-text">Load per side</span>
+          <strong style={{ color: '#2f6fed', fontSize: 16 }}>{result.loadedTotal} kg total</strong>
         </div>
 
         {groupedCounts.length > 0 && (
-          <div className="row-wrap" style={{ marginTop: 8 }}>
+          <div className="cal-chip-wrap">
             {groupedCounts.map(([kg, count]) => (
-              <span key={kg} className="tag accent mono">
+              <span key={kg} className="cal-soft-pill">
                 {count} × {kg} kg
               </span>
             ))}
           </div>
         )}
         {result.remainder > 0.05 && (
-          <div className="meta-row" style={{ marginTop: 6, color: 'var(--semantic-warn)' }}>
+          <div className="cal-card-sub" style={{ color: '#d97706' }}>
             Nearest loadable with 1.25 kg plates: {result.loadedTotal} kg ({result.remainder} kg short)
           </div>
         )}

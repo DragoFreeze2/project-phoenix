@@ -8,205 +8,217 @@ interface MuscleFigureProps {
   primary: MuscleGroup[];
   secondary: MuscleGroup[];
   highlight?: MuscleGroup | null;
-  compact?: boolean;
+  theme?: 'navy-thumb' | 'light-card';
   width?: number;
   height?: number;
 }
 
+/**
+ * Caliber-faithful high-contrast anatomical figure:
+ * - On dark navy thumbnails (#191c34): crisp white sculpted musculature with vivid red primary & warm salmon secondary.
+ * - On light cards (#ffffff): crisp deep-navy sculpted musculature with white anatomical separation lines & red/pink muscle fills.
+ */
 const BodySvg: React.FC<MuscleFigureProps> = ({
   view,
   primary,
   secondary,
   highlight,
-  compact = false,
-  width,
-  height,
+  theme = 'light-card',
+  width = 112,
+  height = 204,
 }) => {
+  const isThumb = theme === 'navy-thumb';
+
   const fillFor = (m: MuscleGroup): string => {
-    if (highlight && highlight === m) return '#ff7b4a';
-    if (primary.includes(m)) return '#e84848';
-    if (secondary.includes(m)) return '#d6998a';
-    return compact ? '#323a46' : '#2a313c';
+    if (highlight && highlight === m) return '#2f6fed';
+    if (primary.includes(m)) return '#eb4348';
+    if (secondary.includes(m)) return isThumb ? '#f5a6a3' : '#f4b3b5';
+    return isThumb ? '#f4f6fb' : '#1b2340';
   };
 
   const opacityFor = (m: MuscleGroup): number => {
     if (highlight) return highlight === m ? 1 : 0.35;
-    if (primary.includes(m)) return 0.98;
-    if (secondary.includes(m)) return 0.78;
-    return 0.72;
+    if (primary.includes(m)) return 1;
+    if (secondary.includes(m)) return 0.95;
+    return isThumb ? 0.92 : 0.88;
   };
 
-  const baseBody = '#1c2129';
-  const strokeCol = '#11151b';
+  const baseSilhouette = isThumb ? '#d8dfec' : '#141b35';
+  const lineStroke = isThumb ? '#191c34' : '#ffffff';
 
   return (
     <svg
       viewBox="0 0 120 220"
       role="img"
       aria-label={`${view === 'front' ? 'Front' : 'Back'} anatomical muscle diagram`}
-      style={{
-        width: width ?? (compact ? 44 : 112),
-        height: height ?? (compact ? 44 : 204),
-        display: 'block',
-        flexShrink: 0,
-      }}
+      style={{ width, height, display: 'block', flexShrink: 0 }}
     >
-      {/* Silhouette Head & Neck */}
-      <circle cx="60" cy="20" r="11" fill={baseBody} stroke={strokeCol} strokeWidth="1.2" />
-      <rect x="54" y="30" width="12" height="9" rx="3" fill={baseBody} />
+      {/* Head & Neck */}
+      <ellipse cx="60" cy="19" rx="10" ry="12" fill={baseSilhouette} stroke={lineStroke} strokeWidth="1.4" />
+      <rect x="54.5" y="29" width="11" height="10" rx="3" fill={baseSilhouette} stroke={lineStroke} strokeWidth="1.2" />
 
-      {/* Torso & Limb Silhouette Backdrop */}
+      {/* Torso & Limb Base Silhouette */}
       <path
-        d="M36 42 L84 42 L80 112 L40 112 Z"
-        fill={baseBody}
-        stroke={strokeCol}
-        strokeWidth="1.2"
+        d="M35 42 L85 42 L79 112 L41 112 Z"
+        fill={baseSilhouette}
+        stroke={lineStroke}
+        strokeWidth="1.3"
       />
       {/* Arms */}
-      <path d="M36 44 L22 78 L15 112 L24 114 L32 82 L40 58 Z" fill={baseBody} />
-      <path d="M84 44 L98 78 L105 112 L96 114 L88 82 L80 58 Z" fill={baseBody} />
+      <path d="M35 43 L20 79 L12 114 L21 116 L31 83 L40 58 Z" fill={baseSilhouette} stroke={lineStroke} strokeWidth="1.2" />
+      <path d="M85 43 L100 79 L108 114 L99 116 L89 83 L80 58 Z" fill={baseSilhouette} stroke={lineStroke} strokeWidth="1.2" />
+      {/* Hands */}
+      <ellipse cx="15" cy="118" rx="4.2" ry="6" transform="rotate(14 15 118)" fill={baseSilhouette} />
+      <ellipse cx="105" cy="118" rx="4.2" ry="6" transform="rotate(-14 105 118)" fill={baseSilhouette} />
       {/* Legs */}
-      <path d="M40 112 L59 112 L56 164 L54 206 L44 206 L42 162 Z" fill={baseBody} />
-      <path d="M61 112 L80 112 L78 162 L76 206 L66 206 L64 164 Z" fill={baseBody} />
+      <path d="M41 112 L59 112 L56 164 L54 208 L44 208 L42 162 Z" fill={baseSilhouette} stroke={lineStroke} strokeWidth="1.3" />
+      <path d="M61 112 L79 112 L78 162 L76 208 L66 208 L64 164 Z" fill={baseSilhouette} stroke={lineStroke} strokeWidth="1.3" />
 
       {view === 'front' ? (
-        <g stroke={strokeCol} strokeWidth="0.9">
-          {/* Traps (front upper neck slope) */}
-          <path d="M44 37 L55 34 L55 41 L40 43 Z" fill={fillFor('traps')} opacity={opacityFor('traps')} />
-          <path d="M76 37 L65 34 L65 41 L80 43 Z" fill={fillFor('traps')} opacity={opacityFor('traps')} />
+        <g stroke={lineStroke} strokeWidth="1.35" strokeLinejoin="round">
+          {/* Traps */}
+          <path d="M44 37 L55 33 L55 41 L39 43 Z" fill={fillFor('traps')} opacity={opacityFor('traps')} />
+          <path d="M76 37 L65 33 L65 41 L81 43 Z" fill={fillFor('traps')} opacity={opacityFor('traps')} />
 
           {/* Upper Chest */}
-          <path d="M41 44 L59 44 L59 51 L42 52 Z" fill={fillFor('upper-chest')} opacity={opacityFor('upper-chest')} />
-          <path d="M61 44 L79 44 L78 52 L61 51 Z" fill={fillFor('upper-chest')} opacity={opacityFor('upper-chest')} />
+          <path d="M41 43 L59 43 L59 51 L41 52 Z" fill={fillFor('upper-chest')} opacity={opacityFor('upper-chest')} />
+          <path d="M61 43 L79 43 L79 52 L61 51 Z" fill={fillFor('upper-chest')} opacity={opacityFor('upper-chest')} />
 
           {/* Mid Chest */}
-          <path d="M42 52 L59 51 L59 64 L44 63 Z" fill={fillFor('mid-chest')} opacity={opacityFor('mid-chest')} />
-          <path d="M61 51 L78 52 L76 63 L61 64 Z" fill={fillFor('mid-chest')} opacity={opacityFor('mid-chest')} />
+          <path d="M41 52 L59 51 L59 65 L44 65 Z" fill={fillFor('mid-chest')} opacity={opacityFor('mid-chest')} />
+          <path d="M61 51 L79 52 L76 65 L61 65 Z" fill={fillFor('mid-chest')} opacity={opacityFor('mid-chest')} />
 
           {/* Front Shoulders */}
-          <ellipse cx="36" cy="48" rx="6" ry="7.5" fill={fillFor('front-shoulders')} opacity={opacityFor('front-shoulders')} />
-          <ellipse cx="84" cy="48" rx="6" ry="7.5" fill={fillFor('front-shoulders')} opacity={opacityFor('front-shoulders')} />
-
-          {/* Mid Shoulders (outer deltoid cap) */}
-          <path d="M29 45 Q27 52 31 58 L35 54 Q33 48 34 44 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
-          <path d="M91 45 Q93 52 89 58 L85 54 Q87 48 86 44 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
-
-          {/* Biceps */}
-          <ellipse cx="31" cy="69" rx="4.6" ry="11" transform="rotate(14 31 69)" fill={fillFor('biceps')} opacity={opacityFor('biceps')} />
-          <ellipse cx="89" cy="69" rx="4.6" ry="11" transform="rotate(-14 89 69)" fill={fillFor('biceps')} opacity={opacityFor('biceps')} />
-
-          {/* Brachialis (outer lower upper-arm) */}
-          <ellipse cx="26.5" cy="74" rx="2.6" ry="7" transform="rotate(14 26.5 74)" fill={fillFor('brachialis')} opacity={opacityFor('brachialis')} />
-          <ellipse cx="93.5" cy="74" rx="2.6" ry="7" transform="rotate(-14 93.5 74)" fill={fillFor('brachialis')} opacity={opacityFor('brachialis')} />
-
-          {/* Forearms */}
-          <path d="M23 82 L29 84 L23 111 L17 109 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
-          <path d="M97 82 L91 84 L97 111 L103 109 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
-
-          {/* Abs (6-pack) */}
-          <rect x="50" y="67" width="8.5" height="9" rx="2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
-          <rect x="61.5" y="67" width="8.5" height="9" rx="2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
-          <rect x="50" y="78" width="8.5" height="9" rx="2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
-          <rect x="61.5" y="78" width="8.5" height="9" rx="2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
-          <rect x="50.5" y="89" width="8" height="10" rx="2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
-          <rect x="61.5" y="89" width="8" height="10" rx="2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
-
-          {/* Obliques */}
-          <path d="M43 68 L49 68 L49 98 L42 94 Z" fill={fillFor('obliques')} opacity={opacityFor('obliques')} />
-          <path d="M77 68 L71 68 L71 98 L78 94 Z" fill={fillFor('obliques')} opacity={opacityFor('obliques')} />
-
-          {/* Quads */}
-          <path d="M41 114 L58 114 L56 158 L44 158 Z" fill={fillFor('quads')} opacity={opacityFor('quads')} />
-          <path d="M62 114 L79 114 L76 158 L64 158 Z" fill={fillFor('quads')} opacity={opacityFor('quads')} />
-
-          {/* Calves (front lower leg) */}
-          <path d="M44 166 L54 166 L52 200 L46 200 Z" fill={fillFor('calves')} opacity={opacityFor('calves')} />
-          <path d="M66 166 L76 166 L74 200 L68 200 Z" fill={fillFor('calves')} opacity={opacityFor('calves')} />
-        </g>
-      ) : (
-        <g stroke={strokeCol} strokeWidth="0.9">
-          {/* Traps */}
-          <path d="M53 34 L67 34 L77 45 L60 63 L43 45 Z" fill={fillFor('traps')} opacity={opacityFor('traps')} />
-
-          {/* Rear Shoulders */}
-          <ellipse cx="36" cy="48" rx="6.2" ry="7.2" fill={fillFor('rear-shoulders')} opacity={opacityFor('rear-shoulders')} />
-          <ellipse cx="84" cy="48" rx="6.2" ry="7.2" fill={fillFor('rear-shoulders')} opacity={opacityFor('rear-shoulders')} />
+          <ellipse cx="36" cy="50" rx="6.5" ry="9" transform="rotate(14 36 50)" fill={fillFor('front-shoulders')} opacity={opacityFor('front-shoulders')} />
+          <ellipse cx="84" cy="50" rx="6.5" ry="9" transform="rotate(-14 84 50)" fill={fillFor('front-shoulders')} opacity={opacityFor('front-shoulders')} />
 
           {/* Mid Shoulders */}
-          <path d="M29 45 Q27 52 31 58 L35 54 Q33 48 34 44 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
-          <path d="M91 45 Q93 52 89 58 L85 54 Q87 48 86 44 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
+          <path d="M29 45 Q33 41 37 44 L34 57 Q29 56 29 45 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
+          <path d="M91 45 Q87 41 83 44 L86 57 Q91 56 91 45 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
 
-          {/* Rhomboids */}
-          <path d="M48 48 L59 48 L59 64 L49 62 Z" fill={fillFor('rhomboids')} opacity={opacityFor('rhomboids')} />
-          <path d="M61 48 L72 48 L71 62 L61 64 Z" fill={fillFor('rhomboids')} opacity={opacityFor('rhomboids')} />
+          {/* Biceps */}
+          <ellipse cx="30" cy="69" rx="4.8" ry="11" transform="rotate(16 30 69)" fill={fillFor('biceps')} opacity={opacityFor('biceps')} />
+          <ellipse cx="90" cy="69" rx="4.8" ry="11" transform="rotate(-16 90 69)" fill={fillFor('biceps')} opacity={opacityFor('biceps')} />
 
-          {/* Teres Major */}
-          <path d="M40 54 L48 53 L47 62 L40 62 Z" fill={fillFor('teres-major')} opacity={opacityFor('teres-major')} />
-          <path d="M80 54 L72 53 L73 62 L80 62 Z" fill={fillFor('teres-major')} opacity={opacityFor('teres-major')} />
-
-          {/* Lats */}
-          <path d="M40 62 L56 64 L54 88 L43 85 Z" fill={fillFor('lats')} opacity={opacityFor('lats')} />
-          <path d="M80 62 L64 64 L66 88 L77 85 Z" fill={fillFor('lats')} opacity={opacityFor('lats')} />
-
-          {/* Erector Spinae (lower back) */}
-          <rect x="52" y="74" width="6.8" height="27" rx="3" fill={fillFor('erector-spinae')} opacity={opacityFor('erector-spinae')} />
-          <rect x="61.2" y="74" width="6.8" height="27" rx="3" fill={fillFor('erector-spinae')} opacity={opacityFor('erector-spinae')} />
-
-          {/* Triceps */}
-          <ellipse cx="31" cy="69" rx="4.8" ry="11.5" transform="rotate(14 31 69)" fill={fillFor('triceps')} opacity={opacityFor('triceps')} />
-          <ellipse cx="89" cy="69" rx="4.8" ry="11.5" transform="rotate(-14 89 69)" fill={fillFor('triceps')} opacity={opacityFor('triceps')} />
+          {/* Brachialis */}
+          <ellipse cx="26.5" cy="76" rx="2.6" ry="7" transform="rotate(16 26.5 76)" fill={fillFor('brachialis')} opacity={opacityFor('brachialis')} />
+          <ellipse cx="93.5" cy="76" rx="2.6" ry="7" transform="rotate(-16 93.5 76)" fill={fillFor('brachialis')} opacity={opacityFor('brachialis')} />
 
           {/* Forearms */}
-          <path d="M23 82 L29 84 L23 111 L17 109 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
-          <path d="M97 82 L91 84 L97 111 L103 109 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
+          <path d="M22 83 L29 85 L22 112 L15 110 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
+          <path d="M98 83 L91 85 L98 112 L105 110 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
+
+          {/* 6-pack Abs */}
+          {[0, 1, 2].map((row) => (
+            <React.Fragment key={row}>
+              <rect x="50.5" y={67 + row * 12} width="8.5" height="10" rx="2.2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
+              <rect x="61" y={67 + row * 12} width="8.5" height="10" rx="2.2" fill={fillFor('abs')} opacity={opacityFor('abs')} />
+            </React.Fragment>
+          ))}
+
+          {/* Obliques */}
+          <path d="M43 68 L49.5 68 L49.5 103 L42 100 Z" fill={fillFor('obliques')} opacity={opacityFor('obliques')} />
+          <path d="M77 68 L70.5 68 L70.5 103 L78 100 Z" fill={fillFor('obliques')} opacity={opacityFor('obliques')} />
+
+          {/* Quads */}
+          <path d="M41 115 L58.5 115 L56.5 158 L43.5 158 Z" fill={fillFor('quads')} opacity={opacityFor('quads')} />
+          <path d="M61.5 115 L79 115 L76.5 158 L63.5 158 Z" fill={fillFor('quads')} opacity={opacityFor('quads')} />
+
+          {/* Calves (front shin outline) */}
+          <path d="M44 166 L54 166 L52 204 L46 204 Z" fill={fillFor('calves')} opacity={opacityFor('calves')} />
+          <path d="M66 166 L76 166 L74 204 L68 204 Z" fill={fillFor('calves')} opacity={opacityFor('calves')} />
+        </g>
+      ) : (
+        <g stroke={lineStroke} strokeWidth="1.35" strokeLinejoin="round">
+          {/* Traps diamond */}
+          <path d="M52 34 L68 34 L75 47 L60 72 L45 47 Z" fill={fillFor('traps')} opacity={opacityFor('traps')} />
+
+          {/* Rear Shoulders */}
+          <ellipse cx="35" cy="51" rx="6.8" ry="8.5" transform="rotate(12 35 51)" fill={fillFor('rear-shoulders')} opacity={opacityFor('rear-shoulders')} />
+          <ellipse cx="85" cy="51" rx="6.8" ry="8.5" transform="rotate(-12 85 51)" fill={fillFor('rear-shoulders')} opacity={opacityFor('rear-shoulders')} />
+
+          {/* Mid Shoulders */}
+          <path d="M28.5 46 Q32 42 36 45 L33 58 Q28 56 28.5 46 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
+          <path d="M91.5 46 Q88 42 84 45 L87 58 Q92 56 91.5 46 Z" fill={fillFor('mid-shoulders')} opacity={opacityFor('mid-shoulders')} />
+
+          {/* Rhomboids */}
+          <path d="M47 50 L59 50 L59 69 L49 69 Z" fill={fillFor('rhomboids')} opacity={opacityFor('rhomboids')} />
+          <path d="M61 50 L73 50 L71 69 L61 69 Z" fill={fillFor('rhomboids')} opacity={opacityFor('rhomboids')} />
+
+          {/* Teres Major */}
+          <path d="M40 56 L48 56 L47 68 L39 64 Z" fill={fillFor('teres-major')} opacity={opacityFor('teres-major')} />
+          <path d="M80 56 L72 56 L73 68 L81 64 Z" fill={fillFor('teres-major')} opacity={opacityFor('teres-major')} />
+
+          {/* Lats */}
+          <path d="M39 64 L52 70 L50 97 L42 93 Z" fill={fillFor('lats')} opacity={opacityFor('lats')} />
+          <path d="M81 64 L68 70 L70 97 L78 93 Z" fill={fillFor('lats')} opacity={opacityFor('lats')} />
+
+          {/* Erector Spinae */}
+          <rect x="51.5" y="74" width="7" height="27" rx="3" fill={fillFor('erector-spinae')} opacity={opacityFor('erector-spinae')} />
+          <rect x="61.5" y="74" width="7" height="27" rx="3" fill={fillFor('erector-spinae')} opacity={opacityFor('erector-spinae')} />
+
+          {/* Triceps */}
+          <ellipse cx="30" cy="69" rx="5" ry="11.5" transform="rotate(14 30 69)" fill={fillFor('triceps')} opacity={opacityFor('triceps')} />
+          <ellipse cx="90" cy="69" rx="5" ry="11.5" transform="rotate(-14 90 69)" fill={fillFor('triceps')} opacity={opacityFor('triceps')} />
+
+          {/* Forearms */}
+          <path d="M22 83 L29 85 L22 112 L15 110 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
+          <path d="M98 83 L91 85 L98 112 L105 110 Z" fill={fillFor('forearms')} opacity={opacityFor('forearms')} />
 
           {/* Glutes */}
-          <ellipse cx="50" cy="114" rx="10" ry="12" fill={fillFor('glutes')} opacity={opacityFor('glutes')} />
-          <ellipse cx="70" cy="114" rx="10" ry="12" fill={fillFor('glutes')} opacity={opacityFor('glutes')} />
+          <ellipse cx="50" cy="115" rx="10" ry="12" fill={fillFor('glutes')} opacity={opacityFor('glutes')} />
+          <ellipse cx="70" cy="115" rx="10" ry="12" fill={fillFor('glutes')} opacity={opacityFor('glutes')} />
 
           {/* Hamstrings */}
-          <path d="M42 126 L58 126 L56 160 L44 160 Z" fill={fillFor('hamstrings')} opacity={opacityFor('hamstrings')} />
-          <path d="M62 126 L78 126 L76 160 L64 160 Z" fill={fillFor('hamstrings')} opacity={opacityFor('hamstrings')} />
+          <path d="M41.5 127 L58.5 127 L56.5 161 L43.5 161 Z" fill={fillFor('hamstrings')} opacity={opacityFor('hamstrings')} />
+          <path d="M61.5 127 L78.5 127 L76.5 161 L63.5 161 Z" fill={fillFor('hamstrings')} opacity={opacityFor('hamstrings')} />
 
           {/* Calves */}
-          <ellipse cx="49" cy="179" rx="5.5" ry="14" fill={fillFor('calves')} opacity={opacityFor('calves')} />
-          <ellipse cx="71" cy="179" rx="5.5" ry="14" fill={fillFor('calves')} opacity={opacityFor('calves')} />
+          <ellipse cx="49" cy="180" rx="5.8" ry="14" fill={fillFor('calves')} opacity={opacityFor('calves')} />
+          <ellipse cx="71" cy="180" rx="5.8" ry="14" fill={fillFor('calves')} opacity={opacityFor('calves')} />
         </g>
       )}
     </svg>
   );
 };
 
-/** Compact dark-slate thumbnail badge shown beside each exercise card (GOLD feature). */
+/** Caliber GOLD feature: High-contrast #191c34 deep-navy rounded square muscle thumbnail beside each exercise. */
 export const ExerciseMuscleThumb: React.FC<{
   primary: MuscleGroup[];
   secondary?: MuscleGroup[];
   size?: number;
-}> = ({ primary, secondary = [], size }) => {
+}> = ({ primary, secondary = [], size = 56 }) => {
   const view = preferredMuscleView(primary);
   return (
     <div
-      className="muscle-thumb"
+      className="cal-muscle-thumb"
       aria-hidden="true"
-      style={size ? { width: size, height: size } : undefined}
+      style={{ width: size, height: size }}
     >
-      <BodySvg view={view} primary={primary} secondary={secondary} compact />
+      <BodySvg
+        view={view}
+        primary={primary}
+        secondary={secondary}
+        theme="navy-thumb"
+        width={Math.round(size * 0.92)}
+        height={Math.round(size * 1.48)}
+      />
     </div>
   );
 };
 
-/** Dual Front + Back anatomical map for the Workout Completion celebration summary. */
+/** Dual Front + Back anatomical figure for Caliber Workout Complete summary card (IMG_3220). */
 export const DualMuscleSummarySvg: React.FC<{
   primary: MuscleGroup[];
   secondary?: MuscleGroup[];
 }> = ({ primary, secondary = [] }) => (
-  <div className="muscle-dual-wrap">
-    <BodySvg view="front" primary={primary} secondary={secondary} width={66} height={120} />
-    <BodySvg view="back" primary={primary} secondary={secondary} width={66} height={120} />
+  <div className="cal-dual-muscle">
+    <BodySvg view="front" primary={primary} secondary={secondary} theme="light-card" width={72} height={132} />
+    <BodySvg view="back" primary={primary} secondary={secondary} theme="light-card" width={72} height={132} />
   </div>
 );
 
-/** Full interactive "Muscles Involved" card with Flip View & tappable Primary / Secondary tags. */
+/** Interactive Caliber "Muscles Involved" card (IMG_3213) with Flip View & tappable red/pink muscle chips. */
 export const MusclesInvolvedCard: React.FC<{
   primary: MuscleGroup[];
   secondary: MuscleGroup[];
@@ -227,40 +239,51 @@ export const MusclesInvolvedCard: React.FC<{
   };
 
   return (
-    <div className="panel-section">
-      <div className="row-between">
-        <div className="section-label">{title}</div>
+    <div className="cal-card">
+      <div className="cal-row-between">
+        <div>
+          <h3 className="cal-card-title">{title}</h3>
+          <p className="cal-card-sub">Tap the colored labels to learn more about each muscle group.</p>
+        </div>
         <button
           type="button"
-          className="btn btn-ghost btn-sm"
+          className="cal-text-btn"
           onClick={() => setView((v) => (v === 'front' ? 'back' : 'front'))}
         >
-          <RotateCw size={13} aria-hidden="true" />
-          <span>Flip View ({view === 'front' ? 'Front' : 'Back'})</span>
+          <RotateCw size={14} aria-hidden="true" />
+          <span>{view === 'front' ? 'Flip to Back' : 'Flip to Front'}</span>
         </button>
       </div>
 
-      <div className="muscle-detail-grid">
-        <div className="muscle-figure-stage">
-          <BodySvg view={view} primary={uniquePrimary} secondary={uniqueSecondary} highlight={selected} />
+      <div className="cal-muscle-overview">
+        <div className="cal-muscle-stage">
+          <BodySvg
+            view={view}
+            primary={uniquePrimary}
+            secondary={uniqueSecondary}
+            highlight={selected}
+            theme="light-card"
+            width={108}
+            height={196}
+          />
         </div>
 
-        <div className="muscle-tags-col">
+        <div className="cal-muscle-legend">
           <div>
-            <div className="muscle-group-heading">
-              <span className="muscle-legend-dot primary" aria-hidden="true" />
+            <div className="cal-legend-head">
+              <span className="cal-dot-primary" aria-hidden="true" />
               <span>Primary</span>
             </div>
-            <div className="row-wrap" style={{ marginTop: 6 }}>
+            <div className="cal-chip-wrap">
               {uniquePrimary.length === 0 ? (
-                <span className="empty-state" style={{ padding: 0 }}>None tagged</span>
+                <span className="cal-muted-text">None tagged</span>
               ) : (
                 uniquePrimary.map((m) => (
                   <button
                     key={m}
                     type="button"
                     aria-pressed={selected === m}
-                    className={`muscle-chip primary ${selected === m ? 'selected' : ''}`}
+                    className={`cal-muscle-chip primary ${selected === m ? 'selected' : ''}`}
                     onClick={() => handleSelectMuscle(m)}
                   >
                     {getMuscleLabel(m)}
@@ -271,18 +294,18 @@ export const MusclesInvolvedCard: React.FC<{
           </div>
 
           {uniqueSecondary.length > 0 && (
-            <div style={{ marginTop: 12 }}>
-              <div className="muscle-group-heading">
-                <span className="muscle-legend-dot secondary" aria-hidden="true" />
+            <div style={{ marginTop: 14 }}>
+              <div className="cal-legend-head">
+                <span className="cal-dot-secondary" aria-hidden="true" />
                 <span>Secondary</span>
               </div>
-              <div className="row-wrap" style={{ marginTop: 6 }}>
+              <div className="cal-chip-wrap">
                 {uniqueSecondary.map((m) => (
                   <button
                     key={m}
                     type="button"
                     aria-pressed={selected === m}
-                    className={`muscle-chip secondary ${selected === m ? 'selected' : ''}`}
+                    className={`cal-muscle-chip secondary ${selected === m ? 'selected' : ''}`}
                     onClick={() => handleSelectMuscle(m)}
                   >
                     {getMuscleLabel(m)}
@@ -293,7 +316,7 @@ export const MusclesInvolvedCard: React.FC<{
           )}
 
           {selected && MUSCLE_MAP[selected] && (
-            <div className="muscle-cue-box">
+            <div className="cal-cue-callout">
               <strong>{MUSCLE_MAP[selected].label}</strong>
               <span>{MUSCLE_MAP[selected].cue}</span>
             </div>

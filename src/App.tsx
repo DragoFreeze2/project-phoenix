@@ -629,67 +629,79 @@ const PhoenixAppShell: React.FC = () => {
       {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${isSheetOpen ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
+        className={`building-sheet ${activeMeta?.id === 'gym' ? 'caliber-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
         style={sheetDragStyle}
         aria-label={activeMeta ? activeMeta.fullName : 'Building panel'}
         aria-hidden={!isSheetOpen}
         inert={!isSheetOpen || undefined}
       >
-        <div
-          className="sheet-drag-zone"
-          onPointerDown={handleSheetPointerDown}
-          onPointerMove={handleSheetPointerMove}
-          onPointerUp={finishSheetDrag}
-          onPointerCancel={finishSheetDrag}
-        >
-          <div className="sheet-grabber" aria-hidden="true" />
-          {activeMeta && (
-            <div className="sheet-header">
-              <div className="sheet-title-wrap">
-                <div className="sheet-icon-box">
-                  <activeMeta.icon size={20} />
-                </div>
-                <div>
-                  <h2>{activeMeta.fullName}</h2>
-                  <div className="sheet-subtitle">{activeMeta.subtitle}</div>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="sheet-close-btn"
-                aria-label="Close building panel"
-                onClick={() => navigateToBuilding(null)}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-            </div>
-          )}
-        </div>
-
-        {activeMeta && (
+        {activeMeta?.id === 'gym' ? (
+          <GymPanel
+            onClose={() => navigateToBuilding(null)}
+            onOpenPhoenixAI={(prompt) => {
+              setAiPrefill(prompt);
+              setAiOpen(true);
+            }}
+          />
+        ) : (
           <>
-            <nav className="sheet-quick-nav" aria-label="Switch building">
-              {BUILDINGS.map((b) => {
-                const Icon = b.icon;
-                const isCurrent = activeMeta.id === b.id;
-                return (
+            <div
+              className="sheet-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="sheet-grabber" aria-hidden="true" />
+              {activeMeta && (
+                <div className="sheet-header">
+                  <div className="sheet-title-wrap">
+                    <div className="sheet-icon-box">
+                      <activeMeta.icon size={20} />
+                    </div>
+                    <div>
+                      <h2>{activeMeta.fullName}</h2>
+                      <div className="sheet-subtitle">{activeMeta.subtitle}</div>
+                    </div>
+                  </div>
                   <button
-                    key={b.id}
                     type="button"
-                    data-building={b.id}
-                    className={`sheet-quick-btn ${isCurrent ? 'active' : ''}`}
-                    aria-label={b.fullName}
-                    aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => navigateToBuilding(b.id)}
+                    className="sheet-close-btn"
+                    aria-label="Close building panel"
+                    onClick={() => navigateToBuilding(null)}
                   >
-                    <Icon size={16} />
-                    <span className="dock-item-label">{b.shortName}</span>
+                    <X size={18} aria-hidden="true" />
                   </button>
-                );
-              })}
-            </nav>
+                </div>
+              )}
+            </div>
 
-            <div className="sheet-body">{renderBuildingContent(activeMeta.id)}</div>
+            {activeMeta && (
+              <>
+                <nav className="sheet-quick-nav" aria-label="Switch building">
+                  {BUILDINGS.map((b) => {
+                    const Icon = b.icon;
+                    const isCurrent = activeMeta.id === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        data-building={b.id}
+                        className={`sheet-quick-btn ${isCurrent ? 'active' : ''}`}
+                        aria-label={b.fullName}
+                        aria-current={isCurrent ? 'page' : undefined}
+                        onClick={() => navigateToBuilding(b.id)}
+                      >
+                        <Icon size={16} />
+                        <span className="dock-item-label">{b.shortName}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+
+                <div className="sheet-body">{renderBuildingContent(activeMeta.id)}</div>
+              </>
+            )}
           </>
         )}
       </aside>

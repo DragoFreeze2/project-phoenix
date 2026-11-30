@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { DIFFICULTY_LEVELS, inferMusclesForExercise } from '../../data/muscleAnatomy';
 import type { MuscleGroup, WorkoutDifficulty, WorkoutExercise } from '../../types/phoenix';
 import { DualMuscleSummarySvg } from './MuscleMapSvg';
@@ -12,6 +12,14 @@ interface WorkoutFinishFlowProps {
   onSave: (difficulty: WorkoutDifficulty | undefined, notes: string) => void;
   onCancel: () => void;
 }
+
+const DIAL_PALETTE: Record<WorkoutDifficulty, { ring: string; bg: string }> = {
+  effortless: { ring: '#2fd184', bg: '#d4f9e7' },
+  easy: { ring: '#5cd68d', bg: '#defbe9' },
+  'somewhat-difficult': { ring: '#ecc934', bg: '#fdf6cf' },
+  hard: { ring: '#f58838', bg: '#fde9d7' },
+  exhausting: { ring: '#f44348', bg: '#fde0e1' },
+};
 
 export const WorkoutFinishFlow: React.FC<WorkoutFinishFlowProps> = ({
   workoutTitle,
@@ -62,116 +70,104 @@ export const WorkoutFinishFlow: React.FC<WorkoutFinishFlowProps> = ({
   }, [exercises]);
 
   const activeDifficulty = sliderIdx >= 0 ? DIFFICULTY_LEVELS[sliderIdx] : null;
+  const activeColors = activeDifficulty ? DIAL_PALETTE[activeDifficulty.id] : null;
 
   return (
-    <div className="panel-stack" style={{ paddingTop: 4 }}>
-      <div className="row-between">
-        <span className="section-label">
-          {step === 'summary' ? 'Workout Complete' : 'Session Difficulty'}
-        </span>
-        <button type="button" className="sheet-close-btn" aria-label="Return to workout" onClick={onCancel}>
-          <X size={16} aria-hidden="true" />
+    <div className="cal-finish-screen">
+      <div className="cal-finish-top">
+        <button type="button" className="cal-circle-btn" aria-label="Return to workout" onClick={onCancel}>
+          <X size={18} aria-hidden="true" />
         </button>
       </div>
 
       {step === 'summary' ? (
-        <div className="panel-section" style={{ alignItems: 'center', textAlign: 'center', gap: 14 }}>
-          <div>
-            <h3 style={{ margin: 0, fontSize: 'var(--text-xl)', fontWeight: 700 }}>Nice job!</h3>
-            <div className="meta-row" style={{ justifyContent: 'center', marginTop: 4 }}>
-              Way to show up and get it done.
-            </div>
+        <div className="cal-finish-body">
+          <div style={{ textAlign: 'center' }}>
+            <h2 className="cal-finish-heading">Nice job!</h2>
+            <p className="cal-finish-sub">Way to show up and get it done! 💪</p>
           </div>
 
-          <div className="workout-summary-hero">
-            <div style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <strong style={{ fontSize: 'var(--text-lg)' }}>{workoutTitle}</strong>
+          <div className="cal-summary-card">
+            <div className="cal-summary-stats">
+              <strong className="cal-summary-title">{workoutTitle}</strong>
               <div>
-                <div className="meta-row">Exercises</div>
-                <strong className="mono" style={{ fontSize: 'var(--text-xl)' }}>{stats.exerciseCount}</strong>
+                <div className="cal-summary-label">Exercises</div>
+                <strong className="cal-summary-val">{stats.exerciseCount}</strong>
               </div>
               <div>
-                <div className="meta-row">Working Sets</div>
-                <strong className="mono" style={{ fontSize: 'var(--text-lg)' }}>{stats.totalSets}</strong>
+                <div className="cal-summary-label">Working Sets</div>
+                <strong className="cal-summary-val">{stats.totalSets}</strong>
               </div>
               <div>
-                <div className="meta-row">Total Volume</div>
-                <strong className="mono" style={{ fontSize: 'var(--text-lg)', color: 'var(--b-accent-text)' }}>
-                  {stats.totalVolumeKg.toLocaleString()} kg
-                </strong>
+                <div className="cal-summary-label">Total Volume</div>
+                <strong className="cal-summary-val">{stats.totalVolumeKg.toLocaleString()} kg</strong>
               </div>
             </div>
             <DualMuscleSummarySvg primary={stats.primary} secondary={stats.secondary} />
           </div>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: '100%' }}
-            onClick={() => setStep('rate')}
-          >
-            Continue
-          </button>
+          <div className="cal-finish-footer">
+            <button type="button" className="cal-red-btn" onClick={() => setStep('rate')}>
+              Continue
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="panel-section" style={{ alignItems: 'center', textAlign: 'center', gap: 16 }}>
-          <h3 style={{ margin: 0, fontSize: 'var(--text-lg)', fontWeight: 700 }}>
+        <div className="cal-finish-body">
+          <h2 className="cal-finish-heading" style={{ textAlign: 'center' }}>
             How hard did this workout feel?
-          </h3>
+          </h2>
 
+          {/* Exact Caliber Pastel-Filled Circular Rating Dial (IMG_3221–IMG_3226) */}
           <div
-            className="difficulty-dial"
+            className="cal-diff-dial"
             style={{
-              borderColor: activeDifficulty ? activeDifficulty.colorVar : 'var(--line-strong)',
+              borderColor: activeColors ? activeColors.ring : '#dfe6f3',
+              backgroundColor: activeColors ? activeColors.bg : '#f4f7fc',
             }}
           >
             {activeDifficulty ? (
-              <>
-                <span style={{ fontSize: 'var(--text-lg)', fontWeight: 700 }}>{activeDifficulty.label}</span>
-                <span style={{ fontSize: 28 }} aria-hidden="true">{activeDifficulty.emoji}</span>
-              </>
+              <div className="cal-diff-inner">
+                <span>{activeDifficulty.label}</span>
+                <span aria-hidden="true">{activeDifficulty.emoji}</span>
+              </div>
             ) : (
-              <span style={{ color: 'var(--ink-secondary)', fontWeight: 600 }}>Slide to rate</span>
+              <span className="cal-diff-placeholder">Slide to rate</span>
             )}
           </div>
 
-          <div style={{ width: '100%' }}>
+          <div className="cal-slider-pill">
             <input
               type="range"
               min={0}
               max={DIFFICULTY_LEVELS.length - 1}
               step={1}
               aria-label="Workout difficulty slider"
-              className="difficulty-slider"
+              className="cal-range-input"
               value={sliderIdx < 0 ? 2 : sliderIdx}
               onChange={(e) => setSliderIdx(parseInt(e.target.value, 10))}
             />
-            <div className="row-between" style={{ marginTop: 6, fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-              <span>Effortless</span>
-              <span>Somewhat Difficult</span>
-              <span>Exhausting</span>
-            </div>
           </div>
 
-          <label className="field-group" style={{ width: '100%', textAlign: 'left' }}>
-            <span className="field-label">Session Note (optional)</span>
+          <label className="cal-field" style={{ width: '100%' }}>
+            <span className="cal-field-label">Session Note (optional)</span>
             <input
-              className="input"
+              className="cal-input"
               placeholder="Energy, pump, or cues for next time…"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />
           </label>
 
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ width: '100%' }}
-            onClick={() => onSave(activeDifficulty?.id, notes.trim())}
-          >
-            <Check size={16} aria-hidden="true" />
-            <span>Complete &amp; Save</span>
-          </button>
+          <div className="cal-finish-footer">
+            <button
+              type="button"
+              className="cal-red-btn"
+              onClick={() => onSave(activeDifficulty?.id, notes.trim())}
+            >
+              Continue
+            </button>
+          </div>
         </div>
       )}
     </div>

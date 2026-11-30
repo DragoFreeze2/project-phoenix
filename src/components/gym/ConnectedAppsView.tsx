@@ -1,17 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
-  Activity,
+  ArrowLeft,
   Bot,
   Check,
+  ChevronRight,
   Copy,
   Download,
-  Link2,
   RefreshCw,
-  Smartphone,
   Upload,
-  Watch,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import {
   applyHealthSyncPayload,
@@ -27,6 +23,7 @@ interface ConnectedAppsViewProps {
   todayKey: string;
   onApplySyncedState: (updater: (prev: PhoenixState) => PhoenixState) => void;
   onOpenPhoenixAI?: (prompt: string) => void;
+  onBack: () => void;
 }
 
 export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
@@ -34,25 +31,15 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
   todayKey,
   onApplySyncedState,
   onOpenPhoenixAI,
+  onBack,
 }) => {
   const [copiedKey, setCopiedKey] = useState<'shortcut' | 'mcp' | null>(null);
+  const [showAppleSetup, setShowAppleSetup] = useState(true);
   const [endpointDraft, setEndpointDraft] = useState(state.healthSync.syncEndpointUrl ?? '');
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [importText, setImportText] = useState('');
-  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
-
-  useEffect(() => {
-    const onUp = () => setIsOnline(true);
-    const onDown = () => setIsOnline(false);
-    window.addEventListener('online', onUp);
-    window.addEventListener('offline', onDown);
-    return () => {
-      window.removeEventListener('online', onUp);
-      window.removeEventListener('offline', onDown);
-    };
-  }, []);
 
   const shortcutUrl = buildIosShortcutTemplateUrl();
 
@@ -64,6 +51,27 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
     } catch {
       setSyncStatus('Copy failed — select and copy manually.');
     }
+  };
+
+  const toggleAppleHealth = () => {
+    onApplySyncedState((prev) => ({
+      ...prev,
+      healthSync: {
+        ...prev.healthSync,
+        appleHealthEnabled: !prev.healthSync.appleHealthEnabled,
+      },
+    }));
+    setShowAppleSetup(true);
+  };
+
+  const toggleStrava = () => {
+    onApplySyncedState((prev) => ({
+      ...prev,
+      healthSync: {
+        ...prev.healthSync,
+        stravaConnected: !prev.healthSync.stravaConnected,
+      },
+    }));
   };
 
   const handleSaveEndpoint = (e: React.FormEvent) => {
@@ -123,7 +131,6 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
           }
         }
       } else {
-        // CSV: date,weightKg,bodyFatPct,steps,walkMin
         const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
         for (const line of lines) {
           if (/^date/i.test(line)) continue;
@@ -158,18 +165,8 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
       setShowImport(false);
       setSyncStatus(`Imported ${count} Apple Health ${count === 1 ? 'record' : 'records'}.`);
     } catch {
-      setSyncStatus('Could not parse JSON or CSV. Expected JSON or CSV (date,weightKg,bodyFatPct,steps,walkMin).');
+      setSyncStatus('Could not parse JSON or CSV (expected date,weightKg,bodyFatPct,steps,walkMin).');
     }
-  };
-
-  const toggleStrava = () => {
-    onApplySyncedState((prev) => ({
-      ...prev,
-      healthSync: {
-        ...prev.healthSync,
-        stravaConnected: !prev.healthSync.stravaConnected,
-      },
-    }));
   };
 
   const handleCopyMcp = () => {
@@ -179,227 +176,172 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
 
   const handleAskPhoenix = () => {
     if (!onOpenPhoenixAI) return;
-    const prompt =
-      'Analyze my latest Gym workouts, progressive overload trends, today nutrition, and synced Eufy/Casio body stats & steps. Give me 3 concrete adjustments for my next session (metric kg).';
-    onOpenPhoenixAI(prompt);
+    onOpenPhoenixAI(
+      'Analyze my latest Gym workouts, progressive overload trends, today nutrition, and synced Eufy/Casio body stats & steps. Give me 3 concrete metric (kg) adjustments for my next session.'
+    );
   };
 
   return (
-    <div className="panel-stack">
-      {/* Apple Health -> Eufy Scale + Casio GBD-H2000 Chain */}
-      <div className="panel-section">
-        <div className="row-between">
-          <div className="row" style={{ gap: 10 }}>
-            <div className="connect-icon-box">
-              <Smartphone size={18} aria-hidden="true" />
-            </div>
-            <div>
-              <strong style={{ fontSize: 'var(--text-base)' }}>Apple Health Chain</strong>
-              <div className="meta-row">Eufy Scale + Casio GBD-H2000 → iOS</div>
-            </div>
-          </div>
-          <span className={`tag ${state.healthSync.lastSyncedAt ? 'ok' : ''}`}>
-            {state.healthSync.lastSyncedAt ? 'Synced' : 'Ready'}
-          </span>
-        </div>
+    <div className="cal-screen">
+      {/* Caliber Connected Apps Top Bar (IMG_3234) */}
+      <header className="cal-topbar">
+        <button type="button" className="cal-circle-btn" aria-label="Back to Menu" onClick={onBack}>
+          <ArrowLeft size={18} aria-hidden="true" />
+        </button>
+        <h2 className="cal-topbar-title">Connected Apps</h2>
+        <span style={{ width: 38 }} aria-hidden="true" />
+      </header>
 
-        <p style={{ margin: 0, fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)', lineHeight: 1.5 }}>
-          Safari cannot read Apple Health directly, so we chain your hardware cleanly:
-          <strong style={{ color: 'var(--ink-primary)' }}> EufyLife</strong> (Weight kg, Body Fat %) and{' '}
-          <strong style={{ color: 'var(--ink-primary)' }}>Casio Watches</strong> (Steps, Walking) write into{' '}
-          <strong style={{ color: 'var(--ink-primary)' }}>Apple Health</strong>, and a 1-time iOS Shortcut
-          pushes today&apos;s readings straight into Project Phoenix automatically.
-        </p>
+      <div className="cal-scroll-body">
+        <div className="cal-section-eyebrow">Connections</div>
 
-        {state.healthSync.lastSyncSummary && (
-          <div className="surface-block" style={{ padding: '10px 12px' }}>
-            <div className="meta-row" style={{ color: 'var(--semantic-ok-text)', fontWeight: 600 }}>
-              <Check size={14} aria-hidden="true" />
-              <span>{state.healthSync.lastSyncSummary}</span>
+        {/* Apple Health (Eufy Scale + Casio GBD-H2000 Chain) */}
+        <div className="cal-connect-block">
+          <div className="cal-card">
+            <div className="cal-row-between">
+              <button
+                type="button"
+                className="cal-plain-btn"
+                onClick={() => setShowAppleSetup((v) => !v)}
+              >
+                <strong style={{ fontSize: 16, color: '#0b122b' }}>Apple Health</strong>
+              </button>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={state.healthSync.appleHealthEnabled}
+                aria-label="Toggle Apple Health sync"
+                className={`cal-switch ${state.healthSync.appleHealthEnabled ? 'on' : ''}`}
+                onClick={toggleAppleHealth}
+              >
+                <span className="cal-switch-thumb" />
+              </button>
             </div>
-          </div>
-        )}
 
-        {/* Step-by-step iOS Shortcut chain */}
-        <div className="hairline-list">
-          <div className="hairline-row">
-            <div>
-              <strong style={{ fontSize: 'var(--text-sm)' }}>1. Link hardware to Apple Health</strong>
-              <div className="meta-row">Enable Apple Health sync in both EufyLife and Casio Watches (GBD-H2000).</div>
-            </div>
-            <Watch size={16} style={{ color: 'var(--ink-muted)', flexShrink: 0 }} aria-hidden="true" />
-          </div>
-          <div className="hairline-row">
-            <div>
-              <strong style={{ fontSize: 'var(--text-sm)' }}>2. Create iOS Shortcut Automation</strong>
-              <div className="meta-row">
-                Find Health Samples (Weight in kg, Body Fat %, Steps, Walking Workouts) → Open URL below daily (e.g. when you open Project Phoenix or every evening).
+            {state.healthSync.lastSyncSummary && (
+              <div className="cal-sync-ok-pill">
+                <Check size={14} aria-hidden="true" />
+                <span>{state.healthSync.lastSyncSummary}</span>
               </div>
-            </div>
-            <Link2 size={16} style={{ color: 'var(--ink-muted)', flexShrink: 0 }} aria-hidden="true" />
-          </div>
-        </div>
+            )}
 
-        <div className="field-group">
-          <span className="field-label">iOS Shortcut Auto-Sync URL Template</span>
-          <div className="mono" style={{
-            fontSize: '11.5px',
-            padding: '10px 12px',
-            borderRadius: 'var(--rad-control)',
-            background: 'var(--bg-canvas)',
-            border: '1px solid var(--line-subtle)',
-            wordBreak: 'break-all',
-            color: 'var(--ink-secondary)',
-          }}>
-            {shortcutUrl}
-          </div>
-          <div className="row" style={{ gap: 8, marginTop: 6 }}>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              style={{ flex: 1 }}
-              onClick={() => void copyText(shortcutUrl, 'shortcut')}
-            >
-              {copiedKey === 'shortcut' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-              <span>{copiedKey === 'shortcut' ? 'Copied URL' : 'Copy Shortcut URL'}</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowImport((v) => !v)}
-            >
-              <Upload size={14} aria-hidden="true" />
-              <span>Import CSV/JSON</span>
-            </button>
-          </div>
-        </div>
+            {showAppleSetup && (
+              <div className="cal-stack" style={{ gap: 10, paddingTop: 6 }}>
+                <div className="cal-code-box">{shortcutUrl}</div>
+                <div className="cal-seg-row">
+                  <button
+                    type="button"
+                    className="cal-blue-btn"
+                    style={{ flex: 1 }}
+                    onClick={() => void copyText(shortcutUrl, 'shortcut')}
+                  >
+                    {copiedKey === 'shortcut' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                    <span>{copiedKey === 'shortcut' ? 'Copied' : 'Copy Shortcut URL'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="cal-soft-btn"
+                    onClick={() => setShowImport((v) => !v)}
+                  >
+                    <Upload size={15} aria-hidden="true" />
+                    <span>Import</span>
+                  </button>
+                </div>
 
-        {/* Optional Backfill Import */}
-        {showImport && (
-          <form className="panel-stack" style={{ gap: 8 }} onSubmit={handleImportSubmit}>
-            <label className="field-group">
-              <span className="field-label">Paste Apple Health JSON or CSV (date,weightKg,bodyFatPct,steps,walkMin)</span>
-              <textarea
-                className="textarea mono"
-                rows={4}
-                placeholder={'2026-11-29,76.2,24.5,8450,30'}
-                value={importText}
-                onChange={(e) => setImportText(e.target.value)}
-              />
-            </label>
-            <button type="submit" className="btn btn-primary btn-sm">
-              <Download size={14} aria-hidden="true" />
-              <span>Import Health Data</span>
-            </button>
-          </form>
-        )}
+                {showImport && (
+                  <form className="cal-stack" style={{ gap: 8 }} onSubmit={handleImportSubmit}>
+                    <textarea
+                      className="cal-textarea"
+                      rows={3}
+                      placeholder="2026-11-30,76.2,24.5,8450,30"
+                      value={importText}
+                      onChange={(e) => setImportText(e.target.value)}
+                    />
+                    <button type="submit" className="cal-blue-btn">
+                      <Download size={15} aria-hidden="true" />
+                      <span>Import CSV / JSON</span>
+                    </button>
+                  </form>
+                )}
 
-        {/* Optional Private Endpoint Pull */}
-        <form className="panel-stack" style={{ gap: 8 }} onSubmit={handleSaveEndpoint}>
-          <label className="field-group">
-            <span className="field-label">Optional Silent Sync Endpoint (Cloudflare Worker / Supabase JSON)</span>
-            <input
-              type="url"
-              className="input"
-              placeholder="https://your-worker.workers.dev/health/latest"
-              value={endpointDraft}
-              onChange={(e) => setEndpointDraft(e.target.value)}
-            />
-          </label>
-          <div className="row" style={{ gap: 8 }}>
-            <button type="submit" className="btn btn-secondary btn-sm">
-              Save Endpoint
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              disabled={syncing}
-              onClick={() => void handlePullEndpoint()}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              <span>{syncing ? 'Syncing…' : 'Sync Now'}</span>
-            </button>
-          </div>
-        </form>
+                <form className="cal-stack" style={{ gap: 8 }} onSubmit={handleSaveEndpoint}>
+                  <input
+                    type="url"
+                    className="cal-input"
+                    placeholder="Optional HTTPS sync endpoint URL…"
+                    value={endpointDraft}
+                    onChange={(e) => setEndpointDraft(e.target.value)}
+                  />
+                  <div className="cal-seg-row">
+                    <button type="submit" className="cal-soft-btn" style={{ flex: 1 }}>
+                      Save Endpoint
+                    </button>
+                    <button
+                      type="button"
+                      className="cal-soft-btn"
+                      disabled={syncing}
+                      onClick={() => void handlePullEndpoint()}
+                    >
+                      <RefreshCw size={14} aria-hidden="true" />
+                      <span>{syncing ? 'Syncing…' : 'Sync Now'}</span>
+                    </button>
+                  </div>
+                </form>
 
-        {syncStatus && (
-          <div className="meta-row" style={{ color: 'var(--ink-primary)' }}>
-            {syncStatus}
-          </div>
-        )}
-      </div>
-
-      {/* Strava */}
-      <div className="panel-section">
-        <div className="row-between">
-          <div className="row" style={{ gap: 10 }}>
-            <div className="connect-icon-box">
-              <Activity size={18} aria-hidden="true" />
-            </div>
-            <div>
-              <strong style={{ fontSize: 'var(--text-base)' }}>Strava</strong>
-              <div className="meta-row">Cardio &amp; walking activities</div>
-            </div>
-          </div>
-          <button
-            type="button"
-            className={`btn btn-sm ${state.healthSync.stravaConnected ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={toggleStrava}
-          >
-            {state.healthSync.stravaConnected ? 'Connected' : 'Connect'}
-          </button>
-        </div>
-        <div className="meta-row">
-          Link Casio GBD-H2000 → Strava → Apple Health so outdoor walks and conditioning show up automatically in your Home feed and Cardio charts.
-        </div>
-      </div>
-
-      {/* Phoenix MCP Server / AI Bridge */}
-      <div className="panel-section">
-        <div className="row-between">
-          <div className="row" style={{ gap: 10 }}>
-            <div className="connect-icon-box">
-              <Bot size={18} aria-hidden="true" />
-            </div>
-            <div>
-              <strong style={{ fontSize: 'var(--text-base)' }}>Phoenix MCP / AI Bridge</strong>
-              <div className="meta-row">Share workouts, nutrition &amp; biometrics with AI</div>
-            </div>
-          </div>
-          <span className="tag ok">Active</span>
-        </div>
-
-        <div className="row" style={{ gap: 8 }}>
-          <button type="button" className="btn btn-secondary btn-sm" style={{ flex: 1 }} onClick={handleCopyMcp}>
-            {copiedKey === 'mcp' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-            <span>{copiedKey === 'mcp' ? 'Copied JSON' : 'Copy MCP Context'}</span>
-          </button>
-          {onOpenPhoenixAI && (
-            <button type="button" className="btn btn-primary btn-sm" style={{ flex: 1 }} onClick={handleAskPhoenix}>
-              <Bot size={14} aria-hidden="true" />
-              <span>Ask Phoenix AI</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Offline Status */}
-      <div className="panel-section">
-        <div className="row-between">
-          <div className="row" style={{ gap: 10 }}>
-            <div className="connect-icon-box">
-              {isOnline ? <Wifi size={18} aria-hidden="true" /> : <WifiOff size={18} aria-hidden="true" />}
-            </div>
-            <div>
-              <strong style={{ fontSize: 'var(--text-base)' }}>Offline-Ready Storage</strong>
-              <div className="meta-row">
-                {isOnline
-                  ? 'Online — all workouts, plans & photos save locally first'
-                  : 'Offline — full gym logging continues locally without internet'}
+                {syncStatus && <div className="cal-card-sub" style={{ color: '#2f6fed' }}>{syncStatus}</div>}
               </div>
+            )}
+          </div>
+          <p className="cal-connect-caption">
+            Chain EufyLife (weight kg, body fat %) and Casio GBD-H2000 (steps, walking) through Apple Health + an iOS Shortcut Automation so your metrics import automatically.
+          </p>
+        </div>
+
+        {/* Strava (IMG_3234) */}
+        <div className="cal-connect-block">
+          <div className="cal-card">
+            <div className="cal-row-between">
+              <strong style={{ fontSize: 16, color: '#0b122b' }}>Strava</strong>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={state.healthSync.stravaConnected}
+                aria-label="Toggle Strava connection"
+                className={`cal-switch ${state.healthSync.stravaConnected ? 'on' : ''}`}
+                onClick={toggleStrava}
+              >
+                <span className="cal-switch-thumb" />
+              </button>
             </div>
           </div>
-          <span className="tag ok">Local-First</span>
+          <p className="cal-connect-caption">
+            Sync Casio GBD-H2000 outdoor walks and conditioning through Strava and Apple Health.
+          </p>
+        </div>
+
+        {/* Phoenix MCP Server (IMG_3234 green item!) */}
+        <div className="cal-connect-block">
+          <div className="cal-card">
+            <div className="cal-row-between" style={{ marginBottom: 10 }}>
+              <strong style={{ fontSize: 16, color: '#0b122b' }}>Phoenix MCP Server</strong>
+              <ChevronRight size={18} style={{ color: '#9aa6bf' }} aria-hidden="true" />
+            </div>
+            <div className="cal-seg-row">
+              <button type="button" className="cal-soft-btn" style={{ flex: 1 }} onClick={handleCopyMcp}>
+                {copiedKey === 'mcp' ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                <span>{copiedKey === 'mcp' ? 'Copied JSON' : 'Copy MCP Context'}</span>
+              </button>
+              {onOpenPhoenixAI && (
+                <button type="button" className="cal-blue-btn" style={{ flex: 1 }} onClick={handleAskPhoenix}>
+                  <Bot size={15} aria-hidden="true" />
+                  <span>Ask AI</span>
+                </button>
+              )}
+            </div>
+          </div>
+          <p className="cal-connect-caption">
+            Connect your favorite AI assistant to your workout, nutrition, and synced body data.
+          </p>
         </div>
       </div>
     </div>

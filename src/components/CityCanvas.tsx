@@ -507,10 +507,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const sel = selectedRef.current;
       const targetMood = resolveMood(timeModeRef.current, solarPhaseRef.current);
 
-      // Mobile GPU Saver: when a full-screen mobile sheet or modal is open, throttle continuous redraw to ~3.5 FPS
+      // GPU Saver: throttle background 3D redraws while an overlay/drawer is open & camera is settled
       const stateChanged =
         animatingCamera || sel !== prevSelected || targetMood !== prevMood || resetSigRef.current !== prevResetSig;
-      if (overlayOpen && isNarrow && !stateChanged && now - lastRenderNow < 280) {
+      const throttleMs = isNarrow ? 280 : 65;
+      if (overlayOpen && !stateChanged && now - lastRenderNow < throttleMs) {
         return;
       }
       lastRenderNow = now;
