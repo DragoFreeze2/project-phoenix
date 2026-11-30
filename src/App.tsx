@@ -149,16 +149,31 @@ const PhoenixAppShell: React.FC = () => {
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 900px)').matches : false
   );
 
-  // Mobile sheet pointer drag-to-dismiss state
+  // Mobile sheet gesture state: peek <-> full-screen (swipe up) & exit full-screen (swipe left->right or Backspace)
+  const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
+  const [swipeBackX, setSwipeBackX] = useState(0);
+  const [isSwipingBack, setIsSwipingBack] = useState(false);
   const dragStartRef = useRef<{ pointerId: number; startY: number; startTime: number } | null>(null);
+  const sheetGestureRef = useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    inTopZone: boolean;
+    mode: 'undecided' | 'swipe-back' | 'pull-up' | 'ignore';
+  } | null>(null);
 
   const focusedBuildingRef = useRef<BuildingId | null>(null);
 
   const navigateToBuilding = useCallback((id: BuildingId | null) => {
     focusedBuildingRef.current = id;
     setOpenedBuilding(null);
+    setIsSheetExpanded(false);
+    setDragOffsetY(0);
+    setIsDraggingSheet(false);
+    setSwipeBackX(0);
+    setIsSwipingBack(false);
     setFocusedBuilding(id);
   }, []);
 
@@ -176,7 +191,11 @@ const PhoenixAppShell: React.FC = () => {
       if (e.matches) {
         setDragOffsetY(0);
         setIsDraggingSheet(false);
+        setSwipeBackX(0);
+        setIsSwipingBack(false);
+        setIsSheetExpanded(false);
         dragStartRef.current = null;
+        sheetGestureRef.current = null;
       }
     };
     mq.addEventListener('change', onChange);
@@ -249,19 +268,31 @@ const PhoenixAppShell: React.FC = () => {
     }
   }, [initialShare.hasShare]);
 
-  // Close topmost overlay on Escape key
+  // Exit full-screen on Backspace (outside text inputs) or Escape; Escape again closes building
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Backspace' && isSheetExpanded && !shareOpen && !aiOpen && !settingsOpen) {
+        const el = e.target as HTMLElement | null;
+        const tag = el?.tagName ?? '';
+        const isEditable =
+          tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(el?.isContentEditable);
+        if (!isEditable) {
+          e.preventDefault();
+          setIsSheetExpanded(false);
+          return;
+        }
+      }
       if (e.key === 'Escape') {
         if (shareOpen) setShareOpen(false);
         else if (aiOpen) setAiOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
+        else if (isSheetExpanded) setIsSheetExpanded(false);
         else if (focusedBuilding || openedBuilding) navigateToBuilding(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [shareOpen, aiOpen, settingsOpen, focusedBuilding, openedBuilding, navigateToBuilding]);
+  }, [shareOpen, aiOpen, settingsOpen, isSheetExpanded, focusedBuilding, openedBuilding, navigateToBuilding]);
 
   const prayerSchedule = useMemo(
     () => computePrayerSchedule(state.prayerSettings, now),
@@ -359,7 +390,7 @@ const PhoenixAppShell: React.FC = () => {
   };
 
   const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isDesktop || !isSheetOpen) return;
+    if (isDesktop || !isSheetOpen || isSheetExpanded) return;
     if ((e.target as HTMLElement).closest('button')) return;
     dragStartRef.current = {
       pointerId: e.pointerId,
@@ -374,14 +405,14 @@ const PhoenixAppShell: React.FC = () => {
   const handleSheetPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragStartRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const dy = Math.max(0, e.clientY - drag.startY);
-    setDragOffsetY(dy);
+    const dy = e.clientY - drag.startY;
+    setDragOffsetY(Math.max(-180, dy));
   };
 
   const finishSheetDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragStartRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
-    const dy = Math.max(0, e.clientY - drag.startY);
+    const dy = e.clientY - drag.startY;
     const elapsed = Math.max(1, performance.now() - drag.startTime);
     const velocity = dy / elapsed;
 
@@ -392,8 +423,89 @@ const PhoenixAppShell: React.FC = () => {
     setIsDraggingSheet(false);
     setDragOffsetY(0);
 
-    if (dy > 80 || (dy > 36 && velocity > 0.55)) {
+    if (dy < -32 || (dy < -16 && velocity < -0.35)) {
+      setIsSheetExpanded(true);
+    } else if (dy > 80 || (dy > 36 && velocity > 0.55)) {
       navigateToBuilding(null);
+    }
+  };
+
+  // Sheet-wide touch gesture:
+  // 1) In peek mode: pulling UP from the top header zone expands to full-screen.
+  // 2) In full-screen mode: swiping LEFT -> RIGHT exits full-screen back to peek.
+  const handleSheetTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (isDesktop || !isSheetOpen || e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('input[type="range"]')) return;
+    const t = e.touches[0];
+    const rect = e.currentTarget.getBoundingClientRect();
+    const inTopZone = t.clientY - rect.top <= 125;
+    sheetGestureRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      startTime: performance.now(),
+      inTopZone,
+      mode: 'undecided',
+    };
+  };
+
+  const handleSheetTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const g = sheetGestureRef.current;
+    if (!g || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - g.startX;
+    const dy = t.clientY - g.startY;
+
+    if (g.mode === 'undecided') {
+      if (Math.hypot(dx, dy) < 12) return;
+      if (isSheetExpanded) {
+        if (dx > 12 && dx > Math.abs(dy) * 1.35) {
+          g.mode = 'swipe-back';
+          setIsSwipingBack(true);
+        } else {
+          g.mode = 'ignore';
+          return;
+        }
+      } else if (g.inTopZone && dy < -12 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+        g.mode = 'pull-up';
+        setIsDraggingSheet(true);
+      } else {
+        g.mode = 'ignore';
+        return;
+      }
+    }
+
+    if (g.mode === 'swipe-back') {
+      setSwipeBackX(Math.max(0, Math.min(220, dx)));
+    } else if (g.mode === 'pull-up') {
+      setDragOffsetY(Math.max(-180, Math.min(0, dy)));
+    }
+  };
+
+  const handleSheetTouchEnd = (e: React.TouchEvent<HTMLElement>) => {
+    const g = sheetGestureRef.current;
+    if (!g) return;
+    const t = e.changedTouches[0];
+    const dx = t ? t.clientX - g.startX : 0;
+    const dy = t ? t.clientY - g.startY : 0;
+    const elapsed = Math.max(1, performance.now() - g.startTime);
+
+    sheetGestureRef.current = null;
+    setIsSwipingBack(false);
+    setSwipeBackX(0);
+    setIsDraggingSheet(false);
+    setDragOffsetY(0);
+
+    if (g.mode === 'swipe-back') {
+      const vx = dx / elapsed;
+      if (dx > 64 || (dx > 34 && vx > 0.38)) {
+        setIsSheetExpanded(false);
+      }
+    } else if (g.mode === 'pull-up') {
+      const vy = dy / elapsed;
+      if (dy < -34 || (dy < -18 && vy < -0.35)) {
+        setIsSheetExpanded(true);
+      }
     }
   };
 
@@ -433,10 +545,22 @@ const PhoenixAppShell: React.FC = () => {
     }
   };
 
-  const sheetDragStyle =
-    !isDesktop && isDraggingSheet && dragOffsetY > 0
-      ? { transform: `translateY(${dragOffsetY}px)` }
-      : undefined;
+  const sheetDragStyle: React.CSSProperties | undefined = (() => {
+    if (isDesktop) return undefined;
+    if (isSwipingBack && swipeBackX > 0) {
+      return { transform: `translateX(${Math.round(swipeBackX * 0.45)}px)` };
+    }
+    if (isDraggingSheet && dragOffsetY > 0) {
+      return { transform: `translateY(${dragOffsetY}px)` };
+    }
+    if (isDraggingSheet && dragOffsetY < 0 && !isSheetExpanded) {
+      return {
+        height: `min(100dvh, calc(85dvh + ${Math.abs(dragOffsetY)}px))`,
+        maxHeight: '100dvh',
+      };
+    }
+    return undefined;
+  })();
 
   const anyModalOpen = shareOpen || aiOpen || settingsOpen;
 
@@ -596,12 +720,25 @@ const PhoenixAppShell: React.FC = () => {
       {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
+        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
         style={sheetDragStyle}
+        onTouchStart={handleSheetTouchStart}
+        onTouchMove={handleSheetTouchMove}
+        onTouchEnd={handleSheetTouchEnd}
+        onTouchCancel={handleSheetTouchEnd}
         aria-label={activeMeta ? activeMeta.fullName : 'Building panel'}
         aria-hidden={!isSheetOpen}
         inert={!isSheetOpen || undefined}
       >
+        {isSwipingBack && swipeBackX > 18 && (
+          <div
+            className="sheet-swipe-back-pill"
+            style={{ opacity: Math.min(1, swipeBackX / 72) }}
+            aria-hidden="true"
+          >
+            ‹
+          </div>
+        )}
         {activeMeta?.id === 'gym' ? (
           <>
             <div
