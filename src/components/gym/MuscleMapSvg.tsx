@@ -8,43 +8,43 @@ interface MuscleFigureProps {
   primary: MuscleGroup[];
   secondary: MuscleGroup[];
   highlight?: MuscleGroup | null;
-  theme?: 'navy-thumb' | 'light-card';
+  theme?: 'navy-thumb' | 'dark-card';
   width?: number;
   height?: number;
 }
 
 /**
- * Caliber-faithful high-contrast anatomical figure:
- * - On dark navy thumbnails (#191c34): crisp white sculpted musculature with vivid red primary & warm salmon secondary.
- * - On light cards (#ffffff): crisp deep-navy sculpted musculature with white anatomical separation lines & red/pink muscle fills.
+ * Phoenix-Caliber high-contrast anatomical figure:
+ * - On thumbnails (#0c1020): bright sculpted porcelain-white musculature with vivid red primary & warm salmon secondary.
+ * - On dark obsidian cards (#141824): crisp silver-slate sculpted musculature with clean dark separation lines & vivid red/salmon fills.
  */
 const BodySvg: React.FC<MuscleFigureProps> = ({
   view,
   primary,
   secondary,
   highlight,
-  theme = 'light-card',
+  theme = 'dark-card',
   width = 112,
   height = 204,
 }) => {
   const isThumb = theme === 'navy-thumb';
 
   const fillFor = (m: MuscleGroup): string => {
-    if (highlight && highlight === m) return '#2f6fed';
-    if (primary.includes(m)) return '#eb4348';
-    if (secondary.includes(m)) return isThumb ? '#f5a6a3' : '#f4b3b5';
-    return isThumb ? '#f4f6fb' : '#1b2340';
+    if (highlight && highlight === m) return '#60a5fa';
+    if (primary.includes(m)) return '#f0464b';
+    if (secondary.includes(m)) return '#f3a19d';
+    return isThumb ? '#edf2fc' : '#8d9cb8';
   };
 
   const opacityFor = (m: MuscleGroup): number => {
-    if (highlight) return highlight === m ? 1 : 0.35;
+    if (highlight) return highlight === m ? 1 : 0.32;
     if (primary.includes(m)) return 1;
-    if (secondary.includes(m)) return 0.95;
-    return isThumb ? 0.92 : 0.88;
+    if (secondary.includes(m)) return 0.94;
+    return isThumb ? 0.94 : 0.76;
   };
 
-  const baseSilhouette = isThumb ? '#d8dfec' : '#141b35';
-  const lineStroke = isThumb ? '#191c34' : '#ffffff';
+  const baseSilhouette = isThumb ? '#cfd9ec' : '#3a455e';
+  const lineStroke = isThumb ? '#0c1020' : '#111622';
 
   return (
     <svg
@@ -213,8 +213,8 @@ export const DualMuscleSummarySvg: React.FC<{
   secondary?: MuscleGroup[];
 }> = ({ primary, secondary = [] }) => (
   <div className="cal-dual-muscle">
-    <BodySvg view="front" primary={primary} secondary={secondary} theme="light-card" width={72} height={132} />
-    <BodySvg view="back" primary={primary} secondary={secondary} theme="light-card" width={72} height={132} />
+    <BodySvg view="front" primary={primary} secondary={secondary} theme="dark-card" width={72} height={132} />
+    <BodySvg view="back" primary={primary} secondary={secondary} theme="dark-card" width={72} height={132} />
   </div>
 );
 
@@ -262,7 +262,7 @@ export const MusclesInvolvedCard: React.FC<{
             primary={uniquePrimary}
             secondary={uniqueSecondary}
             highlight={selected}
-            theme="light-card"
+            theme="dark-card"
             width={108}
             height={196}
           />

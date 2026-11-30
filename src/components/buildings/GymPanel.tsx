@@ -1072,7 +1072,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                     x="110"
                     y="75"
                     textAnchor="middle"
-                    fill="#0b122b"
+                    fill="#f4f7fc"
                     fontSize="30"
                     fontWeight="800"
                   >
@@ -1353,7 +1353,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                     >
                       <div>
                         <span className="cal-tiny-date">Ready to train?</span>
-                        <strong style={{ display: 'block', fontSize: 16, color: '#0b122b' }}>
+                        <strong style={{ display: 'block', fontSize: 16, color: 'var(--cal-ink)' }}>
                           Start Workout
                         </strong>
                       </div>
@@ -1731,7 +1731,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                                       setDismissedStartBanner(false);
                                     }}
                                   >
-                                    <strong style={{ fontSize: 15.5, fontWeight: 600, color: '#0b122b' }}>
+                                    <strong style={{ fontSize: 15.5, fontWeight: 600, color: 'var(--cal-ink)' }}>
                                       {wo.name}
                                     </strong>
                                   </button>
@@ -1883,7 +1883,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                         return (
                           <div key={m.label} className="cal-macro-row">
                             <div className="cal-row-between" style={{ fontSize: 13 }}>
-                              <span style={{ fontWeight: 600, color: '#0b122b' }}>{m.label}</span>
+                              <span style={{ fontWeight: 600, color: 'var(--cal-ink)' }}>{m.label}</span>
                               <span className="cal-muted-text">
                                 {m.cur} / {m.goal} {m.unit}
                               </span>
@@ -1895,8 +1895,8 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                         );
                       })}
 
-                      <div className="cal-row-between" style={{ paddingTop: 10, borderTop: '1px solid #eef2f8' }}>
-                        <span style={{ fontSize: 13.5, fontWeight: 600, color: '#0b122b' }}>
+                      <div className="cal-row-between" style={{ paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.08)' }}>
+                        <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--cal-ink)' }}>
                           Water: {waterToday.toFixed(2)} / {state.nutritionTargets.waterLiters} L
                         </span>
                         <div style={{ display: 'flex', gap: 6 }}>
@@ -2059,7 +2059,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                           {todayFoods.map((f) => (
                             <div key={f.id} className="cal-hairline-row">
                               <div>
-                                <strong style={{ display: 'block', fontSize: 14.5, color: '#0b122b' }}>{f.name}</strong>
+                                <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>{f.name}</strong>
                                 <span className="cal-tiny-date">
                                   {f.meal} · {f.calories} kcal · P {f.protein}g · C {f.carbs}g · F {f.fat}g
                                 </span>
@@ -2452,7 +2452,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                     >
                       <Play size={16} style={{ color: '#2f6fed' }} aria-hidden="true" />
                       <div style={{ textAlign: 'left' }}>
-                        <strong style={{ display: 'block', color: '#0b122b' }}>{wo.name}</strong>
+                        <strong style={{ display: 'block', color: 'var(--cal-ink)' }}>{wo.name}</strong>
                         <span className="cal-tiny-date">
                           {plan.name} · {wo.exercises.length} exercises
                         </span>
@@ -2589,7 +2589,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                   <X size={16} aria-hidden="true" />
                 </button>
               </div>
-              <div className="cal-summary-card" style={{ boxShadow: 'none', border: '1px solid #eef2f8' }}>
+              <div className="cal-summary-card" style={{ boxShadow: 'none', border: '1px solid rgba(255,255,255,0.08)' }}>
                 <div className="cal-summary-stats">
                   <span className="cal-tiny-date">{summaryModalWorkout.date}</span>
                   <div>

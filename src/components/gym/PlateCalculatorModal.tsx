@@ -127,7 +127,7 @@ export const PlateCalculatorModal: React.FC<PlateCalculatorModalProps> = ({
 
         <div className="cal-row-between">
           <span className="cal-muted-text">Load per side</span>
-          <strong style={{ color: '#2f6fed', fontSize: 16 }}>{result.loadedTotal} kg total</strong>
+          <strong style={{ color: '#5ea0ff', fontSize: 16 }}>{result.loadedTotal} kg total</strong>
         </div>
 
         {groupedCounts.length > 0 && (

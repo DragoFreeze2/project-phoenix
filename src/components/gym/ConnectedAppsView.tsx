@@ -204,7 +204,7 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
                 className="cal-plain-btn"
                 onClick={() => setShowAppleSetup((v) => !v)}
               >
-                <strong style={{ fontSize: 16, color: '#0b122b' }}>Apple Health</strong>
+                <strong style={{ fontSize: 16, color: 'var(--cal-ink)' }}>Apple Health</strong>
               </button>
               <button
                 type="button"
@@ -301,7 +301,7 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
         <div className="cal-connect-block">
           <div className="cal-card">
             <div className="cal-row-between">
-              <strong style={{ fontSize: 16, color: '#0b122b' }}>Strava</strong>
+              <strong style={{ fontSize: 16, color: 'var(--cal-ink)' }}>Strava</strong>
               <button
                 type="button"
                 role="switch"
@@ -323,7 +323,7 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
         <div className="cal-connect-block">
           <div className="cal-card">
             <div className="cal-row-between" style={{ marginBottom: 10 }}>
-              <strong style={{ fontSize: 16, color: '#0b122b' }}>Phoenix MCP Server</strong>
+              <strong style={{ fontSize: 16, color: 'var(--cal-ink)' }}>Phoenix MCP Server</strong>
               <ChevronRight size={18} style={{ color: '#9aa6bf' }} aria-hidden="true" />
             </div>
             <div className="cal-seg-row">

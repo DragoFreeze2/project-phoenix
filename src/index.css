@@ -2056,50 +2056,92 @@ button {
   color: var(--ink-primary);
 }
 
+
 /* ==========================================================================
-   Authentic Caliber-Style Gym UI System (Scoped to .caliber-sheet / .caliber-app)
+   Unified Phoenix-Caliber Dark UI System (Obsidian-Navy + Peek-Top Sheet)
    ========================================================================== */
 
 .building-sheet.caliber-sheet {
-  z-index: 35;
+  --cal-bg: #0b0e16;
+  --cal-surface: #101420;
+  --cal-card: #151a27;
+  --cal-card-hover: #1b2234;
+  --cal-soft: #1d2436;
+  --cal-input: #0d111b;
+  --cal-line: rgba(255, 255, 255, 0.075);
+  --cal-line-strong: rgba(255, 255, 255, 0.13);
+  --cal-ink: #f2f5fc;
+  --cal-ink-soft: #c7d1e6;
+  --cal-muted: #8693b0;
+  --cal-blue: #5ea0ff;
+  --cal-blue-solid: #2f6fed;
+  --cal-red: #f44348;
+
+  z-index: 25;
   isolation: isolate;
-  top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 100dvh;
-  max-height: 100dvh;
-  border-radius: 0;
-  background: #f3f5fa;
+  top: auto;
+  height: 85dvh;
+  max-height: calc(100dvh - 76px - var(--safe-top));
+  border-radius: 22px 22px 0 0;
+  background: var(--cal-bg);
   background-image: none;
-  border-top: none;
-  box-shadow: 0 -12px 40px rgba(6, 13, 46, 0.35);
+  border-top: 1px solid rgba(114, 152, 224, 0.3);
+  box-shadow: 0 -16px 44px rgba(0, 0, 0, 0.65);
 }
 
 @media (min-width: 900px) {
   .building-sheet.caliber-sheet {
     z-index: 25;
     left: auto;
-    height: auto;
-    max-height: none;
     top: 74px;
     right: 16px;
     bottom: 16px;
     width: 440px;
-    border: 1px solid rgba(11, 18, 43, 0.14);
+    height: auto;
+    max-height: none;
+    border: 1px solid rgba(114, 152, 224, 0.24);
     border-radius: 22px;
-    box-shadow: 0 18px 48px rgba(6, 13, 46, 0.42);
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.62);
+  }
+}
+
+/* Mobile Swipe-Down Grabber Handle */
+.cal-drag-zone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 0 5px;
+  background: #070b1a;
+  touch-action: none;
+  flex-shrink: 0;
+  cursor: grab;
+}
+
+.cal-drag-pill {
+  width: 42px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.24);
+}
+
+@media (min-width: 900px) {
+  .cal-drag-zone {
+    display: none;
   }
 }
 
 .caliber-app {
   position: relative;
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  height: 100%;
   width: 100%;
-  background: #f3f5fa;
-  color: #0b122b;
+  background: var(--cal-bg);
+  color: var(--cal-ink);
   font-family: var(--font-ui);
   overflow: hidden;
   -webkit-font-smoothing: antialiased;
@@ -2111,7 +2153,7 @@ button {
   display: flex;
   flex-direction: column;
   position: relative;
-  background: #f3f5fa;
+  background: var(--cal-bg);
 }
 
 .cal-scroll-body {
@@ -2130,28 +2172,22 @@ button {
   gap: 0;
 }
 
-/* White Top Navigation Bar (Plans, Workout Detail, Exercise Tracker, Progress, Menu) */
+/* Dark Obsidian Top Bar (Plans, Workout Detail, Exercise Tracker, Progress, Menu) */
 .cal-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: calc(12px + var(--safe-top)) 16px 12px;
-  background: #ffffff;
+  padding: 10px 16px 12px;
+  background: var(--cal-surface);
   flex-shrink: 0;
-}
-
-@media (min-width: 900px) {
-  .cal-topbar {
-    padding: 12px 16px;
-  }
 }
 
 .cal-topbar-title {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
   text-align: center;
   flex: 1;
   white-space: nowrap;
@@ -2169,9 +2205,9 @@ button {
   width: 38px;
   height: 38px;
   border-radius: 50%;
-  background: #f1f4fa;
-  color: #0b122b;
-  border: none;
+  background: var(--cal-soft);
+  color: var(--cal-ink);
+  border: 1px solid var(--cal-line);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2180,26 +2216,26 @@ button {
 }
 
 .cal-circle-btn:hover {
-  background: #e4eaf5;
+  background: #273047;
 }
 
 .cal-dots-circle {
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: #f1f4fa;
-  color: #4f648d;
-  border: none;
+  background: var(--cal-soft);
+  color: var(--cal-ink-soft);
+  border: 1px solid var(--cal-line);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .cal-dots-circle:hover {
-  background: #e3eaf6;
-  color: #0b122b;
+  background: #273047;
+  color: var(--cal-ink);
 }
 
 .cal-icon-quiet {
@@ -2207,7 +2243,7 @@ button {
   height: 34px;
   border-radius: 50%;
   background: transparent;
-  color: #7c89a6;
+  color: var(--cal-muted);
   border: none;
   display: inline-flex;
   align-items: center;
@@ -2216,8 +2252,8 @@ button {
 }
 
 .cal-icon-quiet:hover {
-  background: #eef2f9;
-  color: #0b122b;
+  background: var(--cal-soft);
+  color: var(--cal-ink);
 }
 
 .cal-text-btn {
@@ -2226,7 +2262,7 @@ button {
   gap: 5px;
   background: transparent;
   border: none;
-  color: #2f6fed;
+  color: var(--cal-blue);
   font-size: 14px;
   font-weight: 600;
   padding: 6px 4px;
@@ -2234,7 +2270,7 @@ button {
 }
 
 .cal-text-btn:hover {
-  color: #1d57cc;
+  color: #8ab8ff;
 }
 
 .cal-plain-btn {
@@ -2245,12 +2281,12 @@ button {
   cursor: pointer;
 }
 
-/* Caliber Signature Underline Tabs (Cobalt Blue Text + Crimson Red Indicator Bar) */
+/* Caliber Signature Underline Tabs (Cobalt-Sky Active + Crimson Red Indicator Bar) */
 .cal-underline-tabs {
   display: flex;
   align-items: stretch;
-  background: #ffffff;
-  border-bottom: 1px solid #e7ecf5;
+  background: var(--cal-surface);
+  border-bottom: 1px solid var(--cal-line);
   padding: 0 12px;
   flex-shrink: 0;
 }
@@ -2273,7 +2309,7 @@ button {
   padding: 10px 12px;
   background: transparent;
   border: none;
-  color: #0b122b;
+  color: var(--cal-muted);
   font-size: 14.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -2281,26 +2317,26 @@ button {
 }
 
 .cal-underline-tab.active {
-  color: #2f6fed;
+  color: var(--cal-blue);
 }
 
 .cal-underline-tab.active::after {
-  content: '';
+  content: "";
   position: absolute;
   left: 12px;
   right: 12px;
   bottom: 0;
   height: 3px;
   border-radius: 3px 3px 0 0;
-  background: #f44348;
+  background: var(--cal-red);
 }
 
-/* Pinned White Bottom 4-Tab Bar (Home | Plans | Progress | Menu) */
+/* Pinned Obsidian Bottom 4-Tab Bar (Home | Plans | Progress | Menu) */
 .cal-bottom-nav {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: #ffffff;
-  border-top: 1px solid #e5eaf3;
+  background: var(--cal-surface);
+  border-top: 1px solid var(--cal-line);
   padding: 6px 8px calc(8px + var(--safe-bottom));
   flex-shrink: 0;
   z-index: 12;
@@ -2315,40 +2351,34 @@ button {
   min-height: 48px;
   background: transparent;
   border: none;
-  color: #8793ad;
+  color: var(--cal-muted);
   font-size: 11px;
   font-weight: 600;
   transition: color 0.15s ease;
 }
 
 .cal-bottom-tab.active {
-  color: #0b122b;
+  color: var(--cal-ink);
   font-weight: 700;
 }
 
-/* Home Deep Midnight-Navy Hero + Overlapping White Strength Balance Card (IMG_3205) */
+/* Home Deep Midnight-Navy Hero + Elevated Obsidian Strength Balance Card */
 .cal-navy-hero {
   position: relative;
   flex-shrink: 0;
-  background: #060d2e;
-  padding: calc(14px + var(--safe-top)) 16px 24px;
+  background: linear-gradient(180deg, #070b1a 0%, #0d1329 100%);
+  padding: 6px 16px 24px;
   overflow: hidden;
 }
 
-@media (min-width: 900px) {
-  .cal-navy-hero {
-    padding: 14px 16px 24px;
-  }
-}
-
 .cal-navy-hero::after {
-  content: '';
+  content: "";
   position: absolute;
   left: -40px;
   right: -40px;
   bottom: -56px;
   height: 82px;
-  background: #f3f5fa;
+  background: var(--cal-bg);
   transform: rotate(2.6deg);
   pointer-events: none;
 }
@@ -2359,15 +2389,15 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
 }
 
 .cal-brand-lockup {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: #ffffff;
-  font-size: 15px;
+  color: #f4f7fc;
+  font-size: 14.5px;
   font-weight: 800;
   letter-spacing: 0.12em;
 }
@@ -2376,16 +2406,16 @@ button {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-  border: none;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f4f7fc;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: inline-flex;
   align-items: center;
   justify-content: center;
 }
 
 .cal-navy-close:hover {
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .cal-balance-card {
@@ -2395,8 +2425,9 @@ button {
   margin: 0 auto;
   padding: 16px 18px 18px;
   border-radius: 18px;
-  background: #ffffff;
-  box-shadow: 0 10px 28px rgba(6, 13, 46, 0.22);
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2415,8 +2446,8 @@ button {
   justify-content: center;
   padding: 4px 12px;
   border-radius: 6px;
-  background: #eef2f9;
-  color: #6b7896;
+  background: var(--cal-soft);
+  color: var(--cal-muted);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.06em;
@@ -2425,14 +2456,14 @@ button {
 
 .cal-balance-pill.active {
   background: #28b96d;
-  color: #ffffff;
+  color: #06170e;
 }
 
 .cal-balance-label {
   margin-top: 10px;
   font-size: 15.5px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-home-content {
@@ -2443,12 +2474,13 @@ button {
   gap: 14px;
 }
 
-/* Pure White Caliber Cards & Layout Utilities */
+/* Elevated Obsidian Cards & Layout Utilities */
 .cal-card {
-  background: #ffffff;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
   border-radius: 16px;
   padding: 16px;
-  box-shadow: 0 2px 12px rgba(13, 25, 58, 0.055);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -2482,42 +2514,43 @@ button {
   margin: 0;
   font-size: 16px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-card-sub {
   margin: 0;
   font-size: 13px;
-  color: #6b7896;
+  color: var(--cal-muted);
   line-height: 1.4;
 }
 
 .cal-muted-text {
   font-size: 13.5px;
-  color: #6b7896;
+  color: var(--cal-muted);
   line-height: 1.45;
 }
 
 .cal-body-copy {
   font-size: 14.5px;
-  color: #1f2a44;
+  color: var(--cal-ink-soft);
   line-height: 1.55;
   margin: 0;
 }
 
 .cal-tiny-date {
   font-size: 12px;
-  color: #7c89a6;
+  color: var(--cal-muted);
 }
 
 .cal-section-eyebrow {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
-  color: #5b698a;
+  color: var(--cal-muted);
+  letter-spacing: 0.02em;
   margin: 4px 2px -4px;
 }
 
-/* Unified "This Week" Calendar + Selected-Day Activity Feed Card (IMG_3232 + IMG_3195) */
+/* Unified "This Week" Calendar + Selected-Day Activity Feed Card */
 .cal-week-card {
   padding: 18px 14px 12px;
   gap: 14px;
@@ -2526,7 +2559,7 @@ button {
 .cal-week-heading {
   font-size: 17px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
   padding-left: 4px;
 }
 
@@ -2542,7 +2575,7 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #2f6fed;
+  color: var(--cal-blue);
 }
 
 .cal-week-grid {
@@ -2560,34 +2593,34 @@ button {
   border-radius: 12px;
   background: transparent;
   border: none;
-  color: #0b122b;
+  color: var(--cal-ink);
   transition: background-color 0.15s ease;
 }
 
 .cal-day-col.selected {
-  background: #f1f5fc;
+  background: rgba(94, 160, 255, 0.12);
 }
 
 .cal-day-letter {
   font-size: 12px;
   font-weight: 600;
-  color: #5c6884;
+  color: var(--cal-muted);
 }
 
 .cal-day-col.today .cal-day-letter,
 .cal-day-col.selected .cal-day-letter {
-  color: #2f6fed;
+  color: var(--cal-blue);
 }
 
 .cal-day-num {
   font-size: 13px;
   font-weight: 600;
-  color: #0b122b;
+  color: var(--cal-ink-soft);
 }
 
 .cal-day-col.today .cal-day-num,
 .cal-day-col.selected .cal-day-num {
-  color: #2f6fed;
+  color: var(--cal-blue);
   font-weight: 700;
 }
 
@@ -2595,17 +2628,17 @@ button {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 1.5px solid #e6ecf6;
-  background: #ffffff;
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.02);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #2f6fed;
+  color: var(--cal-blue);
 }
 
 .cal-day-ring.filled {
-  background: #e4eeff;
-  border-color: #e4eeff;
+  background: rgba(47, 111, 237, 0.22);
+  border-color: rgba(94, 160, 255, 0.45);
 }
 
 .cal-day-dots {
@@ -2623,14 +2656,14 @@ button {
 }
 
 .cal-day-dots .dot.workout { background: #f44348; }
-.cal-day-dots .dot.cardio { background: #ec4899; }
-.cal-day-dots .dot.nutrition { background: #26c281; }
-.cal-day-dots .dot.body { background: #a855f7; }
-.cal-day-dots .dot.steps { background: #f59e0b; }
+.cal-day-dots .dot.cardio { background: #f472b6; }
+.cal-day-dots .dot.nutrition { background: #34d399; }
+.cal-day-dots .dot.body { background: #c084fc; }
+.cal-day-dots .dot.steps { background: #fbbf24; }
 
 .cal-feed-divider {
   height: 1px;
-  background: #eef2f8;
+  background: var(--cal-line);
   margin: 0 -14px;
 }
 
@@ -2638,7 +2671,7 @@ button {
   text-align: center;
   padding: 22px 10px 16px;
   font-size: 14.5px;
-  color: #7c89a6;
+  color: var(--cal-muted);
 }
 
 .cal-feed-list {
@@ -2652,7 +2685,7 @@ button {
   justify-content: space-between;
   gap: 10px;
   padding: 12px 4px;
-  border-bottom: 1px solid #f0f3f9;
+  border-bottom: 1px solid var(--cal-line);
 }
 
 .cal-feed-row:last-child {
@@ -2676,7 +2709,7 @@ button {
   background: transparent;
   border: none;
   padding: 0;
-  color: #0b122b;
+  color: var(--cal-ink);
   flex: 1;
   min-width: 0;
   text-align: left;
@@ -2692,26 +2725,26 @@ button {
   flex-shrink: 0;
 }
 
-.cal-feed-check.workout { background: #fde8e9; color: #f44348; }
-.cal-feed-check.cardio { background: #fce7f3; color: #ec4899; }
-.cal-feed-check.nutrition { background: #dff9ee; color: #1db977; }
-.cal-feed-check.body { background: #f1e8fe; color: #9b51e0; }
-.cal-feed-check.steps { background: #fef3db; color: #e59315; }
+.cal-feed-check.workout { background: rgba(244, 67, 72, 0.18); color: #ff666b; }
+.cal-feed-check.cardio { background: rgba(244, 114, 182, 0.18); color: #f472b6; }
+.cal-feed-check.nutrition { background: rgba(52, 211, 153, 0.18); color: #34d399; }
+.cal-feed-check.body { background: rgba(192, 132, 252, 0.18); color: #c084fc; }
+.cal-feed-check.steps { background: rgba(251, 191, 36, 0.18); color: #fbbf24; }
 
 .cal-feed-title {
   font-size: 15px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-feed-val {
   font-size: 14px;
-  font-weight: 500;
-  color: #1f2a44;
+  font-weight: 600;
+  color: var(--cal-ink-soft);
   white-space: nowrap;
 }
 
-/* Signature Caliber Floating Crimson "+" Button (IMG_3205, IMG_3232) */
+/* Signature Caliber Floating Crimson "+" Button */
 .cal-fab {
   position: absolute;
   right: 18px;
@@ -2720,22 +2753,22 @@ button {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background: #f44348;
+  background: var(--cal-red);
   color: #ffffff;
   border: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 22px rgba(244, 67, 72, 0.42);
+  box-shadow: 0 10px 26px rgba(244, 67, 72, 0.45);
   transition: transform 0.15s ease, filter 0.15s ease;
 }
 
 .cal-fab:hover {
   transform: translateY(-2px);
-  filter: brightness(1.04);
+  filter: brightness(1.06);
 }
 
-/* Plans Cards & Badges (IMG_3180) */
+/* Plans Cards & Badges */
 .cal-plan-card {
   gap: 8px;
 }
@@ -2744,7 +2777,7 @@ button {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-plan-badges {
@@ -2759,8 +2792,8 @@ button {
   align-items: center;
   padding: 4px 10px;
   border-radius: 6px;
-  background: #fdf0df;
-  color: #b4690e;
+  background: rgba(245, 152, 66, 0.16);
+  color: #fbbf6e;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -2771,14 +2804,14 @@ button {
   align-items: center;
   padding: 4px 10px;
   border-radius: 6px;
-  background: #dff6ec;
-  color: #147a52;
+  background: rgba(52, 211, 153, 0.16);
+  color: #4ade80;
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
 }
 
-/* Exercise Cards with GOLD Deep-Navy Muscle Thumbnails & Sets x Reps Pills (IMG_3182, IMG_3218) */
+/* Exercise Cards with GOLD Deep-Navy Muscle Thumbnails & Sets x Reps Pills */
 .cal-ex-card {
   width: 100%;
   display: flex;
@@ -2786,22 +2819,24 @@ button {
   gap: 14px;
   padding: 14px;
   border-radius: 16px;
-  background: #ffffff;
-  border: none;
-  box-shadow: 0 2px 12px rgba(13, 25, 58, 0.055);
-  color: #0b122b;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.24);
+  color: var(--cal-ink);
   text-align: left;
-  transition: transform 0.14s ease, box-shadow 0.14s ease;
+  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
 }
 
 button.cal-ex-card:hover {
   transform: translateY(-1px);
-  box-shadow: 0 6px 18px rgba(13, 25, 58, 0.09);
+  background: var(--cal-card-hover);
+  border-color: rgba(94, 160, 255, 0.35);
 }
 
 .cal-muscle-thumb {
   border-radius: 12px;
-  background: #191c34;
+  background: #0b0f1e;
+  border: 1px solid rgba(255, 255, 255, 0.09);
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -2821,7 +2856,7 @@ button.cal-ex-card:hover {
 .cal-ex-name {
   font-size: 15.5px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
   line-height: 1.25;
 }
 
@@ -2836,8 +2871,8 @@ button.cal-ex-card:hover {
   align-items: center;
   padding: 4px 10px;
   border-radius: 8px;
-  background: #eef2f9;
-  color: #162244;
+  background: var(--cal-soft);
+  color: var(--cal-ink-soft);
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -2847,8 +2882,8 @@ button.cal-ex-card:hover {
   align-items: center;
   padding: 4px 10px;
   border-radius: 8px;
-  background: #dff9ee;
-  color: #138a56;
+  background: rgba(52, 211, 153, 0.16);
+  color: #4ade80;
   font-size: 12px;
   font-weight: 700;
 }
@@ -2859,8 +2894,8 @@ button.cal-ex-card:hover {
   gap: 8px;
   padding: 12px 14px;
   border-radius: 16px;
-  background: #ffffff;
-  box-shadow: 0 2px 12px rgba(13, 25, 58, 0.055);
+  background: linear-gradient(135deg, rgba(47, 111, 237, 0.18), var(--cal-card));
+  border: 1px solid rgba(94, 160, 255, 0.3);
 }
 
 .cal-start-banner-main {
@@ -2875,7 +2910,7 @@ button.cal-ex-card:hover {
   min-height: 40px;
 }
 
-/* Interactive Muscles Involved Card (IMG_3213) */
+/* Interactive Muscles Involved Card */
 .cal-muscle-overview {
   display: grid;
   grid-template-columns: 116px minmax(0, 1fr);
@@ -2902,7 +2937,7 @@ button.cal-ex-card:hover {
   gap: 6px;
   font-size: 13.5px;
   font-weight: 700;
-  color: #4f5e7d;
+  color: var(--cal-muted);
   margin-bottom: 8px;
 }
 
@@ -2910,14 +2945,14 @@ button.cal-ex-card:hover {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #eb4348;
+  background: #f0464b;
 }
 
 .cal-dot-secondary {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #f3a6a8;
+  background: #f3a19d;
 }
 
 .cal-chip-wrap {
@@ -2942,33 +2977,34 @@ button.cal-ex-card:hover {
 }
 
 .cal-muscle-chip.secondary {
-  background: #fce0e1;
-  color: #c9373c;
+  background: rgba(243, 161, 157, 0.2);
+  color: #f9b5b2;
 }
 
 .cal-muscle-chip.neutral {
-  background: #eef2f9;
-  color: #5b698a;
+  background: var(--cal-soft);
+  color: var(--cal-muted);
 }
 
 .cal-muscle-chip.selected {
-  box-shadow: 0 0 0 2px #0b122b;
+  box-shadow: 0 0 0 2px #ffffff;
 }
 
 .cal-cue-callout {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 10px;
-  background: #f3f6fc;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
   display: flex;
   flex-direction: column;
   gap: 2px;
   font-size: 12.5px;
-  color: #4f5e7d;
+  color: var(--cal-muted);
 }
 
 .cal-cue-callout strong {
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-dual-muscle {
@@ -2978,7 +3014,7 @@ button.cal-ex-card:hover {
   flex-shrink: 0;
 }
 
-/* Exercise Track Screen (Exact Caliber IMG_3209) */
+/* Exercise Track Screen */
 .cal-track-header-card {
   align-items: center;
   text-align: center;
@@ -2990,7 +3026,7 @@ button.cal-ex-card:hover {
   margin: 0;
   font-size: 18px;
   font-weight: 800;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-track-meta {
@@ -3000,7 +3036,7 @@ button.cal-ex-card:hover {
   gap: 16px;
   font-size: 14px;
   font-weight: 600;
-  color: #6b7896;
+  color: var(--cal-muted);
 }
 
 .cal-tool-pills {
@@ -3016,9 +3052,9 @@ button.cal-ex-card:hover {
   width: 66px;
   height: 44px;
   border-radius: 22px;
-  background: #f1f5fc;
-  color: #2f6fed;
-  border: none;
+  background: var(--cal-soft);
+  color: var(--cal-blue);
+  border: 1px solid var(--cal-line);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3026,11 +3062,12 @@ button.cal-ex-card:hover {
 }
 
 .cal-tool-pill:hover {
-  background: #e2ecff;
+  background: rgba(94, 160, 255, 0.18);
 }
 
 .cal-tool-pill.active {
-  background: #2f6fed;
+  background: var(--cal-blue-solid);
+  border-color: var(--cal-blue-solid);
   color: #ffffff;
 }
 
@@ -3040,7 +3077,7 @@ button.cal-ex-card:hover {
   right: -6px;
   padding: 2px 6px;
   border-radius: 99px;
-  background: #f44348;
+  background: var(--cal-red);
   color: #ffffff;
   font-size: 10px;
   font-weight: 700;
@@ -3049,26 +3086,28 @@ button.cal-ex-card:hover {
 .cal-rest-pill {
   padding: 5px 10px;
   border-radius: 99px;
-  background: #feecee;
-  color: #e0353b;
+  background: rgba(244, 67, 72, 0.2);
+  color: #ff7b7f;
   border: none;
   font-size: 12px;
   font-weight: 700;
 }
 
 .cal-set-card {
-  background: #ffffff;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
   border-radius: 16px;
   padding: 14px 14px 12px;
-  box-shadow: 0 2px 12px rgba(13, 25, 58, 0.055);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .cal-set-card.done {
-  box-shadow: 0 0 0 1.5px #28b96d, 0 2px 12px rgba(40, 185, 109, 0.12);
+  border-color: #28b96d;
+  box-shadow: 0 0 0 1px rgba(40, 185, 109, 0.45), 0 6px 18px rgba(0, 0, 0, 0.24);
 }
 
 .cal-set-row {
@@ -3088,8 +3127,8 @@ button.cal-ex-card:hover {
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  border: 2px solid #d5deee;
-  background: #ffffff;
+  border: 2px solid rgba(255, 255, 255, 0.22);
+  background: transparent;
   color: #ffffff;
   display: inline-flex;
   align-items: center;
@@ -3106,7 +3145,7 @@ button.cal-ex-card:hover {
 .cal-set-num {
   font-size: 15px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink);
   white-space: nowrap;
 }
 
@@ -3123,7 +3162,7 @@ button.cal-ex-card:hover {
   gap: 6px;
   padding: 4px 10px 4px 4px;
   border-radius: 12px;
-  background: #eef2f9;
+  background: var(--cal-soft);
 }
 
 .cal-set-inner-input {
@@ -3131,24 +3170,24 @@ button.cal-ex-card:hover {
   min-width: 0;
   height: 36px;
   border-radius: 9px;
-  border: none;
-  background: #ffffff;
-  color: #0b122b;
+  border: 1px solid var(--cal-line);
+  background: var(--cal-input);
+  color: var(--cal-ink);
   font-size: 15px;
   font-weight: 700;
   text-align: center;
   outline: none;
-  box-shadow: 0 1px 3px rgba(13, 25, 58, 0.06);
 }
 
 .cal-set-inner-input:focus {
-  box-shadow: 0 0 0 2px #2f6fed;
+  border-color: var(--cal-blue);
+  box-shadow: 0 0 0 1px var(--cal-blue);
 }
 
 .cal-set-unit {
   font-size: 12.5px;
   font-weight: 600;
-  color: #5b698a;
+  color: var(--cal-muted);
   flex-shrink: 0;
 }
 
@@ -3160,7 +3199,7 @@ button.cal-ex-card:hover {
   padding-right: 12px;
   font-size: 12px;
   font-weight: 600;
-  color: #6b7896;
+  color: var(--cal-muted);
 }
 
 .cal-set-last span {
@@ -3169,27 +3208,27 @@ button.cal-ex-card:hover {
   gap: 4px;
 }
 
-/* Caliber Buttons (White + Blue Text, Solid Cobalt Blue, Solid Crimson Red) */
+/* Caliber Buttons */
 .cal-white-action-btn {
   width: 100%;
   min-height: 48px;
   padding: 12px 16px;
   border-radius: 12px;
-  background: #ffffff;
-  color: #2f6fed;
-  border: none;
-  box-shadow: 0 2px 10px rgba(13, 25, 58, 0.055);
+  background: var(--cal-card);
+  color: var(--cal-blue);
+  border: 1px solid var(--cal-line-strong);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   font-size: 15px;
   font-weight: 700;
-  transition: background-color 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .cal-white-action-btn:hover {
-  background: #f8faff;
+  background: var(--cal-card-hover);
+  border-color: rgba(94, 160, 255, 0.4);
 }
 
 .cal-red-btn {
@@ -3197,7 +3236,7 @@ button.cal-ex-card:hover {
   min-height: 50px;
   padding: 13px 18px;
   border-radius: 12px;
-  background: #f44348;
+  background: var(--cal-red);
   color: #ffffff;
   border: none;
   font-size: 15.5px;
@@ -3206,16 +3245,16 @@ button.cal-ex-card:hover {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  box-shadow: 0 6px 18px rgba(244, 67, 72, 0.3);
+  box-shadow: 0 8px 22px rgba(244, 67, 72, 0.34);
   transition: filter 0.15s ease;
 }
 
 .cal-red-btn:hover:not(:disabled) {
-  filter: brightness(1.05);
+  filter: brightness(1.06);
 }
 
 .cal-red-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 
@@ -3223,7 +3262,7 @@ button.cal-ex-card:hover {
   min-height: 46px;
   padding: 10px 18px;
   border-radius: 11px;
-  background: #2f6fed;
+  background: var(--cal-blue-solid);
   color: #ffffff;
   border: none;
   font-size: 14.5px;
@@ -3232,20 +3271,20 @@ button.cal-ex-card:hover {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  transition: background-color 0.15s ease;
+  transition: filter 0.15s ease;
 }
 
 .cal-blue-btn:hover:not(:disabled) {
-  background: #215dd6;
+  filter: brightness(1.08);
 }
 
 .cal-soft-btn {
   min-height: 44px;
   padding: 10px 14px;
   border-radius: 11px;
-  background: #eef2f9;
-  color: #0b122b;
-  border: none;
+  background: var(--cal-soft);
+  color: var(--cal-ink);
+  border: 1px solid var(--cal-line);
   font-size: 14px;
   font-weight: 600;
   display: inline-flex;
@@ -3255,7 +3294,7 @@ button.cal-ex-card:hover {
 }
 
 .cal-soft-btn:hover {
-  background: #e1e8f5;
+  background: #273047;
 }
 
 .cal-soft-pill {
@@ -3263,8 +3302,8 @@ button.cal-ex-card:hover {
   align-items: center;
   padding: 4px 10px;
   border-radius: 8px;
-  background: #eef2f9;
-  color: #1f2a44;
+  background: var(--cal-soft);
+  color: var(--cal-ink-soft);
   font-size: 12px;
   font-weight: 700;
 }
@@ -3273,8 +3312,8 @@ button.cal-ex-card:hover {
   min-height: 34px;
   padding: 5px 12px;
   border-radius: 99px;
-  background: #eef3fc;
-  color: #2f6fed;
+  background: rgba(94, 160, 255, 0.16);
+  color: var(--cal-blue);
   border: none;
   font-size: 12.5px;
   font-weight: 700;
@@ -3286,15 +3325,15 @@ button.cal-ex-card:hover {
   gap: 6px;
   padding: 9px 14px;
   border-radius: 10px;
-  background: #eef3fc;
-  color: #2f6fed;
+  background: rgba(94, 160, 255, 0.16);
+  color: var(--cal-blue);
   font-size: 13.5px;
   font-weight: 700;
   text-decoration: none;
   align-self: flex-start;
 }
 
-/* Caliber Form Controls */
+/* Form Controls */
 .cal-field {
   display: flex;
   flex-direction: column;
@@ -3304,7 +3343,7 @@ button.cal-ex-card:hover {
 .cal-field-label {
   font-size: 12.5px;
   font-weight: 700;
-  color: #5b698a;
+  color: var(--cal-muted);
 }
 
 .cal-input,
@@ -3313,9 +3352,9 @@ button.cal-ex-card:hover {
   min-height: 44px;
   padding: 10px 12px;
   border-radius: 11px;
-  border: 1.5px solid #e2e8f4;
-  background: #f8faff;
-  color: #0b122b;
+  border: 1px solid var(--cal-line-strong);
+  background: var(--cal-input);
+  color: var(--cal-ink);
   font-family: inherit;
   font-size: 14.5px;
   font-weight: 500;
@@ -3324,8 +3363,7 @@ button.cal-ex-card:hover {
 
 .cal-input:focus,
 .cal-textarea:focus {
-  border-color: #2f6fed;
-  background: #ffffff;
+  border-color: var(--cal-blue);
 }
 
 .cal-seg-row {
@@ -3337,20 +3375,20 @@ button.cal-ex-card:hover {
   flex: 1;
   min-height: 40px;
   border-radius: 10px;
-  border: 1.5px solid #e2e8f4;
-  background: #f6f8fd;
-  color: #4f5e7d;
+  border: 1px solid var(--cal-line);
+  background: var(--cal-input);
+  color: var(--cal-muted);
   font-size: 13.5px;
   font-weight: 700;
 }
 
 .cal-seg-btn.active {
-  background: #2f6fed;
-  border-color: #2f6fed;
+  background: var(--cal-blue-solid);
+  border-color: var(--cal-blue-solid);
   color: #ffffff;
 }
 
-/* Hairline Lists inside White Cards */
+/* Hairline Lists */
 .cal-hairline-list {
   display: flex;
   flex-direction: column;
@@ -3362,9 +3400,9 @@ button.cal-ex-card:hover {
   justify-content: space-between;
   gap: 10px;
   padding: 12px 0;
-  border-bottom: 1px solid #f0f3f9;
+  border-bottom: 1px solid var(--cal-line);
   font-size: 14.5px;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-hairline-row:last-child {
@@ -3381,7 +3419,7 @@ button.cal-ex-card:hover {
   padding: 12px 2px;
   background: transparent;
   border: none;
-  border-bottom: 1px solid #f0f3f9;
+  border-bottom: 1px solid var(--cal-line);
   cursor: pointer;
 }
 
@@ -3390,7 +3428,7 @@ button.cal-ex-card:hover {
 }
 
 .cal-hairline-btn:disabled {
-  opacity: 0.55;
+  opacity: 0.45;
   cursor: default;
 }
 
@@ -3401,10 +3439,10 @@ button.cal-ex-card:hover {
   flex-direction: column;
   gap: 6px;
   font-size: 14px;
-  color: #2a3654;
+  color: var(--cal-ink-soft);
 }
 
-/* Empty State Card (IMG_3188) */
+/* Empty State Card */
 .cal-empty-card {
   align-items: center;
   text-align: center;
@@ -3416,8 +3454,8 @@ button.cal-ex-card:hover {
   width: 58px;
   height: 58px;
   border-radius: 50%;
-  background: #edf3ff;
-  color: #2f6fed;
+  background: rgba(94, 160, 255, 0.14);
+  color: var(--cal-blue);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3433,7 +3471,8 @@ button.cal-ex-card:hover {
 .cal-range-pills {
   display: flex;
   gap: 4px;
-  background: #e9eef8;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
   padding: 3px;
   border-radius: 10px;
 }
@@ -3444,15 +3483,14 @@ button.cal-ex-card:hover {
   border-radius: 7px;
   border: none;
   background: transparent;
-  color: #5b698a;
+  color: var(--cal-muted);
   font-size: 12px;
   font-weight: 700;
 }
 
 .cal-range-pill.active {
-  background: #ffffff;
-  color: #0b122b;
-  box-shadow: 0 1px 4px rgba(13, 25, 58, 0.08);
+  background: var(--cal-soft);
+  color: var(--cal-ink);
 }
 
 .cal-search-wrap {
@@ -3464,7 +3502,7 @@ button.cal-ex-card:hover {
   left: 12px;
   top: 50%;
   transform: translateY(-50%);
-  color: #8793ad;
+  color: var(--cal-muted);
   pointer-events: none;
 }
 
@@ -3479,7 +3517,7 @@ button.cal-ex-card:hover {
   width: 100%;
   height: 8px;
   border-radius: 99px;
-  background: #eef2f9;
+  background: var(--cal-input);
   overflow: hidden;
 }
 
@@ -3489,7 +3527,7 @@ button.cal-ex-card:hover {
   transition: width 0.25s ease;
 }
 
-/* Menu & Connected Apps (IMG_3199, IMG_3234) */
+/* Menu & Connected Apps */
 .cal-menu-card {
   padding: 4px 14px;
   gap: 0;
@@ -3504,7 +3542,7 @@ button.cal-ex-card:hover {
   background: transparent;
   border: none;
   padding: 8px 0;
-  color: #0b122b;
+  color: var(--cal-ink);
   text-align: left;
 }
 
@@ -3512,8 +3550,8 @@ button.cal-ex-card:hover {
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background: #eef3fc;
-  color: #2f6fed;
+  background: rgba(94, 160, 255, 0.14);
+  color: var(--cal-blue);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3524,24 +3562,24 @@ button.cal-ex-card:hover {
   flex: 1;
   font-size: 15px;
   font-weight: 600;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
-/* Authentic iOS Cobalt Toggle Switch (IMG_3234) */
+/* Authentic iOS Cobalt Toggle Switch */
 .cal-switch {
   position: relative;
   width: 50px;
   height: 30px;
   border-radius: 99px;
   border: none;
-  background: #cdd5e3;
+  background: #2b344a;
   padding: 3px;
   flex-shrink: 0;
   transition: background-color 0.2s ease;
 }
 
 .cal-switch.on {
-  background: #2f6fed;
+  background: var(--cal-blue-solid);
 }
 
 .cal-switch-thumb {
@@ -3550,7 +3588,7 @@ button.cal-ex-card:hover {
   height: 24px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
   transition: transform 0.2s ease;
 }
 
@@ -3567,7 +3605,7 @@ button.cal-ex-card:hover {
 .cal-connect-caption {
   margin: 0 6px;
   font-size: 12.5px;
-  color: #6b7896;
+  color: var(--cal-muted);
   line-height: 1.45;
 }
 
@@ -3577,8 +3615,8 @@ button.cal-ex-card:hover {
   gap: 6px;
   padding: 7px 11px;
   border-radius: 10px;
-  background: #e5f9ef;
-  color: #138a56;
+  background: rgba(52, 211, 153, 0.16);
+  color: #4ade80;
   font-size: 12.5px;
   font-weight: 600;
 }
@@ -3586,11 +3624,11 @@ button.cal-ex-card:hover {
 .cal-code-box {
   padding: 10px 12px;
   border-radius: 10px;
-  background: #f3f6fc;
-  border: 1px solid #e2e8f4;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #364466;
+  color: var(--cal-ink-soft);
   word-break: break-all;
 }
 
@@ -3604,8 +3642,8 @@ button.cal-ex-card:hover {
 .cal-photo-tile {
   border-radius: 14px;
   overflow: hidden;
-  background: #ffffff;
-  box-shadow: 0 2px 10px rgba(13, 25, 58, 0.06);
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
 }
 
 .cal-photo-tile img {
@@ -3620,8 +3658,8 @@ button.cal-ex-card:hover {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #eef2f9;
-  color: #7c89a6;
+  background: var(--cal-input);
+  color: var(--cal-muted);
   font-size: 12px;
 }
 
@@ -3631,17 +3669,17 @@ button.cal-ex-card:hover {
   align-items: center;
   justify-content: space-between;
   gap: 4px;
-  color: #0b122b;
+  color: var(--cal-ink);
   font-size: 12px;
 }
 
-/* Caliber White Bottom Sheet Modals (Stopwatch IMG_3211, Plate Calc, Action Sheets) */
+/* Dark Obsidian Bottom Sheet Modals (Stopwatch, Plate Calc, Action Sheets) */
 .cal-modal-backdrop {
   position: fixed;
   inset: 0;
   z-index: 70;
-  background: rgba(6, 13, 46, 0.45);
-  backdrop-filter: blur(4px);
+  background: rgba(4, 7, 15, 0.72);
+  backdrop-filter: blur(6px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -3658,11 +3696,12 @@ button.cal-ex-card:hover {
   width: min(420px, 100%);
   max-height: 85dvh;
   overflow-y: auto;
-  background: #ffffff;
-  color: #0b122b;
+  background: #141926;
+  color: var(--cal-ink);
+  border: 1px solid var(--cal-line-strong);
   border-radius: 22px;
   padding: 10px 18px 20px;
-  box-shadow: 0 20px 50px rgba(6, 13, 46, 0.25);
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3672,7 +3711,7 @@ button.cal-ex-card:hover {
   width: 40px;
   height: 4px;
   border-radius: 99px;
-  background: #d8e0ef;
+  background: rgba(255, 255, 255, 0.22);
   margin: 0 auto 4px;
 }
 
@@ -3685,8 +3724,8 @@ button.cal-ex-card:hover {
   padding: 10px 4px;
   background: transparent;
   border: none;
-  border-bottom: 1px solid #f0f3f9;
-  color: #0b122b;
+  border-bottom: 1px solid var(--cal-line);
+  color: var(--cal-ink);
   font-size: 15px;
   font-weight: 600;
   text-align: left;
@@ -3697,7 +3736,7 @@ button.cal-ex-card:hover {
 }
 
 .cal-sheet-row-btn.danger {
-  color: #eb4348;
+  color: #ff666b;
 }
 
 .cal-stopwatch-time {
@@ -3705,7 +3744,7 @@ button.cal-ex-card:hover {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   text-align: center;
-  color: #0b122b;
+  color: var(--cal-ink);
   letter-spacing: 0.01em;
   padding: 8px 0;
 }
@@ -3717,7 +3756,8 @@ button.cal-ex-card:hover {
   min-height: 84px;
   padding: 10px 14px;
   border-radius: 14px;
-  background: #f3f6fc;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
   overflow-x: auto;
 }
 
@@ -3756,21 +3796,15 @@ button.cal-ex-card:hover {
   flex-shrink: 0;
 }
 
-/* Workout Finish Celebration & Difficulty Dial (IMG_3220 – IMG_3226) */
+/* Workout Finish Celebration & Difficulty Dial */
 .cal-finish-screen {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: #ffffff;
-  padding: calc(14px + var(--safe-top)) 20px calc(22px + var(--safe-bottom));
+  background: var(--cal-bg);
+  padding: 12px 20px calc(22px + var(--safe-bottom));
   overflow-y: auto;
-}
-
-@media (min-width: 900px) {
-  .cal-finish-screen {
-    padding: 14px 20px 22px;
-  }
 }
 
 .cal-finish-top {
@@ -3792,22 +3826,23 @@ button.cal-ex-card:hover {
   margin: 0;
   font-size: 26px;
   font-weight: 800;
-  color: #0b122b;
+  color: var(--cal-ink);
   line-height: 1.2;
 }
 
 .cal-finish-sub {
   margin: 8px 0 0;
   font-size: 14.5px;
-  color: #6b7896;
+  color: var(--cal-muted);
 }
 
 .cal-summary-card {
   width: 100%;
   padding: 20px 18px;
   border-radius: 18px;
-  background: #ffffff;
-  box-shadow: 0 8px 28px rgba(13, 25, 58, 0.08);
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3824,27 +3859,27 @@ button.cal-ex-card:hover {
 .cal-summary-title {
   font-size: 20px;
   font-weight: 800;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-summary-label {
   font-size: 12.5px;
   font-weight: 600;
-  color: #eb4348;
+  color: #ff666b;
 }
 
 .cal-summary-val {
   font-size: 19px;
   font-weight: 800;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-diff-dial {
   width: 196px;
   height: 196px;
   border-radius: 50%;
-  border: 11px solid #dfe6f3;
-  background: #f4f7fc;
+  border: 11px solid #2c3650;
+  background: var(--cal-card);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3860,25 +3895,26 @@ button.cal-ex-card:hover {
   gap: 4px;
   font-size: 18px;
   font-weight: 800;
-  color: #0b122b;
+  color: var(--cal-ink);
 }
 
 .cal-diff-placeholder {
   font-size: 17px;
   font-weight: 700;
-  color: #0b122b;
+  color: var(--cal-ink-soft);
 }
 
 .cal-slider-pill {
   width: 100%;
   padding: 14px 18px;
   border-radius: 14px;
-  background: #e9eef8;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
 }
 
 .cal-range-input {
   width: 100%;
-  accent-color: #2f6fed;
+  accent-color: var(--cal-blue);
   cursor: pointer;
 }
 

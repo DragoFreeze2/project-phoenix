@@ -195,16 +195,16 @@ const CaliberChartCard: React.FC<{
       {latest ? (
         <>
           <div className="cal-row-between" style={{ alignItems: 'baseline' }}>
-            <div style={{ fontSize: 26, fontWeight: 800, color: '#0b122b', letterSpacing: '-0.02em' }}>
+            <div style={{ fontSize: 26, fontWeight: 800, color: 'var(--cal-ink)', letterSpacing: '-0.02em' }}>
               {latest.value.toLocaleString()}{' '}
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#6b7896' }}>{unit}</span>
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--cal-muted)' }}>{unit}</span>
             </div>
             {delta !== null && (
               <span
                 className="cal-soft-pill"
                 style={{
-                  background: delta >= 0 ? '#e5f9ef' : '#feecee',
-                  color: delta >= 0 ? '#159958' : '#e0353b',
+                  background: delta >= 0 ? 'rgba(40, 194, 115, 0.16)' : 'rgba(244, 67, 72, 0.16)',
+                  color: delta >= 0 ? '#4ade80' : '#ff6b70',
                 }}
               >
                 {delta > 0 ? `+${delta}` : delta} {unit}
@@ -213,15 +213,15 @@ const CaliberChartCard: React.FC<{
           </div>
 
           <svg viewBox={`0 0 ${w} ${h}`} className="cal-chart-svg" role="img" aria-label={`${pin.label} progress trend`}>
-            <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="#e7ecf5" strokeDasharray="3 4" />
-            <line x1={padX} y1={h / 2} x2={w - padX} y2={h / 2} stroke="#e7ecf5" strokeDasharray="3 4" />
-            <line x1={padX} y1={h - padY} x2={w - padX} y2={h - padY} stroke="#e7ecf5" />
-            {areaPath && <path d={areaPath} fill="rgba(47, 111, 237, 0.1)" />}
+            <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="rgba(255,255,255,0.08)" strokeDasharray="3 4" />
+            <line x1={padX} y1={h / 2} x2={w - padX} y2={h / 2} stroke="rgba(255,255,255,0.08)" strokeDasharray="3 4" />
+            <line x1={padX} y1={h - padY} x2={w - padX} y2={h - padY} stroke="rgba(255,255,255,0.12)" />
+            {areaPath && <path d={areaPath} fill="rgba(94, 160, 255, 0.16)" />}
             {linePath && (
               <path
                 d={linePath}
                 fill="none"
-                stroke="#2f6fed"
+                stroke="#5ea0ff"
                 strokeWidth="2.5"
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -233,8 +233,8 @@ const CaliberChartCard: React.FC<{
                 cx={pt.x}
                 cy={pt.y}
                 r={coords.length === 1 ? 5 : 3.5}
-                fill="#ffffff"
-                stroke="#2f6fed"
+                fill="#141824"
+                stroke="#5ea0ff"
                 strokeWidth="2.4"
               >
                 <title>{`${pt.p.date}: ${pt.p.value} ${unit}`}</title>
@@ -541,12 +541,12 @@ export const ProgressChartsView: React.FC<ProgressChartsViewProps> = ({
                       onClick={() => handleSelectOption(opt)}
                     >
                       <div style={{ textAlign: 'left' }}>
-                        <strong style={{ display: 'block', fontSize: 15, color: '#0b122b' }}>{opt.label}</strong>
+                        <strong style={{ display: 'block', fontSize: 15, color: 'var(--cal-ink)' }}>{opt.label}</strong>
                         <span className="cal-tiny-date">
                           {opt.lastLogged ? `Last logged: ${opt.lastLogged}` : 'Not logged yet'}
                         </span>
                       </div>
-                      <span className="cal-soft-pill" style={{ color: alreadyPinned ? '#6b7896' : '#2f6fed' }}>
+                      <span className="cal-soft-pill" style={{ color: alreadyPinned ? '#7d8aa8' : '#5ea0ff' }}>
                         {alreadyPinned ? 'Added' : '+ Add'}
                       </span>
                     </button>

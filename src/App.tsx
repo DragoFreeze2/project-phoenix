@@ -636,13 +636,24 @@ const PhoenixAppShell: React.FC = () => {
         inert={!isSheetOpen || undefined}
       >
         {activeMeta?.id === 'gym' ? (
-          <GymPanel
-            onClose={() => navigateToBuilding(null)}
-            onOpenPhoenixAI={(prompt) => {
-              setAiPrefill(prompt);
-              setAiOpen(true);
-            }}
-          />
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <GymPanel
+              onClose={() => navigateToBuilding(null)}
+              onOpenPhoenixAI={(prompt) => {
+                setAiPrefill(prompt);
+                setAiOpen(true);
+              }}
+            />
+          </>
         ) : (
           <>
             <div

@@ -14,11 +14,11 @@ interface WorkoutFinishFlowProps {
 }
 
 const DIAL_PALETTE: Record<WorkoutDifficulty, { ring: string; bg: string }> = {
-  effortless: { ring: '#2fd184', bg: '#d4f9e7' },
-  easy: { ring: '#5cd68d', bg: '#defbe9' },
-  'somewhat-difficult': { ring: '#ecc934', bg: '#fdf6cf' },
-  hard: { ring: '#f58838', bg: '#fde9d7' },
-  exhausting: { ring: '#f44348', bg: '#fde0e1' },
+  effortless: { ring: '#2fd184', bg: 'rgba(47, 209, 132, 0.16)' },
+  easy: { ring: '#5cd68d', bg: 'rgba(92, 214, 141, 0.16)' },
+  'somewhat-difficult': { ring: '#ecc934', bg: 'rgba(236, 201, 52, 0.16)' },
+  hard: { ring: '#f58838', bg: 'rgba(245, 136, 56, 0.18)' },
+  exhausting: { ring: '#f44348', bg: 'rgba(244, 67, 72, 0.18)' },
 };
 
 export const WorkoutFinishFlow: React.FC<WorkoutFinishFlowProps> = ({
@@ -118,12 +118,12 @@ export const WorkoutFinishFlow: React.FC<WorkoutFinishFlowProps> = ({
             How hard did this workout feel?
           </h2>
 
-          {/* Exact Caliber Pastel-Filled Circular Rating Dial (IMG_3221–IMG_3226) */}
+          {/* Exact Caliber Luminous Circular Rating Dial */}
           <div
             className="cal-diff-dial"
             style={{
-              borderColor: activeColors ? activeColors.ring : '#dfe6f3',
-              backgroundColor: activeColors ? activeColors.bg : '#f4f7fc',
+              borderColor: activeColors ? activeColors.ring : '#2c3650',
+              backgroundColor: activeColors ? activeColors.bg : '#141926',
             }}
           >
             {activeDifficulty ? (
