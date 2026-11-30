@@ -36,14 +36,16 @@ import {
   sumMealMacros,
 } from '../src/services/foodLookup.ts';
 import {
+  ARABIC_TAFSIR_BOOKS,
   AZKAR_CATEGORIES,
   HADITH_COLLECTIONS,
   JUZ_LIST,
   SURAH_LIST,
   computeQuranStreak,
-  doesSpeechMatchAyah,
-  parseTajweedText,
-  stripTajweedMarkup,
+  getAyahAudioUrl,
+  matchSpokenWordsProgress,
+  parseQuranComTajweedHtml,
+  splitHadithIsnadAndMatn,
 } from '../src/services/masjidApi.ts';
 
 async function runChecks() {
@@ -467,7 +469,7 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 8. Masjid: 114-Surah / 30-Juz Catalog, Tajweed Parser, Arabic Speech Matcher, Streak & Arabic Hadith
+  // 8. Masjid: 114-Surah / 30-Juz Catalog, Quran.com v4 Tajweed Parser, Word-by-Word Recitation Matcher, Streak & Arabic Hadith
   {
     assert.equal(SURAH_LIST.length, 114, 'Quran catalog must include all 114 Surahs');
     assert.equal(JUZ_LIST.length, 30, 'Quran catalog must include all 30 Juz');
@@ -475,27 +477,67 @@ async function runChecks() {
     assert.equal(SURAH_LIST[113].startPage, 604, 'An-Nas must end on page 604');
     assert.equal(HADITH_COLLECTIONS.length, 6, 'Kutub al-Sittah must include all 6 authentic Arabic collections');
     assert.ok(AZKAR_CATEGORIES.length >= 4, 'Azkar must include Morning, Evening, After-Prayer, and Sleep');
-
-    const rawTajweed = 'بِسْمِ [h:1[ٱ]للَّهِ [h:2[ٱ][l[ل]رَّحْمَ[n[ـٰ]نِ [h:3[ٱ][l[ل]رَّح[p[ِي]مِ';
-    const segs = parseTajweedText(rawTajweed);
-    assert.ok(segs.some((s) => s.rule === 'madd'), 'Tajweed parser must detect madd rules');
-    const plain = stripTajweedMarkup(rawTajweed);
-    assert.ok(!plain.includes('[') && plain.includes('بِسْمِ'), 'stripTajweedMarkup must output clean Arabic text');
-
+    assert.ok(ARABIC_TAFSIR_BOOKS.length >= 9, 'Arabic Tafsir library must include all 9 classical editions');
     assert.equal(
-      doesSpeechMatchAyah('بسم الله الرحمن الرحيم', plain),
-      true,
-      'Arabic speech matcher must match recited Al-Fatihah ayah 1'
+      getAyahAudioUrl(1, 1, 'Alafasy'),
+      'https://verses.quran.foundation/Alafasy/mp3/001001.mp3',
+      'Qari MP3 audio URL must point to official Quran Foundation CDN'
     );
-    assert.equal(
-      doesSpeechMatchAyah('قل هو الله احد', plain),
-      false,
-      'Arabic speech matcher must not false-match unrelated verses'
-    );
+
+    const officialTajweedHtml =
+      'بِسْمِ <tajweed class=ham_wasl>ٱ</tajweed>للَّهِ <tajweed class=ham_wasl>ٱ</tajweed><tajweed class=laam_shamsiyah>ل</tajweed>رَّحْمَ<tajweed class=madda_normal>ـٰ</tajweed>نِ <tajweed class=ham_wasl>ٱ</tajweed><tajweed class=laam_shamsiyah>ل</tajweed>رَّح<tajweed class=madda_permissible>ِي</tajweed>مِ <span class=end>١</span>';
+    const segs = parseQuranComTajweedHtml(officialTajweedHtml);
+    assert.ok(segs.some((s) => s.rule === 'madd-normal'), 'Official Tajweed parser must detect madda_normal');
+    assert.ok(segs.some((s) => s.rule === 'madd-permissible'), 'Official Tajweed parser must detect madda_permissible');
+    assert.ok(segs.some((s) => s.rule === 'silent'), 'Official Tajweed parser must detect ham_wasl / laam_shamsiyah');
+    const reconstructed = segs.map((s) => s.text).join('');
+    assert.ok(!reconstructed.includes('<') && reconstructed.includes('بِسْمِ'), 'Parsed Tajweed must strip HTML tags cleanly while preserving every letter');
+
+    const sampleAyah = {
+      number: 1,
+      verseKey: '1:1',
+      numberInSurah: 1,
+      surahNumber: 1,
+      surahNameAr: 'الفاتحة',
+      surahNameEn: 'Al-Fatihah',
+      juz: 1,
+      hizb: 1,
+      page: 1,
+      plainArabic: 'بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ',
+      segments: segs,
+      words: [
+        { position: 1, textUthmani: 'بِسْمِ', codeV2: 'ﱁ', lineNumber: 2, isEnd: false },
+        { position: 2, textUthmani: 'ٱللَّهِ', codeV2: 'ﱂ', lineNumber: 2, isEnd: false },
+        { position: 3, textUthmani: 'ٱلرَّحْمَـٰنِ', codeV2: 'ﱃ', lineNumber: 2, isEnd: false },
+        { position: 4, textUthmani: 'ٱلرَّحِيمِ', codeV2: 'ﱄ', lineNumber: 2, isEnd: false },
+      ],
+    };
+
+    const partial = matchSpokenWordsProgress('بسم الله', [sampleAyah], 0, 0);
+    assert.equal(partial.ayahIdx, 0, 'Partial ayah should stay on ayah 0');
+    assert.equal(partial.wordIdx, 2, 'Partial ayah should advance 2 words');
+
+    const complete = matchSpokenWordsProgress('الرحمن الرحيم', [sampleAyah], partial.ayahIdx, partial.wordIdx);
+    assert.equal(complete.ayahIdx, 1, 'Completing verse words should advance cursor to next ayah');
+    assert.equal(complete.completedAyahs.length, 1, 'Completed ayah must be recorded');
 
     const streak = computeQuranStreak(['2026-11-27', '2026-11-28', '2026-11-30'], '2026-11-30');
     assert.equal(streak.current, 1, 'Current streak should be 1 day after 1-day gap');
     assert.equal(streak.longest, 2, 'Longest streak should track 2 consecutive days');
+
+    const bukhari1 =
+      'حَدَّثَنَا الْحُمَيْدِيُّ عَبْدُ اللَّهِ بْنُ الزُّبَيْرِ، قَالَ حَدَّثَنَا سُفْيَانُ، قَالَ حَدَّثَنَا يَحْيَى بْنُ سَعِيدٍ الأَنْصَارِيُّ، قَالَ سَمِعْتُ عُمَرَ بْنَ الْخَطَّابِ قَالَ سَمِعْتُ رَسُولَ اللَّهِ صلى الله عليه وسلم يَقُولُ " إِنَّمَا الأَعْمَالُ بِالنِّيَّاتِ "';
+    const split1 = splitHadithIsnadAndMatn(bukhari1);
+    assert.ok(split1.isnad && split1.isnad.includes('الْحُمَيْدِيُّ'), 'Bukhari #1 Isnad must be separated cleanly');
+    assert.ok(
+      split1.matn.startsWith('سَمِعْتُ رَسُولَ اللَّهِ') && split1.matn.includes('بِالنِّيَّاتِ'),
+      'Bukhari #1 Matn must start directly at the Prophetic narration with zero narrator fluff'
+    );
+    assert.equal(
+      `${split1.isnad} ${split1.matn}`.replace(/\s+/g, ' '),
+      bukhari1.replace(/\s+/g, ' '),
+      'Isnad/Matn split must be 100% verbatim lossless'
+    );
 
     passedGroups += 1;
   }

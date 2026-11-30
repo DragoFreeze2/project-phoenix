@@ -16,25 +16,42 @@ export interface JuzMeta {
   openingAr: string;
 }
 
-export type TajweedRule = 'ghunnah' | 'madd' | 'madd-long' | 'qalqalah' | 'ikhfa' | 'silent';
+export type TajweedRule =
+  | 'ghunnah'
+  | 'qalqalah'
+  | 'madd-normal'
+  | 'madd-permissible'
+  | 'madd-obligatory'
+  | 'madd-necessary'
+  | 'ikhfa'
+  | 'silent';
 
 export interface TajweedSegment {
   text: string;
   rule?: TajweedRule;
 }
 
+export interface MushafWord {
+  position: number;
+  textUthmani: string;
+  codeV2: string;
+  lineNumber: number;
+  isEnd: boolean;
+}
+
 export interface MushafAyah {
   number: number; // global 1..6236
+  verseKey: string; // e.g. "2:255"
   numberInSurah: number;
   surahNumber: number;
   surahNameAr: string;
   surahNameEn: string;
   juz: number;
-  hizbQuarter: number;
+  hizb: number;
   page: number;
-  rawTajweed: string;
   plainArabic: string;
   segments: TajweedSegment[];
+  words: MushafWord[];
 }
 
 export interface MushafPageData {
@@ -45,6 +62,28 @@ export interface MushafPageData {
   primarySurahNameEn: string;
   primarySurahNameAr: string;
   ayahs: MushafAyah[];
+}
+
+export interface QuranSearchHit {
+  verseKey: string;
+  surahNumber: number;
+  ayahNumber: number;
+  surahNameAr: string;
+  surahNameEn: string;
+  page: number;
+  textAr: string;
+}
+
+export interface TafsirBookMeta {
+  slug: string;
+  titleAr: string;
+  authorAr: string;
+}
+
+export interface QariReciterMeta {
+  id: 'Alafasy' | 'Minshawi' | 'AbdulBaset';
+  nameAr: string;
+  pathPrefix: string;
 }
 
 export interface HadithCollectionMeta {
@@ -66,6 +105,8 @@ export interface ArabicHadithItem {
   hadithNumber: number;
   arabicNumber: number;
   text: string;
+  gradeAr?: string;
+  gradeTone?: 'sahih' | 'hasan' | 'daif';
 }
 
 export interface AzkarItem {
@@ -273,55 +314,60 @@ export function formatHijriDate(date: Date = new Date()): string {
   return date.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 }
 
-const TAJWEED_CODE_MAP: Record<string, TajweedRule> = {
-  g: 'ghunnah',
-  n: 'madd',
-  p: 'madd',
-  o: 'madd-long',
-  m: 'madd-long',
-  q: 'qalqalah',
-  f: 'ikhfa',
-  c: 'ikhfa',
-  i: 'ikhfa',
-  a: 'ghunnah',
-  u: 'silent',
-  w: 'ikhfa',
-  d: 'qalqalah',
-  b: 'qalqalah',
-  h: 'silent',
-  l: 'silent',
-  s: 'silent',
+/**
+ * Official Quran.com / King Fahd Complex Tajweed CSS class -> rule mapping.
+ * Every letter and Tajweed tag comes verbatim from api.quran.com/api/v4 — NEVER generated.
+ */
+const QURAN_COM_TAJWEED_MAP: Record<string, TajweedRule> = {
+  ghunnah: 'ghunnah',
+  idgham_ghunnah: 'ghunnah',
+  iqlab: 'ghunnah',
+  ikhafa: 'ikhfa',
+  ikhafa_shafawi: 'ikhfa',
+  qalaqah: 'qalqalah',
+  qalqalah: 'qalqalah',
+  madda_normal: 'madd-normal',
+  madda_permissible: 'madd-permissible',
+  madda_obligatory: 'madd-obligatory',
+  madda_necessary: 'madd-necessary',
+  ham_wasl: 'silent',
+  laam_shamsiyah: 'silent',
+  idgham_wo_ghunnah: 'silent',
+  slnt: 'silent',
 };
 
 /**
- * Parses api.alquran.cloud `quran-tajweed` bracket markup (e.g. `[g[مَّ]` or `[h:1[ٱ]`)
- * into clean color-coded Tajweed segments for Tarteel-style Mushaf rendering.
+ * Safely parses official Quran.com `text_uthmani_tajweed` HTML (e.g.
+ * `<tajweed class=ghunnah>...</tajweed>`) into typed React segments without innerHTML,
+ * preserving every single verified Uthmani Arabic letter & harakah verbatim.
  */
-export function parseTajweedText(raw: string): TajweedSegment[] {
+export function parseQuranComTajweedHtml(rawHtml: string): TajweedSegment[] {
+  // Remove trailing verse-number <span class=end>١</span> (rendered separately as authentic rosette)
+  const cleaned = rawHtml.replace(/<span\s+class=["']?end["']?[^>]*>.*?<\/span>/gi, '').trim();
   const segments: TajweedSegment[] = [];
-  const regex = /\[([a-z])(?::\d+)?\[([^\]]+)\]/g;
-  let lastIndex = 0;
+  const tagRe = /<tajweed\s+class=["']?([a-z_]+)["']?[^>]*>([\s\S]*?)<\/tajweed>/gi;
+  let lastIdx = 0;
   let match: RegExpExecArray | null;
 
-  while ((match = regex.exec(raw)) !== null) {
-    if (match.index > lastIndex) {
-      segments.push({ text: raw.slice(lastIndex, match.index) });
+  while ((match = tagRe.exec(cleaned)) !== null) {
+    if (match.index > lastIdx) {
+      const plain = cleaned.slice(lastIdx, match.index).replace(/<[^>]+>/g, '');
+      if (plain) segments.push({ text: plain });
     }
-    const code = match[1];
-    const inner = match[2];
-    const rule = TAJWEED_CODE_MAP[code];
-    segments.push(rule ? { text: inner, rule } : { text: inner });
-    lastIndex = regex.lastIndex;
+    const cls = match[1].toLowerCase();
+    const inner = match[2].replace(/<[^>]+>/g, '');
+    const rule = QURAN_COM_TAJWEED_MAP[cls];
+    if (inner) {
+      segments.push(rule ? { text: inner, rule } : { text: inner });
+    }
+    lastIdx = tagRe.lastIndex;
   }
 
-  if (lastIndex < raw.length) {
-    segments.push({ text: raw.slice(lastIndex) });
+  if (lastIdx < cleaned.length) {
+    const rest = cleaned.slice(lastIdx).replace(/<[^>]+>/g, '');
+    if (rest) segments.push({ text: rest });
   }
   return segments;
-}
-
-export function stripTajweedMarkup(raw: string): string {
-  return raw.replace(/\[[a-z](?::\d+)?\[([^\]]+)\]/g, '$1');
 }
 
 /** Normalizes Arabic text (removes diacritics/tatweel, unifies alef/ya/ta-marbuta) for speech matching. */
@@ -341,40 +387,146 @@ export function countArabicLetters(text: string): number {
   return matches ? matches.length : 0;
 }
 
+function arabicWordMatches(spoken: string, target: string): boolean {
+  if (!spoken || !target) return false;
+  if (spoken === target) return true;
+  if (target.length >= 3 && (spoken.includes(target) || target.includes(spoken))) return true;
+  // Handle common Arabic prefix/alif differences in Uthmani vs spoken ASR (e.g. الرحمن / الرحمان, الصلوة / الصلاة)
+  const stripAl = (w: string) => w.replace(/^ال/, '').replace(/ا/g, '');
+  const s = stripAl(spoken);
+  const t = stripAl(target);
+  if (s.length >= 2 && t.length >= 2 && (s === t || s.includes(t) || t.includes(s))) return true;
+  return false;
+}
+
 /**
- * Checks if spoken Arabic transcript overlaps sufficiently with a target ayah
- * (for Hybrid Tarteel Hide-Verses recitation reveal).
+ * Advances a recitation cursor word-by-word through the current page's ayahs
+ * whenever live Arabic speech matches the upcoming word(s) on the page.
  */
-export function doesSpeechMatchAyah(spokenArabic: string, ayahPlainArabic: string): boolean {
+export function matchSpokenWordsProgress(
+  spokenArabic: string,
+  ayahs: MushafAyah[],
+  currentAyahIdx: number,
+  currentWordIdx: number
+): { ayahIdx: number; wordIdx: number; advancedWords: number; completedAyahs: MushafAyah[] } {
   const spokenWords = normalizeArabicForMatch(spokenArabic)
     .split(' ')
-    .filter((w) => w.length >= 2);
-  const ayahWords = normalizeArabicForMatch(ayahPlainArabic)
-    .split(' ')
-    .filter((w) => w.length >= 2);
-  if (spokenWords.length === 0 || ayahWords.length === 0) return false;
+    .filter((w) => w.length >= 1);
+  if (spokenWords.length === 0 || ayahs.length === 0) {
+    return { ayahIdx: currentAyahIdx, wordIdx: currentWordIdx, advancedWords: 0, completedAyahs: [] };
+  }
 
-  const spokenSet = new Set(spokenWords);
-  let hits = 0;
-  for (const w of ayahWords) {
-    if (spokenSet.has(w)) {
-      hits += 1;
-    } else {
-      for (const sw of spokenWords) {
-        if ((w.length >= 3 && sw.includes(w)) || (sw.length >= 3 && w.includes(sw))) {
-          hits += 1;
-          break;
-        }
+  // Only inspect the most recent spoken window so continuous ASR transcripts stay fast & accurate
+  const recentSpoken = spokenWords.slice(-14);
+  let aIdx = Math.max(0, Math.min(ayahs.length, currentAyahIdx));
+  let wIdx = Math.max(0, currentWordIdx);
+  let advancedWords = 0;
+  const completedAyahs: MushafAyah[] = [];
+
+  for (const sw of recentSpoken) {
+    if (aIdx >= ayahs.length) break;
+    const ayah = ayahs[aIdx];
+    const textWords = ayah.words.filter((w) => !w.isEnd);
+    if (textWords.length === 0) {
+      completedAyahs.push(ayah);
+      aIdx += 1;
+      wIdx = 0;
+      continue;
+    }
+
+    // Look ahead up to 2 words in current ayah so a single missed syllable doesn't stall recitation
+    let matchedOffset = -1;
+    for (let look = 0; look <= 2 && wIdx + look < textWords.length; look += 1) {
+      const targetNorm = normalizeArabicForMatch(textWords[wIdx + look].textUthmani);
+      if (arabicWordMatches(sw, targetNorm)) {
+        matchedOffset = look;
+        break;
+      }
+    }
+
+    if (matchedOffset >= 0) {
+      const step = matchedOffset + 1;
+      wIdx += step;
+      advancedWords += step;
+      if (wIdx >= textWords.length) {
+        completedAyahs.push(ayah);
+        aIdx += 1;
+        wIdx = 0;
       }
     }
   }
-  const required = ayahWords.length <= 3 ? 1 : Math.max(2, Math.ceil(ayahWords.length * 0.35));
-  return hits >= required;
+
+  return { ayahIdx: aIdx, wordIdx: wIdx, advancedWords, completedAyahs };
 }
 
 const pageMemCache = new Map<number, MushafPageData>();
-const PAGE_STORAGE_PREFIX = 'phoenix_mushaf_p_';
+const PAGE_STORAGE_PREFIX = 'phoenix_qpc_v4_p_';
+const loadedQpcFonts = new Map<string, Promise<string>>();
+const injectedDarkPalettes = new Set<number>();
 
+/** Returns the CSS @font-palette-values identifier for a QPC v4 COLRv1 dark-mode page font. */
+export function getQpcDarkPalette(pageNum: number): string {
+  const page = Math.max(1, Math.min(604, Math.round(pageNum)));
+  return `--qpc-dark-p${page}`;
+}
+
+function ensureQpcDarkPaletteCss(page: number, family: string): void {
+  if (typeof document === 'undefined' || injectedDarkPalettes.has(page)) return;
+  injectedDarkPalettes.add(page);
+  let styleEl = document.getElementById('phoenix-qpc-palettes') as HTMLStyleElement | null;
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'phoenix-qpc-palettes';
+    document.head.appendChild(styleEl);
+  }
+  styleEl.appendChild(
+    document.createTextNode(
+      `@font-palette-values --qpc-dark-p${page} { font-family: '${family}'; base-palette: 1; }\n`
+    )
+  );
+}
+
+/**
+ * Dynamically loads the official King Fahd Complex (QPC) Medina Mushaf WOFF2 font for a given page (1..604).
+ * - 'tajweed': QPC v4 COLRv1 Color-Tajweed font (every letter & Tajweed rule printed verbatim by KFGQPC) with official dark-mode palette 1.
+ * - 'plain': QPC v2 Monochrome Medina Mushaf font.
+ */
+export function loadQpcPageFont(pageNum: number, mode: 'tajweed' | 'plain'): Promise<string> {
+  const page = Math.max(1, Math.min(604, Math.round(pageNum)));
+  const family = mode === 'tajweed' ? `QPCv4_p${page}` : `QPCv2_p${page}`;
+  if (typeof document === 'undefined' || typeof FontFace === 'undefined') {
+    return Promise.resolve(family);
+  }
+  if (mode === 'tajweed') {
+    ensureQpcDarkPaletteCss(page, family);
+  }
+  const existing = loadedQpcFonts.get(family);
+  if (existing) return existing;
+
+  const url =
+    mode === 'tajweed'
+      ? `https://verses.quran.foundation/fonts/quran/hafs/v4/colrv1/woff2/p${page}.woff2`
+      : `https://verses.quran.foundation/fonts/quran/hafs/v2/woff2/p${page}.woff2`;
+
+  const promise = new FontFace(family, `url(${url}) format('woff2')`)
+    .load()
+    .then((loaded) => {
+      document.fonts.add(loaded);
+      return family;
+    })
+    .catch((err) => {
+      loadedQpcFonts.delete(family);
+      throw err;
+    });
+
+  loadedQpcFonts.set(family, promise);
+  return promise;
+}
+
+/**
+ * Fetches an authentic Medina Mushaf page (1..604) verbatim from Quran Foundation (api.quran.com/api/v4)
+ * with official QPC `code_v2` glyphs, scholarly Tajweed tags, and exact 15-line word coordinates.
+ */
 export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> {
   const page = Math.max(1, Math.min(604, Math.round(pageNum)));
   const cached = pageMemCache.get(page);
@@ -385,7 +537,14 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
       const stored = window.localStorage.getItem(`${PAGE_STORAGE_PREFIX}${page}`);
       if (stored) {
         const parsed = JSON.parse(stored) as MushafPageData;
-        if (parsed && Array.isArray(parsed.ayahs) && parsed.ayahs.length > 0) {
+        if (
+          parsed &&
+          Array.isArray(parsed.ayahs) &&
+          parsed.ayahs.length > 0 &&
+          Array.isArray(parsed.ayahs[0].words) &&
+          typeof parsed.ayahs[0].words[0]?.codeV2 === 'string' &&
+          parsed.ayahs[0].words[0].codeV2.length > 0
+        ) {
           pageMemCache.set(page, parsed);
           return parsed;
         }
@@ -395,43 +554,67 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
     }
   }
 
-  const res = await fetch(`https://api.alquran.cloud/v1/page/${page}/quran-tajweed`);
+  const url =
+    `https://api.quran.com/api/v4/verses/by_page/${page}` +
+    `?words=true&per_page=50&fields=text_uthmani_tajweed,text_uthmani,juz_number,hizb_number,page_number` +
+    `&word_fields=text_uthmani,code_v2,line_number,char_type_name`;
+
+  const res = await fetch(url);
   if (!res.ok) {
-    throw new Error(`Could not load Mushaf page ${page} (HTTP ${res.status}).`);
+    throw new Error(`Could not load Quran.com Mushaf page ${page} (HTTP ${res.status}).`);
   }
+
   const json = (await res.json()) as {
-    data?: {
-      ayahs?: Array<{
-        number: number;
-        numberInSurah: number;
-        text: string;
-        juz: number;
-        hizbQuarter: number;
-        page: number;
-        surah: { number: number; name: string; englishName: string };
+    verses?: Array<{
+      id: number;
+      verse_key: string;
+      verse_number: number;
+      juz_number: number;
+      hizb_number: number;
+      page_number: number;
+      text_uthmani: string;
+      text_uthmani_tajweed: string;
+      words?: Array<{
+        position: number;
+        text_uthmani?: string;
+        code_v2?: string;
+        text?: string;
+        line_number: number;
+        char_type_name: string;
       }>;
-    };
+    }>;
   };
 
-  const rawAyahs = json.data?.ayahs ?? [];
-  if (rawAyahs.length === 0) {
-    throw new Error(`Page ${page} returned no verses.`);
+  const rawVerses = json.verses ?? [];
+  if (rawVerses.length === 0) {
+    throw new Error(`Quran.com returned no verses for page ${page}.`);
   }
 
-  const ayahs: MushafAyah[] = rawAyahs.map((a) => {
-    const meta = getSurahMeta(a.surah.number);
+  const ayahs: MushafAyah[] = rawVerses.map((v) => {
+    const [surahStr] = v.verse_key.split(':');
+    const surahNumber = Number(surahStr) || 1;
+    const meta = getSurahMeta(surahNumber);
+    const words: MushafWord[] = (v.words ?? []).map((w) => ({
+      position: w.position,
+      textUthmani: (w.text_uthmani ?? '').trim(),
+      codeV2: (w.code_v2 ?? w.text ?? '').trim(),
+      lineNumber: w.line_number || 1,
+      isEnd: w.char_type_name === 'end',
+    }));
+
     return {
-      number: a.number,
-      numberInSurah: a.numberInSurah,
-      surahNumber: a.surah.number,
+      number: v.id,
+      verseKey: v.verse_key,
+      numberInSurah: v.verse_number,
+      surahNumber,
       surahNameAr: meta.nameAr,
       surahNameEn: meta.nameEn,
-      juz: a.juz,
-      hizbQuarter: a.hizbQuarter,
-      page: a.page,
-      rawTajweed: a.text,
-      plainArabic: stripTajweedMarkup(a.text),
-      segments: parseTajweedText(a.text),
+      juz: v.juz_number,
+      hizb: v.hizb_number,
+      page: v.page_number,
+      plainArabic: (v.text_uthmani ?? '').trim(),
+      segments: parseQuranComTajweedHtml(v.text_uthmani_tajweed ?? v.text_uthmani ?? ''),
+      words,
     };
   });
 
@@ -439,7 +622,7 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
   const data: MushafPageData = {
     page,
     juz: first.juz,
-    hizb: Math.max(1, Math.ceil(first.hizbQuarter / 4)),
+    hizb: first.hizb,
     primarySurahNumber: first.surahNumber,
     primarySurahNameEn: first.surahNameEn,
     primarySurahNameAr: first.surahNameAr,
@@ -451,24 +634,109 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
     try {
       window.localStorage.setItem(`${PAGE_STORAGE_PREFIX}${page}`, JSON.stringify(data));
     } catch {
-      // Quota full — memory cache still works
+      // Storage quota full — memory cache remains active
     }
   }
   return data;
 }
+
+/** Searches all 6,236 verified Quran verses (diacritic-insensitive Arabic via AlQuran.cloud). */
+export async function searchQuranArabic(query: string): Promise<QuranSearchHit[]> {
+  const q = normalizeArabicForMatch(query);
+  if (q.length < 2) return [];
+  const res = await fetch(
+    `https://api.alquran.cloud/v1/search/${encodeURIComponent(q)}/all/quran-simple-clean`
+  );
+  if (!res.ok) return [];
+  const json = (await res.json()) as {
+    data?: {
+      matches?: Array<{
+        numberInSurah: number;
+        text: string;
+        surah: { number: number };
+      }>;
+    };
+  };
+
+  const matches = (json.data?.matches ?? []).slice(0, 25);
+  const hits: QuranSearchHit[] = [];
+  for (const m of matches) {
+    const surahNumber = m.surah?.number;
+    const ayahNumber = m.numberInSurah;
+    if (!surahNumber || !ayahNumber) continue;
+    const meta = getSurahMeta(surahNumber);
+    const nextSurahStart = surahNumber < 114 ? getSurahMeta(surahNumber + 1).startPage : 604;
+    const span = Math.max(0, nextSurahStart - meta.startPage);
+    const approxPage = Math.min(
+      604,
+      meta.startPage + Math.floor(((ayahNumber - 1) / Math.max(1, meta.ayahs)) * span)
+    );
+    hits.push({
+      verseKey: `${surahNumber}:${ayahNumber}`,
+      surahNumber,
+      ayahNumber,
+      surahNameAr: meta.nameAr,
+      surahNameEn: meta.nameEn,
+      page: approxPage,
+      textAr: (m.text ?? '').replace(/^\uFEFF/, '').trim(),
+    });
+  }
+  return hits;
+}
+
+/** Resolves exact Medina Mushaf page number for any verseKey (e.g. "2:255" -> 42). */
+export async function fetchVerseExactPage(verseKey: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://api.quran.com/api/v4/verses/by_key/${encodeURIComponent(verseKey)}`);
+    if (!res.ok) return null;
+    const json = (await res.json()) as { verse?: { page_number?: number } };
+    return json.verse?.page_number ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export const QARI_RECITERS: QariReciterMeta[] = [
+  { id: 'Alafasy', nameAr: 'مشاري راشد العفاسي', pathPrefix: 'Alafasy/mp3' },
+  { id: 'Minshawi', nameAr: 'محمد صديق المنشاوي', pathPrefix: 'Minshawi/Murattal/mp3' },
+  { id: 'AbdulBaset', nameAr: 'عبد الباسط عبد الصمد', pathPrefix: 'AbdulBaset/Murattal/mp3' },
+];
+
+export function getAyahAudioUrl(
+  surah: number,
+  ayah: number,
+  reciterId: QariReciterMeta['id'] = 'Alafasy'
+): string {
+  const rec = QARI_RECITERS.find((r) => r.id === reciterId) ?? QARI_RECITERS[0];
+  const s = String(surah).padStart(3, '0');
+  const a = String(ayah).padStart(3, '0');
+  return `https://verses.quran.foundation/${rec.pathPrefix}/${s}${a}.mp3`;
+}
+
+/** Exact Arabic Tafsir library from IMG_3267 (verified scholarly editions). */
+export const ARABIC_TAFSIR_BOOKS: TafsirBookMeta[] = [
+  { slug: 'ar-tafsir-muyassar', titleAr: 'تفسير المُيَسَّر', authorAr: 'مجمع الملك فهد' },
+  { slug: 'ar-tafsir-ibn-kathir', titleAr: 'تفسير ابن كثير', authorAr: 'الإمام ابن كثير' },
+  { slug: 'ar-tafsir-as-saadi', titleAr: 'تفسير السعدي', authorAr: 'الشيخ عبد الرحمن السعدي' },
+  { slug: 'ar-tafsir-al-tabari', titleAr: 'تفسير الطبري', authorAr: 'الإمام ابن جرير الطبري' },
+  { slug: 'ar-tafseer-al-qurtubi', titleAr: 'تفسير القرطبي', authorAr: 'الإمام القرطبي' },
+  { slug: 'ar-tafseer-tahrir-al-tanwir', titleAr: 'تفسير التحرير والتنوير', authorAr: 'ابن عاشور' },
+  { slug: 'ar-tafsir-al-wasit', titleAr: 'تفسير الوسيط', authorAr: 'محمد سيد طنطاوي' },
+  { slug: 'ar-tafsir-al-baghawi', titleAr: 'تفسير البغوي', authorAr: 'الإمام البغوي' },
+  { slug: 'ar-tafsir-al-mukhtasar', titleAr: 'المختصر في تفسير القرآن الكريم', authorAr: 'مركز تفسير' },
+];
 
 const tafsirCache = new Map<string, string>();
 
 export async function fetchAyahTafsir(
   surah: number,
   ayah: number,
-  edition: 'muyassar' | 'ibn-kathir'
+  slug: string = 'ar-tafsir-muyassar'
 ): Promise<string> {
-  const key = `${edition}:${surah}:${ayah}`;
+  const key = `${slug}:${surah}:${ayah}`;
   const cached = tafsirCache.get(key);
   if (cached) return cached;
 
-  const slug = edition === 'muyassar' ? 'ar-tafsir-muyassar' : 'ar-tafsir-ibn-kathir';
   const res = await fetch(
     `https://cdn.jsdelivr.net/gh/spa5k/tafsir_api@main/tafsir/${slug}/${surah}/${ayah}.json`
   );
@@ -707,6 +975,129 @@ export async function fetchHadithSections(
   return list.sort((a, b) => a.number - b.number);
 }
 
+const HADITH_DIAC_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u200E\u200F]/;
+const ISNAD_VERB_RE =
+  /(?:^|[\s،,:\-ـ])(?:و?(?:حدثنا|حدثني|اخبرنا|اخبرني|انبانا|انباني)|عن|عني)(?=\s)/g;
+const PROPHET_MATN_RE =
+  /(?:^|[\s،,:\-ـ])((?:ان|عن|قال|قالت|سمعت|كان|كانت|رايت|اتى|جاء|سئل|نهى|امر|خطب|صلى|دخل|خرج|بعث|فرض|توضا)\s+(?:رسول\s+الله|النبي|نبي\s+الله)\s+صلى\s+الله\s+عليه\s+وسلم)/;
+const STORY_START_RE = /(?:قال|قالت|قالا|قالوا)\s+(?:لما|بينا|بينما|كنت|كنا|لقينا|ان\s)/;
+const MATN_AFTER_NARR_RE = /(?:(?:قالوا|قالا|قالت|قال|يقول|تقول)\s*:?\s+|(?:ـ\s*)?(?=ان\s+))/;
+const RADIYALLAHU_RE = /رض[ىي]\s+الله\s+عن(?:ه|ها|هما|هم)\s*[ـ\-،,]*\s*/;
+
+/**
+ * Splits an authentic Arabic Hadith verbatim into its chain of narrators (الإسناد)
+ * and the main Hadith text (المتن) WITHOUT altering or removing a single Arabic letter.
+ */
+export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null; matn: string } {
+  const raw = rawText.trim();
+  if (!raw) return { isnad: null, matn: '' };
+
+  const cleanChars: string[] = [];
+  const idxMap: number[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (HADITH_DIAC_RE.test(ch)) continue;
+    cleanChars.push(ch === 'أ' || ch === 'إ' || ch === 'آ' || ch === 'ٱ' ? 'ا' : ch);
+    idxMap.push(i);
+  }
+  const clean = cleanChars.join('');
+  if (clean.length < 55) return { isnad: null, matn: raw };
+
+  ISNAD_VERB_RE.lastIndex = 0;
+  const firstMatch = ISNAD_VERB_RE.exec(clean.slice(0, 95));
+  if (!firstMatch) return { isnad: null, matn: raw };
+
+  let lastVerbEnd = firstMatch.index + firstMatch[0].length;
+  ISNAD_VERB_RE.lastIndex = lastVerbEnd;
+  let m: RegExpExecArray | null;
+  while ((m = ISNAD_VERB_RE.exec(clean)) !== null) {
+    const gap = m.index - lastVerbEnd;
+    if (gap > 95) break;
+    const between = clean.slice(lastVerbEnd, m.index);
+    if (between.includes('"')) break;
+    if (PROPHET_MATN_RE.test(between)) break;
+    if (STORY_START_RE.test(between)) break;
+    const after = clean.slice(m.index + m[0].length, m.index + m[0].length + 28).trim();
+    if (after.startsWith('النبي') || after.startsWith('رسول الله') || after.startsWith('نبي الله')) {
+      break;
+    }
+    lastVerbEnd = m.index + m[0].length;
+  }
+
+  const windowEnd = Math.min(clean.length, lastVerbEnd + 135);
+  const windowStr = clean.slice(lastVerbEnd, windowEnd);
+  const qRel = windowStr.indexOf('"');
+  const qPos = qRel !== -1 ? lastVerbEnd + qRel : -1;
+
+  let splitClean: number | null = null;
+
+  // Priority 1: Direct Prophetic attribution right after the final narrator
+  const pm = PROPHET_MATN_RE.exec(windowStr);
+  if (pm) {
+    const attrStart = lastVerbEnd + pm.index + pm[0].indexOf(pm[1]);
+    if (qPos === -1 || attrStart < qPos) {
+      splitClean = attrStart;
+    }
+  }
+
+  // Priority 2: Narrative opening right after the final narrator's 'قال / قالت / يقول' or before 'أن ...'
+  if (splitClean === null) {
+    let searchFrom = lastVerbEnd;
+    const raMatch = RADIYALLAHU_RE.exec(windowStr);
+    if (raMatch) {
+      searchFrom = lastVerbEnd + raMatch.index + raMatch[0].length;
+    }
+    const tail = clean.slice(searchFrom, windowEnd);
+    const nm = MATN_AFTER_NARR_RE.exec(tail);
+    if (nm) {
+      const cand = searchFrom + nm.index + nm[0].length;
+      splitClean = qPos !== -1 && qPos < cand ? qPos : cand;
+    } else if (qPos !== -1) {
+      splitClean = qPos;
+    }
+  }
+
+  if (splitClean === null || splitClean >= idxMap.length) {
+    return { isnad: null, matn: raw };
+  }
+
+  const rawIdx = idxMap[splitClean];
+  const isnad = raw.slice(0, rawIdx).trim();
+  const matn = raw.slice(rawIdx).trim();
+  if (isnad.length < 16 || matn.length < 15) {
+    return { isnad: null, matn: raw };
+  }
+  return { isnad, matn };
+}
+
+function mapHadithGradeAr(
+  editionAr: string,
+  grades?: Array<{ name?: string; grade?: string }>
+): { gradeAr?: string; gradeTone?: 'sahih' | 'hasan' | 'daif' } {
+  if (editionAr === 'ara-bukhari' || editionAr === 'ara-muslim') {
+    return { gradeAr: 'صحيح', gradeTone: 'sahih' };
+  }
+  const preferred =
+    grades?.find((g) => /albani/i.test(g.name ?? '')) ??
+    grades?.find((g) => /arnaut|shakir|zubair/i.test(g.name ?? '')) ??
+    grades?.[0];
+  const raw = (preferred?.grade ?? '').toLowerCase();
+  if (!raw) return {};
+  if (raw.includes('mawdu') || raw.includes('munkar') || raw.includes('daif') || raw.includes('weak')) {
+    return { gradeAr: raw.includes('mawdu') ? 'موضوع' : 'ضعيف', gradeTone: 'daif' };
+  }
+  if (raw.includes('hasan') && raw.includes('sahih')) {
+    return { gradeAr: 'حسن صحيح', gradeTone: 'sahih' };
+  }
+  if (raw.includes('sahih')) {
+    return { gradeAr: 'صحيح', gradeTone: 'sahih' };
+  }
+  if (raw.includes('hasan')) {
+    return { gradeAr: 'حسن', gradeTone: 'hasan' };
+  }
+  return {};
+}
+
 const hadithSectionCache = new Map<string, ArabicHadithItem[]>();
 
 export async function fetchHadithSectionArabic(
@@ -724,15 +1115,25 @@ export async function fetchHadithSectionArabic(
     throw new Error('تعذّر تحميل أحاديث هذا الباب حالياً.');
   }
   const json = (await res.json()) as {
-    hadiths?: Array<{ hadithnumber?: number; arabicnumber?: number; text?: string }>;
+    hadiths?: Array<{
+      hadithnumber?: number;
+      arabicnumber?: number;
+      text?: string;
+      grades?: Array<{ name?: string; grade?: string }>;
+    }>;
   };
   const items: ArabicHadithItem[] = (json.hadiths ?? [])
     .filter((h) => typeof h.text === 'string' && h.text.trim().length > 0)
-    .map((h, i) => ({
-      hadithNumber: h.hadithnumber ?? i + 1,
-      arabicNumber: h.arabicnumber ?? h.hadithnumber ?? i + 1,
-      text: (h.text ?? '').trim(),
-    }));
+    .map((h, i) => {
+      const { gradeAr, gradeTone } = mapHadithGradeAr(editionAr, h.grades);
+      return {
+        hadithNumber: h.hadithnumber ?? i + 1,
+        arabicNumber: h.arabicnumber ?? h.hadithnumber ?? i + 1,
+        text: (h.text ?? '').trim(),
+        gradeAr,
+        gradeTone,
+      };
+    });
   hadithSectionCache.set(key, items);
   return items;
 }

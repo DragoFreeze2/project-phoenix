@@ -4,33 +4,48 @@ import {
   ArrowLeft,
   BarChart3,
   Bookmark,
-  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
   Eye,
   EyeOff,
+  FileText,
   Flame,
   Menu,
   Mic,
+  Pause,
+  Play,
+  Search,
+  Settings,
   Square,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
+  ARABIC_TAFSIR_BOOKS,
   JUZ_LIST,
+  QARI_RECITERS,
   SURAH_LIST,
   TOTAL_QURAN_AYAHS,
   computeQuranStreak,
   countArabicLetters,
-  doesSpeechMatchAyah,
   fetchAyahTafsir,
   fetchMushafPage,
+  fetchVerseExactPage,
+  getAyahAudioUrl,
+  getQpcDarkPalette,
   getSurahMeta,
+  loadQpcPageFont,
+  matchSpokenWordsProgress,
+  searchQuranArabic,
   toArabicDigits,
   type MushafAyah,
   type MushafPageData,
+  type MushafWord,
+  type QariReciterMeta,
+  type QuranSearchHit,
 } from '../../services/masjidApi';
 import type { QuranBookmark, QuranMistake, QuranProgressState } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
@@ -55,6 +70,19 @@ type SpeechRecInstance = {
 
 type StatsRange = 'day' | 'week' | 'month' | 'year' | 'lifetime';
 
+interface LineWordToken {
+  word: MushafWord;
+  ayah: MushafAyah;
+  ayahIdx: number;
+  wordInAyahIdx: number; // -1 for end rosette
+}
+
+interface MushafRenderedLine {
+  lineNumber: number;
+  surahHeader?: { surahNumber: number; surahNameAr: string; showBismillah: boolean };
+  tokens: LineWordToken[];
+}
+
 function formatTimerClock(totalSec: number): string {
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
@@ -71,6 +99,26 @@ function formatCompactDeeds(n: number): string {
 
 const WEEK_DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+/** Authentic Classical Arabesque Surah Header Cartouche (matching Tarteel IMG_3260 & IMG_3271) */
+const SurahCartouche: React.FC<{ surahNameAr: string }> = ({ surahNameAr }) => (
+  <div className="tr-surah-cartouche" dir="rtl">
+    <svg viewBox="0 0 360 44" className="tr-cartouche-svg" preserveAspectRatio="none" aria-hidden="true">
+      <rect x="2" y="2" width="356" height="40" rx="3" fill="#0d0d0d" stroke="rgba(255,255,255,0.75)" strokeWidth="1.2" />
+      <rect x="6" y="6" width="348" height="32" rx="2" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="0.9" />
+      <circle cx="88" cy="22" r="14" fill="#0a0a0a" stroke="rgba(255,255,255,0.7)" strokeWidth="1.1" />
+      <circle cx="88" cy="22" r="10" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="0.8" />
+      <circle cx="272" cy="22" r="14" fill="#0a0a0a" stroke="rgba(255,255,255,0.7)" strokeWidth="1.1" />
+      <circle cx="272" cy="22" r="10" fill="none" stroke="rgba(255,255,255,0.3)" strokeWidth="0.8" />
+      <path d="M12 22 Q32 8 52 22 Q32 36 12 22 Z" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" />
+      <path d="M22 22 Q42 12 68 22 Q42 32 22 22 Z" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="0.9" />
+      <path d="M348 22 Q328 8 308 22 Q328 36 348 22 Z" fill="none" stroke="rgba(255,255,255,0.45)" strokeWidth="1" />
+      <path d="M338 22 Q318 12 292 22 Q318 32 338 22 Z" fill="none" stroke="rgba(255,255,255,0.28)" strokeWidth="0.9" />
+      <path d="M104 8 L256 8 Q266 22 256 36 L104 36 Q94 22 104 8 Z" fill="#0d0d0d" stroke="rgba(255,255,255,0.8)" strokeWidth="1.1" />
+    </svg>
+    <span className="tr-cartouche-text">سُورَةُ {surahNameAr}</span>
+  </div>
+);
+
 export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   todayKey,
   progress,
@@ -81,41 +129,69 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const [pageData, setPageData] = useState<MushafPageData | null>(null);
   const [pageStatus, setPageStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [pageError, setPageError] = useState<string | null>(null);
+  const [loadedQpcFont, setLoadedQpcFont] = useState<{
+    page: number;
+    mode: 'tajweed' | 'plain';
+    family: string;
+  } | null>(null);
+  const [qpcFontFailed, setQpcFontFailed] = useState(false);
 
-  // Overlays: Chapters/Parts/Bookmarks Drawer, Dashboard/Mem/Stats, Tafsir Sheet, Mistakes Sheet
+  // Reader preferences (persisted in component state)
+  const [tajweedEnabled, setTajweedEnabled] = useState(true);
+  const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
+  const [activeTafsirSlug, setActiveTafsirSlug] = useState<string>('ar-tafsir-muyassar');
+  const [reciterId, setReciterId] = useState<QariReciterMeta['id']>('Alafasy');
+
+  // Overlays & sheets
   const [showDrawer, setShowDrawer] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'chapters' | 'parts' | 'bookmarks'>('chapters');
+  const [drawerFilter, setDrawerFilter] = useState('');
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [searchResults, setSearchResults] = useState<QuranSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showDashboard, setShowDashboard] = useState(false);
   const [dashTab, setDashTab] = useState<'dashboard' | 'memorization' | 'activity'>('dashboard');
   const [statsRange, setStatsRange] = useState<StatsRange>('lifetime');
 
-  // Tafsir Bottom Sheet (تفسير الميسر + تفسير ابن كثير — IMG_3267)
-  const [tafsirAyah, setTafsirAyah] = useState<MushafAyah | null>(null);
-  const [tafsirEdition, setTafsirEdition] = useState<'muyassar' | 'ibn-kathir'>('muyassar');
-  const [tafsirText, setTafsirText] = useState<string>('');
+  // Active Ayah & Tafsir Sheet (IMG_3267)
+  const [selectedAyah, setSelectedAyah] = useState<MushafAyah | null>(null);
+  const [tafsirText, setTafsirText] = useState('');
   const [tafsirLoading, setTafsirLoading] = useState(false);
 
-  // Hybrid Hide-Verses Memorization & Live Arabic Mic Mode (IMG_3271)
+  // Qari Audio Playback
+  const [playingVerseKey, setPlayingVerseKey] = useState<string | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Hide-Verses Memorization & Live Arabic Mic Recitation (IMG_3271)
   const [hideMode, setHideMode] = useState(false);
-  const [revealedCount, setRevealedCount] = useState(0);
+  // Recitation cursor: ayahIdx (0..ayahs.length) and wordIdx within that ayah
+  const [recCursor, setRecCursor] = useState<{ ayahIdx: number; wordIdx: number }>({ ayahIdx: 0, wordIdx: 0 });
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
-  const [micNote, setMicNote] = useState<string | null>(null);
+  const [heardText, setHeardText] = useState('');
+  const [micStatus, setMicStatus] = useState<string | null>(null);
+  const [micLevel, setMicLevel] = useState(0);
   const [showMistakes, setShowMistakes] = useState(false);
 
+  const recordingRef = useRef(false);
   const recRef = useRef<SpeechRecInstance | null>(null);
   const pageDataRef = useRef<MushafPageData | null>(null);
-  const revealedRef = useRef(0);
+  const cursorRef = useRef<{ ayahIdx: number; wordIdx: number }>({ ayahIdx: 0, wordIdx: 0 });
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const meterRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     pageDataRef.current = pageData;
   }, [pageData]);
 
   useEffect(() => {
-    revealedRef.current = revealedCount;
-  }, [revealedCount]);
+    cursorRef.current = recCursor;
+  }, [recCursor]);
 
-  // Load Mushaf page (offline cached in localStorage after first load)
+  // Fetch verified Quran.com v4 Medina Mushaf page
   useEffect(() => {
     let cancelled = false;
     fetchMushafPage(pageNum)
@@ -124,7 +200,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
         setPageData(data);
         setPageStatus('ready');
         setPageError(null);
-        setRevealedCount(0);
+        setRecCursor({ ayahIdx: 0, wordIdx: 0 });
         const first = data.ayahs[0];
         if (first) {
           onUpdateProgress((prev) => {
@@ -142,7 +218,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       .catch((err) => {
         if (cancelled) return;
         setPageStatus('error');
-        setPageError(err instanceof Error ? err.message : 'Could not load Quran page.');
+        setPageError(err instanceof Error ? err.message : 'Could not load Quran page from Quran.com.');
       });
     return () => {
       cancelled = true;
@@ -150,35 +226,110 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageNum]);
 
-  // Load Arabic Tafsir when an ayah or edition is picked
-  const openTafsirForAyah = (ayah: MushafAyah, edition: 'muyassar' | 'ibn-kathir' = tafsirEdition) => {
-    setTafsirAyah(ayah);
-    setTafsirEdition(edition);
-    setTafsirLoading(true);
-    setTafsirText('');
-    void fetchAyahTafsir(ayah.surahNumber, ayah.numberInSurah, edition)
-      .then((txt) => setTafsirText(txt))
-      .catch(() => setTafsirText('تعذّر تحميل التفسير — تأكد من الاتصال بالإنترنت.'))
-      .finally(() => setTafsirLoading(false));
-  };
+  // Load official King Fahd Complex QPC v4 COLRv1 (Color Tajweed) or QPC v2 (Monochrome) WOFF2 font for current page
+  useEffect(() => {
+    let cancelled = false;
+    const mode: 'tajweed' | 'plain' = tajweedEnabled ? 'tajweed' : 'plain';
+    loadQpcPageFont(pageNum, mode)
+      .then((family) => {
+        if (cancelled) return;
+        setLoadedQpcFont({ page: pageNum, mode, family });
+        setQpcFontFailed(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setQpcFontFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [pageNum, tajweedEnabled]);
 
-  // Recitation timer tick
+  const activeQpcFamily = loadedQpcFont?.page === pageNum ? loadedQpcFont.family : null;
+  const pageFontReady = Boolean(activeQpcFamily) || qpcFontFailed;
+
+  // Group all words on this page into exact 15-line King Fahd Medina Mushaf rows
+  const pageLines = useMemo<MushafRenderedLine[]>(() => {
+    if (!pageData) return [];
+    const lines: MushafRenderedLine[] = [];
+    const byLineNum = new Map<number, MushafRenderedLine>();
+
+    pageData.ayahs.forEach((ayah, ayahIdx) => {
+      const prevAyah = ayahIdx > 0 ? pageData.ayahs[ayahIdx - 1] : null;
+      const isNewSurah =
+        ayah.numberInSurah === 1 && (!prevAyah || prevAyah.surahNumber !== ayah.surahNumber);
+      let pendingHeader: MushafRenderedLine['surahHeader'] = isNewSurah
+        ? {
+            surahNumber: ayah.surahNumber,
+            surahNameAr: ayah.surahNameAr,
+            showBismillah: ayah.surahNumber !== 1 && ayah.surahNumber !== 9,
+          }
+        : undefined;
+
+      let wordInAyahCounter = 0;
+      for (const word of ayah.words) {
+        const lineNum = word.lineNumber || 1;
+        let line = byLineNum.get(lineNum);
+        if (!line) {
+          line = { lineNumber: lineNum, tokens: [] };
+          byLineNum.set(lineNum, line);
+          lines.push(line);
+        }
+        if (pendingHeader && !line.surahHeader) {
+          line.surahHeader = pendingHeader;
+          pendingHeader = undefined;
+        }
+        const wordInAyahIdx = word.isEnd ? -1 : wordInAyahCounter++;
+        line.tokens.push({ word, ayah, ayahIdx, wordInAyahIdx });
+      }
+    });
+
+    return lines;
+  }, [pageData]);
+
+  // Live recitation timer
   useEffect(() => {
     if (!recording) return;
-    const id = window.setInterval(() => {
-      setRecSeconds((s) => s + 1);
-    }, 1000);
+    const id = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
     return () => window.clearInterval(id);
   }, [recording]);
 
-  // Cleanup speech recognition on unmount
+  const stopAudioPlayback = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.src = '';
+      audioRef.current = null;
+    }
+    setPlayingVerseKey(null);
+  };
+
+  const cleanupMicResources = () => {
+    recordingRef.current = false;
+    try {
+      recRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    recRef.current = null;
+    if (meterRafRef.current !== null) {
+      cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    setMicLevel(0);
+  };
+
   useEffect(() => {
     return () => {
-      try {
-        recRef.current?.stop();
-      } catch {
-        // ignore
-      }
+      cleanupMicResources();
+      stopAudioPlayback();
     };
   }, []);
 
@@ -205,22 +356,17 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const revealNextAyah = () => {
     const ayahs = pageDataRef.current?.ayahs ?? [];
     if (ayahs.length === 0) return;
-    const nextIdx = Math.min(ayahs.length, revealedRef.current + 1);
-    if (nextIdx > revealedRef.current && ayahs[nextIdx - 1]) {
-      recordRecitedAyah(ayahs[nextIdx - 1]);
+    const cur = cursorRef.current;
+    if (cur.ayahIdx < ayahs.length) {
+      recordRecitedAyah(ayahs[cur.ayahIdx]);
+      setRecCursor({ ayahIdx: cur.ayahIdx + 1, wordIdx: 0 });
     }
-    setRevealedCount(nextIdx);
   };
 
   const stopRecitationSession = () => {
-    try {
-      recRef.current?.stop();
-    } catch {
-      // ignore
-    }
-    recRef.current = null;
-    if (recSeconds > 0) {
-      const elapsed = recSeconds;
+    const elapsed = recSeconds;
+    cleanupMicResources();
+    if (elapsed > 0) {
       onUpdateProgress((prev) => {
         const cur = prev.dailyStats[todayKey] ?? { seconds: 0, verses: 0, letters: 0 };
         const hasToday = prev.readingDays.includes(todayKey);
@@ -239,24 +385,55 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     }
     setRecording(false);
     setRecSeconds(0);
+    setHeardText('');
+    setMicStatus(null);
   };
 
-  const startRecitationSession = () => {
-    setMicNote(null);
-    setRecording(true);
-    setRecSeconds(0);
-    if (!hideMode) {
-      setHideMode(true);
-      setRevealedCount(0);
-    }
+  const startVoiceLevelMeter = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!recordingRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      micStreamRef.current = stream;
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      src.connect(analyser);
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
 
+      const pump = () => {
+        if (!recordingRef.current) return;
+        analyser.getByteTimeDomainData(dataArr);
+        let sum = 0;
+        for (let i = 0; i < dataArr.length; i += 1) {
+          const v = (dataArr[i] - 128) / 128;
+          sum += v * v;
+        }
+        const rms = Math.sqrt(sum / dataArr.length);
+        setMicLevel(Math.min(1, rms * 5.5));
+        meterRafRef.current = requestAnimationFrame(pump);
+      };
+      meterRafRef.current = requestAnimationFrame(pump);
+    } catch {
+      // Mic meter optional — speech recognition still attempts to run
+    }
+  };
+
+  const spawnSpeechRecognizer = () => {
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecInstance;
       webkitSpeechRecognition?: new () => SpeechRecInstance;
     };
     const SpeechCtor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!SpeechCtor) {
-      setMicNote('Live Arabic mic unavailable here — timer is running, tap hidden lines or < to reveal each ayah.');
+      setMicStatus('Live speech recognition is blocked by this browser — tap hidden lines or < to reveal as you recite, or tap 📄 to play Qari audio.');
       return;
     }
 
@@ -266,34 +443,128 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       rec.continuous = true;
       rec.interimResults = true;
       rec.onresult = (ev) => {
-        const idx = ev.results.length - 1;
-        const transcript = ev.results[idx]?.[0]?.transcript ?? '';
+        let combined = '';
+        for (let i = Math.max(0, ev.results.length - 3); i < ev.results.length; i += 1) {
+          const piece = ev.results[i]?.[0]?.transcript ?? '';
+          if (piece) combined += `${piece} `;
+        }
+        const clean = combined.trim();
+        if (!clean) return;
+        setHeardText(clean.slice(-46));
+        setMicStatus(null);
+
         const ayahs = pageDataRef.current?.ayahs ?? [];
-        const curRev = revealedRef.current;
-        const target = ayahs[curRev];
-        if (target && doesSpeechMatchAyah(transcript, target.plainArabic)) {
-          revealNextAyah();
+        const cur = cursorRef.current;
+        const matched = matchSpokenWordsProgress(clean, ayahs, cur.ayahIdx, cur.wordIdx);
+        if (matched.advancedWords > 0) {
+          setRecCursor({ ayahIdx: matched.ayahIdx, wordIdx: matched.wordIdx });
+          for (const doneAyah of matched.completedAyahs) {
+            recordRecitedAyah(doneAyah);
+          }
         }
       };
-      rec.onerror = () => {
-        setMicNote('Mic paused — tap any hidden line or < to reveal ayahs manually.');
+      rec.onerror = (ev) => {
+        const err = ev?.error ?? '';
+        if (err === 'not-allowed' || err === 'service-not-allowed') {
+          setMicStatus('Microphone/Speech permission denied in Safari Settings — tap hidden lines or < to step through verses.');
+        } else if (err !== 'no-speech' && err !== 'aborted') {
+          setMicStatus('Listening… speak clearly in Arabic, or tap < to reveal next ayah.');
+        }
       };
       rec.onend = () => {
-        // Keep timer running smoothly even if iOS pauses recognition between phrases
+        // Auto-restart seamlessly on iOS Safari so continuous recitation never dies after a pause!
+        if (recordingRef.current) {
+          window.setTimeout(() => {
+            if (recordingRef.current) {
+              spawnSpeechRecognizer();
+            }
+          }, 220);
+        }
       };
-      rec.start();
       recRef.current = rec;
+      rec.start();
     } catch {
-      setMicNote('Mic permission unavailable — tap hidden lines or < to step through verses.');
+      setMicStatus('Speech engine unavailable on this iOS mode — timer is active; tap < or hidden lines to reveal.');
     }
+  };
+
+  const startRecitationSession = () => {
+    stopAudioPlayback();
+    setMicStatus('Listening in Arabic (ar-SA)…');
+    setHeardText('');
+    setRecSeconds(0);
+    setRecording(true);
+    recordingRef.current = true;
+    void startVoiceLevelMeter();
+    spawnSpeechRecognizer();
+  };
+
+  const playAyahAudio = (ayah: MushafAyah, autoAdvancePage = false) => {
+    if (playingVerseKey === ayah.verseKey) {
+      stopAudioPlayback();
+      return;
+    }
+    stopAudioPlayback();
+    const url = getAyahAudioUrl(ayah.surahNumber, ayah.numberInSurah, reciterId);
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    setPlayingVerseKey(ayah.verseKey);
+    audio.onended = () => {
+      if (autoAdvancePage && pageDataRef.current) {
+        const list = pageDataRef.current.ayahs;
+        const idx = list.findIndex((a) => a.verseKey === ayah.verseKey);
+        if (idx >= 0 && idx + 1 < list.length) {
+          playAyahAudio(list[idx + 1], true);
+          return;
+        }
+      }
+      setPlayingVerseKey(null);
+    };
+    audio.onerror = () => {
+      setPlayingVerseKey(null);
+    };
+    void audio.play().catch(() => {
+      setPlayingVerseKey(null);
+    });
+  };
+
+  const openTafsirForAyah = (ayah: MushafAyah, slug = activeTafsirSlug) => {
+    setSelectedAyah(ayah);
+    setActiveTafsirSlug(slug);
+    setTafsirLoading(true);
+    setTafsirText('');
+    void fetchAyahTafsir(ayah.surahNumber, ayah.numberInSurah, slug)
+      .then((txt) => setTafsirText(txt))
+      .catch(() => setTafsirText('تعذّر تحميل التفسير — تأكد من الاتصال بالإنترنت.'))
+      .finally(() => setTafsirLoading(false));
   };
 
   const goToPage = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(604, nextPage));
+    stopAudioPlayback();
+    setShowDrawer(false);
+    setShowSearch(false);
+    setSelectedAyah(null);
     if (clamped === pageNum) return;
     setPageStatus('loading');
     setPageNum(clamped);
-    setShowDrawer(false);
+  };
+
+  const handleRunSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (searchInput.trim().length < 2) return;
+    setSearching(true);
+    try {
+      const hits = await searchQuranArabic(searchInput);
+      setSearchResults(hits);
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleJumpSearchHit = async (hit: QuranSearchHit) => {
+    const exactPage = await fetchVerseExactPage(hit.verseKey);
+    goToPage(exactPage ?? hit.page);
   };
 
   const isPageBookmarked = progress.bookmarks.some((b) => b.page === pageNum);
@@ -334,7 +605,17 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     }));
   };
 
-  // Dashboard Streak & Statistics derivations (IMG_3264, IMG_3265, IMG_3266)
+  const filteredSurahs = useMemo(() => {
+    const q = drawerFilter.trim().toLowerCase();
+    if (!q) return SURAH_LIST;
+    return SURAH_LIST.filter(
+      (s) =>
+        s.nameEn.toLowerCase().includes(q) ||
+        s.nameAr.includes(q) ||
+        String(s.number) === q
+    );
+  }, [drawerFilter]);
+
   const streakInfo = useMemo(
     () => computeQuranStreak(progress.readingDays, todayKey),
     [progress.readingDays, todayKey]
@@ -389,11 +670,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
         letters += st.letters || 0;
       }
     }
-    return {
-      seconds,
-      verses,
-      deeds: letters * 10,
-    };
+    return { seconds, verses, deeds: letters * 10 };
   }, [progress.dailyStats, statsRange, todayKey]);
 
   const toggleSurahMemorized = (surahNum: number, totalAyahs: number) => {
@@ -408,25 +685,27 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   };
 
   /* =========================================================================
-     VIEW 2: QURAN DASHBOARD / MEMORIZATION / ACTIVITY (IMG_3264, 3265, 3266)
+     VIEW 2: TARTEEL PROGRESS DASHBOARD (IMG_3264, IMG_3265, IMG_3266)
      ========================================================================= */
   if (showDashboard) {
     return (
-      <div className="cal-screen masjid-screen">
-        <header className="cal-topbar">
+      <div className="cal-screen tr-shell">
+        <header className="tr-topbar">
           <button
             type="button"
-            className="cal-circle-btn"
+            className="tr-icon-btn"
             aria-label="Back to Mushaf"
             onClick={() => setShowDashboard(false)}
           >
-            <ArrowLeft size={18} aria-hidden="true" />
+            <ArrowLeft size={19} aria-hidden="true" />
           </button>
-          <h2 className="cal-topbar-title">Quran Progress</h2>
-          <span style={{ width: 38 }} aria-hidden="true" />
+          <h2 className="cal-topbar-title" style={{ flex: 1, textAlign: 'center' }}>
+            Quran Progress
+          </h2>
+          <span style={{ width: 36 }} aria-hidden="true" />
         </header>
 
-        <div className="cal-underline-tabs" role="tablist" aria-label="Quran progress tabs">
+        <div className="cal-underline-tabs" role="tablist" aria-label="Quran progress tabs" style={{ background: '#111' }}>
           {(
             [
               { id: 'dashboard', label: 'Dashboard' },
@@ -447,15 +726,14 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           ))}
         </div>
 
-        <div className="cal-scroll-body">
+        <div className="cal-scroll-body" style={{ background: '#0a0a0a' }}>
           {dashTab === 'dashboard' && (
             <>
               <div style={{ padding: '2px 2px 0' }}>
                 <strong style={{ fontSize: 18, color: '#4ade80' }}>Salam!</strong>
               </div>
 
-              {/* Weekly Streak Card (IMG_3264 GREEN!) */}
-              <div className="cal-card masjid-streak-card">
+              <div className="cal-card masjid-streak-card" style={{ background: '#141414' }}>
                 <div className="masjid-streak-row">
                   <div className="masjid-flame-ring">
                     <Flame size={22} style={{ color: '#eab308' }} aria-hidden="true" />
@@ -482,17 +760,16 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                 </div>
               </div>
 
-              {/* Quick Resume Card */}
               <button
                 type="button"
                 className="cal-card"
-                style={{ textAlign: 'left', cursor: 'pointer' }}
+                style={{ background: '#141414', textAlign: 'left', cursor: 'pointer' }}
                 onClick={() => setShowDashboard(false)}
               >
                 <div className="cal-row-between">
                   <div>
                     <span className="cal-tiny-date">Continue Reciting</span>
-                    <strong style={{ display: 'block', fontSize: 16, color: 'var(--cal-ink)', marginTop: 2 }}>
+                    <strong style={{ display: 'block', fontSize: 16, color: '#fff', marginTop: 2 }}>
                       {getSurahMeta(progress.lastSurah).nameEn} · Page {progress.lastPage}
                     </strong>
                   </div>
@@ -505,10 +782,12 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           {dashTab === 'memorization' && (
             <>
               <div className="cal-row-between" style={{ padding: '0 2px' }}>
-                <span className="cal-card-sub">Tap a Surah to mark memorized ({totalMemorizedAyahs}/{TOTAL_QURAN_AYAHS} ayahs)</span>
+                <span className="cal-card-sub">
+                  Tap any Surah to mark memorized ({totalMemorizedAyahs}/{TOTAL_QURAN_AYAHS} verses)
+                </span>
                 <span className="masjid-emerald-badge">{completionPct}%</span>
               </div>
-              <div className="cal-card" style={{ padding: '4px 14px' }}>
+              <div className="cal-card" style={{ background: '#141414', padding: '4px 14px' }}>
                 <div className="cal-hairline-list">
                   {SURAH_LIST.map((s) => {
                     const memCount = progress.memorizedSurahs[s.number] ?? 0;
@@ -524,7 +803,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                           <div style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}>
                             <span className="masjid-sec-num">{s.number}</span>
                             <div>
-                              <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>
+                              <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
                                 {s.nameEn}
                               </strong>
                               <span className="cal-tiny-date">
@@ -551,53 +830,49 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           )}
 
           {dashTab === 'activity' && (
-            <>
-              <div className="cal-card" style={{ gap: 12 }}>
-                <h3 className="cal-card-title">Statistics</h3>
-                <div className="masjid-range-bar" role="tablist" aria-label="Statistics range">
-                  {(['day', 'week', 'month', 'year', 'lifetime'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      role="tab"
-                      aria-selected={statsRange === r}
-                      className={`masjid-range-pill ${statsRange === r ? 'active' : ''}`}
-                      onClick={() => setStatsRange(r)}
-                    >
-                      {r.toUpperCase()}
-                    </button>
-                  ))}
+            <div className="cal-card" style={{ background: '#141414', gap: 12 }}>
+              <h3 className="cal-card-title">Statistics</h3>
+              <div className="masjid-range-bar" role="tablist" aria-label="Statistics range">
+                {(['day', 'week', 'month', 'year', 'lifetime'] as const).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    role="tab"
+                    aria-selected={statsRange === r}
+                    className={`masjid-range-pill ${statsRange === r ? 'active' : ''}`}
+                    onClick={() => setStatsRange(r)}
+                  >
+                    {r.toUpperCase()}
+                  </button>
+                ))}
+              </div>
+              <div className="cal-grid-2" style={{ gap: 8 }}>
+                <div className="masjid-stat-tile">
+                  <strong className="masjid-stat-val">{formatTimerClock(aggregatedStats.seconds)}</strong>
+                  <span className="cal-tiny-date">Engagement</span>
                 </div>
-
-                {/* Exact IMG_3266 2-Column Statistics Grid */}
-                <div className="cal-grid-2" style={{ gap: 8 }}>
-                  <div className="masjid-stat-tile">
-                    <strong className="masjid-stat-val">{formatTimerClock(aggregatedStats.seconds)}</strong>
-                    <span className="cal-tiny-date">Engagement</span>
-                  </div>
-                  <div className="masjid-stat-tile">
-                    <strong className="masjid-stat-val">{completionPct}%</strong>
-                    <span className="cal-tiny-date">Completion</span>
-                  </div>
-                  <div className="masjid-stat-tile">
-                    <strong className="masjid-stat-val">{aggregatedStats.verses}</strong>
-                    <span className="cal-tiny-date">Verses Recited</span>
-                  </div>
-                  <div className="masjid-stat-tile">
-                    <strong className="masjid-stat-val">{formatTimerClock(aggregatedStats.seconds)}</strong>
-                    <span className="cal-tiny-date">Recitation Time</span>
-                  </div>
-                  <div className="masjid-stat-tile">
-                    <strong className="masjid-stat-val">{formatCompactDeeds(aggregatedStats.deeds)}</strong>
-                    <span className="cal-tiny-date">Deeds Estimated</span>
-                  </div>
-                  <div className="masjid-stat-tile">
-                    <strong className="masjid-stat-val">{progress.mistakes.length}</strong>
-                    <span className="cal-tiny-date">Mistakes Logged</span>
-                  </div>
+                <div className="masjid-stat-tile">
+                  <strong className="masjid-stat-val">{completionPct}%</strong>
+                  <span className="cal-tiny-date">Completion</span>
+                </div>
+                <div className="masjid-stat-tile">
+                  <strong className="masjid-stat-val">{aggregatedStats.verses}</strong>
+                  <span className="cal-tiny-date">Verses Recited</span>
+                </div>
+                <div className="masjid-stat-tile">
+                  <strong className="masjid-stat-val">{formatTimerClock(aggregatedStats.seconds)}</strong>
+                  <span className="cal-tiny-date">Recitation Time</span>
+                </div>
+                <div className="masjid-stat-tile">
+                  <strong className="masjid-stat-val">{formatCompactDeeds(aggregatedStats.deeds)}</strong>
+                  <span className="cal-tiny-date">Deeds Estimated</span>
+                </div>
+                <div className="masjid-stat-tile">
+                  <strong className="masjid-stat-val">{progress.mistakes.length}</strong>
+                  <span className="cal-tiny-date">Mistakes Logged</span>
                 </div>
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -605,83 +880,96 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   }
 
   /* =========================================================================
-     VIEW 1: TARTEEL-STYLE TAJWEED MUSHAF & HIDE-VERSES MEMORIZATION READER
+     VIEW 1: AUTHENTIC TARTEEL PITCH-BLACK MEDINA MUSHAF (IMG_3260, 3268, 3271)
      ========================================================================= */
   const currentSurahName = pageData?.primarySurahNameEn ?? getSurahMeta(progress.lastSurah).nameEn;
   const currentJuz = pageData?.juz ?? getSurahMeta(progress.lastSurah).juz;
   const currentHizb = pageData?.hizb ?? Math.max(1, currentJuz * 2 - 1);
+  const activeAyahForTools =
+    pageData?.ayahs[Math.min(Math.max(0, recCursor.ayahIdx), Math.max(0, (pageData?.ayahs.length ?? 1) - 1))] ??
+    pageData?.ayahs[0] ??
+    null;
 
   return (
-    <div className="cal-screen masjid-screen masjid-mushaf-shell">
-      {/* Tarteel-Style Compact Top Bar (IMG_3260 / IMG_3271) */}
-      <header className="masjid-mushaf-topbar">
+    <div className="cal-screen tr-shell">
+      {/* Exact Tarteel Top Bar: Back + Menu | Wide Surah/Page Pill w/ Bookmark | Search | Settings */}
+      <header className="tr-topbar">
         <button
           type="button"
-          className="cal-circle-btn"
+          className="tr-icon-btn"
           aria-label="Back to Masjid"
           onClick={() => {
             if (recording) stopRecitationSession();
+            stopAudioPlayback();
             onBack();
           }}
         >
-          <ArrowLeft size={17} aria-hidden="true" />
+          <ArrowLeft size={18} aria-hidden="true" />
         </button>
 
         <button
           type="button"
-          className="cal-circle-btn"
+          className="tr-icon-btn"
           aria-label="Open Surahs and Juz index"
           onClick={() => setShowDrawer(true)}
         >
-          <Menu size={17} aria-hidden="true" />
+          <Menu size={20} aria-hidden="true" />
         </button>
 
-        <button
-          type="button"
-          className="masjid-header-pill"
-          onClick={() => setShowDrawer(true)}
-        >
-          <div style={{ textAlign: 'left', minWidth: 0 }}>
-            <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--cal-ink)', lineHeight: 1.2 }}>
-              {currentSurahName}
-            </strong>
-            <span className="cal-tiny-date" style={{ fontSize: 11 }}>
+        <div className="tr-header-pill">
+          <button
+            type="button"
+            className="tr-header-pill-main"
+            onClick={() => setShowDrawer(true)}
+          >
+            <strong className="tr-header-surah">{currentSurahName}</strong>
+            <span className="tr-header-meta">
               Page {pageNum} | Juz {currentJuz} | Hizb {currentHizb}
             </span>
-          </div>
+          </button>
+          <button
+            type="button"
+            className="tr-pill-bookmark"
+            aria-label={isPageBookmarked ? 'Remove page bookmark' : 'Bookmark this page'}
+            onClick={togglePageBookmark}
+          >
+            <Bookmark
+              size={17}
+              fill={isPageBookmarked ? '#4ade80' : 'none'}
+              color={isPageBookmarked ? '#4ade80' : '#737373'}
+              aria-hidden="true"
+            />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="tr-icon-btn"
+          aria-label="Search Quran"
+          onClick={() => setShowSearch(true)}
+        >
+          <Search size={19} aria-hidden="true" />
         </button>
 
         <button
           type="button"
-          className="cal-circle-btn"
-          aria-label={isPageBookmarked ? 'Remove page bookmark' : 'Bookmark this page'}
-          style={{ color: isPageBookmarked ? '#4ade80' : 'var(--cal-ink)' }}
-          onClick={togglePageBookmark}
+          className="tr-icon-btn"
+          aria-label="Mushaf settings and Tafsir"
+          onClick={() => setShowSettings(true)}
         >
-          <Bookmark size={16} fill={isPageBookmarked ? '#4ade80' : 'none'} aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          className="cal-circle-btn"
-          aria-label="Quran streak, memorization and stats"
-          onClick={() => setShowDashboard(true)}
-        >
-          <BarChart3 size={16} aria-hidden="true" />
+          <Settings size={19} aria-hidden="true" />
         </button>
       </header>
 
-      {/* Mushaf Page Canvas */}
-      <div className="masjid-mushaf-scroll">
-        {pageStatus === 'loading' ? (
-          <div className="cal-card" style={{ textAlign: 'center', padding: 36, margin: 16 }}>
-            <span className="cal-muted-text">Loading Tajweed Mushaf Page {pageNum}…</span>
+      {/* Authentic King Fahd Complex Medina Mushaf Scroll Area */}
+      <div className="tr-mushaf-scroll">
+        {pageStatus === 'loading' || (pageStatus === 'ready' && !pageFontReady) ? (
+          <div className="tr-loading-box">
+            <span>Loading King Fahd Medina Mushaf (Page {pageNum})…</span>
           </div>
         ) : pageStatus === 'error' || !pageData ? (
-          <div className="cal-card" style={{ textAlign: 'center', padding: 28, margin: 16, gap: 12 }}>
-            <span className="cal-card-sub" style={{ color: '#ff6b70' }}>
-              {pageError ?? 'Could not load Quran page.'}
-            </span>
+          <div className="tr-loading-box">
+            <span style={{ color: '#ff6b70' }}>{pageError ?? 'Could not load Quran page.'}</span>
             <button
               type="button"
               className="masjid-primary-btn"
@@ -699,86 +987,139 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="masjid-mushaf-page" dir="rtl">
-            {pageData.ayahs.map((ayah, idx) => {
-              const prevAyah = idx > 0 ? pageData.ayahs[idx - 1] : null;
-              const isNewSurah = ayah.numberInSurah === 1 && (!prevAyah || prevAyah.surahNumber !== ayah.surahNumber);
-              const showBismillah = isNewSurah && ayah.surahNumber !== 1 && ayah.surahNumber !== 9;
-              const isHidden = hideMode && idx >= revealedCount;
+          <div
+            className={`tr-mushaf-page size-${fontScale} ${pageData.page <= 2 ? 'centered-page' : ''} ${hideMode ? 'hide-mode' : ''}`}
+            dir="rtl"
+          >
+            <div className="tr-mushaf-lines">
+              {pageLines.map((line, lineIdx) => {
+                const nextLine = pageLines[lineIdx + 1];
+                const isShortSurahEnd =
+                  pageData.page > 2 &&
+                  line.tokens.length <= 4 &&
+                  (!nextLine || Boolean(nextLine.surahHeader));
+                const isActiveReciteLine =
+                  recording && line.tokens.some((t) => t.ayahIdx === recCursor.ayahIdx);
+                const firstHiddenToken = hideMode
+                  ? line.tokens.find(
+                      (t) =>
+                        !t.word.isEnd &&
+                        (t.ayahIdx > recCursor.ayahIdx ||
+                          (t.ayahIdx === recCursor.ayahIdx && t.wordInAyahIdx >= recCursor.wordIdx))
+                    )
+                  : undefined;
 
-              return (
-                <React.Fragment key={ayah.number}>
-                  {isNewSurah && (
-                    <div className="masjid-surah-banner">
-                      <span className="masjid-surah-banner-ornament" aria-hidden="true">۞</span>
-                      <span className="masjid-surah-banner-title">سُورَةُ {ayah.surahNameAr}</span>
-                      <span className="masjid-surah-banner-ornament" aria-hidden="true">۞</span>
-                    </div>
-                  )}
-                  {showBismillah && (
-                    <div className="masjid-bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</div>
-                  )}
-
-                  {isHidden ? (
-                    <button
-                      type="button"
-                      className="masjid-hidden-ayah-line"
-                      aria-label={`Reveal verse ${ayah.numberInSurah}`}
+                return (
+                  <React.Fragment key={`${pageData.page}-L${line.lineNumber}`}>
+                    {line.surahHeader && (
+                      <>
+                        <SurahCartouche surahNameAr={line.surahHeader.surahNameAr} />
+                        {line.surahHeader.showBismillah && (
+                          <div className="tr-bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</div>
+                        )}
+                      </>
+                    )}
+                    <div
+                      className={`tr-mushaf-line ${pageData.page <= 2 || isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
+                      style={
+                        activeQpcFamily
+                          ? ({
+                              fontFamily: `'${activeQpcFamily}', 'KFGQPC Uthmanic HAFS', serif`,
+                              fontPalette:
+                                loadedQpcFont?.mode === 'tajweed' ? getQpcDarkPalette(pageNum) : 'normal',
+                            } as React.CSSProperties)
+                          : undefined
+                      }
                       onClick={() => {
-                        setRevealedCount(idx + 1);
-                        recordRecitedAyah(ayah);
-                      }}
-                    >
-                      <span className="masjid-hidden-dash" aria-hidden="true" />
-                      <span className="masjid-ayah-medallion">{toArabicDigits(ayah.numberInSurah)}</span>
-                    </button>
-                  ) : (
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      className="masjid-ayah-span"
-                      onClick={() => openTafsirForAyah(ayah)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          openTafsirForAyah(ayah);
+                        if (hideMode && firstHiddenToken) {
+                          setRecCursor({ ayahIdx: firstHiddenToken.ayahIdx + 1, wordIdx: 0 });
+                          recordRecitedAyah(firstHiddenToken.ayah);
                         }
                       }}
                     >
-                      {ayah.segments.map((seg, si) => (
-                        <span
-                          key={si}
-                          className={seg.rule ? `tj-${seg.rule}` : undefined}
-                        >
-                          {seg.text}
-                        </span>
-                      ))}
-                      <span className="masjid-ayah-medallion">{toArabicDigits(ayah.numberInSurah)}</span>
-                    </span>
-                  )}
-                </React.Fragment>
-              );
-            })}
+                      {line.tokens.map((tok) => {
+                        const isWordRevealed =
+                          !hideMode ||
+                          tok.word.isEnd ||
+                          tok.ayahIdx < recCursor.ayahIdx ||
+                          (tok.ayahIdx === recCursor.ayahIdx && tok.wordInAyahIdx < recCursor.wordIdx);
+                        const isPlaying = playingVerseKey === tok.ayah.verseKey;
+                        const isRecitingWord =
+                          recording &&
+                          tok.ayahIdx === recCursor.ayahIdx &&
+                          !tok.word.isEnd &&
+                          tok.wordInAyahIdx === recCursor.wordIdx;
 
-            {/* Mushaf Page Footer Navigation */}
-            <div className="masjid-page-nav" dir="ltr">
+                        const glyphText = activeQpcFamily
+                          ? tok.word.codeV2
+                          : tok.word.isEnd
+                            ? `﴿${toArabicDigits(tok.ayah.numberInSurah)}﴾`
+                            : tok.word.textUthmani;
+
+                        return (
+                          <span
+                            key={`${tok.ayah.verseKey}-${tok.word.position}`}
+                            role="button"
+                            tabIndex={0}
+                            className={`tr-qpc-word ${tok.word.isEnd ? 'rosette' : ''} ${!isWordRevealed ? 'hidden-word' : ''} ${isPlaying ? 'playing' : ''} ${isRecitingWord ? 'reciting' : ''}`}
+                            aria-label={
+                              tok.word.isEnd
+                                ? `End of verse ${tok.ayah.numberInSurah}`
+                                : isWordRevealed
+                                  ? tok.word.textUthmani
+                                  : `Hidden word in verse ${tok.ayah.numberInSurah}`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (hideMode && (!isWordRevealed || tok.ayahIdx >= recCursor.ayahIdx)) {
+                                setRecCursor({ ayahIdx: tok.ayahIdx + 1, wordIdx: 0 });
+                                recordRecitedAyah(tok.ayah);
+                              } else {
+                                openTafsirForAyah(tok.ayah);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (hideMode && (!isWordRevealed || tok.ayahIdx >= recCursor.ayahIdx)) {
+                                  setRecCursor({ ayahIdx: tok.ayahIdx + 1, wordIdx: 0 });
+                                  recordRecitedAyah(tok.ayah);
+                                } else {
+                                  openTafsirForAyah(tok.ayah);
+                                }
+                              }
+                            }}
+                          >
+                            {glyphText}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+
+            {/* Subtle Medina Page Number + Prev/Next Page Controls */}
+            <div className="tr-page-footer" dir="ltr">
               <button
                 type="button"
-                className="cal-soft-pill-btn"
+                className="tr-page-nav-btn"
                 disabled={pageNum >= 604}
                 onClick={() => goToPage(pageNum + 1)}
               >
                 <ChevronLeft size={15} aria-hidden="true" />
-                <span>Next ({Math.min(604, pageNum + 1)})</span>
+                <span>Page {Math.min(604, pageNum + 1)}</span>
               </button>
-              <span className="masjid-page-num-badge">{pageNum}</span>
+              <span className="tr-page-num">{pageNum}</span>
               <button
                 type="button"
-                className="cal-soft-pill-btn"
+                className="tr-page-nav-btn"
                 disabled={pageNum <= 1}
                 onClick={() => goToPage(pageNum - 1)}
               >
-                <span>Prev ({Math.max(1, pageNum - 1)})</span>
+                <span>Page {Math.max(1, pageNum - 1)}</span>
                 <ChevronRight size={15} aria-hidden="true" />
               </button>
             </div>
@@ -786,95 +1127,110 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
         )}
       </div>
 
-      {/* Live Mic / Hint Banner */}
-      {micNote && (
-        <div className="masjid-mic-hint">
-          <span>{micNote}</span>
-          <button type="button" className="cal-icon-quiet" aria-label="Dismiss hint" onClick={() => setMicNote(null)}>
-            <X size={13} aria-hidden="true" />
-          </button>
-        </div>
-      )}
+      {/* Exact Tarteel Floating Bottom Overlay Bar (IMG_3260 & IMG_3271) */}
+      <div className="tr-floating-dock">
+        {/* Live Speech Feedback / Status Chip when Recording */}
+        {recording && (heardText || micStatus) && (
+          <div className="tr-live-hearing-bar" dir={heardText ? 'rtl' : 'ltr'}>
+            <span className="tr-live-dot" aria-hidden="true" />
+            <span>{heardText || micStatus}</span>
+          </div>
+        )}
 
-      {/* Tarteel-Style Floating Bottom Controls (IMG_3260 / IMG_3271) */}
-      <footer className="masjid-mushaf-controls">
-        <div className="masjid-mushaf-ctrl-left">
-          {recording && (
-            <div className="masjid-rec-timer">
-              <span className="masjid-rec-dot" aria-hidden="true" />
-              <span>{formatTimerClock(recSeconds)}</span>
-            </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              className="masjid-ctrl-pill"
-              onClick={() => setShowMistakes(true)}
-            >
-              <span>Mistakes</span>
-              {progress.mistakes.length > 0 && (
-                <span className="masjid-mistake-count">{progress.mistakes.length}</span>
-              )}
-            </button>
+        <div className="tr-dock-row">
+          <div className="tr-dock-left">
+            {recording && (
+              <div className="masjid-rec-timer">
+                <span className="masjid-rec-dot" aria-hidden="true" />
+                <span className="mono">{formatTimerClock(recSeconds)}</span>
+              </div>
+            )}
 
-            <button
-              type="button"
-              className="masjid-ctrl-circle"
-              aria-label="Open Arabic Tafsir"
-              onClick={() => {
-                const first = pageData?.ayahs[Math.max(0, revealedCount - 1)] ?? pageData?.ayahs[0];
-                if (first) openTafsirForAyah(first);
-              }}
-            >
-              <BookOpen size={16} aria-hidden="true" />
-            </button>
-
-            <div className={`masjid-hide-cluster ${hideMode ? 'active' : ''}`}>
+            <div className="tr-dock-pills">
               <button
                 type="button"
-                className="masjid-ctrl-circle"
-                aria-label={hideMode ? 'Show all verses' : 'Hide verses for memorization'}
+                className="tr-pill-btn"
+                onClick={() => setShowMistakes(true)}
+              >
+                <span>Mistakes</span>
+                {progress.mistakes.length > 0 && (
+                  <span className="masjid-mistake-count">{progress.mistakes.length}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="tr-circle-btn"
+                aria-label="Open Tafsir and Qari audio"
                 onClick={() => {
-                  setHideMode((v) => !v);
-                  setRevealedCount(0);
+                  if (activeAyahForTools) openTafsirForAyah(activeAyahForTools);
                 }}
               >
-                {hideMode ? <EyeOff size={16} style={{ color: '#4ade80' }} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                <FileText size={16} aria-hidden="true" />
               </button>
-              {hideMode && (
-                <>
-                  <button
-                    type="button"
-                    className="masjid-ctrl-circle"
-                    aria-label="Reveal next verse"
-                    onClick={revealNextAyah}
-                  >
-                    <ChevronLeft size={16} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    className="masjid-ctrl-circle"
-                    aria-label="Hide all verses on page"
-                    onClick={() => setRevealedCount(0)}
-                  >
-                    <ChevronsLeft size={16} aria-hidden="true" />
-                  </button>
-                </>
-              )}
+
+              <div className={`tr-hide-cluster ${hideMode ? 'active' : ''}`}>
+                <button
+                  type="button"
+                  className="tr-circle-btn"
+                  aria-label={hideMode ? 'Show all verses' : 'Hide verses for memorization'}
+                  onClick={() => {
+                    setHideMode((v) => !v);
+                    setRecCursor({ ayahIdx: 0, wordIdx: 0 });
+                  }}
+                >
+                  {hideMode ? (
+                    <EyeOff size={16} style={{ color: '#4ade80' }} aria-hidden="true" />
+                  ) : (
+                    <Eye size={16} aria-hidden="true" />
+                  )}
+                </button>
+                {hideMode && (
+                  <>
+                    <button
+                      type="button"
+                      className="tr-circle-btn"
+                      aria-label="Reveal next verse"
+                      onClick={revealNextAyah}
+                    >
+                      <ChevronLeft size={16} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="tr-circle-btn"
+                      aria-label="Hide all verses on page"
+                      onClick={() => setRecCursor({ ayahIdx: 0, wordIdx: 0 })}
+                    >
+                      <ChevronsLeft size={16} aria-hidden="true" />
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Glowing Emerald Tarteel Mic / Stop Button */}
-        <button
-          type="button"
-          className={`masjid-mic-fab ${recording ? 'recording' : ''}`}
-          aria-label={recording ? 'Stop recitation session' : 'Start Arabic recitation mic'}
-          onClick={() => (recording ? stopRecitationSession() : startRecitationSession())}
-        >
-          {recording ? <Square size={20} fill="#ffffff" aria-hidden="true" /> : <Mic size={22} aria-hidden="true" />}
-        </button>
-      </footer>
+          {/* Glowing Mint-Emerald Tarteel Mic / Stop FAB with Live Voice Level Pulse */}
+          <button
+            type="button"
+            className={`tr-mic-fab ${recording ? 'recording' : ''}`}
+            style={
+              recording
+                ? {
+                    boxShadow: `0 0 ${22 + Math.round(micLevel * 28)}px rgba(74, 222, 128, ${0.55 + micLevel * 0.4})`,
+                  }
+                : undefined
+            }
+            aria-label={recording ? 'Stop recitation session' : 'Start Arabic recitation mic'}
+            onClick={() => (recording ? stopRecitationSession() : startRecitationSession())}
+          >
+            {recording ? (
+              <Square size={20} fill="#ffffff" color="#ffffff" aria-hidden="true" />
+            ) : (
+              <Mic size={23} color="#ffffff" aria-hidden="true" />
+            )}
+          </button>
+        </div>
+      </div>
 
       {/* ============================================================
           CHAPTERS / PARTS / BOOKMARKS DRAWER (IMG_3261 & IMG_3262)
@@ -887,13 +1243,13 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           aria-label="Quran chapters and Juz list"
           onClick={() => setShowDrawer(false)}
         >
-          <div className="cal-modal-sheet masjid-drawer-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="cal-modal-sheet masjid-drawer-sheet tr-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cal-sheet-grabber" aria-hidden="true" />
 
             <div className="cal-row-between">
-              <strong style={{ fontSize: 14, color: 'var(--cal-muted)' }}>Recently Read</strong>
-              <button type="button" className="cal-circle-btn" aria-label="Close index" onClick={() => setShowDrawer(false)}>
-                <X size={16} aria-hidden="true" />
+              <strong style={{ fontSize: 15, color: '#e5e5e5' }}>Recently Read</strong>
+              <button type="button" className="tr-icon-btn" aria-label="Close index" onClick={() => setShowDrawer(false)}>
+                <X size={17} aria-hidden="true" />
               </button>
             </div>
 
@@ -906,7 +1262,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                 {progress.lastSurah}:{progress.lastAyah}
               </span>
               <div style={{ flex: 1, textAlign: 'left' }}>
-                <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>
+                <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
                   {getSurahMeta(progress.lastSurah).nameEn}
                 </strong>
                 <span className="cal-tiny-date">PG. {progress.lastPage}</span>
@@ -918,7 +1274,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               {(
                 [
                   { id: 'chapters', label: 'Chapters' },
-                  { id: 'parts', label: 'Parts (Juz)' },
+                  { id: 'parts', label: 'Parts' },
                   { id: 'bookmarks', label: `Bookmarks (${progress.bookmarks.length})` },
                 ] as const
               ).map((t) => (
@@ -934,9 +1290,18 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               ))}
             </div>
 
+            {drawerTab === 'chapters' && (
+              <input
+                className="cal-input"
+                placeholder="Filter surah (e.g. Kahf, Yasin, ق)…"
+                value={drawerFilter}
+                onChange={(e) => setDrawerFilter(e.target.value)}
+              />
+            )}
+
             <div className="masjid-drawer-list">
               {drawerTab === 'chapters' &&
-                SURAH_LIST.map((s) => {
+                filteredSurahs.map((s) => {
                   const memCount = progress.memorizedSurahs[s.number] ?? 0;
                   const pct = Math.min(100, Math.round((memCount / s.ayahs) * 100));
                   return (
@@ -950,7 +1315,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}>
                           <span className="masjid-sec-num">{s.number}</span>
                           <div>
-                            <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>
+                            <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
                               {s.nameEn}
                             </strong>
                             <span className="cal-tiny-date">
@@ -977,14 +1342,14 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                     onClick={() => goToPage(j.startPage)}
                   >
                     <div style={{ textAlign: 'left' }}>
-                      <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>
+                      <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
                         Juz {j.juz}
                       </strong>
                       <span className="cal-tiny-date">
                         {getSurahMeta(j.surah).nameEn} {j.surah}:{j.ayah} · Pg {j.startPage}
                       </span>
                     </div>
-                    <span className="masjid-surah-ar-label" style={{ fontSize: 14 }}>
+                    <span className="masjid-surah-ar-label" style={{ fontSize: 15 }}>
                       {j.openingAr.slice(0, 26)}…
                     </span>
                   </button>
@@ -993,7 +1358,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               {drawerTab === 'bookmarks' &&
                 (progress.bookmarks.length === 0 ? (
                   <p className="cal-muted-text" style={{ textAlign: 'center', padding: 20 }}>
-                    Tap the bookmark ribbon in the top bar to save any page.
+                    Tap the bookmark ribbon in the top header pill to save any page.
                   </p>
                 ) : (
                   progress.bookmarks.map((bm) => (
@@ -1004,7 +1369,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                         style={{ flex: 1, textAlign: 'left' }}
                         onClick={() => goToPage(bm.page)}
                       >
-                        <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>
+                        <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
                           {bm.label}
                         </strong>
                         <span className="cal-tiny-date">{bm.createdAt}</span>
@@ -1031,85 +1396,297 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       )}
 
       {/* ============================================================
-          ARABIC TAFSIR SHEET (تفسير الميسر + تفسير ابن كثير — IMG_3267)
+          FULL-QURAN LIVE SEARCH SHEET (🔍)
          ============================================================ */}
-      {tafsirAyah && (
+      {showSearch && (
         <div
           className="cal-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          aria-label="Arabic Tafsir"
-          onClick={() => setTafsirAyah(null)}
+          aria-label="Search the Holy Quran"
+          onClick={() => setShowSearch(false)}
         >
-          <div className="cal-modal-sheet masjid-drawer-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="cal-modal-sheet masjid-drawer-sheet tr-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cal-sheet-grabber" aria-hidden="true" />
             <div className="cal-row-between">
-              <div>
-                <strong style={{ fontSize: 16, color: 'var(--cal-ink)' }}>
-                  سُورَةُ {tafsirAyah.surahNameAr} · آية {toArabicDigits(tafsirAyah.numberInSurah)}
-                </strong>
-                <div className="cal-tiny-date">
-                  {tafsirAyah.surahNameEn} {tafsirAyah.surahNumber}:{tafsirAyah.numberInSurah}
-                </div>
-              </div>
-              <button type="button" className="cal-circle-btn" aria-label="Close tafsir" onClick={() => setTafsirAyah(null)}>
-                <X size={16} aria-hidden="true" />
+              <h3 className="cal-card-title">البحث في القرآن الكريم</h3>
+              <button type="button" className="tr-icon-btn" aria-label="Close search" onClick={() => setShowSearch(false)}>
+                <X size={17} aria-hidden="true" />
               </button>
             </div>
 
-            <div className="masjid-tafsir-ayah-box" dir="rtl">
-              {tafsirAyah.plainArabic}
-            </div>
+            <form style={{ display: 'flex', gap: 8 }} dir="rtl" onSubmit={(e) => void handleRunSearch(e)}>
+              <input
+                className="cal-input"
+                placeholder="ابحث بكلمة أو آية (مثلاً: الكرسي، الرحمن)…"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                autoFocus
+              />
+              <button type="submit" className="masjid-primary-btn" style={{ padding: '0 16px' }} disabled={searching}>
+                {searching ? '…' : 'بحث'}
+              </button>
+            </form>
 
-            <div className="cal-seg-row" dir="rtl">
-              <button
-                type="button"
-                className={`cal-seg-btn ${tafsirEdition === 'muyassar' ? 'active' : ''}`}
-                onClick={() => openTafsirForAyah(tafsirAyah, 'muyassar')}
-              >
-                تفسير المُيَسَّر
-              </button>
-              <button
-                type="button"
-                className={`cal-seg-btn ${tafsirEdition === 'ibn-kathir' ? 'active' : ''}`}
-                onClick={() => openTafsirForAyah(tafsirAyah, 'ibn-kathir')}
-              >
-                تفسير ابن كثير
-              </button>
-            </div>
-
-            <div className="masjid-tafsir-body" dir="rtl">
-              {tafsirLoading ? 'جاري تحميل التفسير…' : tafsirText}
-            </div>
-
-            <div className="cal-seg-row">
-              <button
-                type="button"
-                className="cal-soft-btn"
-                style={{ flex: 1 }}
-                onClick={() => {
-                  logAyahMistake(tafsirAyah);
-                  setTafsirAyah(null);
-                }}
-              >
-                <AlertCircle size={15} aria-hidden="true" />
-                <span>Mark Mistake</span>
-              </button>
-              <button
-                type="button"
-                className="masjid-primary-btn"
-                style={{ flex: 1 }}
-                onClick={() => setTafsirAyah(null)}
-              >
-                Done
-              </button>
+            <div className="masjid-drawer-list" dir="rtl">
+              {searchResults.length === 0 ? (
+                <p className="cal-muted-text" style={{ textAlign: 'center', padding: 18 }}>
+                  {searching ? 'جاري البحث عبر Quran.com…' : 'اكتب كلمة عربية للبحث في جميع آيات المصحف.'}
+                </p>
+              ) : (
+                searchResults.map((hit) => (
+                  <button
+                    key={hit.verseKey}
+                    type="button"
+                    className="cal-hairline-btn"
+                    style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: '10px 4px', textAlign: 'right' }}
+                    onClick={() => void handleJumpSearchHit(hit)}
+                  >
+                    <span className="masjid-emerald-badge">
+                      سورة {hit.surahNameAr} · آية {toArabicDigits(hit.ayahNumber)}
+                    </span>
+                    <span className="tr-search-ayah">{hit.textAr}</span>
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>
       )}
 
       {/* ============================================================
-          MISTAKES DRAWER (IMG_3271)
+          SETTINGS, TAFSIR LIBRARY (IMG_3267), QARI & PROGRESS SHEET (⚙️)
+         ============================================================ */}
+      {showSettings && (
+        <div
+          className="cal-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mushaf settings"
+          onClick={() => setShowSettings(false)}
+        >
+          <div className="cal-modal-sheet masjid-drawer-sheet tr-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cal-sheet-grabber" aria-hidden="true" />
+            <div className="cal-row-between">
+              <h3 className="cal-card-title">Mushaf Settings</h3>
+              <button type="button" className="tr-icon-btn" aria-label="Close settings" onClick={() => setShowSettings(false)}>
+                <X size={17} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="masjid-drawer-list" style={{ gap: 12 }}>
+              {/* Open Streak / Memorization / Stats Dashboard */}
+              <button
+                type="button"
+                className="masjid-recent-pill"
+                onClick={() => {
+                  setShowSettings(false);
+                  setShowDashboard(true);
+                }}
+              >
+                <BarChart3 size={18} style={{ color: '#4ade80' }} aria-hidden="true" />
+                <div style={{ flex: 1, textAlign: 'left' }}>
+                  <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                    Streak, Memorization &amp; Statistics
+                  </strong>
+                  <span className="cal-tiny-date">
+                    {streakInfo.current}d streak · {completionPct}% memorized
+                  </span>
+                </div>
+                <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
+              </button>
+
+              {/* Tajweed Colors Toggle */}
+              <div className="cal-row-between" style={{ padding: '4px 2px' }}>
+                <div>
+                  <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>Tajweed Colors</strong>
+                  <span className="cal-tiny-date">Official Quran.com KFGQPC Tajweed markup</span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={tajweedEnabled}
+                  className={`cal-switch ${tajweedEnabled ? 'on' : ''}`}
+                  onClick={() => setTajweedEnabled((v) => !v)}
+                >
+                  <span className="cal-switch-thumb" />
+                </button>
+              </div>
+
+              {/* Font Size */}
+              <div className="cal-stack" style={{ gap: 6 }}>
+                <span className="cal-field-label">Mushaf Font Size</span>
+                <div className="cal-seg-row">
+                  {(
+                    [
+                      { id: 'sm', label: 'Compact' },
+                      { id: 'md', label: 'Standard' },
+                      { id: 'lg', label: 'Large' },
+                    ] as const
+                  ).map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      className={`cal-seg-btn ${fontScale === sz.id ? 'active' : ''}`}
+                      onClick={() => setFontScale(sz.id)}
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Qari Reciter Selector */}
+              <div className="cal-stack" style={{ gap: 6 }}>
+                <span className="cal-field-label">Qari Reciter (Audio)</span>
+                <div className="cal-stack" style={{ gap: 6 }} dir="rtl">
+                  {QARI_RECITERS.map((q) => (
+                    <button
+                      key={q.id}
+                      type="button"
+                      className={`cal-seg-btn ${reciterId === q.id ? 'active' : ''}`}
+                      style={{ justifyContent: 'space-between', padding: '9px 12px' }}
+                      onClick={() => setReciterId(q.id)}
+                    >
+                      <span>{q.nameAr}</span>
+                      {reciterId === q.id && <Check size={15} aria-hidden="true" />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Arabic Tafsir Books (IMG_3267) */}
+              <div className="cal-stack" style={{ gap: 6 }}>
+                <span className="cal-field-label">Arabic Tafsir Edition (التفسير)</span>
+                <div className="cal-hairline-list" dir="rtl">
+                  {ARABIC_TAFSIR_BOOKS.map((book) => {
+                    const active = activeTafsirSlug === book.slug;
+                    return (
+                      <button
+                        key={book.slug}
+                        type="button"
+                        className="cal-hairline-btn"
+                        style={{ padding: '9px 2px' }}
+                        onClick={() => setActiveTafsirSlug(book.slug)}
+                      >
+                        <div style={{ textAlign: 'right' }}>
+                          <strong style={{ display: 'block', fontSize: 14.5, color: active ? '#4ade80' : '#fff' }}>
+                            {book.titleAr}
+                          </strong>
+                          <span className="cal-tiny-date">{book.authorAr}</span>
+                        </div>
+                        {active && <Check size={16} style={{ color: '#4ade80' }} aria-hidden="true" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================
+          ARABIC TAFSIR & QARI AUDIO SHEET (IMG_3267)
+         ============================================================ */}
+      {selectedAyah && (
+        <div
+          className="cal-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Ayah Tafsir and Audio"
+          onClick={() => setSelectedAyah(null)}
+        >
+          <div className="cal-modal-sheet masjid-drawer-sheet tr-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="cal-sheet-grabber" aria-hidden="true" />
+            <div className="cal-row-between">
+              <div>
+                <strong style={{ fontSize: 16, color: '#fff' }}>
+                  سُورَةُ {selectedAyah.surahNameAr} · آية {toArabicDigits(selectedAyah.numberInSurah)}
+                </strong>
+                <div className="cal-tiny-date">
+                  {selectedAyah.surahNameEn} {selectedAyah.verseKey} · Page {selectedAyah.page}
+                </div>
+              </div>
+              <button type="button" className="tr-icon-btn" aria-label="Close tafsir" onClick={() => setSelectedAyah(null)}>
+                <X size={17} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div
+              className="masjid-tafsir-ayah-box tr-uthmani tr-qpc-tafsir-ayah"
+              dir="rtl"
+              style={
+                activeQpcFamily && selectedAyah.page === pageNum && selectedAyah.words.length > 0
+                  ? ({
+                      fontFamily: `'${activeQpcFamily}', 'KFGQPC Uthmanic HAFS', serif`,
+                      fontPalette:
+                        loadedQpcFont?.mode === 'tajweed' ? getQpcDarkPalette(pageNum) : 'normal',
+                    } as React.CSSProperties)
+                  : undefined
+              }
+            >
+              {activeQpcFamily && selectedAyah.page === pageNum && selectedAyah.words.length > 0
+                ? selectedAyah.words.map((w) => w.codeV2).join(' ')
+                : selectedAyah.plainArabic}
+            </div>
+
+            {/* Play Qari Audio Bar */}
+            <div className="cal-seg-row">
+              <button
+                type="button"
+                className="masjid-primary-btn"
+                style={{ flex: 1 }}
+                onClick={() => playAyahAudio(selectedAyah, true)}
+              >
+                {playingVerseKey === selectedAyah.verseKey ? (
+                  <>
+                    <Pause size={16} aria-hidden="true" />
+                    <span>Pause Recitation</span>
+                  </>
+                ) : (
+                  <>
+                    <Play size={16} aria-hidden="true" />
+                    <span>Play Qari Audio</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                className="cal-soft-btn"
+                onClick={() => {
+                  logAyahMistake(selectedAyah);
+                  setSelectedAyah(null);
+                }}
+              >
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>Mistake</span>
+              </button>
+            </div>
+
+            {/* Quick Tafsir Switcher (تفسير الميسر / تفسير ابن كثير / تفسير السعدي / الطبري) */}
+            <div className="masjid-chip-row" dir="rtl">
+              {ARABIC_TAFSIR_BOOKS.slice(0, 5).map((book) => (
+                <button
+                  key={book.slug}
+                  type="button"
+                  className={`masjid-pill-tab ${activeTafsirSlug === book.slug ? 'active' : ''}`}
+                  onClick={() => openTafsirForAyah(selectedAyah, book.slug)}
+                >
+                  {book.titleAr}
+                </button>
+              ))}
+            </div>
+
+            <div className="masjid-tafsir-body" dir="rtl">
+              {tafsirLoading ? 'جاري تحميل التفسير…' : tafsirText}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ============================================================
+          MISTAKES SHEET (IMG_3271)
          ============================================================ */}
       {showMistakes && (
         <div
@@ -1119,18 +1696,32 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           aria-label="Recitation mistakes"
           onClick={() => setShowMistakes(false)}
         >
-          <div className="cal-modal-sheet masjid-drawer-sheet" onClick={(e) => e.stopPropagation()}>
+          <div className="cal-modal-sheet masjid-drawer-sheet tr-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cal-sheet-grabber" aria-hidden="true" />
             <div className="cal-row-between">
               <h3 className="cal-card-title">Mistakes ({progress.mistakes.length})</h3>
-              <button type="button" className="cal-circle-btn" aria-label="Close mistakes" onClick={() => setShowMistakes(false)}>
-                <X size={16} aria-hidden="true" />
+              <button type="button" className="tr-icon-btn" aria-label="Close mistakes" onClick={() => setShowMistakes(false)}>
+                <X size={17} aria-hidden="true" />
               </button>
             </div>
+
+            {activeAyahForTools && (
+              <button
+                type="button"
+                className="cal-soft-btn"
+                onClick={() => logAyahMistake(activeAyahForTools)}
+              >
+                <AlertCircle size={15} style={{ color: '#ff6b70' }} aria-hidden="true" />
+                <span>
+                  + Log Mistake on {activeAyahForTools.surahNameEn} {activeAyahForTools.verseKey}
+                </span>
+              </button>
+            )}
+
             <div className="masjid-drawer-list">
               {progress.mistakes.length === 0 ? (
-                <p className="cal-muted-text" style={{ textAlign: 'center', padding: 20 }}>
-                  No mistakes logged yet. Tap any verse in the Mushaf to log a mistake to review later.
+                <p className="cal-muted-text" style={{ textAlign: 'center', padding: 18 }}>
+                  No mistakes logged yet. Tap the button above or tap any verse on the Mushaf to mark a mistake.
                 </p>
               ) : (
                 progress.mistakes.map((m) => (
@@ -1144,12 +1735,26 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                         goToPage(m.page);
                       }}
                     >
-                      <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>
+                      <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
                         {m.note}
                       </strong>
                       <span className="cal-tiny-date">
                         Page {m.page} · {m.createdAt}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cal-icon-quiet"
+                      aria-label="Play ayah audio"
+                      onClick={() => {
+                        const url = getAyahAudioUrl(m.surah, m.ayah, reciterId);
+                        stopAudioPlayback();
+                        const a = new Audio(url);
+                        audioRef.current = a;
+                        void a.play().catch(() => {});
+                      }}
+                    >
+                      <Volume2 size={14} aria-hidden="true" />
                     </button>
                     <button
                       type="button"

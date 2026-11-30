@@ -5208,6 +5208,609 @@ button.cal-ex-card:hover {
   color: var(--cal-ink);
 }
 
+/* Clean Pitch-Black OLED Hadith Reader & Collapsible Isnad */
+.hd-scroll {
+  background: #0a0a0a;
+  padding: 12px 14px 32px;
+}
+
+.hd-book-card {
+  background: #141414 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+.hd-list-card {
+  background: #141414;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 4px 14px;
+}
+
+.hd-search-input {
+  background: #141414 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #f5f5f5 !important;
+  padding-right: 38px !important;
+  text-align: right;
+}
+
+.hd-isnad-master-btn {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: #222222;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d4d4d4;
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.hd-isnad-master-btn.active {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #86efac;
+}
+
+.hd-card {
+  padding: 14px 15px;
+  border-radius: 14px;
+  background: #131313;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hd-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hd-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hd-num-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: #d4d4d4;
+  background: #202020;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+
+.hd-grade-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.hd-grade-badge.tone-sahih {
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+}
+
+.hd-grade-badge.tone-hasan {
+  color: #fcd34d;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.hd-grade-badge.tone-daif {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+}
+
+.hd-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hd-action-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #8a8a8a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hd-action-btn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #f5f5f5;
+}
+
+.hd-matn-text {
+  margin: 0;
+  font-family: 'Amiri', 'IBM Plex Sans Arabic', serif;
+  font-size: 20px;
+  line-height: 2.02;
+  color: #f5f5f5;
+}
+
+.hd-isnad-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border-right: 2px solid rgba(74, 222, 128, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hd-isnad-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #4ade80;
+}
+
+.hd-isnad-text {
+  margin: 0;
+  font-family: 'Amiri', 'IBM Plex Sans Arabic', serif;
+  font-size: 15.5px;
+  line-height: 1.85;
+  color: #a3a3a3;
+}
+
+.hd-isnad-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #a3a3a3;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.hd-isnad-toggle.open {
+  color: #86efac;
+  border-color: rgba(74, 222, 128, 0.3);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+/* ==========================================================================
+   AUTHENTIC TARTEEL MEDINA MUSHAF (KFGQPC Uthmanic HAFS + OLED Pitch Black)
+   ========================================================================== */
+@font-face {
+  font-family: 'KFGQPC Uthmanic HAFS';
+  src: url('https://verses.quran.foundation/fonts/quran/hafs/uthmanic_hafs/UthmanicHafs1Ver18.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+.tr-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: #0a0a0a;
+  color: #f5f5f5;
+}
+
+.tr-uthmani {
+  font-family: 'KFGQPC Uthmanic HAFS', 'Amiri', 'Traditional Arabic', serif;
+}
+
+.tr-topbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #141414;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.tr-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: #e5e5e5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tr-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tr-header-pill {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  background: #232323;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  padding: 4px 4px 4px 10px;
+  gap: 6px;
+}
+
+.tr-header-pill-main {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  text-align: left;
+  padding: 0;
+}
+
+.tr-header-surah {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f5f5f5;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-header-meta {
+  display: block;
+  font-size: 10.5px;
+  color: #a3a3a3;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tr-pill-bookmark {
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tr-mushaf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #0a0a0a;
+  padding-bottom: 108px;
+}
+
+.tr-loading-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 56px 20px;
+  text-align: center;
+  font-size: 13.5px;
+  color: #a3a3a3;
+}
+
+.tr-mushaf-page {
+  padding: 10px 10px 18px;
+  font-family: 'KFGQPC Uthmanic HAFS', 'Amiri', serif;
+  color: #f4f4f4;
+}
+
+.tr-mushaf-page.size-sm {
+  font-size: clamp(18px, 4.8vw, 21.5px);
+}
+
+.tr-mushaf-page.size-md {
+  font-size: clamp(20.5px, 5.4vw, 24.5px);
+}
+
+.tr-mushaf-page.size-lg {
+  font-size: clamp(23px, 6.0vw, 27.5px);
+}
+
+.tr-mushaf-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.tr-mushaf-page.centered-page .tr-mushaf-lines {
+  padding: 10px 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.015);
+  gap: 6px;
+}
+
+.tr-mushaf-line {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  line-height: 1.85;
+  min-height: 1.85em;
+  color: #f4f4f4;
+  white-space: nowrap;
+}
+
+.tr-mushaf-line.centered-line {
+  justify-content: center;
+  gap: 5px;
+}
+
+.tr-mushaf-line.hide-mode {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.085);
+  padding: 1px 0;
+  cursor: pointer;
+}
+
+.tr-mushaf-line.reciting-line {
+  background: rgba(74, 222, 128, 0.08);
+  border-radius: 6px;
+}
+
+.tr-qpc-word {
+  display: inline-block;
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0 1px;
+  color: #f4f4f4;
+  transition: opacity 0.18s ease, background-color 0.15s ease;
+}
+
+.tr-qpc-word:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.tr-qpc-word.hidden-word {
+  opacity: 0;
+}
+
+.tr-qpc-word.rosette {
+  opacity: 1 !important;
+  color: #e5e5e5;
+}
+
+.tr-qpc-word.playing {
+  background: rgba(74, 222, 128, 0.18);
+}
+
+.tr-qpc-word.reciting {
+  background: rgba(74, 222, 128, 0.24);
+}
+
+.tr-qpc-tafsir-ayah {
+  color: #f4f4f4;
+  font-size: 23px;
+  line-height: 2;
+}
+
+/* Classical Arabesque Surah Cartouche (IMG_3260 / IMG_3271) */
+.tr-surah-cartouche {
+  position: relative;
+  width: 100%;
+  height: 44px;
+  margin: 6px 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tr-cartouche-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.tr-cartouche-text {
+  position: relative;
+  z-index: 2;
+  font-family: 'KFGQPC Uthmanic HAFS', 'Amiri', serif;
+  font-size: 19px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1;
+}
+
+.tr-bismillah {
+  text-align: center;
+  font-family: 'KFGQPC Uthmanic HAFS', 'Amiri', serif;
+  font-size: 22px;
+  color: #ebebeb;
+  margin: 2px 0 6px;
+  line-height: 1.55;
+}
+
+/* Official Quran.com Scholarly Tajweed Fallback Palette */
+.tj-ghunnah { color: #2ecc71; }
+.tj-ikhfa { color: #2ecc71; }
+.tj-qalqalah { color: #29b6f6; }
+.tj-madd-normal { color: #ff9f43; }
+.tj-madd-permissible { color: #ff9f43; }
+.tj-madd-obligatory { color: #ff4d6d; }
+.tj-madd-necessary { color: #ff2e55; }
+.tj-silent { color: #7f8c8d; }
+
+.tr-page-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+}
+
+.tr-page-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #1a1a1a;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d4d4d4;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.tr-page-nav-btn:disabled {
+  opacity: 0.35;
+}
+
+.tr-page-num {
+  font-size: 13px;
+  font-weight: 700;
+  color: #a3a3a3;
+}
+
+/* Floating Translucent Tarteel Bottom Bar (IMG_3260 / IMG_3271) */
+.tr-floating-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10;
+  padding: 20px 14px calc(12px + var(--safe-bottom));
+  background: linear-gradient(180deg, rgba(10, 10, 10, 0) 0%, rgba(10, 10, 10, 0.88) 38%, #0a0a0a 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.tr-floating-dock > * {
+  pointer-events: auto;
+}
+
+.tr-live-hearing-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(20, 32, 24, 0.94);
+  border: 1px solid rgba(74, 222, 128, 0.38);
+  font-size: 12.5px;
+  color: #dcfce7;
+  align-self: flex-start;
+}
+
+.tr-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  flex-shrink: 0;
+}
+
+.tr-dock-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tr-dock-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tr-dock-pills {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.tr-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: #222222;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f5f5f5;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.tr-circle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #222222;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #f5f5f5;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tr-hide-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+}
+
+.tr-hide-cluster.active {
+  padding: 2px;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.5);
+}
+
+.tr-mic-fab {
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  border: none;
+  background: radial-gradient(circle at 38% 30%, #86efac, #34d399 58%, #10b981 100%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 26px rgba(74, 222, 128, 0.55);
+  flex-shrink: 0;
+  transition: box-shadow 0.1s ease;
+}
+
+.tr-sheet {
+  background: #141414 !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+
+.tr-search-ayah {
+  font-family: 'KFGQPC Uthmanic HAFS', 'Amiri', serif;
+  font-size: 18px;
+  line-height: 1.75;
+  color: #f0f0f0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Bookmark, ChevronLeft, Search } from 'lucide-react';
+import { ArrowLeft, Bookmark, Check, ChevronDown, ChevronLeft, ChevronUp, Copy, Search } from 'lucide-react';
 import {
   HADITH_COLLECTIONS,
   fetchHadithSectionArabic,
   fetchHadithSections,
+  normalizeArabicForMatch,
+  splitHadithIsnadAndMatn,
   toArabicDigits,
   type ArabicHadithItem,
   type HadithCollectionMeta,
@@ -16,6 +18,107 @@ interface HadithLibraryViewProps {
   onToggleFavorite: (fav: HadithFavorite) => void;
   onBack: () => void;
 }
+
+interface HadithCardProps {
+  hadithNumber: number;
+  arabicNumber: number;
+  bookTitleAr: string;
+  textAr: string;
+  gradeAr?: string;
+  gradeTone?: 'sahih' | 'hasan' | 'daif';
+  isFav: boolean;
+  globalShowIsnad: boolean;
+  onToggleFav: () => void;
+}
+
+const HadithCard: React.FC<HadithCardProps> = ({
+  arabicNumber,
+  bookTitleAr,
+  textAr,
+  gradeAr,
+  gradeTone,
+  isFav,
+  globalShowIsnad,
+  onToggleFav,
+}) => {
+  const [localOverride, setLocalOverride] = useState<boolean | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const { isnad, matn } = useMemo(() => splitHadithIsnadAndMatn(textAr), [textAr]);
+  const showIsnad = localOverride !== null ? localOverride : globalShowIsnad;
+
+  const handleCopy = () => {
+    const payload = `${textAr}\n— ${bookTitleAr} (${toArabicDigits(arabicNumber)})`;
+    void navigator.clipboard?.writeText(payload).catch(() => {});
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  return (
+    <article className="hd-card">
+      <div className="hd-card-top">
+        <div className="hd-card-badges">
+          <span className="hd-num-badge">حديث {toArabicDigits(arabicNumber)}</span>
+          {gradeAr && (
+            <span className={`hd-grade-badge tone-${gradeTone ?? 'sahih'}`}>{gradeAr}</span>
+          )}
+        </div>
+
+        <div className="hd-card-actions">
+          <button
+            type="button"
+            className="hd-action-btn"
+            aria-label="نسخ الحديث"
+            onClick={handleCopy}
+          >
+            {copied ? (
+              <Check size={15} style={{ color: '#4ade80' }} aria-hidden="true" />
+            ) : (
+              <Copy size={15} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className="hd-action-btn"
+            aria-label={isFav ? 'إزالة من المفضلة' : 'حفظ في المفضلة'}
+            style={{ color: isFav ? '#4ade80' : undefined }}
+            onClick={onToggleFav}
+          >
+            <Bookmark size={15} fill={isFav ? '#4ade80' : 'none'} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Expanded verbatim Isnad appears naturally before the Matn when toggled open */}
+      {isnad && showIsnad && (
+        <div className="hd-isnad-box">
+          <span className="hd-isnad-label">السند</span>
+          <p className="hd-isnad-text">{isnad}</p>
+        </div>
+      )}
+
+      {/* Main Hadith Text (المتن) — front and center with zero fluff */}
+      <p className="hd-matn-text">{matn}</p>
+
+      {/* Collapsible Chain of Narrators (السند) toggle pill */}
+      {isnad && (
+        <button
+          type="button"
+          className={`hd-isnad-toggle ${showIsnad ? 'open' : ''}`}
+          aria-expanded={showIsnad}
+          onClick={() => setLocalOverride((prev) => (prev !== null ? !prev : !globalShowIsnad))}
+        >
+          <span>{showIsnad ? 'إخفاء السند' : 'عرض السند (سلسلة الرواة)'}</span>
+          {showIsnad ? (
+            <ChevronUp size={14} aria-hidden="true" />
+          ) : (
+            <ChevronDown size={14} aria-hidden="true" />
+          )}
+        </button>
+      )}
+    </article>
+  );
+};
 
 export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   favorites,
@@ -33,6 +136,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   const [hadithsLoading, setHadithsLoading] = useState(false);
   const [hadithsError, setHadithsError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [showAllIsnads, setShowAllIsnads] = useState(false);
 
   const openBook = (col: HadithCollectionMeta) => {
     setSelectedBook(col);
@@ -52,6 +156,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   const openSection = (book: HadithCollectionMeta, sec: HadithSectionMeta) => {
     setSelectedSection(sec);
     setSearchQuery('');
+    setShowAllIsnads(false);
     setHadiths([]);
     setHadithsLoading(true);
     setHadithsError(null);
@@ -64,11 +169,18 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   };
 
   const filteredHadiths = useMemo(() => {
-    const q = searchQuery.trim();
-    if (!q) return hadiths;
-    return hadiths.filter(
-      (h) => h.text.includes(q) || String(h.arabicNumber).includes(q) || toArabicDigits(h.arabicNumber).includes(q)
-    );
+    const rawQ = searchQuery.trim();
+    if (!rawQ) return hadiths;
+    const normQ = normalizeArabicForMatch(rawQ);
+    return hadiths.filter((h) => {
+      if (String(h.arabicNumber).includes(rawQ) || toArabicDigits(h.arabicNumber).includes(rawQ)) {
+        return true;
+      }
+      if (normQ.length > 0 && normalizeArabicForMatch(h.text).includes(normQ)) {
+        return true;
+      }
+      return h.text.includes(rawQ);
+    });
   }, [hadiths, searchQuery]);
 
   const bookFavorites = useMemo(
@@ -79,14 +191,14 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   const isFav = (bookSlug: string, hadithNumber: number) =>
     favorites.some((f) => f.bookSlug === bookSlug && f.hadithNumber === hadithNumber);
 
-  // Level 3: Arabic Hadith Reader inside a specific Book/Section
+  // Level 3: Clean OLED Arabic Hadith Reader with Collapsible Isnad
   if (selectedBook && selectedSection) {
     return (
-      <div className="cal-screen masjid-screen">
-        <header className="cal-topbar">
+      <div className="cal-screen tr-shell">
+        <header className="tr-topbar">
           <button
             type="button"
-            className="cal-circle-btn"
+            className="tr-icon-btn"
             aria-label="العودة للأبواب"
             onClick={() => {
               setSelectedSection(null);
@@ -95,67 +207,83 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
           >
             <ArrowLeft size={18} aria-hidden="true" />
           </button>
-          <div style={{ textAlign: 'center', minWidth: 0 }}>
-            <h2 className="cal-topbar-title" style={{ fontSize: 16 }}>
+
+          <div style={{ flex: 1, minWidth: 0, textAlign: 'center' }}>
+            <h2 className="cal-topbar-title" style={{ fontSize: 15.5, color: '#f5f5f5' }}>
               {selectedSection.titleAr}
             </h2>
-            <span className="cal-tiny-date">{selectedBook.titleAr}</span>
+            <span className="tr-header-meta">{selectedBook.titleAr}</span>
           </div>
-          <span style={{ width: 38 }} aria-hidden="true" />
+
+          <button
+            type="button"
+            className={`hd-isnad-master-btn ${showAllIsnads ? 'active' : ''}`}
+            aria-pressed={showAllIsnads}
+            onClick={() => setShowAllIsnads((v) => !v)}
+          >
+            {showAllIsnads ? 'إخفاء السند' : 'السند'}
+          </button>
         </header>
 
-        <div className="cal-scroll-body" dir="rtl">
+        <div className="cal-scroll-body hd-scroll" dir="rtl">
           <div className="cal-search-wrap">
-            <Search size={16} aria-hidden="true" className="cal-search-icon" style={{ left: 'auto', right: 13 }} />
+            <Search
+              size={16}
+              aria-hidden="true"
+              className="cal-search-icon"
+              style={{ left: 'auto', right: 13 }}
+            />
             <input
-              className="cal-input"
-              style={{ paddingRight: 38, textAlign: 'right' }}
-              placeholder="ابحث داخل الباب…"
+              className="cal-input hd-search-input"
+              placeholder="ابحث داخل الباب (بدون تشكيل)…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
 
           {hadithsLoading ? (
-            <div className="cal-card" style={{ textAlign: 'center', padding: 24 }}>
-              <span className="cal-muted-text">جاري تحميل الأحاديث…</span>
+            <div className="tr-loading-box">
+              <span>جاري تحميل الأحاديث الموثّقة…</span>
             </div>
           ) : hadithsError ? (
-            <div className="cal-card" style={{ textAlign: 'center', padding: 20 }}>
-              <span className="cal-card-sub" style={{ color: '#ff6b70' }}>{hadithsError}</span>
+            <div className="tr-loading-box">
+              <span style={{ color: '#ff6b70' }}>{hadithsError}</span>
+              <button
+                type="button"
+                className="masjid-primary-btn"
+                onClick={() => openSection(selectedBook, selectedSection)}
+              >
+                إعادة المحاولة
+              </button>
+            </div>
+          ) : filteredHadiths.length === 0 ? (
+            <div className="tr-loading-box">
+              <span>لا توجد أحاديث مطابقة للبحث في هذا الباب.</span>
             </div>
           ) : (
             <div className="cal-stack" style={{ gap: 10 }}>
-              {filteredHadiths.slice(0, 80).map((h) => {
-                const fav = isFav(selectedBook.slug, h.hadithNumber);
-                return (
-                  <article key={`${h.hadithNumber}-${h.arabicNumber}`} className="masjid-hadith-card">
-                    <div className="cal-row-between">
-                      <span className="masjid-emerald-badge">
-                        حديث {toArabicDigits(h.arabicNumber)}
-                      </span>
-                      <button
-                        type="button"
-                        className="cal-icon-quiet"
-                        aria-label={fav ? 'إزالة من المفضلة' : 'حفظ في المفضلة'}
-                        style={{ color: fav ? '#38bdf8' : 'var(--cal-muted)' }}
-                        onClick={() =>
-                          onToggleFavorite({
-                            id: `${selectedBook.slug}-${h.hadithNumber}`,
-                            bookSlug: selectedBook.slug,
-                            bookTitleAr: selectedBook.titleAr,
-                            hadithNumber: h.hadithNumber,
-                            textAr: h.text,
-                          })
-                        }
-                      >
-                        <Bookmark size={16} fill={fav ? '#38bdf8' : 'none'} aria-hidden="true" />
-                      </button>
-                    </div>
-                    <p className="masjid-hadith-arabic">{h.text}</p>
-                  </article>
-                );
-              })}
+              {filteredHadiths.slice(0, 80).map((h) => (
+                <HadithCard
+                  key={`${h.hadithNumber}-${h.arabicNumber}-${showAllIsnads ? 'open' : 'closed'}`}
+                  hadithNumber={h.hadithNumber}
+                  arabicNumber={h.arabicNumber}
+                  bookTitleAr={selectedBook.titleAr}
+                  textAr={h.text}
+                  gradeAr={h.gradeAr}
+                  gradeTone={h.gradeTone}
+                  isFav={isFav(selectedBook.slug, h.hadithNumber)}
+                  globalShowIsnad={showAllIsnads}
+                  onToggleFav={() =>
+                    onToggleFavorite({
+                      id: `${selectedBook.slug}-${h.hadithNumber}`,
+                      bookSlug: selectedBook.slug,
+                      bookTitleAr: selectedBook.titleAr,
+                      hadithNumber: h.hadithNumber,
+                      textAr: h.text,
+                    })
+                  }
+                />
+              ))}
             </div>
           )}
         </div>
@@ -163,14 +291,14 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
     );
   }
 
-  // Level 2: Chapters / Books List + Favorites (IMG_3273 in Arabic RTL)
+  // Level 2: Chapters / Books List + Favorites (Clean OLED RTL)
   if (selectedBook) {
     return (
-      <div className="cal-screen masjid-screen">
-        <header className="cal-topbar">
+      <div className="cal-screen tr-shell">
+        <header className="tr-topbar">
           <button
             type="button"
-            className="cal-circle-btn"
+            className="tr-icon-btn"
             aria-label="العودة لكتب الحديث"
             onClick={() => {
               setSelectedBook(null);
@@ -180,11 +308,13 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
           >
             <ArrowLeft size={18} aria-hidden="true" />
           </button>
-          <h2 className="cal-topbar-title">{selectedBook.titleAr}</h2>
-          <span style={{ width: 38 }} aria-hidden="true" />
+          <h2 className="cal-topbar-title" style={{ flex: 1, textAlign: 'center', color: '#f5f5f5' }}>
+            {selectedBook.titleAr}
+          </h2>
+          <span style={{ width: 34 }} aria-hidden="true" />
         </header>
 
-        <div className="cal-underline-tabs" role="tablist" aria-label="أقسام الكتاب">
+        <div className="cal-underline-tabs" role="tablist" aria-label="أقسام الكتاب" style={{ background: '#111' }}>
           <button
             type="button"
             role="tab"
@@ -192,7 +322,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
             className={`cal-underline-tab masjid-tab ${bookTab === 'list' ? 'active' : ''}`}
             onClick={() => setBookTab('list')}
           >
-            القائمة
+            الأبواب
           </button>
           <button
             type="button"
@@ -205,18 +335,18 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
           </button>
         </div>
 
-        <div className="cal-scroll-body" dir="rtl">
+        <div className="cal-scroll-body hd-scroll" dir="rtl">
           {bookTab === 'list' ? (
             sectionsLoading ? (
-              <div className="cal-card" style={{ textAlign: 'center', padding: 24 }}>
-                <span className="cal-muted-text">جاري تحميل الأبواب…</span>
+              <div className="tr-loading-box">
+                <span>جاري تحميل الأبواب…</span>
               </div>
             ) : sectionsError ? (
-              <div className="cal-card" style={{ textAlign: 'center', padding: 20 }}>
-                <span className="cal-card-sub" style={{ color: '#ff6b70' }}>{sectionsError}</span>
+              <div className="tr-loading-box">
+                <span style={{ color: '#ff6b70' }}>{sectionsError}</span>
               </div>
             ) : (
-              <div className="cal-card" style={{ padding: '4px 14px' }}>
+              <div className="hd-list-card">
                 <div className="cal-hairline-list">
                   {sections.map((sec) => (
                     <button
@@ -227,7 +357,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'right' }}>
                         <span className="masjid-sec-num">{toArabicDigits(sec.number)}</span>
-                        <strong style={{ fontSize: 15, color: 'var(--cal-ink)', fontWeight: 600 }}>
+                        <strong style={{ fontSize: 15, color: '#f4f4f4', fontWeight: 600 }}>
                           {sec.titleAr}
                         </strong>
                       </div>
@@ -235,7 +365,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
                         <span className="cal-tiny-date">
                           {toArabicDigits(sec.firstHadith)}–{toArabicDigits(sec.lastHadith)}
                         </span>
-                        <ChevronLeft size={16} style={{ color: 'var(--cal-muted)' }} aria-hidden="true" />
+                        <ChevronLeft size={16} style={{ color: '#737373' }} aria-hidden="true" />
                       </div>
                     </button>
                   ))}
@@ -243,27 +373,22 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
               </div>
             )
           ) : bookFavorites.length === 0 ? (
-            <div className="cal-card" style={{ textAlign: 'center', padding: 24 }}>
-              <span className="cal-muted-text">لا توجد أحاديث محفوظة في المفضلة لهذا الكتاب بعد.</span>
+            <div className="tr-loading-box">
+              <span>لا توجد أحاديث محفوظة في المفضلة لهذا الكتاب بعد.</span>
             </div>
           ) : (
             <div className="cal-stack" style={{ gap: 10 }}>
               {bookFavorites.map((fav) => (
-                <article key={fav.id} className="masjid-hadith-card">
-                  <div className="cal-row-between">
-                    <span className="masjid-emerald-badge">حديث {toArabicDigits(fav.hadithNumber)}</span>
-                    <button
-                      type="button"
-                      className="cal-icon-quiet"
-                      aria-label="إزالة من المفضلة"
-                      style={{ color: '#38bdf8' }}
-                      onClick={() => onToggleFavorite(fav)}
-                    >
-                      <Bookmark size={16} fill="#38bdf8" aria-hidden="true" />
-                    </button>
-                  </div>
-                  <p className="masjid-hadith-arabic">{fav.textAr}</p>
-                </article>
+                <HadithCard
+                  key={fav.id}
+                  hadithNumber={fav.hadithNumber}
+                  arabicNumber={fav.hadithNumber}
+                  bookTitleAr={fav.bookTitleAr}
+                  textAr={fav.textAr}
+                  isFav
+                  globalShowIsnad={false}
+                  onToggleFav={() => onToggleFavorite(fav)}
+                />
               ))}
             </div>
           )}
@@ -272,40 +397,42 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
     );
   }
 
-  // Level 1: Hadith Collections (IMG_3272 — Arabic Only Kutub al-Sittah)
+  // Level 1: Kutub al-Sittah Collection Shelf (Clean OLED Arabic RTL)
   return (
-    <div className="cal-screen masjid-screen">
-      <header className="cal-topbar">
-        <button type="button" className="cal-circle-btn" aria-label="Back to Masjid" onClick={onBack}>
+    <div className="cal-screen tr-shell">
+      <header className="tr-topbar">
+        <button type="button" className="tr-icon-btn" aria-label="Back to Masjid" onClick={onBack}>
           <ArrowLeft size={18} aria-hidden="true" />
         </button>
-        <h2 className="cal-topbar-title">كتب الحديث الشريف</h2>
-        <span style={{ width: 38 }} aria-hidden="true" />
+        <h2 className="cal-topbar-title" style={{ flex: 1, textAlign: 'center', color: '#f5f5f5' }}>
+          كتب الحديث الشريف
+        </h2>
+        <span style={{ width: 34 }} aria-hidden="true" />
       </header>
 
-      <div className="cal-scroll-body" dir="rtl">
+      <div className="cal-scroll-body hd-scroll" dir="rtl">
         <div className="cal-stack" style={{ gap: 10 }}>
           {HADITH_COLLECTIONS.map((col) => (
             <button
               key={col.slug}
               type="button"
-              className="masjid-book-card"
+              className="masjid-book-card hd-book-card"
               onClick={() => openBook(col)}
             >
               <div
                 className="masjid-book-cover"
                 style={{
                   borderColor: `${col.accent}55`,
-                  background: `linear-gradient(150deg, ${col.accent}33 0%, #0b1318 100%)`,
+                  background: `linear-gradient(150deg, ${col.accent}2e 0%, #0d0d0d 100%)`,
                 }}
               >
                 <span className="masjid-book-cover-title">{col.titleAr}</span>
               </div>
               <div className="masjid-book-meta">
-                <strong style={{ fontSize: 16.5, color: 'var(--cal-ink)', display: 'block', marginBottom: 4 }}>
+                <strong style={{ fontSize: 16.5, color: '#f5f5f5', display: 'block', marginBottom: 4 }}>
                   {col.titleAr}
                 </strong>
-                <p className="cal-card-sub" style={{ fontSize: 12.8, lineHeight: 1.55 }}>
+                <p className="cal-card-sub" style={{ fontSize: 12.8, lineHeight: 1.55, color: '#a3a3a3' }}>
                   {col.subtitleAr}
                 </p>
               </div>
