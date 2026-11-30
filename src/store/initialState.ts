@@ -69,6 +69,18 @@ export function createInitialState(): PhoenixState {
       },
     },
     prayersCompleted: {},
+    quranProgress: {
+      lastPage: 1,
+      lastSurah: 1,
+      lastAyah: 1,
+      bookmarks: [],
+      memorizedSurahs: {},
+      readingDays: [],
+      dailyStats: {},
+      mistakes: [],
+    },
+    azkarProgress: {},
+    hadithFavorites: [],
 
     dojoSessions: [],
     kickUpMilestones: [],
@@ -114,6 +126,9 @@ export function mergePhoenixState(
     : {};
   const incomingHealthSync: Record<string, unknown> = isPlainRecord(parsed.healthSync)
     ? parsed.healthSync
+    : {};
+  const incomingQuran: Record<string, unknown> = isPlainRecord(parsed.quranProgress)
+    ? parsed.quranProgress
     : {};
 
   const incomingKey =
@@ -187,6 +202,35 @@ export function mergePhoenixState(
     prayersCompleted: isPlainRecord(parsed.prayersCompleted)
       ? (parsed.prayersCompleted as PhoenixState['prayersCompleted'])
       : base.prayersCompleted,
+    quranProgress: {
+      lastPage:
+        typeof incomingQuran.lastPage === 'number' && incomingQuran.lastPage >= 1 && incomingQuran.lastPage <= 604
+          ? incomingQuran.lastPage
+          : base.quranProgress.lastPage,
+      lastSurah:
+        typeof incomingQuran.lastSurah === 'number' && incomingQuran.lastSurah >= 1 && incomingQuran.lastSurah <= 114
+          ? incomingQuran.lastSurah
+          : base.quranProgress.lastSurah,
+      lastAyah:
+        typeof incomingQuran.lastAyah === 'number' && incomingQuran.lastAyah >= 1
+          ? incomingQuran.lastAyah
+          : base.quranProgress.lastAyah,
+      bookmarks: cleanRecords(incomingQuran.bookmarks, base.quranProgress.bookmarks),
+      memorizedSurahs: isPlainRecord(incomingQuran.memorizedSurahs)
+        ? (incomingQuran.memorizedSurahs as Record<number, number>)
+        : base.quranProgress.memorizedSurahs,
+      readingDays: Array.isArray(incomingQuran.readingDays)
+        ? incomingQuran.readingDays.filter((d): d is string => typeof d === 'string')
+        : base.quranProgress.readingDays,
+      dailyStats: isPlainRecord(incomingQuran.dailyStats)
+        ? (incomingQuran.dailyStats as PhoenixState['quranProgress']['dailyStats'])
+        : base.quranProgress.dailyStats,
+      mistakes: cleanRecords(incomingQuran.mistakes, base.quranProgress.mistakes),
+    },
+    azkarProgress: isPlainRecord(parsed.azkarProgress)
+      ? (parsed.azkarProgress as PhoenixState['azkarProgress'])
+      : base.azkarProgress,
+    hadithFavorites: cleanRecords(parsed.hadithFavorites, base.hadithFavorites),
 
     dojoSessions: cleanRecords(parsed.dojoSessions, base.dojoSessions),
     kickUpMilestones: cleanRecords(parsed.kickUpMilestones, base.kickUpMilestones),
@@ -239,20 +283,22 @@ export function computePhoenixMetrics(
   const townhallRatio = Math.min(1, promisesRatio * 0.6 + habitsRatio * 0.4);
 
   const prayersDone = (state.prayersCompleted[todayKey] ?? []).length;
-  const masjidRatio = Math.min(1, prayersDone / 5);
+  const readQuranToday = state.quranProgress.readingDays.includes(todayKey);
+  const masjidRatio = Math.min(1, (prayersDone / 5) * 0.8 + (readQuranToday ? 0.2 : 0));
 
   const stepsToday = state.dailySteps[todayKey] ?? 0;
   const workedOutToday = state.workouts.some((w) => w.date === todayKey);
-  const gymRatio = Math.min(
-    1,
-    (stepsToday / Math.max(1, state.settings.stepGoal)) * 0.6 + (workedOutToday ? 0.5 : 0)
-  );
-
   const todayFoods = state.foodEntries.filter((f) => f.date === todayKey);
   const protein = todayFoods.reduce((s, f) => s + f.protein, 0);
-  const kitchenRatio = Math.min(
+  const nutritionSub = Math.min(
     1,
     (protein / Math.max(1, state.nutritionTargets.protein)) * 0.7 + (todayFoods.length > 0 ? 0.3 : 0)
+  );
+  const gymRatio = Math.min(
+    1,
+    (stepsToday / Math.max(1, state.settings.stepGoal)) * 0.3 +
+      (workedOutToday ? 0.4 : 0) +
+      nutritionSub * 0.35
   );
 
   const doneRest = state.restaurantTasks.filter((t) => t.done).length;
@@ -284,20 +330,18 @@ export function computePhoenixMetrics(
     townhall: townhallRatio,
     masjid: masjidRatio,
     gym: gymRatio,
-    kitchen: kitchenRatio,
     restaurant: restaurantRatio,
     datacenter: datacenterRatio,
     dojo: dojoRatio,
   };
 
   const score = Math.round(
-    townhallRatio * 25 +
-      masjidRatio * 23 +
-      gymRatio * 14 +
-      kitchenRatio * 13 +
+    townhallRatio * 20 +
+      masjidRatio * 28 +
+      gymRatio * 28 +
       restaurantRatio * 10 +
       datacenterRatio * 8 +
-      dojoRatio * 7
+      dojoRatio * 6
   );
 
   return { phoenixScore: Math.min(100, Math.max(0, score)), buildingVitality: vitality };

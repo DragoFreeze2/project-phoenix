@@ -653,7 +653,7 @@ button {
 .bottom-dock {
   pointer-events: auto;
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   width: 100%;
   max-width: 100%;
   gap: 2px;
@@ -4031,6 +4031,1130 @@ button.cal-ex-card:hover {
   padding: 1px 5px;
   border-radius: 5px;
   background: rgba(94, 160, 255, 0.14);
+  color: var(--cal-ink);
+}
+
+/* ==========================================================================
+   CRONOMETER-STYLE NUTRITION UPGRADES (IMG_3239 — Energy Rings, Water Glasses, Meal Slots)
+   ========================================================================== */
+.cal-energy-rings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 4px 0 6px;
+}
+
+.cal-energy-ring-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.cal-ring-svg {
+  width: 82px;
+  height: 82px;
+  display: block;
+}
+
+.cal-ring-track {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.09);
+  stroke-width: 6.5;
+}
+
+.cal-ring-arc {
+  fill: none;
+  stroke-width: 6.5;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.35s ease;
+}
+
+.cal-ring-val {
+  fill: var(--cal-ink);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.cal-ring-unit {
+  fill: var(--cal-muted);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cal-ring-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--cal-ink-soft);
+}
+
+.cal-water-glasses {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cal-water-glass-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 2px;
+  border-radius: 10px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: transform 0.14s ease, background-color 0.14s ease;
+}
+
+.cal-water-glass-btn:hover {
+  background: rgba(56, 189, 248, 0.08);
+  transform: translateY(-1px);
+}
+
+.cal-glass-svg {
+  width: 28px;
+  height: 36px;
+  display: block;
+}
+
+.cal-water-summary-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
+}
+
+.cal-meal-slot-card {
+  padding: 12px 14px;
+  gap: 6px;
+}
+
+/* ==========================================================================
+   THE MASJID — EMERALD PRAYER HOME, TARTEEL TAJWEED MUSHAF, AZKAR, QIBLA & ARABIC HADITH
+   ========================================================================== */
+.building-sheet.masjid-sheet {
+  --cal-bg: #080d0b;
+  --cal-surface: #0c1411;
+  --cal-card: #111b17;
+  --cal-soft: #172620;
+  --cal-input: #0a110e;
+  --cal-line: rgba(255, 255, 255, 0.08);
+  --cal-line-strong: rgba(74, 222, 128, 0.18);
+  --cal-ink: #f3f8f5;
+  --cal-ink-soft: #c5d6cc;
+  --cal-muted: #7f9a8c;
+  --cal-blue: #22c55e;
+  background: #080d0b;
+}
+
+.masjid-shell,
+.masjid-screen {
+  background: var(--cal-bg);
+}
+
+.masjid-hero {
+  flex-shrink: 0;
+  background: linear-gradient(180deg, #0b5d33 0%, #0b4a2b 58%, #092c1c 100%);
+  padding: 8px 16px 22px;
+  border-bottom: 1px solid rgba(74, 222, 128, 0.16);
+}
+
+.masjid-hero-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.masjid-loc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f3f8f5;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.masjid-hero-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.masjid-next-label {
+  font-size: 16px;
+  font-weight: 700;
+  color: rgba(243, 248, 245, 0.9);
+}
+
+.masjid-next-time {
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.08;
+  color: #ffffff;
+}
+
+.masjid-next-countdown {
+  margin-top: 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgba(220, 252, 231, 0.92);
+}
+
+.masjid-home-body {
+  flex-shrink: 0;
+  padding: 14px 16px calc(22px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.masjid-hijri-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.masjid-hijri-nav {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  color: var(--cal-ink-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.masjid-hijri-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cal-ink);
+}
+
+.masjid-today-pill {
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(34, 197, 94, 0.3);
+  color: #4ade80;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.masjid-prayer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.masjid-prayer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+  border-radius: 13px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.masjid-prayer-row.upcoming {
+  background: rgba(34, 197, 94, 0.11);
+  border-color: rgba(74, 222, 128, 0.34);
+}
+
+.masjid-prayer-left,
+.masjid-prayer-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.masjid-prayer-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #4ade80;
+}
+
+.masjid-prayer-icon.dhuhr,
+.masjid-prayer-icon.asr {
+  color: #38bdf8;
+}
+
+.masjid-prayer-icon.maghrib {
+  color: #60a5fa;
+}
+
+.masjid-prayer-icon.isha {
+  color: #818cf8;
+}
+
+.masjid-prayer-name {
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--cal-ink);
+}
+
+.masjid-offset-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(74, 222, 128, 0.12);
+  color: #4ade80;
+}
+
+.masjid-prayer-time {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--cal-ink-soft);
+}
+
+.masjid-prayer-check {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1.8px solid rgba(74, 222, 128, 0.5);
+  background: transparent;
+  color: #06180f;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.masjid-prayer-check.checked {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+.masjid-prayer-check.disabled {
+  border-color: rgba(255, 255, 255, 0.14);
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* 4 Clean Feature Tiles (Quran, Azkar, Qibla, Hadith — IMG_3259 GREEN ONLY) */
+.masjid-feature-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.masjid-feature-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px;
+  border-radius: 16px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  color: var(--cal-ink);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.masjid-feature-tile:hover {
+  border-color: rgba(74, 222, 128, 0.4);
+  transform: translateY(-1px);
+}
+
+.masjid-tile-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.masjid-tile-icon.quran {
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+
+.masjid-tile-icon.azkar {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+.masjid-tile-icon.qibla {
+  background: rgba(56, 189, 248, 0.16);
+  color: #38bdf8;
+}
+
+.masjid-tile-icon.hadith {
+  background: rgba(132, 204, 22, 0.16);
+  color: #a3e635;
+}
+
+.masjid-tile-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--cal-ink-soft);
+}
+
+.masjid-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  border: none;
+  background: #22c55e;
+  color: #05160c;
+  font-size: 14.5px;
+  font-weight: 800;
+}
+
+.masjid-emerald-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.3);
+  color: #4ade80;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.cal-underline-tab.masjid-tab.active {
+  color: #4ade80;
+  border-bottom-color: #22c55e;
+}
+
+.cal-underline-tab.masjid-tab.active::after {
+  background: #22c55e;
+}
+
+/* Tarteel-Style Tajweed Mushaf Reader */
+.masjid-mushaf-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.masjid-mushaf-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--cal-surface);
+  border-bottom: 1px solid var(--cal-line);
+  flex-shrink: 0;
+}
+
+.masjid-header-pill {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  display: flex;
+  align-items: center;
+}
+
+.masjid-mushaf-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #0a0c0b;
+}
+
+.masjid-mushaf-page {
+  padding: 16px 18px 24px;
+  font-family: 'Amiri', 'IBM Plex Sans Arabic', serif;
+  font-size: 26px;
+  line-height: 2.15;
+  color: #f4f7f5;
+  text-align: justify;
+  text-align-last: center;
+}
+
+.masjid-surah-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 16px;
+  margin: 8px 0 10px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(255, 255, 255, 0.24);
+  background: linear-gradient(90deg, #0d1612 0%, #14281f 50%, #0d1612 100%);
+  text-align: center;
+}
+
+.masjid-surah-banner-ornament {
+  color: #4ade80;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.masjid-surah-banner-title {
+  font-family: 'Amiri', serif;
+  font-size: 21px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.4;
+}
+
+.masjid-bismillah {
+  text-align: center;
+  font-family: 'Amiri', serif;
+  font-size: 22px;
+  color: #dcebe3;
+  margin-bottom: 8px;
+  line-height: 1.6;
+}
+
+.masjid-ayah-span {
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 0 2px;
+  transition: background-color 0.15s ease;
+}
+
+.masjid-ayah-span:hover {
+  background: rgba(74, 222, 128, 0.1);
+}
+
+.masjid-ayah-medallion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 5px;
+  margin: 0 5px;
+  border-radius: 50%;
+  border: 1.4px solid rgba(255, 255, 255, 0.45);
+  font-family: 'IBM Plex Sans Arabic', sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #e2ede7;
+  vertical-align: middle;
+  line-height: 1;
+}
+
+/* Tajweed Color Coding (matching IMG_3260, IMG_3268, IMG_3269) */
+.tj-ghunnah { color: #34d399; }
+.tj-qalqalah { color: #38bdf8; }
+.tj-madd { color: #fb923c; }
+.tj-madd-long { color: #f43f5e; }
+.tj-ikhfa { color: #4ade80; }
+.tj-silent { color: #94a3b8; }
+
+/* Hide-Verses Memorization Line (IMG_3271) */
+.masjid-hidden-ayah-line {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 6px;
+  margin: 4px 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.masjid-hidden-dash {
+  flex: 1;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 2px;
+}
+
+.masjid-page-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--cal-line);
+  font-family: 'Plus Jakarta Sans', sans-serif;
+}
+
+.masjid-page-num-badge {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cal-muted);
+}
+
+.masjid-mic-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  background: rgba(34, 197, 94, 0.14);
+  border-top: 1px solid rgba(74, 222, 128, 0.24);
+  font-size: 12px;
+  color: #bbf7d0;
+}
+
+/* Tarteel Bottom Recitation Controls (IMG_3260 / IMG_3271) */
+.masjid-mushaf-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px calc(12px + var(--safe-bottom));
+  background: var(--cal-surface);
+  border-top: 1px solid var(--cal-line);
+  flex-shrink: 0;
+}
+
+.masjid-mushaf-ctrl-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.masjid-rec-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cal-ink);
+}
+
+.masjid-rec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f43f5e;
+}
+
+.masjid-ctrl-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 999px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  color: var(--cal-ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.masjid-mistake-count {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(244, 67, 72, 0.22);
+  color: #ff6b70;
+  font-size: 11px;
+}
+
+.masjid-ctrl-circle {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  color: var(--cal-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.masjid-hide-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+}
+
+.masjid-hide-cluster.active {
+  padding: 2px;
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  background: rgba(34, 197, 94, 0.1);
+}
+
+.masjid-mic-fab {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: none;
+  background: radial-gradient(circle at 35% 30%, #6ee7b7, #22c55e);
+  color: #052012;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.45);
+  flex-shrink: 0;
+}
+
+.masjid-mic-fab.recording {
+  background: radial-gradient(circle at 35% 30%, #6ee7b7, #10b981);
+  box-shadow: 0 0 28px rgba(52, 211, 153, 0.7);
+}
+
+/* Quran Drawer, Tafsir Sheet & Dashboard (IMG_3261, 3264, 3265, 3266, 3267) */
+.masjid-drawer-sheet {
+  max-height: 78dvh;
+}
+
+.masjid-drawer-list {
+  max-height: 46dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.masjid-recent-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(34, 197, 94, 0.1);
+  border: 1px solid rgba(74, 222, 128, 0.4);
+}
+
+.masjid-recent-ref {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(74, 222, 128, 0.5);
+  font-size: 12px;
+  font-weight: 800;
+  color: #4ade80;
+}
+
+.masjid-surah-mem-row {
+  border-bottom: 1px solid var(--cal-line);
+  padding-bottom: 8px;
+}
+
+.masjid-surah-ar-label {
+  font-family: 'Amiri', serif;
+  font-size: 20px;
+  color: var(--cal-ink);
+  font-weight: 700;
+}
+
+.masjid-mem-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.masjid-mem-bar-fill {
+  height: 100%;
+  background: #4ade80;
+  border-radius: 999px;
+}
+
+.masjid-mem-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.6px solid rgba(255, 255, 255, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #05160c;
+}
+
+.masjid-mem-check.done {
+  background: #4ade80;
+  border-color: #4ade80;
+}
+
+.masjid-tafsir-ayah-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line-strong);
+  font-family: 'Amiri', serif;
+  font-size: 21px;
+  line-height: 1.9;
+  color: #ffffff;
+}
+
+.masjid-tafsir-body {
+  max-height: 30dvh;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
+  font-family: 'IBM Plex Sans Arabic', sans-serif;
+  font-size: 14.5px;
+  line-height: 1.85;
+  color: var(--cal-ink-soft);
+  white-space: pre-wrap;
+}
+
+.masjid-streak-card {
+  gap: 12px;
+}
+
+.masjid-streak-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.masjid-flame-ring {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 3px solid rgba(234, 179, 8, 0.45);
+  background: rgba(234, 179, 8, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.masjid-flame-days {
+  font-size: 11px;
+  font-weight: 800;
+  color: #facc15;
+}
+
+.masjid-diamond-week {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.masjid-diamond-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.masjid-diamond-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cal-muted);
+}
+
+.masjid-diamond-lbl.today {
+  color: #4ade80;
+}
+
+.masjid-diamond {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  transform: rotate(45deg);
+  border: 1.5px solid rgba(74, 222, 128, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #05160c;
+}
+
+.masjid-diamond > svg {
+  transform: rotate(-45deg);
+}
+
+.masjid-diamond.done {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+.masjid-range-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.masjid-range-pill {
+  padding: 6px 4px;
+  border-radius: 8px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
+  color: var(--cal-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.masjid-range-pill.active {
+  background: #22c55e;
+  border-color: #22c55e;
+  color: #05160c;
+}
+
+.masjid-stat-tile {
+  padding: 13px 12px;
+  border-radius: 12px;
+  background: var(--cal-input);
+  border: 1px solid var(--cal-line);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.masjid-stat-val {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--cal-ink);
+}
+
+/* Azkar View */
+.masjid-chip-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.masjid-pill-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  color: var(--cal-ink-soft);
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.masjid-pill-tab.active {
+  background: rgba(34, 197, 94, 0.16);
+  border-color: #22c55e;
+  color: #4ade80;
+}
+
+.masjid-pill-count {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.masjid-azkar-card {
+  width: 100%;
+  text-align: right;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.masjid-azkar-card.done {
+  border-color: rgba(74, 222, 128, 0.4);
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.masjid-azkar-text {
+  margin: 0;
+  font-family: 'Amiri', 'IBM Plex Sans Arabic', serif;
+  font-size: 20px;
+  line-height: 1.9;
+  color: var(--cal-ink);
+}
+
+.masjid-azkar-note {
+  font-size: 12px;
+  color: var(--cal-muted);
+}
+
+.masjid-azkar-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.masjid-count-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--cal-soft);
+  color: #4ade80;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.masjid-count-pill.done {
+  background: #22c55e;
+  color: #05160c;
+}
+
+/* Qibla Live Compass */
+.masjid-compass-shell {
+  position: relative;
+  width: 230px;
+  height: 230px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.14);
+  background: radial-gradient(circle, #12241c 0%, #08100d 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.masjid-compass-shell.aligned {
+  border-color: #22c55e;
+  box-shadow: 0 0 32px rgba(34, 197, 94, 0.4);
+}
+
+.masjid-compass-top-caret {
+  position: absolute;
+  top: -8px;
+  width: 10px;
+  height: 10px;
+  background: #22c55e;
+  transform: rotate(45deg);
+  border-radius: 2px;
+}
+
+.masjid-compass-dial {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.12s linear;
+}
+
+.masjid-cardinal {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--cal-muted);
+}
+
+.masjid-cardinal.n { top: 10px; left: 50%; transform: translateX(-50%); color: #f43f5e; }
+.masjid-cardinal.s { bottom: 10px; left: 50%; transform: translateX(-50%); }
+.masjid-cardinal.e { right: 12px; top: 50%; transform: translateY(-50%); }
+.masjid-cardinal.w { left: 12px; top: 50%; transform: translateY(-50%); }
+
+.masjid-qibla-arm {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 24px;
+}
+
+.masjid-kaaba-badge {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.masjid-qibla-line {
+  width: 3px;
+  height: 58px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #22c55e 0%, rgba(34, 197, 94, 0.1) 100%);
+}
+
+.masjid-compass-hub {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #0c1712;
+  border: 1.5px solid rgba(74, 222, 128, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Arabic Hadith Collections (IMG_3272 & IMG_3273) */
+.masjid-book-card {
+  width: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  text-align: right;
+}
+
+.masjid-book-cover {
+  width: 74px;
+  min-height: 92px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(74, 222, 128, 0.35);
+  padding: 8px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.masjid-book-cover-title {
+  font-family: 'Amiri', serif;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #f3f8f5;
+}
+
+.masjid-book-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.masjid-sec-num {
+  min-width: 24px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cal-muted);
+}
+
+.masjid-hadith-card {
+  padding: 15px;
+  border-radius: 15px;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.masjid-hadith-arabic {
+  margin: 0;
+  font-family: 'Amiri', 'IBM Plex Sans Arabic', serif;
+  font-size: 19px;
+  line-height: 1.95;
   color: var(--cal-ink);
 }
 

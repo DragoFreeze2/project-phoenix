@@ -1,7 +1,6 @@
 export type BuildingId =
   | 'townhall'
   | 'gym'
-  | 'kitchen'
   | 'restaurant'
   | 'datacenter'
   | 'masjid'
@@ -292,6 +291,52 @@ export interface PrayerSettings {
   offsets: Record<PrayerName, number>; // minutes offset per prayer
 }
 
+export interface QuranBookmark {
+  id: string;
+  page: number;
+  surah: number;
+  ayah: number;
+  label: string;
+  createdAt: string;
+}
+
+export interface QuranMistake {
+  id: string;
+  surah: number;
+  ayah: number;
+  page: number;
+  note: string;
+  createdAt: string;
+}
+
+export interface QuranDailyStat {
+  seconds: number;
+  verses: number;
+  letters: number;
+}
+
+export interface QuranProgressState {
+  lastPage: number;
+  lastSurah: number;
+  lastAyah: number;
+  bookmarks: QuranBookmark[];
+  /** surahNumber (1..114) -> number of memorized ayahs */
+  memorizedSurahs: Record<number, number>;
+  /** YYYY-MM-DD dates with Quran reading or recitation activity */
+  readingDays: string[];
+  /** YYYY-MM-DD -> daily stats (seconds, verses, letters) */
+  dailyStats: Record<string, QuranDailyStat>;
+  mistakes: QuranMistake[];
+}
+
+export interface HadithFavorite {
+  id: string;
+  bookSlug: string;
+  bookTitleAr: string;
+  hadithNumber: number;
+  textAr: string;
+}
+
 /* ---- Dojo: Boxing / Martial Arts & Kick-Up ---- */
 
 export interface DojoSession {
@@ -373,6 +418,9 @@ export interface PhoenixState {
 
   prayerSettings: PrayerSettings;
   prayersCompleted: Record<string, PrayerName[]>; // YYYY-MM-DD -> prayers prayed
+  quranProgress: QuranProgressState;
+  azkarProgress: Record<string, Record<string, number>>; // YYYY-MM-DD -> dhikrId -> count
+  hadithFavorites: HadithFavorite[];
 
   dojoSessions: DojoSession[];
   kickUpMilestones: KickUpMilestone[];

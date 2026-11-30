@@ -33,7 +33,6 @@ const BUILDING_LABELS: Record<BuildingId, string> = {
   townhall: 'Town Hall',
   masjid: 'Masjid',
   gym: 'Iron Loft Gym',
-  kitchen: 'Kitchen',
   restaurant: 'ESF HQ',
   datacenter: 'Data Center',
   dojo: 'Dojo',

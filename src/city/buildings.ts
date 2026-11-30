@@ -4,7 +4,6 @@ import { BUILDING_LAYOUT, optimizeStaticGroup } from './environment';
 import {
   createArchedWindowMaps,
   createBrickMaps,
-  createKitchenWindowMaps,
   createLoftWindowMaps,
   createRoofTileMaps,
   createServerRackMaps,
@@ -372,15 +371,12 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   const brickRedMaps = createBrickMaps('kiln-red', 2, 2);
   const brickCharcoalMaps = createBrickMaps('charcoal-loft', 2, 2);
   const woodDeckMaps = createWoodPlankMaps(2, 2);
-  const terracottaMaps = createRoofTileMaps('terracotta', 3, 2);
   const kawaraMaps = createRoofTileMaps('kawara-slate', 3, 2);
   const standingSeamMaps = createRoofTileMaps('standing-seam', 2, 2);
-  const stuccoMaps = createStuccoMaps('#dfd1ba', 2, 2);
   const darkPlasterMaps = createStuccoMaps('#3d342c', 2, 2);
 
   const archedWinMaps = createArchedWindowMaps();
   const loftWinMaps = createLoftWindowMaps();
-  const kitchenWinMaps = createKitchenWindowMaps();
   const smokeWinMaps = createSmokehouseWindowMaps();
   const serverMaps = createServerRackMaps();
   const shojiMaps = createShojiMaps();
@@ -432,7 +428,6 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     townhall: [],
     masjid: [],
     gym: [],
-    kitchen: [],
     restaurant: [],
     datacenter: [],
     dojo: [],
@@ -1194,237 +1189,7 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   }
 
   // =========================================================================
-  // 4. THE KITCHEN — CULINARY COTTAGE & IRON-MULLIONED HERB CONSERVATORY
-  // =========================================================================
-  {
-    const place = getPlacement('kitchen');
-    const g = new THREE.Group();
-    addSelectionRing(g, 'kitchen', place.ringRadius);
-
-    const stuccoMat = new THREE.MeshStandardMaterial({
-      map: stuccoMaps.map,
-      bumpMap: stuccoMaps.bumpMap,
-      bumpScale: 0.025,
-      roughnessMap: stuccoMaps.roughnessMap,
-      roughness: 0.88,
-      metalness: 0.02,
-    });
-    const terracottaMat = new THREE.MeshStandardMaterial({
-      map: terracottaMaps.map,
-      bumpMap: terracottaMaps.bumpMap,
-      bumpScale: 0.036,
-      roughnessMap: terracottaMaps.roughnessMap,
-      roughness: 0.74,
-      metalness: 0.04,
-    });
-    const cedarMat = new THREE.MeshStandardMaterial({
-      map: woodDeckMaps.map,
-      bumpMap: woodDeckMaps.bumpMap,
-      bumpScale: 0.02,
-      roughness: 0.72,
-    });
-    const warmWinMat = new THREE.MeshStandardMaterial({
-      map: kitchenWinMaps.map,
-      roughnessMap: kitchenWinMaps.roughnessMap,
-      emissiveMap: kitchenWinMaps.map,
-      emissive: new THREE.Color(0xffbe5c),
-      emissiveIntensity: 1.35,
-      roughness: 0.26,
-    });
-    windowMats.kitchen.push(warmWinMat);
-
-    // Flagstone Courtyard Plinth + Front Entry Steps
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.35, 0.2, 2.65), warmTravertineTrim);
-    plinth.position.set(0.1, 0.1, 0.12);
-    plinth.receiveShadow = true;
-    plinth.castShadow = true;
-    g.add(plinth);
-
-    const step = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.1, 0.34), warmTravertineTrim);
-    step.position.set(-0.32, 0.05, 1.56);
-    g.add(step);
-
-    // Stone Foundation Wainscot
-    const wainscot = new THREE.Mesh(new THREE.BoxGeometry(2.34, 0.34, 2.02), travertineMat);
-    wainscot.position.set(-0.32, 0.37, -0.05);
-    g.add(wainscot);
-
-    // SOLID CLOSED-GABLE Culinary Cottage (watertight ExtrudeGeometry — ZERO hollow roof gaps!)
-    const houseGeo = createGabledHouseBodyGeometry(2.26, 1.48, 1.96, 0.78);
-    const house = new THREE.Mesh(houseGeo, stuccoMat);
-    house.position.set(-0.32, 0.2, -0.05);
-    house.castShadow = true;
-    house.receiveShadow = true;
-    g.add(house);
-
-    // Overhanging Terracotta Tiled Pitched Roof + Ridge Cap
-    const slopeLen = Math.hypot(0.98, 0.78) + 0.34;
-    const slopeAngle = Math.atan2(0.78, 0.98);
-    for (const side of [-1, 1]) {
-      const slope = new THREE.Mesh(new THREE.BoxGeometry(2.62, 0.11, slopeLen), terracottaMat);
-      slope.position.set(
-        -0.32,
-        0.2 + 1.48 + 0.78 * 0.45,
-        -0.05 + side * (0.56)
-      );
-      slope.rotation.x = side * slopeAngle;
-      slope.castShadow = true;
-      g.add(slope);
-    }
-    const ridgeCap = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.66, 8), terracottaMat);
-    ridgeCap.rotation.z = Math.PI / 2;
-    ridgeCap.position.set(-0.32, 2.48, -0.05);
-    g.add(ridgeCap);
-
-    // Visible Cedar Rafter Tails under Front & Back Eaves (InstancedMesh)
-    const rafterInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.08, 0.24), cedarMat, 10);
-    let ri = 0;
-    for (const ez of [0.96, -1.06]) {
-      for (let k = 0; k < 5; k++) {
-        dummy.position.set(-1.35 + k * 0.51, 1.62, ez);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        rafterInst.setMatrixAt(ri++, dummy.matrix);
-      }
-    }
-    rafterInst.instanceMatrix.needsUpdate = true;
-    g.add(rafterInst);
-
-    // Tapered Stacked-Stone Hearth Chimney + Soft Wispy Steam Sprites!
-    const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 1.55, 4), travertineMat);
-    chimney.rotation.y = Math.PI / 4;
-    chimney.position.set(-1.05, 2.38, -0.35);
-    chimney.castShadow = true;
-    g.add(chimney);
-
-    const chimPot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.26, 8), terracottaMat);
-    chimPot.position.set(-1.05, 3.22, -0.35);
-    g.add(chimPot);
-    addSoftSmoke(g, -1.05, 3.44, -0.35, 5, 0.18, 0.38, 0.34);
-
-    // Cozy Mullioned Front & Back Windows
-    const frontWin = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.84, 0.08), warmWinMat);
-    frontWin.position.set(-0.32, 1.06, 0.94);
-    g.add(frontWin);
-
-    const backWin = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.68, 0.08), warmWinMat);
-    backWin.position.set(-0.32, 1.08, -1.04);
-    g.add(backWin);
-
-    // TRUE DARK-IRON MULLIONED GLASS HERB CONSERVATORY (Clear Glass + Potted Herbs Inside!)
-    const consX = 1.24;
-    const consZ = 0.02;
-    const consBase = new THREE.Mesh(new THREE.BoxGeometry(0.96, 0.28, 1.48), travertineMat);
-    consBase.position.set(consX, 0.34, consZ);
-    g.add(consBase);
-
-    const clearGlassMat = new THREE.MeshStandardMaterial({
-      color: 0xe6f8eb,
-      roughness: 0.08,
-      metalness: 0.22,
-      transparent: true,
-      opacity: 0.32,
-      depthWrite: false,
-    });
-    const glassBody = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.82, 1.4), clearGlassMat);
-    glassBody.position.set(consX, 0.89, consZ);
-    g.add(glassBody);
-
-    // Pitched Glass Conservatory Roof
-    const glassRoof = new THREE.Mesh(new THREE.ConeGeometry(0.84, 0.38, 4), clearGlassMat);
-    glassRoof.rotation.y = Math.PI / 4;
-    glassRoof.scale.set(0.8, 1, 1.25);
-    glassRoof.position.set(consX, 1.49, consZ);
-    g.add(glassRoof);
-
-    // Crisp Dark-Iron Conservatory Framing Ribs (InstancedMesh)
-    const ironPostInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.045, 0.86, 0.045), darkIronMat, 6);
-    const cPosts: Array<[number, number]> = [
-      [consX - 0.44, consZ - 0.7],
-      [consX + 0.44, consZ - 0.7],
-      [consX + 0.44, consZ],
-      [consX + 0.44, consZ + 0.7],
-      [consX - 0.44, consZ + 0.7],
-      [consX - 0.44, consZ],
-    ];
-    cPosts.forEach(([px, pz], i) => {
-      dummy.position.set(px, 0.9, pz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      ironPostInst.setMatrixAt(i, dummy.matrix);
-    });
-    ironPostInst.instanceMatrix.needsUpdate = true;
-    g.add(ironPostInst);
-
-    const consTopFrame = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.05, 1.46), darkIronMat);
-    consTopFrame.position.set(consX, 1.32, consZ);
-    g.add(consTopFrame);
-
-    // Wooden Potting Bench & 4 Terracotta Potted Culinary Herbs Visible Inside!
-    const potBench = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.06, 1.24), cedarMat);
-    potBench.position.set(consX, 0.62, consZ);
-    g.add(potBench);
-
-    const potMat = mat(0xb85a38, 0.8);
-    const herbMat1 = mat(0x4c8d52, 0.82, 0.02, 0x2f5f35, 0.14);
-    const herbMat2 = mat(0x69a864, 0.8, 0.02, 0x3b7040, 0.14);
-    for (let h = 0; h < 4; h++) {
-      const hz = consZ - 0.44 + h * 0.29;
-      const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.065, 0.14, 8), potMat);
-      pot.position.set(consX + (h % 2 === 0 ? 0.06 : -0.06), 0.72, hz);
-      g.add(pot);
-
-      const foliage = new THREE.Mesh(new THREE.DodecahedronGeometry(0.14, 1), h % 2 === 0 ? herbMat1 : herbMat2);
-      foliage.position.set(consX + (h % 2 === 0 ? 0.06 : -0.06), 0.86, hz);
-      g.add(foliage);
-    }
-
-    // Front Cedar Trellis Pergola with Horizontal Slats & Climbing Greenery
-    for (const px of [-1.22, 0.58]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 1.38, 7), cedarMat);
-      post.position.set(px, 0.89, 1.36);
-      post.castShadow = true;
-      g.add(post);
-    }
-    const pergHeader = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.09, 0.1), cedarMat);
-    pergHeader.position.set(-0.32, 1.56, 1.36);
-    g.add(pergHeader);
-
-    const slatInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, 0.06, 0.56), cedarMat, 5);
-    for (let k = 0; k < 5; k++) {
-      dummy.position.set(-1.12 + k * 0.4, 1.61, 1.15);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      slatInst.setMatrixAt(k, dummy.matrix);
-    }
-    slatInst.instanceMatrix.needsUpdate = true;
-    g.add(slatInst);
-
-    const vineClusters: Array<[number, number, number, number, boolean]> = [
-      [-1.18, 1.58, 1.35, 0.14, true],
-      [-0.98, 1.63, 1.34, 0.12, false],
-      [-0.78, 1.61, 1.35, 0.1, true],
-      [-1.22, 1.34, 1.36, 0.11, false],
-      [-1.2, 1.12, 1.36, 0.09, true],
-    ];
-    for (const [vx, vy, vz, vr, alt] of vineClusters) {
-      const tuft = new THREE.Mesh(new THREE.DodecahedronGeometry(vr, 1), alt ? herbMat1 : herbMat2);
-      tuft.position.set(vx, vy, vz);
-      g.add(tuft);
-    }
-
-    g.position.set(...place.pos);
-    g.rotation.y = place.rotY;
-    tagGroup(g, 'kitchen');
-    scene.add(g);
-    groups.kitchen = g;
-  }
-
-  // =========================================================================
-  // 5. EMBER SMOKE & FLAVOR HQ — KILN-RED SMOKEHOUSE & GROUNDED OFFSET SMOKER
+  // 4. EMBER SMOKE & FLAVOR HQ — KILN-RED SMOKEHOUSE & GROUNDED OFFSET SMOKER
   // =========================================================================
   {
     const place = getPlacement('restaurant');

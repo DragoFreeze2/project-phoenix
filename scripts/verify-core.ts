@@ -35,9 +35,19 @@ import {
   searchLocalWholeFoods,
   sumMealMacros,
 } from '../src/services/foodLookup.ts';
+import {
+  AZKAR_CATEGORIES,
+  HADITH_COLLECTIONS,
+  JUZ_LIST,
+  SURAH_LIST,
+  computeQuranStreak,
+  doesSpeechMatchAyah,
+  parseTajweedText,
+  stripTajweedMarkup,
+} from '../src/services/masjidApi.ts';
 
 async function runChecks() {
-  const TOTAL_GROUPS = 7;
+  const TOTAL_GROUPS = 8;
   let passedGroups = 0;
 
   // 1. Erbil prayer schedule offsets + Qibla + Asia/Baghdad timezone formatting + all 4 solar phases
@@ -120,7 +130,7 @@ async function runChecks() {
       '',
       'gemini-2.5-flash'
     );
-    assert.equal(recipeRes.destination, 'kitchen', 'Recipe Reel should route to Kitchen');
+    assert.equal(recipeRes.destination, 'gym', 'Recipe Reel should route to Gym Nutrition');
 
     const aiRes = classifyLinkHeuristic(
       'https://www.instagram.com/reel/xyz999/',
@@ -139,8 +149,8 @@ async function runChecks() {
       const res = classifyLinkHeuristic('https://www.instagram.com/reel/foodtest/', caption);
       assert.equal(
         res.destination,
-        'kitchen',
-        `Food reel "${caption}" should route to kitchen, got ${res.destination}`
+        'gym',
+        `Food reel "${caption}" should route to gym, got ${res.destination}`
       );
     }
 
@@ -453,6 +463,39 @@ async function runChecks() {
     assert.ok(total.protein >= 23 && total.protein <= 26, `Expected ~24g protein, got ${total.protein}`);
     assert.ok(total.carbs >= 56 && total.carbs <= 60, `Expected ~58g carbs, got ${total.carbs}`);
     assert.ok(total.fat >= 28 && total.fat <= 31, `Expected ~30g fat, got ${total.fat}`);
+
+    passedGroups += 1;
+  }
+
+  // 8. Masjid: 114-Surah / 30-Juz Catalog, Tajweed Parser, Arabic Speech Matcher, Streak & Arabic Hadith
+  {
+    assert.equal(SURAH_LIST.length, 114, 'Quran catalog must include all 114 Surahs');
+    assert.equal(JUZ_LIST.length, 30, 'Quran catalog must include all 30 Juz');
+    assert.equal(SURAH_LIST[0].startPage, 1, 'Al-Fatihah must start on page 1');
+    assert.equal(SURAH_LIST[113].startPage, 604, 'An-Nas must end on page 604');
+    assert.equal(HADITH_COLLECTIONS.length, 6, 'Kutub al-Sittah must include all 6 authentic Arabic collections');
+    assert.ok(AZKAR_CATEGORIES.length >= 4, 'Azkar must include Morning, Evening, After-Prayer, and Sleep');
+
+    const rawTajweed = 'بِسْمِ [h:1[ٱ]للَّهِ [h:2[ٱ][l[ل]رَّحْمَ[n[ـٰ]نِ [h:3[ٱ][l[ل]رَّح[p[ِي]مِ';
+    const segs = parseTajweedText(rawTajweed);
+    assert.ok(segs.some((s) => s.rule === 'madd'), 'Tajweed parser must detect madd rules');
+    const plain = stripTajweedMarkup(rawTajweed);
+    assert.ok(!plain.includes('[') && plain.includes('بِسْمِ'), 'stripTajweedMarkup must output clean Arabic text');
+
+    assert.equal(
+      doesSpeechMatchAyah('بسم الله الرحمن الرحيم', plain),
+      true,
+      'Arabic speech matcher must match recited Al-Fatihah ayah 1'
+    );
+    assert.equal(
+      doesSpeechMatchAyah('قل هو الله احد', plain),
+      false,
+      'Arabic speech matcher must not false-match unrelated verses'
+    );
+
+    const streak = computeQuranStreak(['2026-11-27', '2026-11-28', '2026-11-30'], '2026-11-30');
+    assert.equal(streak.current, 1, 'Current streak should be 1 day after 1-day gap');
+    assert.equal(streak.longest, 2, 'Longest streak should track 2 consecutive days');
 
     passedGroups += 1;
   }

@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
-  ChefHat,
   Compass,
   Dumbbell,
   Flame,
@@ -21,7 +20,6 @@ import { CityCanvas, type BuildingMarkerInfo } from './components/CityCanvas';
 import { DataCenterPanel } from './components/buildings/DataCenterPanel';
 import { DojoPanel } from './components/buildings/DojoPanel';
 import { GymPanel } from './components/buildings/GymPanel';
-import { KitchenPanel } from './components/buildings/KitchenPanel';
 import { MasjidPanel } from './components/buildings/MasjidPanel';
 import { RestaurantPanel } from './components/buildings/RestaurantPanel';
 import { TownHallPanel } from './components/buildings/TownHallPanel';
@@ -76,7 +74,7 @@ const BUILDINGS: BuildingMeta[] = [
     id: 'masjid',
     shortName: 'Masjid',
     fullName: 'The Masjid',
-    subtitle: 'Prayer times with custom per-prayer minute offsets',
+    subtitle: 'Prayer times, Tajweed Mushaf, Azkar, Qibla & Hadith',
     icon: Landmark,
   },
   {
@@ -85,13 +83,6 @@ const BUILDINGS: BuildingMeta[] = [
     fullName: 'Iron Loft Gym',
     subtitle: 'Workouts, nutrition, Apple Health & photos',
     icon: Dumbbell,
-  },
-  {
-    id: 'kitchen',
-    shortName: 'Kitchen',
-    fullName: 'The Kitchen',
-    subtitle: 'Daily macros & personal video recipe vault',
-    icon: ChefHat,
   },
   {
     id: 'restaurant',
@@ -281,7 +272,6 @@ const PhoenixAppShell: React.FC = () => {
   const todayPromises = state.promises.filter((p) => p.date === todayKey);
   const keptPromises = todayPromises.filter((p) => p.status === 'kept').length;
   const stepsToday = state.dailySteps[todayKey] ?? 0;
-  const todayCals = state.foodEntries.filter((f) => f.date === todayKey).reduce((s, f) => s + f.calories, 0);
   const openRestTasks = state.restaurantTasks.filter((t) => !t.done).length;
 
   const markers: BuildingMarkerInfo[] = useMemo(
@@ -314,17 +304,6 @@ const PhoenixAppShell: React.FC = () => {
         color: 'var(--accent-gym)',
       },
       {
-        id: 'kitchen',
-        name: 'Kitchen',
-        meta:
-          todayCals > 0
-            ? `${todayCals} kcal`
-            : state.recipes.length > 0
-              ? `${state.recipes.length} ${state.recipes.length === 1 ? 'recipe' : 'recipes'}`
-              : '',
-        color: 'var(--accent-kitchen)',
-      },
-      {
         id: 'restaurant',
         name: 'ESF BBQ',
         meta: openRestTasks > 0 ? `${openRestTasks} open` : '',
@@ -349,8 +328,6 @@ const PhoenixAppShell: React.FC = () => {
       prayerSchedule,
       stepsToday,
       state.workouts.length,
-      todayCals,
-      state.recipes.length,
       openRestTasks,
       inboxCount,
       state.aiProjects.length,
@@ -425,23 +402,13 @@ const PhoenixAppShell: React.FC = () => {
       case 'townhall':
         return <TownHallPanel />;
       case 'masjid':
-        return <MasjidPanel now={now} />;
+        return <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />;
       case 'gym':
         return (
           <GymPanel
             onOpenPhoenixAI={(prompt) => {
               setAiPrefill(prompt);
               setAiOpen(true);
-            }}
-          />
-        );
-      case 'kitchen':
-        return (
-          <KitchenPanel
-            onOpenShareRouter={() => {
-              setShareInitUrl('');
-              setShareInitNote('');
-              setShareOpen(true);
             }}
           />
         );
@@ -592,7 +559,7 @@ const PhoenixAppShell: React.FC = () => {
         </button>
       </div>
 
-      {/* Zero-Overflow 7-Column Bottom City Dock */}
+      {/* Zero-Overflow 6-Column Bottom City Dock */}
       <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
         <div className="bottom-dock">
           {BUILDINGS.map((b) => {
@@ -629,7 +596,7 @@ const PhoenixAppShell: React.FC = () => {
       {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${activeMeta?.id === 'gym' ? 'caliber-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
+        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
         style={sheetDragStyle}
         aria-label={activeMeta ? activeMeta.fullName : 'Building panel'}
         aria-hidden={!isSheetOpen}
@@ -653,6 +620,19 @@ const PhoenixAppShell: React.FC = () => {
                 setAiOpen(true);
               }}
             />
+          </>
+        ) : activeMeta?.id === 'masjid' ? (
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />
           </>
         ) : (
           <>

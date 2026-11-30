@@ -487,7 +487,6 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       townhall: 0,
       masjid: 0,
       gym: 0,
-      kitchen: 0,
       restaurant: 0,
       datacenter: 0,
       dojo: 0,

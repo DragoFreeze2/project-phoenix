@@ -134,15 +134,6 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     ringRadius: 2.55,
   },
   {
-    id: 'kitchen',
-    pos: [-3.2, 0, 6.6],
-    rotY: 0.48,
-    labelHeight: 2.45,
-    focusTargetY: 1.4,
-    focusOffset: [2.7, 3.2, 5.8],
-    ringRadius: 2.35,
-  },
-  {
     id: 'dojo',
     pos: [-7.3, 0, 0.9],
     rotY: 1.15,

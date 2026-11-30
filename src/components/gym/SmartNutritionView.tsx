@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronDown,
+  ChevronUp,
   Globe,
   Plus,
   ScanBarcode,
@@ -37,6 +39,13 @@ interface SmartNutritionViewProps {
   onSaveTargets: (targets: NutritionTargets) => void;
 }
 
+const MEAL_SLOTS: Array<{ id: FoodEntry['meal']; label: string }> = [
+  { id: 'breakfast', label: 'Breakfast' },
+  { id: 'lunch', label: 'Lunch' },
+  { id: 'dinner', label: 'Dinner' },
+  { id: 'snack', label: 'Snacks' },
+];
+
 export const SmartNutritionView: React.FC<SmartNutritionViewProps> = ({
   todayKey,
   todayFoods,
@@ -54,6 +63,12 @@ export const SmartNutritionView: React.FC<SmartNutritionViewProps> = ({
   const [mode, setMode] = useState<'overview' | 'builder' | 'scanner'>(initialMode);
   const [mealType, setMealType] = useState<FoodEntry['meal']>('lunch');
   const [showTargetsForm, setShowTargetsForm] = useState(false);
+  const [expandedMeals, setExpandedMeals] = useState<Record<FoodEntry['meal'], boolean>>({
+    breakfast: true,
+    lunch: true,
+    dinner: true,
+    snack: true,
+  });
 
   // Targets draft
   const [targetCalDraft, setTargetCalDraft] = useState<string | null>(null);
@@ -346,66 +361,138 @@ export const SmartNutritionView: React.FC<SmartNutritionViewProps> = ({
     setShowTargetsForm(false);
   };
 
+  const goalKcal = Math.max(1, nutritionTargets.calories);
+  const consumedKcal = todayMacros.calories;
+  const remainingKcal = goalKcal - consumedKcal;
+  const consumedPct = Math.min(1, consumedKcal / goalKcal);
+  const remainingPct = Math.max(0, Math.min(1, remainingKcal / goalKcal));
+
+  // Cronometer-style 8 tappable water glasses (each glass = 1/8 of daily water goal)
+  const WATER_GLASSES = 8;
+  const glassLiters = Math.max(0.15, nutritionTargets.waterLiters / WATER_GLASSES);
+  const filledGlasses = Math.min(WATER_GLASSES, Math.round(waterToday / glassLiters));
+  const waterPct = Math.min(100, Math.round((waterToday / Math.max(0.1, nutritionTargets.waterLiters)) * 100));
+  const waterMl = Math.round(waterToday * 1000);
+  const waterGoalMl = Math.round(nutritionTargets.waterLiters * 1000);
+
+  const handleTapWaterGlass = (glassIndex: number) => {
+    // Tapping the current last filled glass empties that 1 glass; otherwise fills up to glassIndex + 1
+    const nextCount = glassIndex + 1 === filledGlasses ? glassIndex : glassIndex + 1;
+    const nextLiters = Number((nextCount * glassLiters).toFixed(2));
+    onAddWater(nextLiters - waterToday);
+  };
+
+  const RING_R = 34;
+  const RING_C = 2 * Math.PI * RING_R;
+
   return (
     <>
-      {/* Today's Macro Summary Card */}
+      {/* Cronometer-Style Energy Summary Card (3 Circular Rings + Macro Bars) */}
       <div className="cal-card">
         <div className="cal-row-between">
-          <div>
-            <h3 className="cal-card-title">Today&apos;s Nutrition</h3>
-            <p className="cal-card-sub">
-              {todayMacros.calories} / {nutritionTargets.calories} kcal
-            </p>
-          </div>
+          <span className="cal-section-eyebrow" style={{ margin: 0, letterSpacing: '0.07em', textTransform: 'uppercase' }}>
+            Energy Summary
+          </span>
           <button
             type="button"
             className="cal-text-btn"
             onClick={() => setShowTargetsForm((v) => !v)}
           >
-            {showTargetsForm ? 'Close' : 'Targets'}
+            {showTargetsForm ? 'Close' : 'Target ⇄'}
           </button>
         </div>
 
-        {(
-          [
-            { label: 'Calories', cur: todayMacros.calories, goal: nutritionTargets.calories, unit: 'kcal', color: '#5ea0ff' },
-            { label: 'Protein', cur: todayMacros.protein, goal: nutritionTargets.protein, unit: 'g', color: '#28c273' },
-            { label: 'Carbs', cur: todayMacros.carbs, goal: nutritionTargets.carbs, unit: 'g', color: '#f59842' },
-            { label: 'Fat', cur: todayMacros.fat, goal: nutritionTargets.fat, unit: 'g', color: '#c084fc' },
-          ] as const
-        ).map((m) => {
-          const pct = Math.min(100, Math.round((m.cur / Math.max(1, m.goal)) * 100));
-          return (
-            <div key={m.label} className="cal-macro-row">
-              <div className="cal-row-between" style={{ fontSize: 13 }}>
-                <span style={{ fontWeight: 600, color: 'var(--cal-ink)' }}>{m.label}</span>
-                <span className="cal-muted-text">
-                  {m.cur} / {m.goal} {m.unit}
-                </span>
-              </div>
-              <div className="cal-bar-track">
-                <div className="cal-bar-fill" style={{ width: `${pct}%`, background: m.color }} />
-              </div>
-            </div>
-          );
-        })}
+        <div className="cal-energy-rings">
+          {/* Ring 1: Consumed */}
+          <div className="cal-energy-ring-item">
+            <svg viewBox="0 0 84 84" className="cal-ring-svg" aria-hidden="true">
+              <circle cx="42" cy="42" r={RING_R} className="cal-ring-track" />
+              {consumedPct > 0 && (
+                <circle
+                  cx="42"
+                  cy="42"
+                  r={RING_R}
+                  className="cal-ring-arc"
+                  stroke="#28c273"
+                  strokeDasharray={`${consumedPct * RING_C} ${RING_C}`}
+                  transform="rotate(-90 42 42)"
+                />
+              )}
+              <text x="42" y="40" textAnchor="middle" className="cal-ring-val">{consumedKcal}</text>
+              <text x="42" y="54" textAnchor="middle" className="cal-ring-unit">kcal</text>
+            </svg>
+            <span className="cal-ring-label">Consumed</span>
+          </div>
 
-        <div className="cal-row-between" style={{ paddingTop: 10, borderTop: '1px solid var(--cal-line)' }}>
-          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--cal-ink)' }}>
-            Water: {waterToday.toFixed(2)} / {nutritionTargets.waterLiters} L
-          </span>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <button type="button" className="cal-soft-pill-btn" onClick={() => onAddWater(0.25)}>
-              +250 ml
-            </button>
-            <button type="button" className="cal-soft-pill-btn" onClick={() => onAddWater(0.5)}>
-              +500 ml
-            </button>
+          {/* Ring 2: Daily Target */}
+          <div className="cal-energy-ring-item">
+            <svg viewBox="0 0 84 84" className="cal-ring-svg" aria-hidden="true">
+              <circle cx="42" cy="42" r={RING_R} className="cal-ring-track" />
+              <circle
+                cx="42"
+                cy="42"
+                r={RING_R}
+                className="cal-ring-arc"
+                stroke="#5ea0ff"
+                strokeDasharray={`${RING_C * 0.88} ${RING_C}`}
+                transform="rotate(-90 42 42)"
+              />
+              <text x="42" y="40" textAnchor="middle" className="cal-ring-val">{goalKcal}</text>
+              <text x="42" y="54" textAnchor="middle" className="cal-ring-unit">kcal</text>
+            </svg>
+            <span className="cal-ring-label">Target</span>
+          </div>
+
+          {/* Ring 3: Remaining */}
+          <div className="cal-energy-ring-item">
+            <svg viewBox="0 0 84 84" className="cal-ring-svg" aria-hidden="true">
+              <circle cx="42" cy="42" r={RING_R} className="cal-ring-track" />
+              <circle
+                cx="42"
+                cy="42"
+                r={RING_R}
+                className="cal-ring-arc"
+                stroke={remainingKcal < 0 ? '#f44348' : '#34d399'}
+                strokeDasharray={`${(remainingKcal < 0 ? 1 : remainingPct) * RING_C} ${RING_C}`}
+                transform="rotate(-90 42 42)"
+              />
+              <text x="42" y="40" textAnchor="middle" className="cal-ring-val">
+                {remainingKcal < 0 ? `+${Math.abs(remainingKcal)}` : remainingKcal}
+              </text>
+              <text x="42" y="54" textAnchor="middle" className="cal-ring-unit">kcal</text>
+            </svg>
+            <span className="cal-ring-label" style={remainingKcal < 0 ? { color: '#ff6b70' } : undefined}>
+              {remainingKcal < 0 ? 'Over' : 'Remaining'}
+            </span>
           </div>
         </div>
 
+        {/* Compact Macro Progress Bars (Protein / Carbs / Fat) */}
+        <div className="cal-grid-3" style={{ gap: 10 }}>
+          {(
+            [
+              { label: 'Protein', cur: todayMacros.protein, goal: nutritionTargets.protein, color: '#28c273' },
+              { label: 'Carbs', cur: todayMacros.carbs, goal: nutritionTargets.carbs, color: '#f59842' },
+              { label: 'Fat', cur: todayMacros.fat, goal: nutritionTargets.fat, color: '#c084fc' },
+            ] as const
+          ).map((m) => {
+            const pct = Math.min(100, Math.round((m.cur / Math.max(1, m.goal)) * 100));
+            return (
+              <div key={m.label} className="cal-macro-row">
+                <div className="cal-row-between" style={{ fontSize: 11.5 }}>
+                  <span style={{ fontWeight: 700, color: 'var(--cal-ink)' }}>{m.label}</span>
+                  <span className="cal-tiny-date">{m.cur}/{m.goal}g</span>
+                </div>
+                <div className="cal-bar-track">
+                  <div className="cal-bar-fill" style={{ width: `${pct}%`, background: m.color }} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
         {showTargetsForm && (
-          <form className="cal-stack" style={{ gap: 10, paddingTop: 10 }} onSubmit={handleTargetsSubmit}>
+          <form className="cal-stack" style={{ gap: 10, paddingTop: 10, borderTop: '1px solid var(--cal-line)' }} onSubmit={handleTargetsSubmit}>
             <div className="cal-grid-2">
               <label className="cal-field">
                 <span className="cal-field-label">Calories (kcal)</span>
@@ -459,6 +546,85 @@ export const SmartNutritionView: React.FC<SmartNutritionViewProps> = ({
             </button>
           </form>
         )}
+      </div>
+
+      {/* Cronometer-Style Tappable Water Glasses Card (IMG_3239) */}
+      <div className="cal-card" style={{ gap: 12 }}>
+        <div className="cal-row-between">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="cal-icon-quiet"
+              aria-label="Add one glass of water"
+              style={{ color: '#38bdf8' }}
+              onClick={() => onAddWater(Number(glassLiters.toFixed(2)))}
+            >
+              <Plus size={18} aria-hidden="true" />
+            </button>
+            <div>
+              <strong style={{ display: 'block', fontSize: 15, color: 'var(--cal-ink)' }}>Water</strong>
+              <span className="cal-tiny-date">
+                {waterMl} / {waterGoalMl} ml
+              </span>
+            </div>
+          </div>
+          <span className="cal-tiny-date" style={{ fontWeight: 700, color: '#38bdf8' }}>
+            {waterPct}%
+          </span>
+        </div>
+
+        <div className="cal-water-glasses" role="group" aria-label="Water intake glasses">
+          {Array.from({ length: WATER_GLASSES }, (_, idx) => {
+            const isFilled = idx < filledGlasses;
+            const isNext = idx === filledGlasses;
+            return (
+              <button
+                key={idx}
+                type="button"
+                className={`cal-water-glass-btn ${isFilled ? 'filled' : ''}`}
+                aria-label={`Set water to ${idx + 1} of ${WATER_GLASSES} glasses`}
+                aria-pressed={isFilled}
+                onClick={() => handleTapWaterGlass(idx)}
+              >
+                <svg viewBox="0 0 32 42" className="cal-glass-svg" aria-hidden="true">
+                  {isFilled && (
+                    <path
+                      d="M5.5 11 L26.5 11 L24 38 L8 38 Z"
+                      fill="rgba(56, 189, 248, 0.42)"
+                    />
+                  )}
+                  <path
+                    d="M3 4 L29 4 L25.5 39 L6.5 39 Z"
+                    fill="none"
+                    stroke={isFilled || isNext ? '#38bdf8' : 'rgba(148, 163, 184, 0.45)'}
+                    strokeWidth="2.2"
+                    strokeLinejoin="round"
+                  />
+                  {isNext && (
+                    <path
+                      d="M16 15 V27 M10 21 H22"
+                      stroke="#38bdf8"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                    />
+                  )}
+                </svg>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="cal-water-summary-bar">
+          <div className="cal-row-between" style={{ fontSize: 12.5 }}>
+            <span style={{ fontWeight: 600, color: 'var(--cal-ink)' }}>
+              Total Water · <span className="cal-muted-text">{waterToday.toFixed(2)} L</span>
+            </span>
+            <span className="cal-tiny-date">{waterPct}%</span>
+          </div>
+          <div className="cal-bar-track">
+            <div className="cal-bar-fill" style={{ width: `${waterPct}%`, background: '#38bdf8' }} />
+          </div>
+        </div>
       </div>
 
       {/* Zero-Manual-Math Action Bar: Scan Barcode OR Build Meal */}
@@ -858,35 +1024,81 @@ export const SmartNutritionView: React.FC<SmartNutritionViewProps> = ({
         </div>
       )}
 
-      {/* Today's Food Log */}
-      <div className="cal-card">
-        <h3 className="cal-card-title">Logged Today ({todayFoods.length})</h3>
-        {todayFoods.length === 0 ? (
-          <p className="cal-muted-text" style={{ margin: '4px 0 0' }}>
-            Scan a barcode or build a meal (eggs + rice + oil) above — calories &amp; macros calculate automatically.
-          </p>
-        ) : (
-          <div className="cal-hairline-list">
-            {todayFoods.map((f) => (
-              <div key={f.id} className="cal-hairline-row">
-                <div>
-                  <strong style={{ display: 'block', fontSize: 14.5, color: 'var(--cal-ink)' }}>{f.name}</strong>
-                  <span className="cal-tiny-date">
-                    {f.meal} · {f.calories} kcal · P {f.protein}g · C {f.carbs}g · F {f.fat}g
-                  </span>
+      {/* Cronometer-Style Collapsible Meal Slots (IMG_3239) */}
+      <div className="cal-stack" style={{ gap: 10 }}>
+        {MEAL_SLOTS.map((slot) => {
+          const items = todayFoods.filter((f) => f.meal === slot.id);
+          const slotKcal = items.reduce((s, f) => s + f.calories, 0);
+          const isOpen = expandedMeals[slot.id];
+          return (
+            <div key={slot.id} className="cal-card cal-meal-slot-card">
+              <div className="cal-row-between">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="cal-icon-quiet"
+                    aria-label={`Add food to ${slot.label}`}
+                    style={{ color: 'var(--cal-blue)' }}
+                    onClick={() => {
+                      setMealType(slot.id);
+                      switchMode('builder');
+                    }}
+                  >
+                    <Plus size={18} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="cal-plain-btn"
+                    style={{ textAlign: 'left' }}
+                    onClick={() =>
+                      setExpandedMeals((prev) => ({ ...prev, [slot.id]: !prev[slot.id] }))
+                    }
+                  >
+                    <strong style={{ fontSize: 15, color: 'var(--cal-ink)' }}>{slot.label}</strong>
+                    {slotKcal > 0 && (
+                      <span className="cal-tiny-date" style={{ marginLeft: 8 }}>
+                        {slotKcal} kcal
+                      </span>
+                    )}
+                  </button>
                 </div>
                 <button
                   type="button"
                   className="cal-icon-quiet"
-                  aria-label={`Delete ${f.name}`}
-                  onClick={() => onDeleteFood(f.id)}
+                  aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${slot.label}`}
+                  onClick={() =>
+                    setExpandedMeals((prev) => ({ ...prev, [slot.id]: !prev[slot.id] }))
+                  }
                 >
-                  <Trash2 size={14} aria-hidden="true" />
+                  {isOpen ? <ChevronUp size={17} aria-hidden="true" /> : <ChevronDown size={17} aria-hidden="true" />}
                 </button>
               </div>
-            ))}
-          </div>
-        )}
+
+              {isOpen && items.length > 0 && (
+                <div className="cal-hairline-list" style={{ paddingTop: 4 }}>
+                  {items.map((f) => (
+                    <div key={f.id} className="cal-hairline-row" style={{ padding: '8px 0' }}>
+                      <div>
+                        <strong style={{ display: 'block', fontSize: 14, color: 'var(--cal-ink)' }}>{f.name}</strong>
+                        <span className="cal-tiny-date">
+                          {f.calories} kcal · P {f.protein}g · C {f.carbs}g · F {f.fat}g
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="cal-icon-quiet"
+                        aria-label={`Delete ${f.name}`}
+                        onClick={() => onDeleteFood(f.id)}
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </>
   );

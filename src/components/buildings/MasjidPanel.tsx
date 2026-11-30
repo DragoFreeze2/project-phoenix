@@ -1,465 +1,472 @@
-import React, { useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Compass, MapPin, RotateCcw } from 'lucide-react';
-import { usePhoenix } from '../../store/phoenixContext';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  computePrayerSchedule,
-  DEFAULT_PRAYER_TIMEZONE,
-  formatTime12h,
-  PRAYER_METHOD_LABELS,
-} from '../../services/prayers';
+  BookOpen,
+  BookText,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Compass,
+  HandHeart,
+  MapPin,
+  Moon,
+  SlidersHorizontal,
+  Sun,
+  Sunrise,
+  Sunset,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { formatHijriDate } from '../../services/masjidApi';
+import { computePrayerSchedule } from '../../services/prayers';
+import { usePhoenix } from '../../store/phoenixContext';
 import type { PrayerMethodKey, PrayerName } from '../../types/phoenix';
-import { clampNumber } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
+import { AzkarView } from '../masjid/AzkarView';
+import { HadithLibraryView } from '../masjid/HadithLibraryView';
+import { QiblaCompassView } from '../masjid/QiblaCompassView';
+import { QuranMushafView } from '../masjid/QuranMushafView';
 
-export const MasjidPanel: React.FC<{ now: Date }> = ({ now }) => {
+interface MasjidPanelProps {
+  now: Date;
+  onClose?: () => void;
+}
+
+type MasjidScreen = 'home' | 'quran' | 'azkar' | 'qibla' | 'hadith';
+
+const METHODS: Array<{ key: PrayerMethodKey; label: string }> = [
+  { key: 'MuslimWorldLeague', label: 'Muslim World League (Erbil / Iraq)' },
+  { key: 'UmmAlQura', label: 'Umm Al-Qura (Makkah)' },
+  { key: 'Egyptian', label: 'Egyptian General Authority' },
+  { key: 'Turkey', label: 'Diyanet (Turkey)' },
+  { key: 'Dubai', label: 'Dubai / Gulf' },
+  { key: 'Karachi', label: 'Karachi' },
+  { key: 'NorthAmerica', label: 'ISNA (North America)' },
+];
+
+const PRAYER_ICONS: Record<PrayerName, React.FC<{ size?: number; className?: string }>> = {
+  fajr: Sunrise,
+  sunrise: Sun,
+  dhuhr: Sun,
+  asr: Sun,
+  maghrib: Sunset,
+  isha: Moon,
+};
+
+function toDateKey(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatHmsCountdown(msRemaining: number): string {
+  const totalSec = Math.max(0, Math.floor(msRemaining / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+
+export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const { state, todayKey, updateState } = usePhoenix();
-  const [locStatus, setLocStatus] = useState('');
+  const [screen, setScreen] = useState<MasjidScreen>('home');
+  const [dayOffset, setDayOffset] = useState(0);
   const [showSettings, setShowSettings] = useState(false);
+  const [liveNow, setLiveNow] = useState(() => now);
 
-  // Non-snapping local draft overrides for coordinates & IANA timezone
-  const [latOverride, setLatDraft] = useState<string | null>(null);
-  const [lonOverride, setLonDraft] = useState<string | null>(null);
-  const [tzOverride, setTzDraft] = useState<string | null>(null);
-  const latDraft = latOverride ?? String(state.prayerSettings.latitude);
-  const lonDraft = lonOverride ?? String(state.prayerSettings.longitude);
-  const tzDraft = tzOverride ?? (state.prayerSettings.timeZone ?? DEFAULT_PRAYER_TIMEZONE);
+  // Live 1-second tick for crisp HH:MM:SS countdown on the Masjid Home screen (IMG_3259)
+  useEffect(() => {
+    const id = window.setInterval(() => setLiveNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
-  const schedule = computePrayerSchedule(state.prayerSettings, now);
-  const prayedToday = state.prayersCompleted[todayKey] ?? [];
-  const activeTimeZone = schedule.timeZone;
+  const viewedDate = useMemo(() => {
+    const d = new Date(liveNow);
+    d.setDate(d.getDate() + dayOffset);
+    return d;
+  }, [liveNow, dayOffset]);
 
-  const togglePrayed = (key: PrayerName) => {
-    const wasDone = prayedToday.includes(key);
-    if (!wasDone) playWarmChime(state.settings.soundEnabled);
+  const viewedDateKey = toDateKey(viewedDate);
+  const hijriLabel = useMemo(() => formatHijriDate(viewedDate), [viewedDate]);
+
+  const todaySchedule = useMemo(
+    () => computePrayerSchedule(state.prayerSettings, liveNow),
+    [state.prayerSettings, liveNow]
+  );
+
+  const viewedSchedule = useMemo(
+    () => (dayOffset === 0 ? todaySchedule : computePrayerSchedule(state.prayerSettings, viewedDate)),
+    [dayOffset, todaySchedule, state.prayerSettings, viewedDate]
+  );
+
+  const nextPrayer = todaySchedule.nextPrayer;
+  const countdownHms = nextPrayer
+    ? formatHmsCountdown(nextPrayer.adjustedTime.getTime() - liveNow.getTime())
+    : '00:00:00';
+
+  const completedForDay = state.prayersCompleted[viewedDateKey] ?? [];
+  const cityShort = state.prayerSettings.cityLabel.split(',')[0].trim() || 'Erbil';
+
+  const togglePrayer = (key: PrayerName) => {
+    if (key === 'sunrise') return;
+    playWarmChime(state.settings.soundEnabled);
     updateState((prev) => {
-      const current = prev.prayersCompleted[todayKey] ?? [];
-      const exists = current.includes(key);
+      const list = prev.prayersCompleted[viewedDateKey] ?? [];
+      const exists = list.includes(key);
+      const updated = exists ? list.filter((x) => x !== key) : [...list, key];
       return {
         ...prev,
-        prayersCompleted: {
-          ...prev.prayersCompleted,
-          [todayKey]: exists ? current.filter((p) => p !== key) : [...current, key],
-        },
+        prayersCompleted: { ...prev.prayersCompleted, [viewedDateKey]: updated },
       };
     });
   };
 
   const adjustOffset = (key: PrayerName, delta: number) => {
     updateState((prev) => {
-      const nextVal = clampNumber((prev.prayerSettings.offsets[key] ?? 0) + delta, -60, 60, 0);
+      const next = Math.max(-30, Math.min(30, (prev.prayerSettings.offsets[key] ?? 0) + delta));
       return {
         ...prev,
         prayerSettings: {
           ...prev.prayerSettings,
-          offsets: {
-            ...prev.prayerSettings.offsets,
-            [key]: nextVal,
-          },
+          offsets: { ...prev.prayerSettings.offsets, [key]: next },
         },
       };
     });
   };
 
-  const resetOffsets = () => {
-    updateState((prev) => ({
-      ...prev,
-      prayerSettings: {
-        ...prev.prayerSettings,
-        offsets: { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 },
-      },
-    }));
-  };
+  /* ---------------- Sub-Screens (ONLY the 4 GREEN items from IMG_3259!) ---------------- */
 
-  const commitLatitude = (raw: string) => {
-    const parsed = parseFloat(raw);
-    if (!Number.isFinite(parsed)) {
-      setLatDraft(null);
-      return;
-    }
-    const clamped = Number(clampNumber(parsed, -90, 90, state.prayerSettings.latitude).toFixed(4));
-    setLatDraft(null);
-    updateState((prev) => ({
-      ...prev,
-      prayerSettings: { ...prev.prayerSettings, latitude: clamped },
-    }));
-  };
-
-  const commitLongitude = (raw: string) => {
-    const parsed = parseFloat(raw);
-    if (!Number.isFinite(parsed)) {
-      setLonDraft(null);
-      return;
-    }
-    const clamped = Number(clampNumber(parsed, -180, 180, state.prayerSettings.longitude).toFixed(4));
-    setLonDraft(null);
-    updateState((prev) => ({
-      ...prev,
-      prayerSettings: { ...prev.prayerSettings, longitude: clamped },
-    }));
-  };
-
-  const commitTimeZone = (raw: string) => {
-    const trimmed = raw.trim() || DEFAULT_PRAYER_TIMEZONE;
-    setTzDraft(null);
-    updateState((prev) => ({
-      ...prev,
-      prayerSettings: { ...prev.prayerSettings, timeZone: trimmed },
-    }));
-  };
-
-  const detectGps = () => {
-    if (!navigator.geolocation) {
-      setLocStatus('Geolocation is unavailable in this browser.');
-      return;
-    }
-    setLocStatus('Detecting GPS coordinates...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = Number(pos.coords.latitude.toFixed(4));
-        const lon = Number(pos.coords.longitude.toFixed(4));
-        const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_PRAYER_TIMEZONE;
-        setLatDraft(String(lat));
-        setLonDraft(String(lon));
-        setTzDraft(detectedTz);
-        updateState((prev) => ({
-          ...prev,
-          prayerSettings: {
-            ...prev.prayerSettings,
-            cityLabel: `GPS (${lat}, ${lon})`,
-            latitude: lat,
-            longitude: lon,
-            timeZone: detectedTz,
-          },
-        }));
-        setLocStatus('Location updated to your current GPS.');
-      },
-      () => {
-        setLocStatus('Location permission denied — using saved coordinates.');
-      },
-      { enableHighAccuracy: false, timeout: 8000 }
+  if (screen === 'quran') {
+    return (
+      <QuranMushafView
+        todayKey={todayKey}
+        progress={state.quranProgress}
+        onUpdateProgress={(updater) =>
+          updateState((prev) => ({
+            ...prev,
+            quranProgress: updater(prev.quranProgress),
+          }))
+        }
+        onBack={() => setScreen('home')}
+      />
     );
-  };
+  }
 
+  if (screen === 'azkar') {
+    return (
+      <AzkarView
+        todayProgress={state.azkarProgress[todayKey] ?? {}}
+        onIncrement={(dhikrId, target) => {
+          updateState((prev) => {
+            const dayMap = prev.azkarProgress[todayKey] ?? {};
+            const nextVal = Math.min(target, (dayMap[dhikrId] ?? 0) + 1);
+            return {
+              ...prev,
+              azkarProgress: {
+                ...prev.azkarProgress,
+                [todayKey]: { ...dayMap, [dhikrId]: nextVal },
+              },
+            };
+          });
+        }}
+        onResetCategory={(ids) => {
+          updateState((prev) => {
+            const dayMap = { ...(prev.azkarProgress[todayKey] ?? {}) };
+            for (const id of ids) delete dayMap[id];
+            return {
+              ...prev,
+              azkarProgress: { ...prev.azkarProgress, [todayKey]: dayMap },
+            };
+          });
+        }}
+        onBack={() => setScreen('home')}
+      />
+    );
+  }
+
+  if (screen === 'qibla') {
+    return (
+      <QiblaCompassView
+        cityLabel={state.prayerSettings.cityLabel}
+        qiblaDegrees={todaySchedule.qiblaDegrees}
+        onBack={() => setScreen('home')}
+      />
+    );
+  }
+
+  if (screen === 'hadith') {
+    return (
+      <HadithLibraryView
+        favorites={state.hadithFavorites}
+        onToggleFavorite={(fav) => {
+          updateState((prev) => {
+            const exists = prev.hadithFavorites.some((f) => f.id === fav.id);
+            return {
+              ...prev,
+              hadithFavorites: exists
+                ? prev.hadithFavorites.filter((f) => f.id !== fav.id)
+                : [fav, ...prev.hadithFavorites],
+            };
+          });
+        }}
+        onBack={() => setScreen('home')}
+      />
+    );
+  }
+
+  /* =========================================================================
+     MASJID HOME SCREEN (Exact IMG_3259 GREEN elements — ZERO ad/bloat items!)
+     ========================================================================= */
   return (
-    <div className="panel-stack">
-      {/* Atmospheric Next Prayer Hero Card */}
-      <div className="surface-block" style={{ borderColor: 'var(--b-accent-border)' }}>
-        <div className="surface-row">
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div className="meta-row" style={{ marginBottom: 6 }}>
-              <span style={{ fontWeight: 600, color: 'var(--ink-secondary)' }}>{state.prayerSettings.cityLabel}</span>
-              <span className="tag tag-accent mono">{activeTimeZone}</span>
-            </div>
-            <h3 style={{ fontSize: 'var(--text-xl)', lineHeight: 1.15 }}>
-              {schedule.nextPrayer ? schedule.nextPrayer.label : 'Fajr'}
-            </h3>
-            <div className="meta-row" style={{ marginTop: 6 }}>
-              <span className="mono" style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-primary)' }}>
-                {schedule.nextPrayer ? formatTime12h(schedule.nextPrayer.adjustedTime, activeTimeZone) : ''}
-              </span>
-              <span className="tag tag-accent mono">in {schedule.countdownLabel}</span>
-            </div>
-          </div>
+    <div className="cal-shell masjid-shell">
+      <div className="cal-screen masjid-screen" style={{ overflowY: 'auto' }}>
+        {/* Emerald Deep Gradient Prayer Hero (IMG_3259) */}
+        <section className="masjid-hero">
+          <div className="masjid-hero-bar">
+            <span className="masjid-loc-pill">
+              <MapPin size={13} aria-hidden="true" />
+              <span>{cityShort}</span>
+            </span>
 
-          {/* Fully Tokenized Qibla SVG Compass */}
-          <div className="row" style={{ gap: 'var(--sp-3)', flexShrink: 0 }}>
-            <div style={{ textAlign: 'right' }}>
-              <div className="mono" style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--b-accent-text)' }}>
-                {schedule.qiblaDegrees}° {schedule.qiblaCardinal}
-              </div>
-              <div className="meta-row" style={{ justifyContent: 'flex-end', marginTop: 3 }}>
-                <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Qibla</span>
-                <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>
-                  {prayedToday.length}/5
-                </span>
-              </div>
-            </div>
-            <svg width="48" height="48" viewBox="0 0 48 48" aria-label={`Qibla bearing ${schedule.qiblaDegrees} degrees ${schedule.qiblaCardinal}`}>
-              <circle cx="24" cy="24" r="21" fill="none" stroke="var(--b-accent-border)" strokeWidth="1.5" />
-              <circle cx="24" cy="24" r="17" fill="none" stroke="var(--line-subtle)" strokeWidth="1" />
-              <text x="24" y="9.5" textAnchor="middle" fill="var(--ink-muted)" fontSize="7" fontWeight="600">
-                N
-              </text>
-              <g transform={`rotate(${schedule.qiblaDegrees} 24 24)`}>
-                <polygon points="24,8 27.5,24 24,21.5 20.5,24" fill="var(--b-accent)" />
-                <polygon points="24,40 26.5,24 24,26.5 21.5,24" fill="var(--line-strong)" />
-              </g>
-              <circle cx="24" cy="24" r="2.2" fill="var(--ink-primary)" />
-            </svg>
-          </div>
-        </div>
-
-        {/* 7-Day Prayer Consistency Strip */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 6, marginTop: 'var(--sp-4)' }}>
-          {Array.from({ length: 7 }, (_, i) => {
-            const d = new Date(`${todayKey}T12:00:00`);
-            d.setDate(d.getDate() - (6 - i));
-            const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-            const count = (state.prayersCompleted[key] ?? []).length;
-            const dayLabel = d.toLocaleDateString([], { weekday: 'narrow' });
-            return (
-              <div key={key} style={{ textAlign: 'center' }} title={`${key}: ${count}/5 prayers`}>
-                <div
-                  style={{
-                    height: 6,
-                    borderRadius: 4,
-                    background: count === 5 ? 'var(--semantic-ok)' : count > 0 ? 'var(--b-accent)' : 'var(--bg-track)',
-                    marginBottom: 4,
-                  }}
-                />
-                <span
-                  className="mono"
-                  style={{
-                    fontSize: 'var(--text-xs)',
-                    color: key === todayKey ? 'var(--ink-primary)' : 'var(--ink-muted)',
-                  }}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="cal-navy-close"
+                aria-label="Prayer calculation and minute offsets"
+                onClick={() => setShowSettings((v) => !v)}
+              >
+                <SlidersHorizontal size={16} aria-hidden="true" />
+              </button>
+              {onClose && (
+                <button
+                  type="button"
+                  className="cal-navy-close"
+                  aria-label="Return to 3D city"
+                  onClick={onClose}
                 >
-                  {dayLabel} {count}/5
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      </div>
+                  <X size={17} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
 
-      {/* Prayer Timetable Header */}
-      <div className="surface-row">
-        <span className="field-label">Today’s Timetable & Offsets</span>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={resetOffsets}>
-          <RotateCcw size={13} aria-hidden="true" /> Reset offsets
-        </button>
-      </div>
+          <div className="masjid-hero-center">
+            <span className="masjid-next-label">
+              {nextPrayer ? nextPrayer.label.replace(' (Tomorrow)', '') : 'Fajr'}
+            </span>
+            <strong className="masjid-next-time">
+              {nextPrayer ? nextPrayer.adjustedTimeFormatted : '--:--'}
+            </strong>
+            <span className="masjid-next-countdown">
+              Next prayer in <span className="mono">{countdownHms}</span>
+            </span>
+          </div>
+        </section>
 
-      {/* 6-Row Prayer Timetable */}
-      <div className="list-stack">
-        {schedule.prayers.map((p) => {
-          const isNext = schedule.nextPrayer?.key === p.key && !schedule.nextPrayer.label.includes('Tomorrow');
-          const isDone = prayedToday.includes(p.key);
-          const offsetStr = p.offsetMinutes === 0 ? '0m' : `${p.offsetMinutes > 0 ? '+' : ''}${p.offsetMinutes}m`;
-          const adjustedText = formatTime12h(p.adjustedTime, activeTimeZone);
-          const baseText = formatTime12h(p.baseTime, activeTimeZone);
+        {/* Main Obsidian Content Body */}
+        <div className="masjid-home-body">
+          {/* Hijri Date Navigator Bar (IMG_3259) */}
+          <div className="masjid-hijri-bar">
+            <button
+              type="button"
+              className="masjid-hijri-nav"
+              aria-label="Previous day"
+              onClick={() => setDayOffset((d) => d - 1)}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </button>
+            <span className="masjid-hijri-text">{hijriLabel}</span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {dayOffset !== 0 && (
+                <button
+                  type="button"
+                  className="masjid-today-pill"
+                  onClick={() => setDayOffset(0)}
+                >
+                  Today
+                </button>
+              )}
+              <button
+                type="button"
+                className="masjid-hijri-nav"
+                aria-label="Next day"
+                onClick={() => setDayOffset((d) => d + 1)}
+              >
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
 
-          return (
-            <div key={p.key} className={`prayer-row ${isNext ? 'next' : ''}`}>
-              <div className="row" style={{ gap: 'var(--sp-2)', minWidth: 0, flex: 1 }}>
-                {p.isObligatory ? (
-                  <button
-                    type="button"
-                    className="check-hit"
-                    aria-label={`Mark ${p.label} prayed`}
-                    onClick={() => togglePrayed(p.key)}
-                  >
-                    <span className={`check-circle ${isDone ? 'checked' : ''}`}>
-                      {isDone && <Check size={13} aria-hidden="true" />}
-                    </span>
-                  </button>
-                ) : (
-                  <div
-                    style={{
-                      width: 44,
-                      height: 44,
-                      margin: '-9px 0 -9px -9px',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      color: 'var(--ink-muted)',
-                      flexShrink: 0,
-                    }}
-                    aria-hidden="true"
-                  >
-                    <Compass size={16} />
-                  </div>
-                )}
+          {/* 6-Row Prayer Schedule with Right-Side 1-Tap Checkboxes (IMG_3259 GREEN!) */}
+          <div className="masjid-prayer-list">
+            {viewedSchedule.prayers.map((p) => {
+              const Icon = PRAYER_ICONS[p.key];
+              const isSunrise = p.key === 'sunrise';
+              const isDone = completedForDay.includes(p.key);
+              const isUpcoming =
+                dayOffset === 0 && nextPrayer && nextPrayer.key === p.key && !nextPrayer.label.includes('Tomorrow');
 
-                <div style={{ minWidth: 0 }}>
-                  <div className="row" style={{ gap: 8 }}>
-                    <span style={{ fontWeight: 600, fontSize: 'var(--text-base)', color: 'var(--ink-primary)' }}>
-                      {p.label}
+              return (
+                <div
+                  key={p.key}
+                  className={`masjid-prayer-row ${isUpcoming ? 'upcoming' : ''} ${isDone ? 'done' : ''}`}
+                >
+                  <div className="masjid-prayer-left">
+                    <span className={`masjid-prayer-icon ${p.key}`}>
+                      <Icon size={18} />
                     </span>
-                    <span className="arabic-text" style={{ fontSize: 'var(--text-base)', color: 'var(--ink-muted)' }}>
-                      {p.arabic}
-                    </span>
-                  </div>
-                  <div className="meta-row" style={{ marginTop: 2 }}>
-                    <span
-                      className="mono"
-                      style={{
-                        fontSize: 'var(--text-sm)',
-                        fontWeight: 600,
-                        color: isNext ? 'var(--b-accent-text)' : 'var(--ink-secondary)',
-                      }}
-                    >
-                      {adjustedText}
-                    </span>
+                    <span className="masjid-prayer-name">{p.label}</span>
+                    {!isSunrise && (
+                      <Volume2 size={13} style={{ color: '#22c55e', opacity: 0.75 }} aria-hidden="true" />
+                    )}
                     {p.offsetMinutes !== 0 && (
-                      <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                        base {baseText}
+                      <span className="masjid-offset-tag">
+                        {p.offsetMinutes > 0 ? `+${p.offsetMinutes}m` : `${p.offsetMinutes}m`}
                       </span>
                     )}
                   </div>
+
+                  <div className="masjid-prayer-right">
+                    <span className="masjid-prayer-time mono">{p.adjustedTimeFormatted}</span>
+                    <button
+                      type="button"
+                      disabled={isSunrise}
+                      className={`masjid-prayer-check ${isDone ? 'checked' : ''} ${isSunrise ? 'disabled' : ''}`}
+                      aria-label={isSunrise ? 'Sunrise time' : `Mark ${p.label} as prayed`}
+                      aria-pressed={isDone}
+                      onClick={() => togglePrayer(p.key)}
+                    >
+                      {isDone && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
-
-              <div className="offset-stepper" aria-label={`${p.label} minute offset`}>
-                <button
-                  type="button"
-                  className="offset-btn"
-                  aria-label={`Decrease ${p.label} by 1 minute`}
-                  onClick={() => adjustOffset(p.key, -1)}
-                >
-                  −
-                </button>
-                <span className="offset-val">{offsetStr}</span>
-                <button
-                  type="button"
-                  className="offset-btn"
-                  aria-label={`Increase ${p.label} by 1 minute`}
-                  onClick={() => adjustOffset(p.key, 1)}
-                >
-                  +
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Collapsible Location & Calculation Settings */}
-      <div className="panel-section">
-        <button
-          type="button"
-          className="disclosure-bar"
-          aria-expanded={showSettings}
-          onClick={() => setShowSettings((s) => !s)}
-        >
-          <span className="row">
-            <MapPin size={15} color="var(--b-accent-text)" aria-hidden="true" />
-            <span>Location & Calculation Settings</span>
-          </span>
-          {showSettings ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-        </button>
-
-        {showSettings && (
-          <div className="disclosure-body">
-            <div className="surface-row">
-              <span className="field-label">Coordinates & City</span>
-              <button type="button" className="btn btn-primary btn-sm" onClick={detectGps}>
-                <MapPin size={14} aria-hidden="true" /> Use GPS
-              </button>
-            </div>
-            {locStatus && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{locStatus}</div>}
-
-            <label className="field-group">
-              <span className="field-label">City Label</span>
-              <input
-                className="input"
-                value={state.prayerSettings.cityLabel}
-                onChange={(e) =>
-                  updateState((prev) => ({
-                    ...prev,
-                    prayerSettings: { ...prev.prayerSettings, cityLabel: e.target.value },
-                  }))
-                }
-              />
-            </label>
-
-            <div className="grid-2">
-              <label className="field-group">
-                <span className="field-label">Latitude</span>
-                <input
-                  type="number"
-                  step="0.0001"
-                  className="input mono"
-                  value={latDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setLatDraft(val);
-                    const parsed = parseFloat(val);
-                    if (Number.isFinite(parsed) && parsed >= -90 && parsed <= 90) {
-                      updateState((prev) => ({
-                        ...prev,
-                        prayerSettings: { ...prev.prayerSettings, latitude: parsed },
-                      }));
-                    }
-                  }}
-                  onBlur={() => commitLatitude(latDraft)}
-                />
-              </label>
-              <label className="field-group">
-                <span className="field-label">Longitude</span>
-                <input
-                  type="number"
-                  step="0.0001"
-                  className="input mono"
-                  value={lonDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setLonDraft(val);
-                    const parsed = parseFloat(val);
-                    if (Number.isFinite(parsed) && parsed >= -180 && parsed <= 180) {
-                      updateState((prev) => ({
-                        ...prev,
-                        prayerSettings: { ...prev.prayerSettings, longitude: parsed },
-                      }));
-                    }
-                  }}
-                  onBlur={() => commitLongitude(lonDraft)}
-                />
-              </label>
-            </div>
-
-            <label className="field-group">
-              <span className="field-label">Timezone (IANA)</span>
-              <input
-                className="input mono"
-                placeholder={DEFAULT_PRAYER_TIMEZONE}
-                value={tzDraft}
-                onChange={(e) => setTzDraft(e.target.value)}
-                onBlur={() => commitTimeZone(tzDraft)}
-              />
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                Active zone: {activeTimeZone}
-              </span>
-            </label>
-
-            <label className="field-group">
-              <span className="field-label">Calculation Method</span>
-              <select
-                className="select"
-                value={state.prayerSettings.method}
-                onChange={(e) =>
-                  updateState((prev) => ({
-                    ...prev,
-                    prayerSettings: { ...prev.prayerSettings, method: e.target.value as PrayerMethodKey },
-                  }))
-                }
-              >
-                {(Object.keys(PRAYER_METHOD_LABELS) as PrayerMethodKey[]).map((k) => (
-                  <option key={k} value={k}>
-                    {PRAYER_METHOD_LABELS[k]}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="field-group">
-              <span className="field-label">Asr Madhab</span>
-              <select
-                className="select"
-                value={state.prayerSettings.madhab}
-                onChange={(e) =>
-                  updateState((prev) => ({
-                    ...prev,
-                    prayerSettings: { ...prev.prayerSettings, madhab: e.target.value as 'shafi' | 'hanafi' },
-                  }))
-                }
-              >
-                <option value="shafi">Standard (Shafi / Maliki / Hanbali)</option>
-                <option value="hanafi">Hanafi</option>
-              </select>
-            </label>
+              );
+            })}
           </div>
-        )}
+
+          {/* ONLY the 4 GREEN Feature Tiles from IMG_3259: Quran, Azkar, Qibla, Hadith */}
+          <div className="masjid-feature-grid">
+            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('quran')}>
+              <span className="masjid-tile-icon quran">
+                <BookOpen size={22} aria-hidden="true" />
+              </span>
+              <span className="masjid-tile-label">Quran</span>
+            </button>
+
+            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('azkar')}>
+              <span className="masjid-tile-icon azkar">
+                <HandHeart size={22} aria-hidden="true" />
+              </span>
+              <span className="masjid-tile-label">Azkar</span>
+            </button>
+
+            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('qibla')}>
+              <span className="masjid-tile-icon qibla">
+                <Compass size={22} aria-hidden="true" />
+              </span>
+              <span className="masjid-tile-label">Qibla</span>
+            </button>
+
+            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('hadith')}>
+              <span className="masjid-tile-icon hadith">
+                <BookText size={22} aria-hidden="true" />
+              </span>
+              <span className="masjid-tile-label">Hadith</span>
+            </button>
+          </div>
+
+          {/* Optional Collapsible Settings Drawer (Erbil Per-Prayer Minute Offsets & Method) */}
+          {showSettings && (
+            <div className="cal-card cal-stack" style={{ gap: 12 }}>
+              <div className="cal-row-between">
+                <h3 className="cal-card-title">Prayer Times &amp; Offsets</h3>
+                <button type="button" className="cal-text-btn" onClick={() => setShowSettings(false)}>
+                  Done
+                </button>
+              </div>
+
+              <label className="cal-field">
+                <span className="cal-field-label">Calculation Method</span>
+                <select
+                  className="cal-input"
+                  value={state.prayerSettings.method}
+                  onChange={(e) =>
+                    updateState((prev) => ({
+                      ...prev,
+                      prayerSettings: {
+                        ...prev.prayerSettings,
+                        method: e.target.value as PrayerMethodKey,
+                      },
+                    }))
+                  }
+                >
+                  {METHODS.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="cal-seg-row">
+                <button
+                  type="button"
+                  className={`cal-seg-btn ${state.prayerSettings.madhab === 'shafi' ? 'active' : ''}`}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      prayerSettings: { ...prev.prayerSettings, madhab: 'shafi' },
+                    }))
+                  }
+                >
+                  Shafi&apos;i Asr
+                </button>
+                <button
+                  type="button"
+                  className={`cal-seg-btn ${state.prayerSettings.madhab === 'hanafi' ? 'active' : ''}`}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      prayerSettings: { ...prev.prayerSettings, madhab: 'hanafi' },
+                    }))
+                  }
+                >
+                  Hanafi Asr
+                </button>
+              </div>
+
+              <div className="cal-hairline-list">
+                {todaySchedule.prayers.map((p) => (
+                  <div key={p.key} className="cal-hairline-row" style={{ padding: '7px 0' }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--cal-ink)' }}>{p.label}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="cal-soft-pill-btn"
+                        aria-label={`Decrease ${p.label} offset`}
+                        onClick={() => adjustOffset(p.key, -1)}
+                      >
+                        −1m
+                      </button>
+                      <span className="mono" style={{ minWidth: 40, textAlign: 'center', fontSize: 12.5, color: '#4ade80' }}>
+                        {p.offsetMinutes > 0 ? `+${p.offsetMinutes}m` : `${p.offsetMinutes}m`}
+                      </span>
+                      <button
+                        type="button"
+                        className="cal-soft-pill-btn"
+                        aria-label={`Increase ${p.label} offset`}
+                        onClick={() => adjustOffset(p.key, 1)}
+                      >
+                        +1m
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

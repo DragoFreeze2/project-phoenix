@@ -78,7 +78,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
     const safeUrl = sanitizeHttpUrl(urlInput) || extractFirstUrl(noteInput);
     playWarmChime(state.settings.soundEnabled);
 
-    if (result.destination === 'kitchen') {
+    if (result.destination === 'gym') {
       const newRecipe: RecipeItem = {
         id: newId('rec'),
         title: result.title,
@@ -94,7 +94,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
         ...prev,
         recipes: [newRecipe, ...prev.recipes],
       }));
-      onRouted('kitchen');
+      onRouted('gym');
     } else {
       const newItem: DataCenterItem = {
         id: newId('dc'),
@@ -134,7 +134,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
       const note = rawMatch ? line.replace(rawMatch, '').trim() : line;
       const cls = classifyLinkHeuristic(url, note);
 
-      if (cls.destination === 'kitchen') {
+      if (cls.destination === 'gym') {
         addedRecipes.unshift({
           id: newId('rec'),
           title: cls.title,
@@ -159,7 +159,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
       }
     }
 
-    const kitchenCount = addedRecipes.length;
+    const nutritionCount = addedRecipes.length;
     const dcCount = addedDc.length;
 
     updateState((prev) => ({
@@ -170,7 +170,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
 
     playWarmChime(state.settings.soundEnabled);
     setBulkText('');
-    setBulkSummary(`Sorted ${lines.length} saved links: ${kitchenCount} to Kitchen, ${dcCount} to Data Center.`);
+    setBulkSummary(`Sorted ${lines.length} saved links: ${nutritionCount} to Gym Nutrition, ${dcCount} to Data Center.`);
   };
 
   return (
@@ -191,7 +191,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
             </div>
             <div>
               <h2 id="share-router-title">Smart Reel Router</h2>
-              <div className="sheet-subtitle">Auto-sort shared links to Kitchen or Data Center</div>
+              <div className="sheet-subtitle">Auto-sort shared links to Gym Nutrition or Data Center</div>
             </div>
           </div>
           <button type="button" className="sheet-close-btn" aria-label="Close router" onClick={onClose}>
@@ -278,10 +278,10 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                     <div className="router-dest-grid">
                       <button
                         type="button"
-                        className={`btn btn-sm ${result.destination === 'kitchen' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => setResult({ ...result, destination: 'kitchen' })}
+                        className={`btn btn-sm ${result.destination === 'gym' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setResult({ ...result, destination: 'gym' })}
                       >
-                        <ChefHat size={14} aria-hidden="true" /> Kitchen
+                        <ChefHat size={14} aria-hidden="true" /> Gym Nutrition
                       </button>
                       <button
                         type="button"
@@ -326,7 +326,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                 Dump Telegram / WhatsApp Saved Messages (one link per line)
               </div>
               <p className="modal-help-copy">
-                Paste up to 40 links with optional notes on each line. Recipe videos file into The Kitchen; AI skills, prompts &amp; connectors go straight to The Data Center.
+                Paste up to 40 links with optional notes on each line. Recipe videos file into Gym Nutrition; AI skills, prompts &amp; connectors go straight to The Data Center.
               </p>
               <textarea
                 className="textarea"
@@ -366,7 +366,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
           <div className="modal-footer">
             <button type="button" className="btn btn-primary" onClick={commitRoute}>
               <Check size={16} aria-hidden="true" />
-              Save to {result.destination === 'kitchen' ? 'The Kitchen' : 'Data Center'}
+              Save to {result.destination === 'gym' ? 'Gym Nutrition' : 'Data Center'}
             </button>
           </div>
         )}

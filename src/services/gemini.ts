@@ -1,11 +1,11 @@
 import type { ChatMessage, DataCenterItem, PhoenixState } from '../types/phoenix';
 
 export interface ClassifiedLinkResult {
-  destination: 'kitchen' | 'datacenter';
+  destination: 'gym' | 'datacenter';
   title: string;
   summary: string;
   tags: string[];
-  // Kitchen-specific
+  // Nutrition/Recipe-specific
   ingredients?: string[];
   estimatedCalories?: number;
   estimatedProtein?: number;
@@ -20,7 +20,7 @@ export interface ClassifiedLinkResult {
 
 export type ClassificationResult = ClassifiedLinkResult;
 
-const VALID_DESTINATIONS = new Set<ClassifiedLinkResult['destination']>(['kitchen', 'datacenter']);
+const VALID_DESTINATIONS = new Set<ClassifiedLinkResult['destination']>(['gym', 'datacenter']);
 const VALID_DATA_CATEGORIES = new Set<DataCenterItem['category']>([
   'skill',
   'prompt',
@@ -177,7 +177,7 @@ function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
 
   if (isRecipe) {
     return {
-      destination: 'kitchen',
+      destination: 'gym',
       title: fallbackTitle || 'Saved Video Recipe',
       summary: cleanNote || 'Imported from shared video link. Add ingredients and macros after watching.',
       tags: ['reel-recipe', 'high-protein'],
@@ -331,11 +331,11 @@ export async function classifySharedVideo(
   const sys = `You route shared social video links (Instagram Reels, TikTok, YouTube, Telegram saves) for a personal app called Project Phoenix.
 Return ONLY valid JSON with no markdown fences matching this schema:
 {
-  "destination": "kitchen" | "datacenter",
+  "destination": "gym" | "datacenter",
   "title": "short clean title",
   "summary": "1-2 sentence useful takeaway",
   "tags": ["tag1", "tag2"],
-  "ingredients": ["optional ingredient list if destination is kitchen"],
+  "ingredients": ["optional ingredient list if destination is gym"],
   "estimatedCalories": 500,
   "estimatedProtein": 40,
   "dataCategory": "skill" | "prompt" | "connector" | "workflow" | "tool",
@@ -343,7 +343,7 @@ Return ONLY valid JSON with no markdown fences matching this schema:
   "promptSnippet": "ready-to-paste prompt for Antigravity or Google AI Studio if destination is datacenter"
 }
 Rules:
-- Route food, cooking, meal prep, nutrition, or BBQ recipes to "kitchen".
+- Route food, cooking, meal prep, nutrition, or BBQ recipes to "gym".
 - Route AI skills, prompts, MCP connectors, coding tricks, apps, or automation ideas to "datacenter".`;
 
   try {
