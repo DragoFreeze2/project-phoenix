@@ -112,7 +112,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     rotY: 0.36,
     labelHeight: 7.45,
     focusTargetY: 3.1,
-    focusOffset: [5.8, 6.4, 11.4],
+    focusOffset: [4.2, 5.4, 10.6],
     ringRadius: 2.38,
   },
   {
@@ -121,7 +121,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     rotY: -1.12,
     labelHeight: 5.55,
     focusTargetY: 2.35,
-    focusOffset: [4.9, 5.1, 8.9],
+    focusOffset: [-4.4, 4.1, 3.3],
     ringRadius: 2.55,
   },
   {
@@ -129,8 +129,8 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     pos: [4.6, 0, 5.6],
     rotY: 0.24,
     labelHeight: 3.35,
-    focusTargetY: 1.55,
-    focusOffset: [4.2, 4.2, 7.2],
+    focusTargetY: 1.5,
+    focusOffset: [1.8, 3.2, 6.2],
     ringRadius: 2.55,
   },
   {
@@ -138,8 +138,8 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     pos: [-3.2, 0, 6.6],
     rotY: 0.48,
     labelHeight: 2.45,
-    focusTargetY: 1.45,
-    focusOffset: [-3.8, 4.2, 7.0],
+    focusTargetY: 1.4,
+    focusOffset: [2.7, 3.2, 5.8],
     ringRadius: 2.35,
   },
   {
@@ -148,7 +148,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     rotY: 1.15,
     labelHeight: 4.35,
     focusTargetY: 1.85,
-    focusOffset: [-4.6, 4.6, 7.6],
+    focusOffset: [4.8, 3.6, 3.1],
     ringRadius: 2.55,
   },
   {
@@ -157,7 +157,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     rotY: 0.72,
     labelHeight: 3.55,
     focusTargetY: 1.65,
-    focusOffset: [-4.4, 4.5, 7.4],
+    focusOffset: [2.8, 3.5, 5.3],
     ringRadius: 2.35,
   },
   {
@@ -166,7 +166,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     rotY: -0.34,
     labelHeight: 4.75,
     focusTargetY: 2.05,
-    focusOffset: [4.4, 4.7, 7.6],
+    focusOffset: [1.8, 4.2, 4.7],
     ringRadius: 2.35,
   },
 ];

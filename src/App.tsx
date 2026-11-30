@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
   ChefHat,
@@ -28,6 +28,7 @@ import { TownHallPanel } from './components/buildings/TownHallPanel';
 import { PhoenixAIModal } from './components/PhoenixAIModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareRouterModal } from './components/ShareRouterModal';
+import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
 import { usePhoenix } from './store/phoenixContext';
@@ -82,7 +83,7 @@ const BUILDINGS: BuildingMeta[] = [
     id: 'gym',
     shortName: 'Gym',
     fullName: 'Iron Loft Gym',
-    subtitle: 'Workouts, Casio GBD-H2000 steps, goals & photos',
+    subtitle: 'Workouts, nutrition, Apple Health & photos',
     icon: Dumbbell,
   },
   {
@@ -139,7 +140,10 @@ const PhoenixCrestSvg: React.FC = () => (
 
 const PhoenixAppShell: React.FC = () => {
   const { state, todayKey, updateState, phoenixScore, buildingVitality } = usePhoenix();
-  const [selectedBuilding, setSelectedBuilding] = useState<BuildingId | null>(null);
+  // focusedBuilding starts the unobstructed 3D fly-in and preloads the panel;
+  // openedBuilding becomes non-null the instant the camera arrives in front of the building.
+  const [focusedBuilding, setFocusedBuilding] = useState<BuildingId | null>(null);
+  const [openedBuilding, setOpenedBuilding] = useState<BuildingId | null>(null);
   const [initialShare] = useState(readInitialShareParams);
   const [shareOpen, setShareOpen] = useState(initialShare.hasShare);
   const [shareInitUrl, setShareInitUrl] = useState(initialShare.url);
@@ -147,6 +151,7 @@ const PhoenixAppShell: React.FC = () => {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [syncToast, setSyncToast] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [now, setNow] = useState(() => new Date());
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -157,6 +162,20 @@ const PhoenixAppShell: React.FC = () => {
   const [dragOffsetY, setDragOffsetY] = useState(0);
   const [isDraggingSheet, setIsDraggingSheet] = useState(false);
   const dragStartRef = useRef<{ pointerId: number; startY: number; startTime: number } | null>(null);
+
+  const focusedBuildingRef = useRef<BuildingId | null>(null);
+
+  const navigateToBuilding = useCallback((id: BuildingId | null) => {
+    focusedBuildingRef.current = id;
+    setOpenedBuilding(null);
+    setFocusedBuilding(id);
+  }, []);
+
+  const handleCameraArrived = useCallback((id: BuildingId) => {
+    if (focusedBuildingRef.current === id) {
+      setOpenedBuilding(id);
+    }
+  }, []);
 
   // Track desktop breakpoint reactively for 3D camera drawer framing & drag gating
   useEffect(() => {
@@ -179,6 +198,59 @@ const PhoenixAppShell: React.FC = () => {
     return () => window.clearInterval(id);
   }, []);
 
+  // Auto-ingest Apple Health iOS Shortcut deep-link (?health_sync=1&weight=...&bf=...&steps=...)
+  useEffect(() => {
+    const payload = parseHealthSyncFromUrl(window.location.search);
+    if (!payload) return;
+    let summaryText = '';
+    updateState((prev) => {
+      const { next, summary } = applyHealthSyncPayload(prev, payload);
+      summaryText = summary;
+      return next;
+    });
+    window.history.replaceState({}, '', window.location.pathname);
+    if (summaryText) {
+      queueMicrotask(() => setSyncToast(summaryText));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Auto-pull from configured private sync endpoint on launch if enabled
+  useEffect(() => {
+    const endpoint = state.healthSync.syncEndpointUrl?.trim();
+    if (!endpoint) return;
+    let cancelled = false;
+    void pullFromSyncEndpoint(endpoint)
+      .then((payloads) => {
+        if (cancelled || payloads.length === 0) return;
+        let lastSummary = '';
+        updateState((prev) => {
+          let cur = prev;
+          for (const p of payloads) {
+            const res = applyHealthSyncPayload(cur, p);
+            cur = res.next;
+            lastSummary = res.summary;
+          }
+          return cur;
+        });
+        if (lastSummary) setSyncToast(lastSummary);
+      })
+      .catch(() => {
+        // Silent fallback when offline at the gym
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.healthSync.syncEndpointUrl]);
+
+  // Auto-dismiss sync toast after 5s
+  useEffect(() => {
+    if (!syncToast) return;
+    const t = window.setTimeout(() => setSyncToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [syncToast]);
+
   // Clean share_target query parameters from URL once consumed
   useEffect(() => {
     if (initialShare.hasShare) {
@@ -193,12 +265,12 @@ const PhoenixAppShell: React.FC = () => {
         if (shareOpen) setShareOpen(false);
         else if (aiOpen) setAiOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
-        else if (selectedBuilding) setSelectedBuilding(null);
+        else if (focusedBuilding || openedBuilding) navigateToBuilding(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [shareOpen, aiOpen, settingsOpen, selectedBuilding]);
+  }, [shareOpen, aiOpen, settingsOpen, focusedBuilding, openedBuilding, navigateToBuilding]);
 
   const prayerSchedule = useMemo(
     () => computePrayerSchedule(state.prayerSettings, now),
@@ -217,7 +289,7 @@ const PhoenixAppShell: React.FC = () => {
       {
         id: 'townhall',
         name: 'Town Hall',
-        meta: `${keptPromises}/${todayPromises.length}`,
+        meta: todayPromises.length > 0 ? `${keptPromises}/${todayPromises.length}` : '',
         color: 'var(--accent-townhall)',
       },
       {
@@ -231,7 +303,14 @@ const PhoenixAppShell: React.FC = () => {
       {
         id: 'gym',
         name: 'Gym',
-        meta: stepsToday >= 1000 ? `${(stepsToday / 1000).toFixed(1)}k steps` : `${stepsToday} steps`,
+        meta:
+          stepsToday > 0
+            ? stepsToday >= 1000
+              ? `${(stepsToday / 1000).toFixed(1)}k steps`
+              : `${stepsToday} steps`
+            : state.workouts.length > 0
+              ? `${state.workouts.length} logs`
+              : '',
         color: 'var(--accent-gym)',
       },
       {
@@ -240,25 +319,27 @@ const PhoenixAppShell: React.FC = () => {
         meta:
           todayCals > 0
             ? `${todayCals} kcal`
-            : `${state.recipes.length} ${state.recipes.length === 1 ? 'recipe' : 'recipes'}`,
+            : state.recipes.length > 0
+              ? `${state.recipes.length} ${state.recipes.length === 1 ? 'recipe' : 'recipes'}`
+              : '',
         color: 'var(--accent-kitchen)',
       },
       {
         id: 'restaurant',
         name: 'ESF BBQ',
-        meta: `${openRestTasks} open`,
+        meta: openRestTasks > 0 ? `${openRestTasks} open` : '',
         color: 'var(--accent-restaurant)',
       },
       {
         id: 'datacenter',
         name: 'Data Center',
-        meta: inboxCount > 0 ? `${inboxCount} inbox` : `${state.aiProjects.length} proj`,
+        meta: inboxCount > 0 ? `${inboxCount} inbox` : state.aiProjects.length > 0 ? `${state.aiProjects.length} proj` : '',
         color: 'var(--accent-datacenter)',
       },
       {
         id: 'dojo',
         name: 'Dojo',
-        meta: `${state.dojoSessions.length} logs`,
+        meta: state.dojoSessions.length > 0 ? `${state.dojoSessions.length} logs` : '',
         color: 'var(--accent-dojo)',
       },
     ],
@@ -267,6 +348,7 @@ const PhoenixAppShell: React.FC = () => {
       todayPromises.length,
       prayerSchedule,
       stepsToday,
+      state.workouts.length,
       todayCals,
       state.recipes.length,
       openRestTasks,
@@ -276,9 +358,11 @@ const PhoenixAppShell: React.FC = () => {
     ]
   );
 
-  const activeMeta = BUILDINGS.find((b) => b.id === selectedBuilding) ?? null;
-  const isOverlayOpen = Boolean(selectedBuilding || shareOpen || aiOpen || settingsOpen);
-  const desktopDrawerWidth = selectedBuilding && isDesktop ? 476 : 0;
+  const activeMeta = BUILDINGS.find((b) => b.id === focusedBuilding) ?? null;
+  const isSheetOpen = Boolean(openedBuilding && focusedBuilding === openedBuilding);
+  const isFlyingToBuilding = Boolean(focusedBuilding && !isSheetOpen);
+  const isOverlayOpen = Boolean(focusedBuilding || shareOpen || aiOpen || settingsOpen);
+  const desktopDrawerWidth = isSheetOpen && isDesktop ? 476 : 0;
 
   const cycleTimeMode = () => {
     const idx = TIME_CYCLE.indexOf(state.settings.timeOfDay);
@@ -298,7 +382,7 @@ const PhoenixAppShell: React.FC = () => {
   };
 
   const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (isDesktop || !selectedBuilding) return;
+    if (isDesktop || !isSheetOpen) return;
     if ((e.target as HTMLElement).closest('button')) return;
     dragStartRef.current = {
       pointerId: e.pointerId,
@@ -332,7 +416,7 @@ const PhoenixAppShell: React.FC = () => {
     setDragOffsetY(0);
 
     if (dy > 80 || (dy > 36 && velocity > 0.55)) {
-      setSelectedBuilding(null);
+      navigateToBuilding(null);
     }
   };
 
@@ -343,7 +427,14 @@ const PhoenixAppShell: React.FC = () => {
       case 'masjid':
         return <MasjidPanel now={now} />;
       case 'gym':
-        return <GymPanel />;
+        return (
+          <GymPanel
+            onOpenPhoenixAI={(prompt) => {
+              setAiPrefill(prompt);
+              setAiOpen(true);
+            }}
+          />
+        );
       case 'kitchen':
         return (
           <KitchenPanel
@@ -386,26 +477,27 @@ const PhoenixAppShell: React.FC = () => {
     <main className="phoenix-shell">
       <div className="phoenix-shell-bg" style={{ display: 'contents' }} inert={anyModalOpen || undefined}>
         <CityCanvasStage
-        selectedBuilding={selectedBuilding}
-        onSelectBuilding={(id) => setSelectedBuilding(id)}
-        phoenixScore={phoenixScore}
-        buildingVitality={buildingVitality}
-        timeOfDay={state.settings.timeOfDay}
-        solarPhase={prayerSchedule.solarPhase}
-        showLabels={state.settings.show3DLabels}
-        autoOrbit={state.settings.autoOrbit}
-        resetSignal={resetSignal}
-        markers={markers}
-        isOverlayOpen={isOverlayOpen}
-        desktopDrawerWidth={desktopDrawerWidth}
-      />
+          selectedBuilding={focusedBuilding}
+          onSelectBuilding={(id) => navigateToBuilding(id)}
+          onCameraArrived={handleCameraArrived}
+          phoenixScore={phoenixScore}
+          buildingVitality={buildingVitality}
+          timeOfDay={state.settings.timeOfDay}
+          solarPhase={prayerSchedule.solarPhase}
+          showLabels={state.settings.show3DLabels}
+          autoOrbit={state.settings.autoOrbit}
+          resetSignal={resetSignal}
+          markers={markers}
+          isOverlayOpen={isOverlayOpen}
+          desktopDrawerWidth={desktopDrawerWidth}
+        />
 
       {/* Slim Single-Row Top HUD (<= 56px tall) */}
       <header className="top-hud">
         <button
           type="button"
           className="hud-brand"
-          onClick={() => setSelectedBuilding(selectedBuilding === 'townhall' ? null : 'townhall')}
+          onClick={() => navigateToBuilding(focusedBuilding === 'townhall' ? null : 'townhall')}
           aria-label={`Open Town Hall HQ, vitality ${phoenixScore} percent`}
         >
           <span className="hud-brand-crest">
@@ -454,6 +546,23 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       </header>
 
+      {/* Subtle Toast for Apple Health Sync or Fly-In Arrival */}
+      {syncToast && (
+        <div className="phoenix-toast" role="status" aria-live="polite">
+          <span>{syncToast}</span>
+          <button type="button" className="phoenix-toast-close" aria-label="Dismiss notification" onClick={() => setSyncToast(null)}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {isFlyingToBuilding && activeMeta && (
+        <div className="flight-pill" data-building={activeMeta.id} role="status" aria-live="polite">
+          <activeMeta.icon size={15} aria-hidden="true" />
+          <span>Approaching {activeMeta.fullName}…</span>
+        </div>
+      )}
+
       {/* Floating Corner Stage Controls (Reset View + Sky Mode) */}
       <div className="stage-controls" role="group" aria-label="3D stage controls">
         <button
@@ -461,7 +570,7 @@ const PhoenixAppShell: React.FC = () => {
           type="button"
           className="stage-ctrl-btn"
           onClick={() => {
-            setSelectedBuilding(null);
+            navigateToBuilding(null);
             setResetSignal((n) => n + 1);
           }}
           title="Reset 3D city overview"
@@ -484,11 +593,11 @@ const PhoenixAppShell: React.FC = () => {
       </div>
 
       {/* Zero-Overflow 7-Column Bottom City Dock */}
-      <nav className={`bottom-dock-wrap ${selectedBuilding ? 'sheet-open' : ''}`} aria-label="City buildings">
+      <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
         <div className="bottom-dock">
           {BUILDINGS.map((b) => {
             const Icon = b.icon;
-            const isSelected = selectedBuilding === b.id;
+            const isSelected = focusedBuilding === b.id;
             const badge = b.id === 'datacenter' && inboxCount > 0 ? inboxCount : null;
             return (
               <button
@@ -499,7 +608,7 @@ const PhoenixAppShell: React.FC = () => {
                 className={`dock-item ${isSelected ? 'active' : ''}`}
                 aria-pressed={isSelected}
                 aria-label={b.fullName}
-                onClick={() => setSelectedBuilding(isSelected ? null : b.id)}
+                onClick={() => navigateToBuilding(isSelected ? null : b.id)}
               >
                 <Icon size={18} />
                 <span className="dock-item-label">{b.shortName}</span>
@@ -512,18 +621,19 @@ const PhoenixAppShell: React.FC = () => {
 
       {/* Mobile Sheet Backdrop */}
       <div
-        className={`panel-backdrop ${selectedBuilding ? 'open' : ''}`}
-        onClick={() => setSelectedBuilding(null)}
-        aria-hidden={!selectedBuilding}
+        className={`panel-backdrop ${isSheetOpen ? 'open' : ''}`}
+        onClick={() => navigateToBuilding(null)}
+        aria-hidden={!isSheetOpen}
       />
 
-      {/* Building Sheet (Mobile Bottom Sheet / Desktop Non-Overlapping Drawer) */}
+      {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${selectedBuilding ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
+        className={`building-sheet ${isSheetOpen ? 'open' : ''} ${isDraggingSheet ? 'dragging' : ''}`}
         style={sheetDragStyle}
         aria-label={activeMeta ? activeMeta.fullName : 'Building panel'}
-        aria-hidden={!selectedBuilding}
+        aria-hidden={!isSheetOpen}
+        inert={!isSheetOpen || undefined}
       >
         <div
           className="sheet-drag-zone"
@@ -548,7 +658,7 @@ const PhoenixAppShell: React.FC = () => {
                 type="button"
                 className="sheet-close-btn"
                 aria-label="Close building panel"
-                onClick={() => setSelectedBuilding(null)}
+                onClick={() => navigateToBuilding(null)}
               >
                 <X size={18} aria-hidden="true" />
               </button>
@@ -570,7 +680,7 @@ const PhoenixAppShell: React.FC = () => {
                     className={`sheet-quick-btn ${isCurrent ? 'active' : ''}`}
                     aria-label={b.fullName}
                     aria-current={isCurrent ? 'page' : undefined}
-                    onClick={() => setSelectedBuilding(b.id)}
+                    onClick={() => navigateToBuilding(b.id)}
                   >
                     <Icon size={16} />
                     <span className="dock-item-label">{b.shortName}</span>
@@ -591,7 +701,7 @@ const PhoenixAppShell: React.FC = () => {
           initialUrl={shareInitUrl}
           initialNote={shareInitNote}
           onClose={() => setShareOpen(false)}
-          onRouted={(dest) => setSelectedBuilding(dest)}
+          onRouted={(dest) => navigateToBuilding(dest)}
         />
       )}
 

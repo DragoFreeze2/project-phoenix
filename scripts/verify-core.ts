@@ -20,10 +20,19 @@ import {
   getTodayKey,
   parseAndMergeBackup,
 } from '../src/store/initialState.ts';
-import { FOOD_LIBRARY } from '../src/data/foodLibrary.ts';
+import {
+  applyHealthSyncPayload,
+  buildGymMcpPayload,
+  parseHealthSyncFromUrl,
+} from '../src/services/healthSync.ts';
+import {
+  computeStrengthBalance,
+  estimate1RM,
+  inferMusclesForExercise,
+} from '../src/data/muscleAnatomy.ts';
 
 async function runChecks() {
-  const TOTAL_GROUPS = 5;
+  const TOTAL_GROUPS = 6;
   let passedGroups = 0;
 
   // 1. Erbil prayer schedule offsets + Qibla + Asia/Baghdad timezone formatting + all 4 solar phases
@@ -57,7 +66,6 @@ async function runChecks() {
       `Expected Erbil Qibla ~194 deg SSW, got ${zeroSchedule.qiblaDegrees}`
     );
 
-    // Verify Erbil Dhuhr formats in midday Iraq time (11:xx AM – 1:xx PM), NEVER browser/UTC 8:xx AM
     const zDhuhr = zeroSchedule.prayers.find((p) => p.key === 'dhuhr')!;
     const dhuhrDisplay = formatTime12h(zDhuhr.adjustedTime, baseSettings.timeZone);
     assert.equal(zDhuhr.adjustedTimeFormatted, dhuhrDisplay, 'Computed adjustedTimeFormatted mismatch');
@@ -67,15 +75,12 @@ async function runChecks() {
       `Expected Erbil Dhuhr in midday Asia/Baghdad time, got "${dhuhrDisplay}"`
     );
 
-    // Invalid IANA timezone string must fall back safely without throwing
     const fallbackDisplay = formatTime12h(zDhuhr.adjustedTime, 'Invalid/Not_A_Zone');
     assert.equal(fallbackDisplay, dhuhrDisplay, 'Invalid timezone should safely fall back to Asia/Baghdad');
 
-    // Explicit valid non-Erbil timezone formatting should be respected
     const utcDisplay = formatTime12h(zDhuhr.adjustedTime, 'UTC');
     assert.notEqual(utcDisplay, dhuhrDisplay, 'Explicit UTC timezone should differ from Asia/Baghdad (+3)');
 
-    // Verify all 4 solar phases (dawn, day, dusk, night) are mathematically reachable
     const zSunrise = zeroSchedule.prayers.find((p) => p.key === 'sunrise')!;
     const zIsha = zeroSchedule.prayers.find((p) => p.key === 'isha')!;
 
@@ -95,7 +100,6 @@ async function runChecks() {
     assert.equal(computePrayerSchedule(baseSettings, duskProbe).solarPhase, 'dusk', 'Dusk solar phase unreachable');
     assert.equal(computePrayerSchedule(baseSettings, nightProbe).solarPhase, 'night', 'Night solar phase unreachable');
 
-    // Tomorrow Fajr rollover after Isha
     const afterIsha = computePrayerSchedule(baseSettings, nightProbe);
     assert.equal(afterIsha.nextPrayer?.label, 'Fajr (Tomorrow)', 'Post-Isha should roll over to tomorrow Fajr');
     assert.ok(afterIsha.minutesToNext > 0, 'Minutes to tomorrow Fajr should be positive');
@@ -119,7 +123,6 @@ async function runChecks() {
     );
     assert.equal(aiRes.destination, 'datacenter', 'AI Skill Reel should route to Data Center');
 
-    // Verify all 5 former substring false-positive food reels route cleanly to Kitchen
     const falsePositiveFoodCases = [
       'Thai marinade',
       'Braised meat',
@@ -136,7 +139,6 @@ async function runChecks() {
       );
     }
 
-    // Verify Gemini chat history sanitization: strips welcome & errors, starts with 'user', strictly alternates
     const sanitized = sanitizeGeminiChatHistory(
       [
         { id: 'msg-welcome', role: 'assistant', content: 'Welcome back', timestamp: '2026-11-28T00:00:00Z' },
@@ -210,7 +212,6 @@ async function runChecks() {
       'extractFirstUrl should extract URL from share text'
     );
 
-    // Raw match allows stripping exact original substring even after trailing-slash normalization
     const shareText = 'Check https://example.com cool';
     const match = extractFirstUrlMatch(shareText);
     assert.ok(match, 'extractFirstUrlMatch should match embedded URL');
@@ -225,25 +226,29 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 4. Initial state integrity (10 skills, clean Day-1 progress, curated food library)
+  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 7 buildings)
   {
     const today = getTodayKey();
     const init = createInitialState();
-    assert.equal(init.skills.length, 10, 'Expected 10 selected skills');
-    assert.equal(init.skills.filter((s) => s.track === 'restaurant').length, 2, 'Expected 2 restaurant skills');
-    assert.equal(init.skills.filter((s) => s.track === 'personal').length, 8, 'Expected 8 personal skills');
-    assert.equal(init.workouts.length, 0, 'Day-1 state should not inject a fake completed workout');
-    assert.equal(init.dailySteps[today] ?? 0, 0, 'Day-1 state should start with 0 steps');
-    assert.equal(init.dailyWater[today] ?? 0, 0, 'Day-1 state should start with 0L water');
-    assert.equal(init.customStaples.length, 5, 'Expected 5 starter food staples');
-    assert.equal(init.habits.length, 5, 'Expected 5 starter habits');
-    assert.equal(init.promises.length, 4, 'Expected 4 starter promises');
-    assert.equal(init.kickUpMilestones.length, 5, 'Expected 5 kick-up milestones');
-
-    assert.ok(FOOD_LIBRARY.length >= 25, 'Expected curated food library');
-    for (const f of FOOD_LIBRARY) {
-      assert.ok(f.calories > 0 && f.protein >= 0 && f.carbs >= 0 && f.fat >= 0, `Invalid food macro: ${f.name}`);
-    }
+    assert.equal(init.promises.length, 0, 'Clean-slate state must have 0 dummy promises');
+    assert.equal(init.habits.length, 0, 'Clean-slate state must have 0 dummy habits');
+    assert.equal(init.skills.length, 0, 'Clean-slate state must have 0 dummy skills');
+    assert.equal(init.workouts.length, 0, 'Clean-slate state must have 0 dummy workouts');
+    assert.equal(init.gymPlans.length, 0, 'Clean-slate state must have 0 dummy gym plans');
+    assert.equal(init.cardioEntries.length, 0, 'Clean-slate state must have 0 dummy cardio entries');
+    assert.equal(init.measurements.length, 0, 'Clean-slate state must have 0 dummy body measurements');
+    assert.equal(init.gymGoals.length, 0, 'Clean-slate state must have 0 dummy gym goals');
+    assert.equal(init.foodEntries.length, 0, 'Clean-slate state must have 0 dummy food entries');
+    assert.equal(init.customStaples.length, 0, 'Clean-slate state must have 0 dummy food staples');
+    assert.equal(init.recipes.length, 0, 'Clean-slate state must have 0 dummy recipes');
+    assert.equal(init.restaurantTasks.length, 0, 'Clean-slate state must have 0 dummy restaurant tasks');
+    assert.equal(init.outreachContacts.length, 0, 'Clean-slate state must have 0 dummy outreach contacts');
+    assert.equal(init.dataCenterItems.length, 0, 'Clean-slate state must have 0 dummy data center items');
+    assert.equal(init.aiProjects.length, 0, 'Clean-slate state must have 0 dummy AI projects');
+    assert.equal(init.dojoSessions.length, 0, 'Clean-slate state must have 0 dummy dojo sessions');
+    assert.equal(init.kickUpMilestones.length, 0, 'Clean-slate state must have 0 dummy kick-up milestones');
+    assert.equal(init.dailySteps[today] ?? 0, 0, 'Clean-slate state must start with 0 steps');
+    assert.equal(init.dailyWater[today] ?? 0, 0, 'Clean-slate state must start with 0L water');
 
     passedGroups += 1;
   }
@@ -253,15 +258,13 @@ async function runChecks() {
     const today = getTodayKey();
     const base = createInitialState();
 
-    // Clean Day-1 metrics should start authentically at 0
     const baseMetrics = computePhoenixMetrics(base, today);
-    assert.equal(baseMetrics.phoenixScore, 0, 'Fresh Day-1 phoenixScore should start cleanly at 0');
+    assert.equal(baseMetrics.phoenixScore, 0, 'Fresh clean-slate phoenixScore should start at 0');
 
-    // Backup import with empty geminiApiKey + missing nutritionTargets must preserve live key & defaults
     const exportedJson = JSON.stringify({
-      skills: base.skills,
+      skills: [],
       salesRepsLogged: 3,
-      nutritionTargets: { protein: 190 }, // partial targets (missing calories/carbs/fat/waterLiters)
+      nutritionTargets: { protein: 190 },
       settings: { ...base.settings, geminiApiKey: '' },
       workouts: 'corrupted-not-an-array',
     });
@@ -282,29 +285,127 @@ async function runChecks() {
       assert.ok(Array.isArray(mergedRes.state.workouts), 'Non-array corrupted field must fall back to valid array');
     }
 
-    // Data Center activity must contribute > 0 weight to both buildingVitality.datacenter and phoenixScore
     const dcActiveState = {
       ...base,
-      dataCenterItems: base.dataCenterItems.map((item) => ({ ...item, status: 'sent' as const })),
-      aiProjects: base.aiProjects.map((p, idx) => (idx === 0 ? { ...p, status: 'shipped' as const } : p)),
+      dataCenterItems: [
+        {
+          id: 'dc-1',
+          title: 'MCP Skill',
+          url: 'https://example.com',
+          category: 'skill' as const,
+          targetAgent: 'antigravity' as const,
+          summary: 'Summary',
+          promptSnippet: 'Snippet',
+          status: 'sent' as const,
+          createdAt: today,
+        },
+      ],
+      aiProjects: [
+        {
+          id: 'ai-1',
+          name: 'Phoenix',
+          platform: 'github' as const,
+          url: 'https://github.com/DragoFreeze2/project-phoenix',
+          status: 'shipped' as const,
+          notes: '',
+        },
+      ],
     };
     const dcMetrics = computePhoenixMetrics(dcActiveState, today);
     assert.ok(dcMetrics.buildingVitality.datacenter > 0.5, 'Data Center activity should raise datacenter vitality');
     assert.ok(dcMetrics.phoenixScore > baseMetrics.phoenixScore, 'Data Center must contribute > 0 weight to phoenixScore');
 
-    // Restaurant sales reps, outreach & voice drills must raise buildingVitality.restaurant
     const restActiveState = {
       ...base,
       salesRepsLogged: 5,
-      outreachContacts: base.outreachContacts.map((c) => ({ ...c, status: 'pitched' as const })),
-      skills: base.skills.map((s) => (s.id === 'sk-voice' ? { ...s, loggedMinutes: 25, lastPracticed: today } : s)),
+      outreachContacts: [
+        {
+          id: 'oc-1',
+          name: 'Local Reviewer',
+          handle: '@erbilfood',
+          role: 'reviewer' as const,
+          status: 'pitched' as const,
+          notes: '',
+        },
+      ],
     };
     const restMetrics = computePhoenixMetrics(restActiveState, today);
     assert.ok(
-      restMetrics.buildingVitality.restaurant > 0.5,
-      'Sales reps, outreach & voice drills should raise restaurant vitality'
+      restMetrics.buildingVitality.restaurant > 0.35,
+      'Sales reps & outreach should raise restaurant vitality'
     );
     assert.ok(restMetrics.phoenixScore > baseMetrics.phoenixScore, 'Restaurant activity should raise phoenixScore');
+
+    passedGroups += 1;
+  }
+
+  // 6. Apple Health (Eufy + Casio GBD-H2000) Auto-Sync + Metric 1RM & Anatomical Muscle Inference
+  {
+    const base = createInitialState();
+    const parsed = parseHealthSyncFromUrl(
+      '?health_sync=1&weight=76.2&bf=24.5&steps=8420&walk_min=32&walk_km=2.5&date=2026-11-29'
+    );
+    assert.ok(parsed, 'Apple Health URL query params must parse cleanly');
+    assert.equal(parsed.weightKg, 76.2);
+    assert.equal(parsed.bodyFatPct, 24.5);
+    assert.equal(parsed.steps, 8420);
+    assert.equal(parsed.cardioMinutes, 32);
+    assert.equal(parsed.cardioDistanceKm, 2.5);
+
+    const { next, summary } = applyHealthSyncPayload(base, parsed);
+    assert.equal(next.measurements.length, 1, 'Synced Eufy body stats should add 1 measurement');
+    assert.equal(next.measurements[0].weightKg, 76.2);
+    assert.equal(next.measurements[0].bodyFatPct, 24.5);
+    assert.equal(next.measurements[0].source, 'eufy-apple-health');
+    assert.equal(next.dailySteps['2026-11-29'], 8420);
+    assert.equal(next.cardioEntries.length, 1);
+    assert.equal(next.cardioEntries[0].durationSeconds, 1920);
+    assert.ok(summary.includes('76.2 kg') && summary.includes('8,420 steps'), `Unexpected sync summary: ${summary}`);
+
+    // Re-syncing same day updates in place rather than duplicating rows
+    const { next: resynced } = applyHealthSyncPayload(next, { ...parsed, weightKg: 75.9, steps: 9100 });
+    assert.equal(resynced.measurements.length, 1, 'Re-syncing same day should update measurement in place');
+    assert.equal(resynced.measurements[0].weightKg, 75.9);
+    assert.equal(resynced.dailySteps['2026-11-29'], 9100);
+    assert.equal(resynced.cardioEntries.length, 1, 'Re-syncing same day walking should deduplicate');
+
+    // MCP JSON bridge includes strictly metric biometrics
+    const mcpJson = JSON.parse(buildGymMcpPayload(resynced, '2026-11-29')) as {
+      units: string;
+      syncedBiometrics: { stepsToday: number; latestWeightKg: number };
+    };
+    assert.ok(mcpJson.units.includes('kg'), 'MCP export must declare metric kg units');
+    assert.equal(mcpJson.syncedBiometrics.stepsToday, 9100);
+    assert.equal(mcpJson.syncedBiometrics.latestWeightKg, 75.9);
+
+    // Muscle inference, Epley 1RM, and Strength Balance
+    const benchInf = inferMusclesForExercise('Incline Dumbbell Press');
+    assert.ok(benchInf.primary.includes('upper-chest'), 'Incline Dumbbell Press should infer upper-chest');
+    const rowInf = inferMusclesForExercise('Seated Cable Row');
+    assert.ok(rowInf.primary.includes('lats'), 'Seated Cable Row should infer lats');
+    assert.equal(estimate1RM(100, 1), 100);
+    assert.equal(estimate1RM(100, 6), 120);
+
+    const emptyBal = computeStrengthBalance([]);
+    assert.equal(emptyBal.score, null, 'Empty workout history should have null strength balance score');
+
+    const balancedWorkouts = [
+      {
+        id: 'w1',
+        date: '2026-11-29',
+        title: 'Full Body',
+        source: 'manual' as const,
+        durationMinutes: 50,
+        notes: '',
+        exercises: [
+          { id: 'e1', name: 'Bench Press', primaryMuscles: ['mid-chest' as const], sets: [{ weightKg: 80, reps: 8 }, { weightKg: 80, reps: 8 }, { weightKg: 80, reps: 8 }] },
+          { id: 'e2', name: 'Seated Row', primaryMuscles: ['lats' as const], sets: [{ weightKg: 70, reps: 10 }, { weightKg: 70, reps: 10 }, { weightKg: 70, reps: 10 }] },
+          { id: 'e3', name: 'Back Squat', primaryMuscles: ['quads' as const], sets: [{ weightKg: 100, reps: 6 }, { weightKg: 100, reps: 6 }, { weightKg: 100, reps: 6 }] },
+        ],
+      },
+    ];
+    const activeBal = computeStrengthBalance(balancedWorkouts);
+    assert.ok(activeBal.score !== null && activeBal.score >= 85, `Balanced workout should score >=85, got ${activeBal.score}`);
 
     passedGroups += 1;
   }

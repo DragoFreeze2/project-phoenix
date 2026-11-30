@@ -20,6 +20,8 @@ export interface BuildingMarkerInfo {
 export interface CityCanvasProps {
   selectedBuilding: BuildingId | null;
   onSelectBuilding: (id: BuildingId) => void;
+  /** Fired the moment the 3D camera finishes flying to the front of a building */
+  onCameraArrived?: (id: BuildingId) => void;
   phoenixScore: number;
   buildingVitality: Record<BuildingId, number>;
   timeOfDay: TimeOfDayMode;
@@ -123,6 +125,7 @@ function mulberry32(seed: number): () => number {
 export const CityCanvas: React.FC<CityCanvasProps> = ({
   selectedBuilding,
   onSelectBuilding,
+  onCameraArrived,
   phoenixScore,
   buildingVitality,
   timeOfDay,
@@ -150,10 +153,14 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const isOverlayOpenRef = useRef<boolean>(isOverlayOpen);
   const drawerWidthRef = useRef<number>(desktopDrawerWidth);
   const onSelectRef = useRef(onSelectBuilding);
+  const onArrivedRef = useRef(onCameraArrived);
 
   useEffect(() => {
     selectedRef.current = selectedBuilding;
-  }, [selectedBuilding]);
+    if (webglError && selectedBuilding) {
+      onArrivedRef.current?.(selectedBuilding);
+    }
+  }, [selectedBuilding, webglError]);
   useEffect(() => {
     scoreRef.current = phoenixScore;
   }, [phoenixScore]);
@@ -184,6 +191,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   useEffect(() => {
     onSelectRef.current = onSelectBuilding;
   }, [onSelectBuilding]);
+  useEffect(() => {
+    onArrivedRef.current = onCameraArrived;
+  }, [onCameraArrived]);
 
   // Measure marker pill sizes outside the animation loop whenever marker content changes
   useEffect(() => {
@@ -253,7 +263,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
     controls.target.copy(OVERVIEW_TARGET);
-    controls.minDistance = 8.5;
+    controls.minDistance = 6.2;
     controls.maxDistance = Math.max(85, frame0.dist * 1.45);
     controls.maxPolarAngle = Math.PI / 2.18;
     controls.minPolarAngle = 0.28;
@@ -340,6 +350,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     // ---- Camera Transitions, Drawer Offset & Pointer Interaction ----
     let animatingCamera = false;
+    let flightStartNow = 0;
+    let flightDurationMs = 850;
+    let flightTargetBuilding: BuildingId | null = null;
+    const flightStartPos = frame0.pos.clone();
+    const flightStartTarget = OVERVIEW_TARGET.clone();
     const desiredCamPos = frame0.pos.clone();
     const desiredTarget = OVERVIEW_TARGET.clone();
     let currentDrawerOffset = 0;
@@ -347,8 +362,30 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let prevResetSig = resetSigRef.current;
     let hoveredBuilding: BuildingId | null = null;
 
+    const startCameraFlight = (
+      toPos: THREE.Vector3,
+      toTarget: THREE.Vector3,
+      durationSec: number,
+      arrivingId: BuildingId | null,
+      nowMs: number
+    ) => {
+      flightStartPos.copy(camera.position);
+      flightStartTarget.copy(controls.target);
+      desiredCamPos.copy(toPos);
+      desiredTarget.copy(toTarget);
+      flightStartNow = nowMs;
+      flightDurationMs = Math.max(50, durationSec * 1000);
+      flightTargetBuilding = arrivingId;
+      animatingCamera = true;
+    };
+
     controls.addEventListener('start', () => {
       animatingCamera = false;
+      if (flightTargetBuilding) {
+        const pending = flightTargetBuilding;
+        flightTargetBuilding = null;
+        onArrivedRef.current?.(pending);
+      }
     });
 
     const raycaster = new THREE.Raycaster();
@@ -471,7 +508,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const targetMood = resolveMood(timeModeRef.current, solarPhaseRef.current);
 
       // Mobile GPU Saver: when a full-screen mobile sheet or modal is open, throttle continuous redraw to ~3.5 FPS
-      const stateChanged = sel !== prevSelected || targetMood !== prevMood || resetSigRef.current !== prevResetSig;
+      const stateChanged =
+        animatingCamera || sel !== prevSelected || targetMood !== prevMood || resetSigRef.current !== prevResetSig;
       if (overlayOpen && isNarrow && !stateChanged && now - lastRenderNow < 280) {
         return;
       }
@@ -487,10 +525,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       if (resetSigRef.current !== prevResetSig) {
         prevResetSig = resetSigRef.current;
         const ov = getOverviewFrame(width, height);
-        desiredTarget.copy(OVERVIEW_TARGET);
-        desiredCamPos.copy(ov.pos);
         controls.maxDistance = Math.max(85, ov.dist * 1.45);
-        animatingCamera = true;
+        startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.72, null, now);
       }
 
       if (sel !== prevSelected) {
@@ -498,39 +534,47 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         if (sel) {
           const spec = BUILDING_LAYOUT.find((b) => b.id === sel);
           if (spec) {
-            desiredTarget.set(spec.pos[0], spec.pos[1] + spec.focusTargetY, spec.pos[2]);
-            desiredCamPos.set(
+            const targetVec = new THREE.Vector3(spec.pos[0], spec.pos[1] + spec.focusTargetY, spec.pos[2]);
+            const camVec = new THREE.Vector3(
               spec.pos[0] + spec.focusOffset[0],
               spec.pos[1] + spec.focusOffset[1],
               spec.pos[2] + spec.focusOffset[2]
             );
-            animatingCamera = true;
+            startCameraFlight(camVec, targetVec, 0.85, sel, now);
           }
         } else {
           const ov = getOverviewFrame(width, height);
-          desiredTarget.copy(OVERVIEW_TARGET);
-          desiredCamPos.copy(ov.pos);
           controls.maxDistance = Math.max(85, ov.dist * 1.45);
-          animatingCamera = true;
+          startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now);
         }
       }
 
-      // Delta-time normalized camera focus transitions
+      // Smooth eased cinematic flight to the front of the selected building (wall-clock synced)
       if (animatingCamera) {
         if (reducedMotion) {
           camera.position.copy(desiredCamPos);
           controls.target.copy(desiredTarget);
           animatingCamera = false;
+          if (flightTargetBuilding) {
+            const arrived = flightTargetBuilding;
+            flightTargetBuilding = null;
+            onArrivedRef.current?.(arrived);
+          }
         } else {
-          const camAlpha = 1 - Math.exp(-5.6 * dt);
-          const tgtAlpha = 1 - Math.exp(-6.4 * dt);
-          camera.position.lerp(desiredCamPos, camAlpha);
-          controls.target.lerp(desiredTarget, tgtAlpha);
-          if (
-            camera.position.distanceTo(desiredCamPos) < 0.08 &&
-            controls.target.distanceTo(desiredTarget) < 0.08
-          ) {
+          const rawT = Math.min(1, Math.max(0, (now - flightStartNow) / flightDurationMs));
+          // Smooth cubic ease-in-out
+          const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+          camera.position.lerpVectors(flightStartPos, desiredCamPos, eased);
+          controls.target.lerpVectors(flightStartTarget, desiredTarget, eased);
+          if (rawT >= 1) {
+            camera.position.copy(desiredCamPos);
+            controls.target.copy(desiredTarget);
             animatingCamera = false;
+            if (flightTargetBuilding) {
+              const arrived = flightTargetBuilding;
+              flightTargetBuilding = null;
+              onArrivedRef.current?.(arrived);
+            }
           }
         }
       }

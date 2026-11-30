@@ -10,12 +10,28 @@ import {
 import { clearAllProgressPhotos } from './photoDb';
 import { PhoenixContext } from './phoenixContext';
 
-const STORAGE_KEY = 'project_phoenix_state_v1';
+const STORAGE_KEY = 'project_phoenix_state_v2';
+const LEGACY_V1_KEY = 'project_phoenix_state_v1';
 
 function loadPersistedState(): PhoenixState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState();
+    if (!raw) {
+      // Clean-slate v2 migration: carry over only the user's Gemini API key if previously set
+      const base = createInitialState();
+      try {
+        const legacyRaw = localStorage.getItem(LEGACY_V1_KEY);
+        if (legacyRaw) {
+          const legacy = JSON.parse(legacyRaw) as { settings?: { geminiApiKey?: string } };
+          const key = legacy?.settings?.geminiApiKey?.trim();
+          if (key) base.settings.geminiApiKey = key;
+          localStorage.removeItem(LEGACY_V1_KEY);
+        }
+      } catch {
+        // Ignore legacy parse errors
+      }
+      return base;
+    }
     const parsed = JSON.parse(raw) as Partial<PhoenixState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       return createInitialState();

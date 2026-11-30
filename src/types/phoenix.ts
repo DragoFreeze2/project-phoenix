@@ -46,27 +46,106 @@ export interface SkillItem {
   lastPracticed?: string;
 }
 
-/* ---- Gym: Workouts, Measurements, Steps (Casio GBD-H2000), Goals, Photos ---- */
+/* ---- Gym: Caliber-Grade Plans, Workouts, Muscle Maps, Synced Body/Steps, Photos ---- */
+
+export type MuscleGroup =
+  | 'upper-chest'
+  | 'mid-chest'
+  | 'front-shoulders'
+  | 'mid-shoulders'
+  | 'rear-shoulders'
+  | 'biceps'
+  | 'brachialis'
+  | 'triceps'
+  | 'forearms'
+  | 'lats'
+  | 'rhomboids'
+  | 'teres-major'
+  | 'traps'
+  | 'erector-spinae'
+  | 'abs'
+  | 'obliques'
+  | 'quads'
+  | 'hamstrings'
+  | 'glutes'
+  | 'calves';
+
+export type WorkoutDifficulty =
+  | 'effortless'
+  | 'easy'
+  | 'somewhat-difficult'
+  | 'hard'
+  | 'exhausting';
+
+export interface ExerciseVideoChapter {
+  label: string;
+  time: string;
+}
+
+export interface GymPlanExercise {
+  id: string;
+  name: string;
+  targetSets: number;
+  repRange: string; // e.g. "6-8"
+  restSeconds: number; // e.g. 120
+  primaryMuscles: MuscleGroup[];
+  secondaryMuscles: MuscleGroup[];
+  instructions?: string;
+  videoUrl?: string;
+  videoChapters?: ExerciseVideoChapter[];
+  keyTakeaways?: string[];
+}
+
+export interface GymPlanWorkout {
+  id: string;
+  name: string; // e.g. "Upper A"
+  exercises: GymPlanExercise[];
+}
+
+export interface GymPlan {
+  id: string;
+  name: string; // e.g. "Gemini's plan"
+  locationType: 'gym' | 'home';
+  workouts: GymPlanWorkout[];
+  createdAt: string;
+}
 
 export interface WorkoutSet {
   reps: number;
   weightKg: number;
+  completed?: boolean;
 }
 
 export interface WorkoutExercise {
   id: string;
   name: string;
   sets: WorkoutSet[];
+  primaryMuscles?: MuscleGroup[];
+  secondaryMuscles?: MuscleGroup[];
+  repRange?: string;
+  restSeconds?: number;
 }
 
 export interface WorkoutLog {
   id: string;
   date: string;
   title: string;
-  source: 'manual' | 'casio-gbdh2000';
+  planId?: string;
+  planWorkoutId?: string;
+  source: 'manual' | 'casio-gbdh2000' | 'strava';
   durationMinutes: number;
+  difficulty?: WorkoutDifficulty;
   notes: string;
   exercises: WorkoutExercise[];
+}
+
+export interface CardioEntry {
+  id: string;
+  date: string;
+  activity: string; // e.g. "Walking", "Cycling", "Boxing"
+  durationSeconds: number;
+  distanceKm?: number;
+  source: 'apple-health' | 'casio-gbdh2000' | 'strava';
 }
 
 export interface BodyMeasurement {
@@ -77,6 +156,7 @@ export interface BodyMeasurement {
   waistCm?: number;
   chestCm?: number;
   armCm?: number;
+  source?: 'eufy-apple-health' | 'manual';
 }
 
 export interface GymGoal {
@@ -91,7 +171,27 @@ export interface ProgressPhotoMeta {
   id: string;
   date: string;
   weightKg?: number;
+  pose?: 'front' | 'side' | 'back';
   note: string;
+}
+
+export type ProgressChartCategory = 'exercises' | 'cardio' | 'nutrition' | 'body-stats' | 'habits';
+
+export interface ProgressChartPin {
+  id: string;
+  category: ProgressChartCategory;
+  metricKey: string; // exercise name | cardio activity | 'protein'|'fat'|'calories'|'carbs' | 'weightKg'|'bodyFatPct'|'waistCm' | 'steps'
+  label: string;
+}
+
+export interface HealthSyncSettings {
+  appleHealthEnabled: boolean;
+  lastSyncedAt?: string;
+  lastSyncSummary?: string;
+  syncEndpointUrl?: string;
+  stravaConnected: boolean;
+  stravaAccessToken?: string;
+  mcpBridgeEnabled: boolean;
 }
 
 /* ---- Kitchen: Nutrition (Cronometer-style) + Personal Recipes ---- */
@@ -248,6 +348,11 @@ export interface PhoenixState {
   skills: SkillItem[];
 
   workouts: WorkoutLog[];
+  gymPlans: GymPlan[];
+  cardioEntries: CardioEntry[];
+  exerciseNotes: Record<string, string>;
+  pinnedCharts: ProgressChartPin[];
+  healthSync: HealthSyncSettings;
   dailySteps: Record<string, number>;
   measurements: BodyMeasurement[];
   gymGoals: GymGoal[];

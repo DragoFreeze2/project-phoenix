@@ -1989,6 +1989,765 @@ button {
   border-radius: var(--rad-pill);
 }
 
+/* ==========================================================================
+   3D Approach Pill & Sync Toast
+   ========================================================================== */
+
+.flight-pill {
+  position: absolute;
+  top: calc(68px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: var(--rad-pill);
+  background: var(--bg-hud);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--b-accent-border);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-hud);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.flight-pill svg {
+  color: var(--b-accent-text);
+}
+
+.phoenix-toast {
+  position: absolute;
+  top: calc(68px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: min(420px, calc(100vw - 28px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--rad-control);
+  background: var(--bg-elevated);
+  border: 1px solid var(--semantic-ok);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-drawer);
+}
+
+.phoenix-toast-close {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--rad-pill);
+  background: var(--bg-raised);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.phoenix-toast-close:hover {
+  color: var(--ink-primary);
+}
+
+/* ==========================================================================
+   Caliber-Grade Gym UI System (Strictly Metric, Obsidian Dark)
+   ========================================================================== */
+
+.gym-root {
+  position: relative;
+  padding-bottom: 64px;
+}
+
+/* Strength Balance Gauge */
+.strength-gauge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+
+.strength-gauge {
+  width: 140px;
+  height: 78px;
+  flex-shrink: 0;
+}
+
+/* This Week Calendar Strip (M - S) */
+.week-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.week-day-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 2px;
+  min-height: 68px;
+  border-radius: var(--rad-control);
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink-secondary);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.week-day-btn:hover {
+  background: var(--bg-raised);
+}
+
+.week-day-btn.selected {
+  background: var(--b-accent-soft);
+  border-color: var(--b-accent-border);
+  color: var(--ink-primary);
+}
+
+.week-day-initial {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.week-day-btn.selected .week-day-initial,
+.week-day-btn.today .week-day-initial {
+  color: var(--b-accent-text);
+}
+
+.week-day-circle {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--ink-primary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+}
+
+.week-day-btn.today .week-day-circle {
+  border-color: var(--b-accent);
+}
+
+.week-day-circle.checked {
+  background: var(--b-accent);
+  border-color: var(--b-accent);
+  color: #fff;
+}
+
+.week-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 6px;
+}
+
+.week-dots .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+.week-dots .dot-workout {
+  background: var(--b-accent);
+}
+
+.week-dots .dot-cardio {
+  background: #ec4899;
+}
+
+.week-dots .dot-nutrition {
+  background: var(--semantic-ok);
+}
+
+.week-dots .dot-body {
+  background: #a78bfa;
+}
+
+.week-dots .dot-steps {
+  background: var(--semantic-warn);
+}
+
+/* Home Timeline Rows */
+.timeline-row {
+  align-items: center;
+}
+
+.timeline-main-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: transparent;
+  padding: 2px 0;
+  color: inherit;
+  text-align: left;
+}
+
+.timeline-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--rad-control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--line-subtle);
+}
+
+.timeline-icon.workout {
+  background: var(--b-accent-soft);
+  border-color: var(--b-accent-border);
+  color: var(--b-accent-text);
+}
+
+.timeline-icon.cardio {
+  background: rgba(236, 72, 153, 0.14);
+  border-color: rgba(236, 72, 153, 0.34);
+  color: #f472b6;
+}
+
+.timeline-icon.nutrition {
+  background: var(--semantic-ok-soft);
+  border-color: rgba(76, 175, 130, 0.34);
+  color: var(--semantic-ok-text);
+}
+
+.timeline-icon.body {
+  background: rgba(167, 139, 250, 0.14);
+  border-color: rgba(167, 139, 250, 0.34);
+  color: #c4b5fd;
+}
+
+.timeline-icon.steps {
+  background: var(--semantic-warn-soft);
+  border-color: rgba(217, 160, 78, 0.36);
+  color: var(--semantic-warn-text);
+}
+
+/* Floating + Action Button */
+.gym-fab-wrap {
+  position: sticky;
+  bottom: 8px;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+  margin-top: -12px;
+  z-index: 8;
+}
+
+.gym-fab {
+  pointer-events: auto;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--b-accent);
+  color: #fff;
+  border: 1px solid var(--b-accent-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.gym-fab:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+
+/* Exercise Cards, Gold Muscle Thumbnails & Sets x Reps Pills */
+.exercise-row-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--rad-surface);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-subtle);
+  color: var(--ink-primary);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+button.exercise-row-card:hover {
+  background: var(--bg-raised);
+  border-color: var(--b-accent-border);
+}
+
+.sets-reps-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--rad-pill);
+  background: var(--b-accent-soft);
+  border: 1px solid var(--b-accent-border);
+  color: var(--b-accent-text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.start-shortcut-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--rad-surface);
+  background: linear-gradient(135deg, var(--b-accent-soft), var(--bg-elevated));
+  border: 1px solid var(--b-accent-border);
+}
+
+.start-shortcut-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: transparent;
+  color: var(--ink-primary);
+  text-align: left;
+  min-height: 44px;
+}
+
+/* Anatomical Muscle Map Components */
+.muscle-thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--rad-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.muscle-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.muscle-detail-grid {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: var(--sp-3);
+  align-items: start;
+}
+
+.muscle-figure-stage {
+  width: 120px;
+  height: 196px;
+  border-radius: var(--rad-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.muscle-tags-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.muscle-group-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.muscle-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.muscle-legend-dot.primary {
+  background: var(--b-accent);
+}
+
+.muscle-legend-dot.secondary {
+  background: var(--semantic-warn);
+}
+
+.muscle-chip {
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--rad-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+  color: var(--ink-secondary);
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.muscle-chip.primary {
+  background: var(--b-accent-soft);
+  border-color: var(--b-accent-border);
+  color: var(--b-accent-text);
+}
+
+.muscle-chip.secondary {
+  background: var(--semantic-warn-soft);
+  border-color: rgba(217, 160, 78, 0.36);
+  color: var(--semantic-warn-text);
+}
+
+.muscle-chip.selected {
+  border-color: var(--ink-primary);
+  box-shadow: 0 0 0 1px var(--ink-primary);
+}
+
+.muscle-cue-box {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--rad-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+}
+
+.muscle-cue-box strong {
+  color: var(--ink-primary);
+}
+
+.muscle-dual-wrap {
+  display: grid;
+  grid-template-columns: repeat(2, 66px);
+  gap: 6px;
+  align-items: center;
+  justify-content: center;
+  height: 122px;
+  flex-shrink: 0;
+}
+
+/* Exercise Tracker Tools, Stopwatch & Set Cards */
+.exercise-tools-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.exercise-tool-btn {
+  min-height: 54px;
+  padding: 8px 6px;
+  border-radius: var(--rad-control);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-subtle);
+  color: var(--ink-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.exercise-tool-btn:hover {
+  background: var(--bg-raised);
+  color: var(--ink-primary);
+}
+
+.exercise-tool-btn.active {
+  background: var(--b-accent-soft);
+  border-color: var(--b-accent-border);
+  color: var(--b-accent-text);
+}
+
+.stopwatch-readout {
+  font-size: 28px;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.03em;
+  color: var(--ink-primary);
+  padding: 6px 0;
+}
+
+.set-track-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--rad-surface);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-subtle);
+}
+
+.set-track-card.completed {
+  border-color: var(--semantic-ok);
+  background: linear-gradient(180deg, var(--semantic-ok-soft), var(--bg-elevated));
+}
+
+.set-track-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.set-track-label {
+  font-size: var(--text-sm);
+  min-width: 42px;
+}
+
+.set-input-pair {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.set-input-box {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: var(--rad-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-default);
+}
+
+.set-input-box:focus-within {
+  border-color: var(--b-accent);
+}
+
+.set-num-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: var(--text-base);
+  font-weight: 600;
+  outline: none;
+}
+
+.set-unit {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+  flex-shrink: 0;
+}
+
+.set-last-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 40px;
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.set-last-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.takeaways-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}
+
+/* Gym Sub-Modals (Plate Calculator, Chart Picker, Action Sheets) */
+.gym-submodal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(5, 7, 11, 0.72);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--sp-3);
+}
+
+@media (min-width: 640px) {
+  .gym-submodal-backdrop {
+    align-items: center;
+  }
+}
+
+.gym-submodal-card {
+  width: min(440px, 100%);
+  max-height: 85dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border-radius: var(--rad-sheet);
+  background: var(--bg-surface);
+  border: 1px solid var(--line-default);
+  box-shadow: var(--shadow-drawer);
+}
+
+.action-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.action-sheet-item {
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 12px;
+  border-radius: var(--rad-control);
+  background: var(--bg-elevated);
+  border: 1px solid var(--line-subtle);
+  color: var(--ink-primary);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.action-sheet-item:hover {
+  background: var(--bg-raised);
+  border-color: var(--line-default);
+}
+
+.action-sheet-item.danger {
+  color: var(--semantic-danger-text);
+}
+
+/* Barbell Plate Calculator Visual */
+.barbell-visual {
+  display: flex;
+  align-items: center;
+  min-height: 82px;
+  padding: 10px 12px;
+  border-radius: var(--rad-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+  overflow-x: auto;
+}
+
+.barbell-shaft {
+  width: 34px;
+  height: 10px;
+  background: #9aa3b2;
+  border-radius: 3px 0 0 3px;
+  flex-shrink: 0;
+}
+
+.barbell-collar {
+  width: 10px;
+  height: 24px;
+  background: #cbd2dd;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.barbell-plates {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 3px;
+}
+
+.barbell-plate {
+  width: 24px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #0b0d12;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+/* Workout Finish Celebration & Difficulty Dial */
+.workout-summary-hero {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3);
+  border-radius: var(--rad-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--line-subtle);
+}
+
+.difficulty-dial {
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  border: 5px solid var(--line-strong);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px;
+  transition: border-color 0.2s ease;
+}
+
+.difficulty-slider {
+  width: 100%;
+  accent-color: var(--b-accent);
+  height: 8px;
+  cursor: pointer;
+}
+
+/* Progress SVG Chart */
+.chart-svg {
+  width: 100%;
+  height: 112px;
+  display: block;
+}
+
+/* Connected Apps Icon Box */
+.connect-icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--rad-control);
+  background: var(--b-accent-soft);
+  border: 1px solid var(--b-accent-border);
+  color: var(--b-accent-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
