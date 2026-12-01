@@ -1,4 +1,4 @@
-import type { PhoenixState } from '../types/phoenix';
+import type { KickUpMilestone, PhoenixState, SkillItem } from '../types/phoenix';
 
 export function getTodayKey(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -7,16 +7,142 @@ export function getTodayKey(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function createDefaultSkills(): SkillItem[] {
+  return [
+    {
+      id: 'sk-marketing-sales',
+      name: 'Marketing & Sales',
+      track: 'restaurant',
+      building: 'restaurant',
+      summary: 'Ember Smoke & Flavor Instagram growth, influencer/reviewer outreach, and live sales reps.',
+      dailyCapMinutes: 240,
+      targetHours: 85,
+      loggedMinutes: 0,
+      subtopics: ['Restaurant Instagram growth', 'Influencer & reviewer outreach', 'Live upselling & pitching reps'],
+    },
+    {
+      id: 'sk-voice',
+      name: 'Voice Training',
+      track: 'restaurant',
+      building: 'restaurant',
+      summary: 'Pace-limited daily routine: diaphragmatic breathing, humming/lip trills, lower-pitch read-aloud, resonance.',
+      dailyCapMinutes: 30,
+      targetHours: 45,
+      loggedMinutes: 0,
+      subtopics: ['Diaphragmatic breathing (5m)', 'Humming & lip trills (5m)', 'Resonance read-aloud & playback (15m)'],
+    },
+    {
+      id: 'sk-focus',
+      name: 'Focus & Composure',
+      track: 'personal',
+      building: 'townhall',
+      summary: 'Physiological sigh, box breathing, Deep Work ultradian focus cycles, and distraction blocking.',
+      dailyCapMinutes: 120,
+      targetHours: 14,
+      loggedMinutes: 0,
+      subtopics: ['Physiological sigh & box breathing', '90-min Ultradian Deep Work cycles', 'Router / app distraction blocking'],
+    },
+    {
+      id: 'sk-git',
+      name: 'Git & GitHub Fundamentals',
+      track: 'personal',
+      building: 'datacenter',
+      summary: 'Understand commits, branches, merges, and the AI Studio / Antigravity → GitHub → Pages pipeline.',
+      dailyCapMinutes: 180,
+      targetHours: 10,
+      loggedMinutes: 0,
+      subtopics: ['Commits, staging & history', 'Branches & pull requests', 'Debugging deploys'],
+    },
+    {
+      id: 'sk-social',
+      name: 'Social & Speaking',
+      track: 'personal',
+      building: 'townhall',
+      summary: 'Tactical empathy, frame control, mirroring, networking, PREP impromptu speaking, and FM DJ voice.',
+      dailyCapMinutes: 180,
+      targetHours: 55,
+      loggedMinutes: 0,
+      subtopics: ['Chris Voss tactical empathy & labeling', 'Frame control & mirroring', 'PREP impromptu speaking', 'FM DJ voice layer'],
+    },
+    {
+      id: 'sk-mental',
+      name: 'Mental Skills',
+      track: 'personal',
+      building: 'datacenter',
+      summary: 'Analytical problem-solving, pattern recognition, PAO mnemonic archiving, and Trachtenberg speed math.',
+      dailyCapMinutes: 120,
+      targetHours: 50,
+      loggedMinutes: 0,
+      subtopics: ['Analytical problem-solving', 'PAO mnemonic memory system', 'Trachtenberg speed math'],
+    },
+    {
+      id: 'sk-crisis',
+      name: 'Conflict De-escalation & Crisis Psych',
+      track: 'personal',
+      building: 'townhall',
+      summary: 'Stay calm under heat, diffuse high-tension situations, and read stress responses accurately.',
+      dailyCapMinutes: 90,
+      targetHours: 28,
+      loggedMinutes: 0,
+      subtopics: ['Tactical de-escalation scripts', 'Crisis psychology fundamentals', 'High-pressure composure'],
+    },
+    {
+      id: 'sk-dojo',
+      name: 'Physical / Dojo (Boxing & Kick-Up)',
+      track: 'personal',
+      building: 'dojo',
+      summary: 'Shadowboxing fundamentals, footwork rounds, martial arts drills, and bodyweight kick-up progression.',
+      dailyCapMinutes: 60,
+      targetHours: 40,
+      loggedMinutes: 0,
+      subtopics: ['Stance, guard & jab-cross mechanics', 'Footwork & head movement rounds', 'Technical get-up → full kick-up'],
+    },
+    {
+      id: 'sk-kurdish',
+      name: 'Conversational Sorani Kurdish',
+      track: 'personal',
+      building: 'restaurant',
+      summary: 'Start with commerce/transactional Erbil fluency (20–30h), then steady background climb toward B2.',
+      dailyCapMinutes: 60,
+      targetHours: 30,
+      loggedMinutes: 0,
+      subtopics: ['Commercial & restaurant phrases', 'Daily conversation & tutor reps', 'Listening immersion'],
+    },
+    {
+      id: 'sk-trauma',
+      name: 'Emergency Trauma Care (MARCH)',
+      track: 'personal',
+      building: 'dojo',
+      summary: 'MARCH protocol fundamentals and finding an in-person Stop the Bleed / first-responder session.',
+      dailyCapMinutes: 60,
+      targetHours: 10,
+      loggedMinutes: 0,
+      subtopics: ['Check local Stop the Bleed course', 'MARCH algorithm sequence', 'Tourniquet & airway basics'],
+    },
+  ];
+}
+
+export function createDefaultKickUpMilestones(): KickUpMilestone[] {
+  return [
+    { id: 'ku-10', title: '10 consecutive juggles (controlled touches)', done: false },
+    { id: 'ku-25', title: '25 consecutive juggles (both feet alternating)', done: false },
+    { id: 'ku-50', title: '50 consecutive juggles (waist-height rhythm)', done: false },
+    { id: 'ku-100', title: '100 consecutive juggles (zero drops)', done: false },
+    { id: 'ku-200', title: '200 consecutive juggles (weak-foot & thigh control)', done: false },
+    { id: 'ku-500', title: '500 consecutive juggles (lock-in mastery)', done: false },
+  ];
+}
+
 /**
- * Clean-slate initial state — zero pre-populated dummy records across all 7 buildings.
- * Structural configuration only (Erbil prayer defaults, metric units, empty collections).
+ * Initial state — structural defaults, 10 core skills, and 6 progressive kick-up milestones.
  */
 export function createInitialState(): PhoenixState {
+  const today = getTodayKey();
   return {
     promises: [],
     habits: [],
     reflections: {},
-    skills: [],
+    skills: createDefaultSkills(),
 
     workouts: [],
     gymPlans: [],
@@ -48,6 +174,7 @@ export function createInitialState(): PhoenixState {
     restaurantTasks: [],
     outreachContacts: [],
     salesRepsLogged: 0,
+    salesRepsDate: today,
 
     dataCenterItems: [],
     aiProjects: [],
@@ -83,7 +210,7 @@ export function createInitialState(): PhoenixState {
     hadithFavorites: [],
 
     dojoSessions: [],
-    kickUpMilestones: [],
+    kickUpMilestones: createDefaultKickUpMilestones(),
 
     chatHistory: [],
     settings: {
@@ -102,15 +229,22 @@ function isPlainRecord(val: unknown): val is Record<string, unknown> {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+export function getTodaySalesReps(state: Pick<PhoenixState, 'salesRepsLogged' | 'salesRepsDate'>, todayKey: string): number {
+  if (state.salesRepsDate !== todayKey) return 0;
+  return Math.max(0, state.salesRepsLogged);
+}
+
 /**
- * Safely merges partial persisted/imported state onto a fresh clean-slate baseline,
- * validating arrays/records and optionally preserving the live Gemini API key.
+ * Safely merges partial persisted/imported state onto a fresh baseline,
+ * validating arrays/records, migrating empty skills / kick-up milestones,
+ * resetting stale daily sales reps on a new day, and optionally preserving the live Gemini API key.
  */
 export function mergePhoenixState(
   parsed: Partial<PhoenixState>,
   preserveGeminiApiKey?: string
 ): PhoenixState {
   const base = createInitialState();
+  const today = getTodayKey();
 
   const incomingNutrition: Record<string, unknown> = isPlainRecord(parsed.nutritionTargets)
     ? parsed.nutritionTargets
@@ -143,13 +277,39 @@ export function mergePhoenixState(
   const cleanRecords = <T,>(arr: unknown, fallback: T[]): T[] =>
     Array.isArray(arr) ? (arr.filter((item) => isPlainRecord(item)) as T[]) : fallback;
 
+  const incomingSkills = cleanRecords<SkillItem>(parsed.skills, []);
+  const seededSkills = createDefaultSkills();
+  let finalSkills: SkillItem[];
+  if (incomingSkills.length === 0) {
+    finalSkills = seededSkills;
+  } else {
+    // Preserve all existing user skills and merge in any missing required seed skills (e.g. sk-voice)
+    const existingIds = new Set(incomingSkills.map((s) => s.id));
+    const missingSeeds = seededSkills.filter((s) => !existingIds.has(s.id));
+    finalSkills = [...incomingSkills, ...missingSeeds];
+  }
+
+  const incomingMilestones = cleanRecords<KickUpMilestone>(parsed.kickUpMilestones, []);
+  const finalMilestones =
+    incomingMilestones.length > 0 ? incomingMilestones : createDefaultKickUpMilestones();
+
+  const rawSalesDate = typeof parsed.salesRepsDate === 'string' ? parsed.salesRepsDate : '';
+  const rawSalesCount =
+    typeof parsed.salesRepsLogged === 'number' &&
+    Number.isFinite(parsed.salesRepsLogged) &&
+    parsed.salesRepsLogged >= 0
+      ? parsed.salesRepsLogged
+      : 0;
+  const salesRepsDate = rawSalesDate === today ? today : today;
+  const salesRepsLogged = rawSalesDate === today ? rawSalesCount : 0;
+
   return {
     promises: cleanRecords(parsed.promises, base.promises),
     habits: cleanRecords(parsed.habits, base.habits),
     reflections: isPlainRecord(parsed.reflections)
       ? (parsed.reflections as PhoenixState['reflections'])
       : base.reflections,
-    skills: cleanRecords(parsed.skills, base.skills),
+    skills: finalSkills,
 
     workouts: cleanRecords(parsed.workouts, base.workouts),
     gymPlans: cleanRecords(parsed.gymPlans, base.gymPlans),
@@ -182,10 +342,8 @@ export function mergePhoenixState(
 
     restaurantTasks: cleanRecords(parsed.restaurantTasks, base.restaurantTasks),
     outreachContacts: cleanRecords(parsed.outreachContacts, base.outreachContacts),
-    salesRepsLogged:
-      typeof parsed.salesRepsLogged === 'number' && Number.isFinite(parsed.salesRepsLogged) && parsed.salesRepsLogged >= 0
-        ? parsed.salesRepsLogged
-        : base.salesRepsLogged,
+    salesRepsLogged,
+    salesRepsDate,
 
     dataCenterItems: cleanRecords(parsed.dataCenterItems, base.dataCenterItems),
     aiProjects: cleanRecords(parsed.aiProjects, base.aiProjects),
@@ -233,7 +391,7 @@ export function mergePhoenixState(
     hadithFavorites: cleanRecords(parsed.hadithFavorites, base.hadithFavorites),
 
     dojoSessions: cleanRecords(parsed.dojoSessions, base.dojoSessions),
-    kickUpMilestones: cleanRecords(parsed.kickUpMilestones, base.kickUpMilestones),
+    kickUpMilestones: finalMilestones,
 
     chatHistory: cleanRecords(parsed.chatHistory, base.chatHistory),
     settings: {
@@ -272,7 +430,7 @@ export function computePhoenixMetrics(
   phoenixScore: number;
   buildingVitality: Record<PhoenixState['promises'][number]['category'], number>;
 } {
-  const todayPromises = state.promises.filter((p) => p.date === todayKey);
+  const todayPromises = state.promises.filter((p) => p.date === todayKey || p.status === 'pending');
   const promisesRatio =
     todayPromises.length > 0
       ? todayPromises.filter((p) => p.status === 'kept').length / todayPromises.length
@@ -303,7 +461,8 @@ export function computePhoenixMetrics(
 
   const doneRest = state.restaurantTasks.filter((t) => t.done).length;
   const taskRatio = state.restaurantTasks.length > 0 ? doneRest / state.restaurantTasks.length : 0;
-  const repsRatio = Math.min(1, Math.max(0, state.salesRepsLogged) / 5);
+  const repsToday = getTodaySalesReps(state, todayKey);
+  const repsRatio = Math.min(1, Math.max(0, repsToday) / 5);
   const activeOutreach = state.outreachContacts.filter((c) => c.status !== 'to-contact').length;
   const outreachRatio =
     state.outreachContacts.length > 0 ? Math.min(1, activeOutreach / state.outreachContacts.length) : 0;

@@ -4,7 +4,12 @@ import type { BuildingId, PhoenixState } from '../types/phoenix';
 export interface PhoenixContextValue {
   state: PhoenixState;
   todayKey: string;
+  todaySalesReps: number;
   updateState: (updater: (prev: PhoenixState) => PhoenixState) => void;
+  addKickUpMilestone: (title: string) => void;
+  deleteKickUpMilestone: (id: string) => void;
+  toggleKickUpMilestone: (id: string) => void;
+  updatePromiseText: (id: string, text: string) => void;
   resetAllData: () => void;
   importJsonState: (jsonStr: string) => { ok: boolean; error?: string };
   phoenixScore: number;

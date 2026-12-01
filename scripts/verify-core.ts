@@ -249,7 +249,10 @@ async function runChecks() {
     const init = createInitialState();
     assert.equal(init.promises.length, 0, 'Clean-slate state must have 0 dummy promises');
     assert.equal(init.habits.length, 0, 'Clean-slate state must have 0 dummy habits');
-    assert.equal(init.skills.length, 0, 'Clean-slate state must have 0 dummy skills');
+    // Skills are structural (the 10-skill curriculum), seeded with zero logged progress.
+    assert.equal(init.skills.length, 10, 'Initial state must seed the 10-skill curriculum');
+    assert.ok(init.skills.some((s) => s.id === 'sk-voice'), 'Seeded skills must include sk-voice (ESF voice log target)');
+    assert.ok(init.skills.every((s) => s.loggedMinutes === 0), 'Seeded skills must start with 0 logged minutes');
     assert.equal(init.workouts.length, 0, 'Clean-slate state must have 0 dummy workouts');
     assert.equal(init.gymPlans.length, 0, 'Clean-slate state must have 0 dummy gym plans');
     assert.equal(init.cardioEntries.length, 0, 'Clean-slate state must have 0 dummy cardio entries');
@@ -263,7 +266,7 @@ async function runChecks() {
     assert.equal(init.dataCenterItems.length, 0, 'Clean-slate state must have 0 dummy data center items');
     assert.equal(init.aiProjects.length, 0, 'Clean-slate state must have 0 dummy AI projects');
     assert.equal(init.dojoSessions.length, 0, 'Clean-slate state must have 0 dummy dojo sessions');
-    assert.equal(init.kickUpMilestones.length, 0, 'Clean-slate state must have 0 dummy kick-up milestones');
+    assert.ok(init.kickUpMilestones.length > 0 && init.kickUpMilestones.every((m) => !m.done), 'Kick-up milestones must be seeded as targets, none completed');
     assert.equal(init.dailySteps[today] ?? 0, 0, 'Clean-slate state must start with 0 steps');
     assert.equal(init.dailyWater[today] ?? 0, 0, 'Clean-slate state must start with 0L water');
 

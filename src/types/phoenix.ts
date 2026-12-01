@@ -43,6 +43,7 @@ export interface SkillItem {
   loggedMinutes: number;
   subtopics: string[];
   lastPracticed?: string;
+  dailyMinutesByDate?: Record<string, number>;
 }
 
 /* ---- Gym: Caliber-Grade Plans, Workouts, Muscle Maps, Synced Body/Steps, Photos ---- */
@@ -412,6 +413,7 @@ export interface PhoenixState {
   restaurantTasks: RestaurantTask[];
   outreachContacts: OutreachContact[];
   salesRepsLogged: number;
+  salesRepsDate: string;
 
   dataCenterItems: DataCenterItem[];
   aiProjects: AIProjectLink[];

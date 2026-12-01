@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Archive,
   Check,
   ChevronDown,
   ChevronUp,
   ClipboardList,
+  ClipboardPaste,
   Copy,
   ExternalLink,
   FolderGit2,
   Link2,
+  MoreHorizontal,
   Plus,
   RotateCcw,
   Search,
@@ -22,6 +24,62 @@ import type { AIProjectLink, DataCenterItem } from '../../types/phoenix';
 import { newId, sanitizeHttpUrl } from '../../utils/safety';
 
 type DcTab = 'inbox' | 'projects';
+
+function guessCategoryFromUrl(rawUrl: string): DataCenterItem['category'] {
+  const clean = sanitizeHttpUrl(rawUrl);
+  if (!clean) return 'skill';
+  try {
+    const parsed = new URL(clean);
+    const host = parsed.hostname.toLowerCase();
+    const full = clean.toLowerCase();
+    if (full.includes('mcp') || host.includes('smithery.ai')) return 'connector';
+    if (host.includes('n8n.io') || host.includes('make.com') || host.includes('zapier.com')) {
+      return 'workflow';
+    }
+    if (host.includes('chatgpt.com') || host.includes('claude.ai') || full.includes('prompt')) {
+      return 'prompt';
+    }
+    if (
+      host.includes('github.com') ||
+      host.includes('gitlab.com') ||
+      host.includes('huggingface.co') ||
+      host.includes('npmjs.com') ||
+      host.includes('vercel.com')
+    ) {
+      return 'tool';
+    }
+    if (
+      host.includes('instagram.com') ||
+      host.includes('tiktok.com') ||
+      host.includes('youtube.com') ||
+      host.includes('youtu.be')
+    ) {
+      return 'skill';
+    }
+  } catch {
+    // Ignore malformed URL
+  }
+  return 'skill';
+}
+
+function guessCategoryFromTitle(title: string): DataCenterItem['category'] | null {
+  const lower = title.toLowerCase();
+  if (/\b(prompt|prompts)\b/.test(lower)) return 'prompt';
+  if (/\b(mcp|connector|connectors)\b/.test(lower)) return 'connector';
+  if (/\b(workflow|automation|n8n|zapier)\b/.test(lower)) return 'workflow';
+  if (/\b(tool|cli|sdk|repo|library|extension)\b/.test(lower)) return 'tool';
+  return null;
+}
+
+function readDeepLinkSaveParams(): { hasSave: boolean; url: string; title: string } {
+  if (typeof window === 'undefined') return { hasSave: false, url: '', title: '' };
+  const params = new URLSearchParams(window.location.search);
+  const rawSave = params.get('save');
+  if (!rawSave) return { hasSave: false, url: '', title: '' };
+  const cleanUrl = sanitizeHttpUrl(rawSave) || rawSave.trim().slice(0, 1000);
+  const rawTitle = (params.get('title') || '').trim().slice(0, 300);
+  return { hasSave: true, url: cleanUrl, title: rawTitle };
+}
 
 interface DataCenterPanelProps {
   onOpenShareRouter: () => void;
@@ -74,20 +132,24 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
   onSendToPhoenixAI,
 }) => {
   const { state, todayKey, updateState } = usePhoenix();
+  const [initialSave] = useState(readDeepLinkSaveParams);
   const [tab, setTab] = useState<DcTab>('inbox');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copiedDigest, setCopiedDigest] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState<'all' | DataCenterItem['category']>('all');
   const [showArchived, setShowArchived] = useState(false);
 
   // Collapsible forms (progressive disclosure)
-  const [showSaveItem, setShowSaveItem] = useState(false);
+  const [showSaveItem, setShowSaveItem] = useState(initialSave.hasSave);
   const [showAddProject, setShowAddProject] = useState(false);
 
-  const [dcTitle, setDcTitle] = useState('');
-  const [dcUrl, setDcUrl] = useState('');
-  const [dcCat, setDcCat] = useState<DataCenterItem['category']>('skill');
+  const [dcTitle, setDcTitle] = useState(initialSave.title);
+  const [dcUrl, setDcUrl] = useState(initialSave.url);
+  const [dcCat, setDcCat] = useState<DataCenterItem['category']>(() =>
+    initialSave.hasSave ? guessCategoryFromUrl(initialSave.url) : 'skill'
+  );
   const [dcTarget, setDcTarget] = useState<DataCenterItem['targetAgent']>('both');
   const [dcSummary, setDcSummary] = useState('');
 
@@ -95,6 +157,104 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
   const [projPlatform, setProjPlatform] = useState<AIProjectLink['platform']>('antigravity');
   const [projUrl, setProjUrl] = useState('');
   const [projNotes, setProjNotes] = useState('');
+
+  const fetchSeqRef = useRef(0);
+
+  const fetchNoembedMeta = useCallback(async (rawUrl: string) => {
+    const clean = sanitizeHttpUrl(rawUrl);
+    if (!clean) return;
+    const seq = ++fetchSeqRef.current;
+    try {
+      const res = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(clean)}`);
+      if (!res.ok || seq !== fetchSeqRef.current) return;
+      const data = (await res.json()) as { title?: unknown };
+      if (seq !== fetchSeqRef.current) return;
+      if (typeof data?.title === 'string') {
+        const fetchedTitle = data.title.trim();
+        if (fetchedTitle) {
+          setDcTitle((prev) => (prev.trim() ? prev : fetchedTitle));
+          const titleCat = guessCategoryFromTitle(fetchedTitle);
+          if (titleCat) {
+            setDcCat(titleCat);
+          }
+        }
+      }
+    } catch {
+      // Fail silently on network/CORS/parse errors
+    }
+  }, []);
+
+  const handleUrlMetadataLookup = useCallback(
+    (rawUrl: string) => {
+      const clean = sanitizeHttpUrl(rawUrl);
+      if (!clean) return;
+      setDcCat(guessCategoryFromUrl(clean));
+      void fetchNoembedMeta(clean);
+    },
+    [fetchNoembedMeta]
+  );
+
+  // Clean ?save= deep-link query string on mount and auto-fetch title if missing
+  useEffect(() => {
+    if (!initialSave.hasSave) return;
+    window.history.replaceState({}, '', window.location.pathname);
+    if (!initialSave.url || initialSave.title) return;
+    const clean = sanitizeHttpUrl(initialSave.url);
+    if (!clean) return;
+
+    let cancelled = false;
+    fetch(`https://noembed.com/embed?url=${encodeURIComponent(clean)}`)
+      .then((res) => (res.ok ? (res.json() as Promise<{ title?: unknown }>) : null))
+      .then((data) => {
+        if (cancelled || typeof data?.title !== 'string') return;
+        const fetchedTitle = data.title.trim();
+        if (!fetchedTitle) return;
+        setDcTitle((prev) => (prev.trim() ? prev : fetchedTitle));
+        const titleCat = guessCategoryFromTitle(fetchedTitle);
+        if (titleCat) {
+          setDcCat(titleCat);
+        }
+      })
+      .catch(() => {
+        // Fail silently
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialSave]);
+
+  // Close overflow menu on outside pointerdown or Escape
+  useEffect(() => {
+    if (!openMenuId) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-dc-overflow-menu]')) {
+        setOpenMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenuId(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenuId]);
+
+  const handleClipboardPaste = async () => {
+    try {
+      if (!navigator.clipboard?.readText) return;
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) return;
+      setDcUrl(text);
+      handleUrlMetadataLookup(text);
+    } catch {
+      // Clipboard unavailable or denied; fail silently
+    }
+  };
 
   const handleTabKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -338,15 +498,38 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
                     onChange={(e) => setDcTitle(e.target.value)}
                   />
                 </label>
-                <label className="field-group">
-                  <span className="field-label">Source URL</span>
-                  <input
-                    className="input"
-                    placeholder="Reel, YouTube, or GitHub URL"
-                    value={dcUrl}
-                    onChange={(e) => setDcUrl(e.target.value)}
-                  />
-                </label>
+                <div className="field-group">
+                  <label htmlFor="dc-save-url" className="field-label">Source URL</label>
+                  <div className="input-row">
+                    <input
+                      id="dc-save-url"
+                      className="input"
+                      placeholder="Reel, YouTube, or GitHub URL"
+                      value={dcUrl}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.getData('text')?.trim();
+                        if (pasted) {
+                          handleUrlMetadataLookup(pasted);
+                        }
+                      }}
+                      onChange={(e) => {
+                        const next = e.target.value;
+                        setDcUrl(next);
+                        if (/^https?:\/\/\S+\.\S+/i.test(next.trim()) && next.length - dcUrl.length > 6) {
+                          handleUrlMetadataLookup(next);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => void handleClipboardPaste()}
+                      aria-label="Paste URL from clipboard"
+                    >
+                      <ClipboardPaste size={14} aria-hidden="true" /> Paste
+                    </button>
+                  </div>
+                </div>
                 <div className="grid-2">
                   <label className="field-group">
                     <span className="field-label">Category</span>
@@ -407,6 +590,23 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
                     </button>
                   </div>
                 </>
+              ) : !hasActiveFilter && archivedCount > 0 ? (
+                <>
+                  <Archive size={20} color="var(--b-accent)" aria-hidden="true" />
+                  <div>All saved items are archived.</div>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => setShowArchived(true)}
+                    >
+                      View Archived ({archivedCount})
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setShowSaveItem(true)}>
+                      + Save Item
+                    </button>
+                  </div>
+                </>
               ) : (
                 <>
                   <Search size={20} color="var(--b-accent)" aria-hidden="true" />
@@ -429,34 +629,21 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
             </div>
           ) : (
             <div className="panel-stack">
-              {filteredItems.map((item) => {
+              {filteredItems.map((item, idx) => {
                 const safeHref = sanitizeHttpUrl(item.url);
+                const isMenuOpen = openMenuId === item.id;
+                const openUpward = idx === filteredItems.length - 1 && filteredItems.length > 1;
                 return (
                   <div key={item.id} className="panel-section">
-                    <div className="surface-row">
-                      <div style={{ minWidth: 0 }}>
-                        <h3 style={{ fontSize: 'var(--text-base)' }}>{item.title}</h3>
-                        <div className="tag-row" style={{ marginTop: 6 }}>
-                          <span className="tag tag-accent">{CATEGORY_LABELS[item.category]}</span>
-                          <span className="tag tag-warn">{AGENT_LABELS[item.targetAgent]}</span>
-                          <span className={`tag ${item.status === 'sent' ? 'tag-ok' : ''}`}>
-                            {ITEM_STATUS_LABELS[item.status]}
-                          </span>
-                        </div>
+                    <div style={{ minWidth: 0 }}>
+                      <h3 style={{ fontSize: 'var(--text-base)' }}>{item.title}</h3>
+                      <div className="tag-row" style={{ marginTop: 6 }}>
+                        <span className="tag tag-accent">{CATEGORY_LABELS[item.category]}</span>
+                        <span className="tag tag-warn">{AGENT_LABELS[item.targetAgent]}</span>
+                        <span className={`tag ${item.status === 'sent' ? 'tag-ok' : ''}`}>
+                          {ITEM_STATUS_LABELS[item.status]}
+                        </span>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        aria-label={`Delete ${item.title}`}
-                        onClick={() =>
-                          updateState((prev) => ({
-                            ...prev,
-                            dataCenterItems: prev.dataCenterItems.filter((x) => x.id !== item.id),
-                          }))
-                        }
-                      >
-                        <Trash2 size={15} aria-hidden="true" />
-                      </button>
                     </div>
 
                     <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>{item.summary}</p>
@@ -467,49 +654,125 @@ export const DataCenterPanel: React.FC<DataCenterPanelProps> = ({
                       </a>
                     )}
 
-                    <div className="row-wrap">
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => copyPrompt(item)}>
-                        {copiedId === item.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                        {copiedId === item.id ? 'Copied' : 'Copy Prompt'}
-                      </button>
+                    <div className="surface-row" style={{ gap: 'var(--sp-2)' }}>
                       <button
                         type="button"
                         className="btn btn-primary btn-sm"
-                        onClick={() => {
-                          setItemStatus(item.id, 'sent');
-                          onSendToPhoenixAI(
-                            `From my Data Center vault — "${item.title}": ${item.summary}\n${item.url ? `Link: ${item.url}\n` : ''}${item.promptSnippet}`
-                          );
-                        }}
+                        style={{ flex: 1 }}
+                        onClick={() => copyPrompt(item)}
                       >
-                        <Sparkles size={14} aria-hidden="true" /> Ask Phoenix AI
+                        {copiedId === item.id ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                        {copiedId === item.id ? 'Copied' : 'Copy Prompt'}
                       </button>
-                      {item.status === 'inbox' && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setItemStatus(item.id, 'sent')}
-                        >
-                          <Send size={13} aria-hidden="true" /> Mark Sent
-                        </button>
-                      )}
-                      {item.status !== 'archived' ? (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-sm"
-                          onClick={() => setItemStatus(item.id, 'archived')}
-                        >
-                          <Archive size={13} aria-hidden="true" /> Archive
-                        </button>
-                      ) : (
+
+                      <div style={{ position: 'relative' }} data-dc-overflow-menu>
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"
-                          onClick={() => setItemStatus(item.id, 'inbox')}
+                          aria-haspopup="menu"
+                          aria-expanded={isMenuOpen}
+                          aria-label={`More actions for ${item.title}`}
+                          onClick={() => setOpenMenuId((curr) => (curr === item.id ? null : item.id))}
                         >
-                          <RotateCcw size={13} aria-hidden="true" /> Restore
+                          <MoreHorizontal size={15} aria-hidden="true" />
                         </button>
-                      )}
+
+                        {isMenuOpen && (
+                          <div
+                            role="menu"
+                            aria-label={`Actions for ${item.title}`}
+                            style={{
+                              position: 'absolute',
+                              right: 0,
+                              ...(openUpward ? { bottom: 'calc(100% + 6px)' } : { top: 'calc(100% + 6px)' }),
+                              minWidth: 184,
+                              padding: 4,
+                              background: 'var(--bg-raised)',
+                              border: '1px solid var(--line-default)',
+                              borderRadius: 'var(--rad-control)',
+                              boxShadow: 'var(--shadow-float)',
+                              zIndex: 25,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 2,
+                            }}
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="btn btn-ghost btn-sm"
+                              style={{ justifyContent: 'flex-start', width: '100%' }}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setItemStatus(item.id, 'sent');
+                                onSendToPhoenixAI(
+                                  `From my Data Center vault — "${item.title}": ${item.summary}\n${item.url ? `Link: ${item.url}\n` : ''}${item.promptSnippet}`
+                                );
+                              }}
+                            >
+                              <Sparkles size={14} aria-hidden="true" /> Ask Phoenix AI
+                            </button>
+
+                            {item.status === 'inbox' && (
+                              <button
+                                type="button"
+                                role="menuitem"
+                                className="btn btn-ghost btn-sm"
+                                style={{ justifyContent: 'flex-start', width: '100%' }}
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setItemStatus(item.id, 'sent');
+                                }}
+                              >
+                                <Send size={14} aria-hidden="true" /> Mark Sent
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="btn btn-ghost btn-sm"
+                              style={{ justifyContent: 'flex-start', width: '100%' }}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setItemStatus(item.id, item.status === 'archived' ? 'inbox' : 'archived');
+                              }}
+                            >
+                              {item.status === 'archived' ? (
+                                <>
+                                  <RotateCcw size={14} aria-hidden="true" /> Restore
+                                </>
+                              ) : (
+                                <>
+                                  <Archive size={14} aria-hidden="true" /> Archive
+                                </>
+                              )}
+                            </button>
+
+                            <div style={{ height: 1, background: 'var(--line-subtle)', margin: '2px 6px' }} />
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="btn btn-ghost btn-sm"
+                              style={{
+                                justifyContent: 'flex-start',
+                                width: '100%',
+                                color: 'var(--semantic-danger-text)',
+                              }}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                updateState((prev) => ({
+                                  ...prev,
+                                  dataCenterItems: prev.dataCenterItems.filter((x) => x.id !== item.id),
+                                }));
+                              }}
+                            >
+                              <Trash2 size={14} aria-hidden="true" /> Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

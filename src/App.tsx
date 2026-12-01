@@ -308,7 +308,7 @@ const PhoenixAppShell: React.FC = () => {
   );
 
   const inboxCount = state.dataCenterItems.filter((i) => i.status === 'inbox').length;
-  const todayPromises = state.promises.filter((p) => p.date === todayKey);
+  const todayPromises = state.promises.filter((p) => p.date === todayKey || p.status === 'pending');
   const keptPromises = todayPromises.filter((p) => p.status === 'kept').length;
   const stepsToday = state.dailySteps[todayKey] ?? 0;
   const openRestTasks = state.restaurantTasks.filter((t) => !t.done).length;
@@ -771,7 +771,7 @@ const PhoenixAppShell: React.FC = () => {
       {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
+        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' || activeMeta?.id === 'townhall' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${activeMeta?.id === 'townhall' ? 'townhall-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
         style={sheetDragStyle}
         onTouchStart={handleSheetTouchStart}
         onTouchMove={handleSheetTouchMove}
@@ -821,6 +821,19 @@ const PhoenixAppShell: React.FC = () => {
               <div className="cal-drag-pill" aria-hidden="true" />
             </div>
             <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />
+          </>
+        ) : activeMeta?.id === 'townhall' ? (
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <TownHallPanel onClose={() => navigateToBuilding(null)} />
           </>
         ) : (
           <>

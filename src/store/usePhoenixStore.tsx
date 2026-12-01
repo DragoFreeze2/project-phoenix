@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PhoenixState } from '../types/phoenix';
+import { newId } from '../utils/safety';
 import {
   computePhoenixMetrics,
   createInitialState,
   getTodayKey,
+  getTodaySalesReps,
   mergePhoenixState,
   parseAndMergeBackup,
 } from './initialState';
@@ -42,6 +44,15 @@ function loadPersistedState(): PhoenixState {
   }
 }
 
+function normalizeSalesRepsForDay(prev: PhoenixState, currentKey: string): PhoenixState {
+  if (prev.salesRepsDate === currentKey) return prev;
+  return {
+    ...prev,
+    salesRepsLogged: 0,
+    salesRepsDate: currentKey,
+  };
+}
+
 export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [state, setState] = useState<PhoenixState>(loadPersistedState);
   const [todayKey, setTodayKey] = useState<string>(() => getTodayKey());
@@ -51,6 +62,7 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const syncToday = () => {
       const nextKey = getTodayKey();
       setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
+      setState((prev) => normalizeSalesRepsForDay(prev, nextKey));
     };
     const intervalId = window.setInterval(syncToday, 30_000);
     const onVisibilityChange = () => {
@@ -75,11 +87,73 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [state]);
 
-  const updateState = (updater: (prev: PhoenixState) => PhoenixState) => {
-    setState((prev) => updater(prev));
-  };
+  const updateState = useCallback((updater: (prev: PhoenixState) => PhoenixState) => {
+    const currentKey = getTodayKey();
+    setTodayKey((prev) => (prev === currentKey ? prev : currentKey));
+    setState((prev) => {
+      const dayNormalized = normalizeSalesRepsForDay(prev, currentKey);
+      const next = updater(dayNormalized);
+      // Ensure salesRepsDate is always stamped to today if reps were touched or day rolled over
+      if (next.salesRepsDate !== currentKey) {
+        return {
+          ...next,
+          salesRepsDate: currentKey,
+        };
+      }
+      return next;
+    });
+  }, []);
 
-  const resetAllData = () => {
+  const addKickUpMilestone = useCallback(
+    (title: string) => {
+      const clean = title.trim();
+      if (!clean) return;
+      updateState((prev) => ({
+        ...prev,
+        kickUpMilestones: [
+          ...prev.kickUpMilestones,
+          { id: newId('ku'), title: clean, done: false },
+        ],
+      }));
+    },
+    [updateState]
+  );
+
+  const deleteKickUpMilestone = useCallback(
+    (id: string) => {
+      updateState((prev) => ({
+        ...prev,
+        kickUpMilestones: prev.kickUpMilestones.filter((m) => m.id !== id),
+      }));
+    },
+    [updateState]
+  );
+
+  const toggleKickUpMilestone = useCallback(
+    (id: string) => {
+      updateState((prev) => ({
+        ...prev,
+        kickUpMilestones: prev.kickUpMilestones.map((m) =>
+          m.id === id ? { ...m, done: !m.done } : m
+        ),
+      }));
+    },
+    [updateState]
+  );
+
+  const updatePromiseText = useCallback(
+    (id: string, text: string) => {
+      const clean = text.trim();
+      if (!clean) return;
+      updateState((prev) => ({
+        ...prev,
+        promises: prev.promises.map((p) => (p.id === id ? { ...p, text: clean } : p)),
+      }));
+    },
+    [updateState]
+  );
+
+  const resetAllData = useCallback(() => {
     const fresh = createInitialState();
     setState(fresh);
     try {
@@ -91,16 +165,24 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     void clearAllProgressPhotos().catch(() => {
       // Ignore IndexedDB errors in restricted browsing modes
     });
-  };
+  }, []);
 
-  const importJsonState = (jsonStr: string): { ok: boolean; error?: string } => {
-    const result = parseAndMergeBackup(jsonStr, state.settings.geminiApiKey);
-    if (!result.ok) {
-      return { ok: false, error: result.error };
-    }
-    setState(result.state);
-    return { ok: true };
-  };
+  const importJsonState = useCallback(
+    (jsonStr: string): { ok: boolean; error?: string } => {
+      const result = parseAndMergeBackup(jsonStr, state.settings.geminiApiKey);
+      if (!result.ok) {
+        return { ok: false, error: result.error };
+      }
+      setState(result.state);
+      return { ok: true };
+    },
+    [state.settings.geminiApiKey]
+  );
+
+  const todaySalesReps = useMemo(
+    () => getTodaySalesReps(state, todayKey),
+    [state, todayKey]
+  );
 
   const { phoenixScore, buildingVitality } = useMemo(
     () => computePhoenixMetrics(state, todayKey),
@@ -112,7 +194,12 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       value={{
         state,
         todayKey,
+        todaySalesReps,
         updateState,
+        addKickUpMilestone,
+        deleteKickUpMilestone,
+        toggleKickUpMilestone,
+        updatePromiseText,
         resetAllData,
         importJsonState,
         phoenixScore,

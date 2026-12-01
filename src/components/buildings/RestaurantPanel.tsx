@@ -4,19 +4,23 @@ import {
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Copy,
+  ExternalLink,
   Flame,
   Mic,
   Pause,
   Play,
   Plus,
   RefreshCw,
+  Shuffle,
   Trash2,
   Users,
 } from 'lucide-react';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { OutreachContact, RestaurantTask } from '../../types/phoenix';
-import { newId } from '../../utils/safety';
+import { newId, sanitizeHttpUrl } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
+import { VoiceCompareRecorder } from '../restaurant/VoiceCompareRecorder';
 
 type RestTab = 'tasks' | 'outreach' | 'drills';
 
@@ -56,6 +60,109 @@ const VOICE_STEPS = [
   { label: 'Resonance placement wrap', mins: 5, cue: 'Stop at 30m hard cap — vocal strain slows progress.' },
 ];
 
+const VOICE_TIMER_KEY = 'phoenix_esf_voice_timer_v1';
+
+interface PersistedVoiceTimer {
+  stepIdx: number;
+  running: boolean;
+  startedAt: number | null;
+  durationMs: number;
+  remainingMs: number;
+}
+
+function defaultVoiceTimer(): PersistedVoiceTimer {
+  const durationMs = VOICE_STEPS[0].mins * 60 * 1000;
+  return {
+    stepIdx: 0,
+    running: false,
+    startedAt: null,
+    durationMs,
+    remainingMs: durationMs,
+  };
+}
+
+function computeRemainingMs(timer: PersistedVoiceTimer, now: number): number {
+  if (!timer.running || timer.startedAt === null) return Math.max(0, timer.remainingMs);
+  return Math.max(0, timer.startedAt + timer.durationMs - now);
+}
+
+function loadVoiceTimer(): PersistedVoiceTimer {
+  try {
+    const raw = localStorage.getItem(VOICE_TIMER_KEY);
+    if (!raw) return defaultVoiceTimer();
+    const parsed = JSON.parse(raw) as Partial<PersistedVoiceTimer>;
+    const stepIdx =
+      typeof parsed.stepIdx === 'number' && parsed.stepIdx >= 0 && parsed.stepIdx < VOICE_STEPS.length
+        ? Math.floor(parsed.stepIdx)
+        : 0;
+    const stepMs = VOICE_STEPS[stepIdx].mins * 60 * 1000;
+    const durationMs =
+      typeof parsed.durationMs === 'number' && Number.isFinite(parsed.durationMs) && parsed.durationMs > 0
+        ? parsed.durationMs
+        : stepMs;
+    const remainingMs =
+      typeof parsed.remainingMs === 'number' && Number.isFinite(parsed.remainingMs) && parsed.remainingMs >= 0
+        ? parsed.remainingMs
+        : durationMs;
+    const running = Boolean(parsed.running) && typeof parsed.startedAt === 'number' && Number.isFinite(parsed.startedAt);
+    const timer: PersistedVoiceTimer = {
+      stepIdx,
+      running,
+      startedAt: running ? (parsed.startedAt as number) : null,
+      durationMs,
+      remainingMs,
+    };
+    if (timer.running && computeRemainingMs(timer, Date.now()) <= 0) {
+      return {
+        stepIdx,
+        running: false,
+        startedAt: null,
+        durationMs: stepMs,
+        remainingMs: 0,
+      };
+    }
+    return timer;
+  } catch {
+    return defaultVoiceTimer();
+  }
+}
+
+function saveVoiceTimer(timer: PersistedVoiceTimer) {
+  try {
+    localStorage.setItem(VOICE_TIMER_KEY, JSON.stringify(timer));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function resolveContactLink(handleRaw: string): { label: string; url: string; kind: 'whatsapp' | 'instagram' } | null {
+  const trimmed = handleRaw.trim();
+  if (!trimmed) return null;
+  const withoutAt = trimmed.replace(/^@+/, '');
+  // Phone-like check: mostly digits/+/-/spaces/parens and at least 7 digits
+  const digits = trimmed.replace(/\D/g, '');
+  const looksLikePhone = /^[\d+\s().-]+$/.test(trimmed) && digits.length >= 7;
+  if (looksLikePhone) {
+    const url = sanitizeHttpUrl(`https://wa.me/${digits}`);
+    if (!url) return null;
+    return { label: trimmed, url, kind: 'whatsapp' };
+  }
+  const cleanHandle = withoutAt.replace(/^https?:\/\/(www\.)?instagram\.com\//i, '').split(/[/?#]/)[0].trim();
+  if (!cleanHandle) return null;
+  const url = sanitizeHttpUrl(`https://instagram.com/${encodeURIComponent(cleanHandle)}`);
+  if (!url) return null;
+  return { label: `@${cleanHandle}`, url, kind: 'instagram' };
+}
+
+function buildPitchDm(contact: OutreachContact): string {
+  const firstName = contact.name.trim() || 'there';
+  const note = contact.notes.trim();
+  if (note) {
+    return `Hey ${firstName}! I run Ember Smoke & Flavor here in Erbil — ${note}. Would love to have you by sometime, zero pressure.`;
+  }
+  return `Hey ${firstName}! I run Ember Smoke & Flavor here in Erbil — real low-and-slow wood-smoked BBQ. Would love to invite you by for a brisket pull on the house sometime.`;
+}
+
 const SALES_DRILLS = [
   {
     scenario: 'Customer asks: "Why is smoked brisket more expensive than regular grill?"',
@@ -78,7 +185,7 @@ const SALES_DRILLS = [
 ];
 
 export const RestaurantPanel: React.FC = () => {
-  const { state, todayKey, updateState } = usePhoenix();
+  const { state, todayKey, todaySalesReps, updateState } = usePhoenix();
   const [tab, setTab] = useState<RestTab>('tasks');
 
   // Collapsible drawers (Data First)
@@ -94,39 +201,68 @@ export const RestaurantPanel: React.FC = () => {
   const [contactRole, setContactRole] = useState<OutreachContact['role']>('reviewer');
   const [contactNotes, setContactNotes] = useState('');
 
-  // StrictMode-safe Voice Routine timer
-  const [voiceStepIdx, setVoiceStepIdx] = useState(0);
-  const [voiceSecLeft, setVoiceSecLeft] = useState(VOICE_STEPS[0].mins * 60);
-  const [voiceRunning, setVoiceRunning] = useState(false);
+  // Wall-clock anchored Voice Routine timer persisted to localStorage
+  const [voiceTimer, setVoiceTimer] = useState<PersistedVoiceTimer>(loadVoiceTimer);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [voiceFeedback, setVoiceFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [copiedContactId, setCopiedContactId] = useState<string | null>(null);
   const [drillIdx, setDrillIdx] = useState(0);
 
-  const voiceSecRef = useRef(voiceSecLeft);
   const soundEnabledRef = useRef(state.settings.soundEnabled);
-
-  useEffect(() => {
-    voiceSecRef.current = voiceSecLeft;
-  }, [voiceSecLeft]);
+  const feedbackTimerRef = useRef<number | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     soundEnabledRef.current = state.settings.soundEnabled;
   }, [state.settings.soundEnabled]);
 
   useEffect(() => {
-    if (!voiceRunning) return;
-    const id = window.setInterval(() => {
-      const next = voiceSecRef.current - 1;
-      if (next <= 0) {
-        voiceSecRef.current = 0;
-        setVoiceSecLeft(0);
-        setVoiceRunning(false);
+    saveVoiceTimer(voiceTimer);
+  }, [voiceTimer]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!voiceTimer.running) return;
+    const syncClock = () => {
+      const now = Date.now();
+      setNowMs(now);
+      if (computeRemainingMs(voiceTimer, now) <= 0) {
+        setVoiceTimer((prev) => {
+          if (!prev.running) return prev;
+          return {
+            ...prev,
+            running: false,
+            startedAt: null,
+            remainingMs: 0,
+          };
+        });
         playWarmChime(soundEnabledRef.current);
-      } else {
-        voiceSecRef.current = next;
-        setVoiceSecLeft(next);
       }
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [voiceRunning]);
+    };
+    const id = window.setInterval(syncClock, 250);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncClock();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [voiceTimer]);
+
+  const showVoiceFeedback = (kind: 'ok' | 'error', text: string) => {
+    setVoiceFeedback({ kind, text });
+    if (feedbackTimerRef.current) window.clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = window.setTimeout(() => {
+      setVoiceFeedback(null);
+    }, 3200);
+  };
 
   const handleTabKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -138,14 +274,45 @@ export const RestaurantPanel: React.FC = () => {
 
   const restSkills = state.skills.filter((s) => s.track === 'restaurant');
 
-  const logSkillMin = (id: string, delta: number) => {
+  const logSkillMin = (id: string, delta: number, fromVoiceRoutine = false) => {
+    const targetSkill = state.skills.find((s) => s.id === id);
+    if (!targetSkill) {
+      if (fromVoiceRoutine) {
+        showVoiceFeedback('error', 'Voice skill ("sk-voice") not found in your skills list.');
+      }
+      return;
+    }
+    const todayLogged = targetSkill.dailyMinutesByDate?.[todayKey] ?? (targetSkill.lastPracticed === todayKey ? 0 : 0);
+    const remainingCap = Math.max(0, targetSkill.dailyCapMinutes - todayLogged);
+    const applied = Math.min(delta, remainingCap);
+    if (applied <= 0) {
+      if (fromVoiceRoutine) {
+        showVoiceFeedback('ok', `Daily cap (${targetSkill.dailyCapMinutes}m) reached for Voice today`);
+      }
+      return;
+    }
     playWarmChime(state.settings.soundEnabled);
     updateState((prev) => ({
       ...prev,
-      skills: prev.skills.map((s) =>
-        s.id === id ? { ...s, loggedMinutes: Math.max(0, s.loggedMinutes + delta), lastPracticed: todayKey } : s
-      ),
+      skills: prev.skills.map((s) => {
+        if (s.id !== id) return s;
+        const prevToday = s.dailyMinutesByDate?.[todayKey] ?? 0;
+        const stepApplied = Math.min(delta, Math.max(0, s.dailyCapMinutes - prevToday));
+        if (stepApplied <= 0) return s;
+        return {
+          ...s,
+          loggedMinutes: Math.max(0, s.loggedMinutes + stepApplied),
+          lastPracticed: todayKey,
+          dailyMinutesByDate: {
+            ...(s.dailyMinutesByDate ?? {}),
+            [todayKey]: prevToday + stepApplied,
+          },
+        };
+      }),
     }));
+    if (fromVoiceRoutine) {
+      showVoiceFeedback('ok', `+${applied}m logged to Voice`);
+    }
   };
 
   const addTask = (e: React.FormEvent) => {
@@ -203,17 +370,73 @@ export const RestaurantPanel: React.FC = () => {
     }));
   };
 
-  const toggleVoiceTimer = () => {
-    if (!voiceRunning && voiceSecLeft === 0) {
-      const fullSec = VOICE_STEPS[voiceStepIdx].mins * 60;
-      voiceSecRef.current = fullSec;
-      setVoiceSecLeft(fullSec);
+  const copyContactDm = async (contact: OutreachContact) => {
+    const dm = buildPitchDm(contact);
+    try {
+      await navigator.clipboard.writeText(dm);
+      setCopiedContactId(contact.id);
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedContactId(null);
+      }, 2200);
+    } catch {
+      // Fallback if clipboard API blocked
+      window.prompt('Copy DM:', dm);
     }
-    setVoiceRunning((r) => !r);
+  };
+
+  const selectVoiceStep = (idx: number) => {
+    const fullMs = VOICE_STEPS[idx].mins * 60 * 1000;
+    setVoiceTimer({
+      stepIdx: idx,
+      running: false,
+      startedAt: null,
+      durationMs: fullMs,
+      remainingMs: fullMs,
+    });
+  };
+
+  const toggleVoiceTimer = () => {
+    const now = Date.now();
+    setNowMs(now);
+    setVoiceTimer((prev) => {
+      if (prev.running) {
+        const left = computeRemainingMs(prev, now);
+        return {
+          ...prev,
+          running: false,
+          startedAt: null,
+          remainingMs: left,
+        };
+      }
+      const stepFullMs = VOICE_STEPS[prev.stepIdx].mins * 60 * 1000;
+      const baseMs = prev.remainingMs <= 0 ? stepFullMs : prev.remainingMs;
+      return {
+        ...prev,
+        running: true,
+        startedAt: now,
+        durationMs: baseMs,
+        remainingMs: baseMs,
+      };
+    });
+  };
+
+  const shuffleDrill = () => {
+    if (SALES_DRILLS.length <= 1) return;
+    setDrillIdx((current) => {
+      let next = Math.floor(Math.random() * SALES_DRILLS.length);
+      if (next === current) {
+        next = (current + 1) % SALES_DRILLS.length;
+      }
+      return next;
+    });
   };
 
   const openTasks = state.restaurantTasks.filter((t) => !t.done).length;
+  const voiceStepIdx = voiceTimer.stepIdx;
   const activeStep = VOICE_STEPS[voiceStepIdx];
+  const remainingMs = computeRemainingMs(voiceTimer, nowMs);
+  const voiceSecLeft = Math.ceil(remainingMs / 1000);
   const vMin = String(Math.floor(voiceSecLeft / 60)).padStart(2, '0');
   const vSec = String(voiceSecLeft % 60).padStart(2, '0');
   const activeDrill = SALES_DRILLS[drillIdx];
@@ -226,11 +449,11 @@ export const RestaurantPanel: React.FC = () => {
           <Flame size={18} color="var(--b-accent)" style={{ flexShrink: 0 }} aria-hidden="true" />
           <div>
             <div className="meta-row">
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Sales & Pitch Reps</span>
+              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>Sales &amp; Pitch Reps · Today</span>
               <span className="tag">{openTasks} open</span>
             </div>
             <div className="mono" style={{ fontSize: 'var(--text-xl)', fontWeight: 700, color: 'var(--b-accent-text)' }}>
-              {state.salesRepsLogged} reps
+              {todaySalesReps} reps
             </div>
           </div>
         </div>
@@ -245,7 +468,7 @@ export const RestaurantPanel: React.FC = () => {
           >
             +1 Rep
           </button>
-          {state.salesRepsLogged > 0 && (
+          {todaySalesReps > 0 && (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -423,10 +646,10 @@ export const RestaurantPanel: React.FC = () => {
                     />
                   </label>
                   <label className="field-group">
-                    <span className="field-label">Handle</span>
+                    <span className="field-label">Handle or WhatsApp</span>
                     <input
                       className="input"
-                      placeholder="@handle"
+                      placeholder="@handle or +964..."
                       value={contactHandle}
                       onChange={(e) => setContactHandle(e.target.value)}
                     />
@@ -476,6 +699,8 @@ export const RestaurantPanel: React.FC = () => {
             <div className="panel-section">
               <div className="hairline-list">
                 {state.outreachContacts.map((c) => {
+                  const link = resolveContactLink(c.handle);
+                  const isCopied = copiedContactId === c.id;
                   const stageBtnStyle: React.CSSProperties =
                     c.status === 'posted'
                       ? {
@@ -502,15 +727,61 @@ export const RestaurantPanel: React.FC = () => {
                       <div className="list-item-main">
                         <div className="list-item-title">
                           {c.name}{' '}
-                          {c.handle && (
-                            <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', fontWeight: 400 }}>
-                              {c.handle}
-                            </span>
+                          {link ? (
+                            <a
+                              href={link.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mono"
+                              style={{
+                                fontSize: 'var(--text-xs)',
+                                color: 'var(--b-accent-text)',
+                                fontWeight: 500,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 3,
+                                textDecoration: 'underline',
+                                textUnderlineOffset: 2,
+                              }}
+                              title={link.kind === 'whatsapp' ? 'Open WhatsApp chat' : 'Open Instagram profile'}
+                            >
+                              {link.label}
+                              <ExternalLink size={11} aria-hidden="true" />
+                            </a>
+                          ) : (
+                            c.handle && (
+                              <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)', fontWeight: 400 }}>
+                                {c.handle}
+                              </span>
+                            )
                           )}
                         </div>
                         <div className="meta-row" style={{ marginTop: 4 }}>
                           <span className="tag">{ROLE_LABELS[c.role]}</span>
                           {c.notes && <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{c.notes}</span>}
+                        </div>
+                        <div className="row-wrap" style={{ marginTop: 6, gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            style={{ minHeight: 32, padding: '4px 10px', fontSize: 'var(--text-xs)' }}
+                            onClick={() => void copyContactDm(c)}
+                          >
+                            {isCopied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+                            {isCopied ? 'Copied DM' : 'Copy DM'}
+                          </button>
+                          {link && (
+                            <a
+                              href={link.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-secondary btn-sm"
+                              style={{ minHeight: 32, padding: '4px 10px', fontSize: 'var(--text-xs)', textDecoration: 'none' }}
+                            >
+                              <ExternalLink size={12} aria-hidden="true" />
+                              {link.kind === 'whatsapp' ? 'WhatsApp' : 'Instagram'}
+                            </a>
+                          )}
                         </div>
                       </div>
                       <div className="row" style={{ gap: 4, flexShrink: 0 }}>
@@ -548,7 +819,7 @@ export const RestaurantPanel: React.FC = () => {
 
       {tab === 'drills' && (
         <>
-          {/* Integrated 30m 4-Step Voice Routine Timer (zero nested card!) */}
+          {/* Integrated 30m 4-Step Voice Routine Timer (wall-clock anchored & persisted) */}
           <div className="panel-section">
             <div className="surface-row">
               <div className="row">
@@ -567,52 +838,81 @@ export const RestaurantPanel: React.FC = () => {
                   type="button"
                   className={`btn btn-sm ${voiceStepIdx === idx ? 'btn-primary' : 'btn-secondary'}`}
                   style={{ padding: '0 6px' }}
-                  onClick={() => {
-                    setVoiceRunning(false);
-                    setVoiceStepIdx(idx);
-                    voiceSecRef.current = st.mins * 60;
-                    setVoiceSecLeft(st.mins * 60);
-                  }}
+                  onClick={() => selectVoiceStep(idx)}
                 >
                   {idx + 1}. {st.mins}m
                 </button>
               ))}
             </div>
 
-            {/* Integrated Step Cue separated by hairline (NO nested .list-item) */}
+            {/* Integrated Step Cue separated by hairline */}
             <div style={{ paddingTop: 'var(--sp-3)', borderTop: '1px solid var(--line-subtle)' }}>
               <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--ink-primary)' }}>
                 {activeStep.label}
               </div>
               <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)', marginTop: 4 }}>{activeStep.cue}</p>
+              {voiceStepIdx === 2 && <VoiceCompareRecorder />}
             </div>
 
             <div className="input-row">
               <button type="button" className="btn btn-primary" style={{ flex: 1 }} onClick={toggleVoiceTimer}>
-                {voiceRunning ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-                {voiceRunning ? 'Pause Step' : voiceSecLeft === 0 ? 'Restart Step' : 'Start Step'}
+                {voiceTimer.running ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
+                {voiceTimer.running ? 'Pause Step' : voiceSecLeft === 0 ? 'Restart Step' : 'Start Step'}
               </button>
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => logSkillMin('sk-voice', activeStep.mins)}
+                onClick={() => logSkillMin('sk-voice', activeStep.mins, true)}
               >
                 Log +{activeStep.mins}m
               </button>
             </div>
+
+            {voiceFeedback && (
+              <div
+                role="status"
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: 'var(--rad-control)',
+                  fontSize: 'var(--text-xs)',
+                  fontWeight: 600,
+                  background: voiceFeedback.kind === 'ok' ? 'var(--semantic-ok-soft)' : 'var(--semantic-danger-soft)',
+                  color: voiceFeedback.kind === 'ok' ? 'var(--semantic-ok-text)' : 'var(--semantic-danger-text)',
+                  border: `1px solid ${
+                    voiceFeedback.kind === 'ok' ? 'var(--semantic-ok-border)' : 'var(--semantic-danger-border)'
+                  }`,
+                }}
+              >
+                {voiceFeedback.text}
+              </div>
+            )}
           </div>
 
           {/* Chris Voss / ESF Sales Rehearsal Deck */}
           <div className="panel-section">
             <div className="surface-row stack-xs">
-              <h3 style={{ fontSize: 'var(--text-md)' }}>ESF Live Sales Rehearsal</h3>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => setDrillIdx((i) => (i + 1) % SALES_DRILLS.length)}
-              >
-                <RefreshCw size={13} aria-hidden="true" /> Next Card ({drillIdx + 1}/{SALES_DRILLS.length})
-              </button>
+              <div className="row" style={{ gap: 8 }}>
+                <h3 style={{ fontSize: 'var(--text-md)' }}>ESF Live Sales Rehearsal</h3>
+                <span className="tag mono">
+                  {drillIdx + 1}/{SALES_DRILLS.length}
+                </span>
+              </div>
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setDrillIdx((i) => (i + 1) % SALES_DRILLS.length)}
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Next
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={shuffleDrill}
+                >
+                  <Shuffle size={13} aria-hidden="true" /> Shuffle
+                </button>
+              </div>
             </div>
             <span className="tag tag-warn" style={{ width: 'fit-content' }}>
               {activeDrill.framework}
@@ -635,33 +935,48 @@ export const RestaurantPanel: React.FC = () => {
           {/* Linked Restaurant Track Skills */}
           <div className="panel-section">
             <span className="field-label">Restaurant Track Skills</span>
-            <div className="hairline-list">
-              {restSkills.map((sk) => {
-                const hrs = sk.loggedMinutes / 60;
-                const ratio = Math.min(1, hrs / Math.max(1, sk.targetHours));
-                return (
-                  <div key={sk.id} className="hairline-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-2)' }}>
-                    <div className="row-between">
-                      <span style={{ fontWeight: 600, fontSize: 'var(--text-base)' }}>{sk.name}</span>
-                      <span className="mono" style={{ color: 'var(--b-accent-text)', fontSize: 'var(--text-sm)' }}>
-                        {hrs.toFixed(1)} / {sk.targetHours}h
-                      </span>
+            {restSkills.length === 0 ? (
+              <div className="empty-state" style={{ padding: 'var(--sp-4) var(--sp-3)' }}>
+                <div>No Restaurant track skills seeded yet. Practice logging will activate once ESF skills are loaded.</div>
+              </div>
+            ) : (
+              <div className="hairline-list">
+                {restSkills.map((sk) => {
+                  const hrs = sk.loggedMinutes / 60;
+                  const ratio = Math.min(1, hrs / Math.max(1, sk.targetHours));
+                  const todayMins = sk.dailyMinutesByDate?.[todayKey] ?? 0;
+                  return (
+                    <div key={sk.id} className="hairline-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-2)' }}>
+                      <div className="row-between">
+                        <div className="row" style={{ gap: 6, minWidth: 0 }}>
+                          <span style={{ fontWeight: 600, fontSize: 'var(--text-base)' }}>{sk.name}</span>
+                          {todayMins > 0 && <span className="tag tag-ok mono">{todayMins}m today</span>}
+                        </div>
+                        <span className="mono" style={{ color: 'var(--b-accent-text)', fontSize: 'var(--text-sm)' }}>
+                          {hrs.toFixed(1)} / {sk.targetHours}h
+                        </span>
+                      </div>
+                      <div className="progress-track">
+                        <div className="progress-fill" style={{ transform: `scaleX(${ratio})` }} />
+                      </div>
+                      <div className="row-between">
+                        <div className="row">
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 15)}>
+                            +15m
+                          </button>
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 30)}>
+                            +30m
+                          </button>
+                        </div>
+                        <span className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
+                          {todayMins}/{sk.dailyCapMinutes}m cap today
+                        </span>
+                      </div>
                     </div>
-                    <div className="progress-track">
-                      <div className="progress-fill" style={{ transform: `scaleX(${ratio})` }} />
-                    </div>
-                    <div className="row">
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 15)}>
-                        +15m
-                      </button>
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => logSkillMin(sk.id, 30)}>
-                        +30m
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </>
       )}
