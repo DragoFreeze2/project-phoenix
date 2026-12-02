@@ -528,7 +528,16 @@ const PhoenixAppShell: React.FC = () => {
   const renderBuildingContent = (id: BuildingId) => {
     switch (id) {
       case 'townhall':
-        return <TownHallPanel />;
+        return (
+          <TownHallPanel
+            onClose={() => navigateToBuilding(null)}
+            onSelectBuilding={navigateToBuilding}
+            onOpenSettings={() => {
+              navigateToBuilding(null);
+              setSettingsOpen(true);
+            }}
+          />
+        );
       case 'masjid':
         return <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />;
       case 'gym':
@@ -750,7 +759,14 @@ const PhoenixAppShell: React.FC = () => {
             >
               <div className="cal-drag-pill" aria-hidden="true" />
             </div>
-            <TownHallPanel onClose={() => navigateToBuilding(null)} />
+            <TownHallPanel
+              onClose={() => navigateToBuilding(null)}
+              onSelectBuilding={navigateToBuilding}
+              onOpenSettings={() => {
+                navigateToBuilding(null);
+                setSettingsOpen(true);
+              }}
+            />
           </>
         ) : activeMeta?.id === 'dojo' ? (
           <>

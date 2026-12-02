@@ -1,44 +1,37 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Dumbbell,
   Edit3,
   Flame,
+  Landmark,
   MoreHorizontal,
-  Pause,
-  Play,
   Plus,
-  RotateCcw,
-  Square,
+  Server,
+  Settings,
+  Swords,
   Trash2,
-  Wind,
   X,
 } from 'lucide-react';
+import { DOJO_CURRICULUM } from '../../data/dojoCurriculum';
 import { usePhoenix } from '../../store/phoenixContext';
-import type { DailyPromise, Habit, SkillItem } from '../../types/phoenix';
+import type { BuildingId, DailyPromise, Habit } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
 import {
   calcHabitStreak,
   formatCarryOverLabel,
-  formatMmSsFromMs,
   formatTodayHeading,
-  getSkillTodayMinutes,
-  readPersistedBreathTimer,
-  readPersistedFocusTimer,
-  readPersistedSkillTimer,
-  writePersistedBreathTimer,
-  writePersistedFocusTimer,
-  writePersistedSkillTimer,
-  type PersistedBreathingState,
-  type PersistedFocusTimer,
-  type PersistedSkillTimer,
 } from '../townhall/townHallTimers';
 
 interface TownHallPanelProps {
   onClose?: () => void;
+  onSelectBuilding?: (id: BuildingId) => void;
+  onOpenSettings?: () => void;
 }
 
 type TodayListItem =
@@ -65,20 +58,52 @@ type MenuTarget =
   | { kind: 'promise'; item: DailyPromise }
   | { kind: 'habit'; item: Habit };
 
-export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
-  const { state, todayKey, updateState, updatePromiseText, phoenixScore } = usePhoenix();
+function shiftDateKey(baseKey: string, deltaDays: number): string {
+  const parts = baseKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return baseKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  d.setDate(d.getDate() + deltaDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getShortWeekday(dateKey: string): string {
+  const d = new Date(`${dateKey}T12:00:00`);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2);
+}
+
+function formatCompact(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return '0';
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}k`;
+  return String(Math.round(n));
+}
+
+export const TownHallPanel: React.FC<TownHallPanelProps> = ({
+  onClose,
+  onSelectBuilding,
+  onOpenSettings,
+}) => {
+  const { state, todayKey, updateState, updatePromiseText, phoenixScore, buildingVitality } =
+    usePhoenix();
 
   // Quick-add state
   const [quickText, setQuickText] = useState('');
   const [isDailyHabit, setIsDailyHabit] = useState(false);
 
-  // Action menu & inline edit modal/sheet
+  // Action menu & inline edit sheet
   const [menuTarget, setMenuTarget] = useState<MenuTarget | null>(null);
-  const [editingTarget, setEditingTarget] = useState<{ kind: 'promise' | 'habit'; id: string; text: string } | null>(null);
+  const [editingTarget, setEditingTarget] = useState<{
+    kind: 'promise' | 'habit';
+    id: string;
+    text: string;
+  } | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
 
-  // Collapsible sections
-  const [focusOpen, setFocusOpen] = useState(false);
+  // Evening review (collapsed by default; auto-expands after 18:00 local if unfilled)
   const todayReflection = state.reflections[todayKey] ?? {
     date: todayKey,
     wins: '',
@@ -86,55 +111,19 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
     tomorrowFocus: '',
   };
   const reflectionFilledToday = Boolean(
-    todayReflection.wins.trim() || todayReflection.slipped.trim() || todayReflection.tomorrowFocus.trim()
+    todayReflection.wins.trim() ||
+      todayReflection.slipped.trim() ||
+      todayReflection.tomorrowFocus.trim()
   );
-  const [reviewOpen, setReviewOpen] = useState(() => new Date().getHours() >= 18 && !reflectionFilledToday);
+  const [reviewOpen, setReviewOpen] = useState(
+    () => new Date().getHours() >= 18 && !reflectionFilledToday
+  );
   const [reviewWins, setReviewWins] = useState(todayReflection.wins);
   const [reviewSlipped, setReviewSlipped] = useState(todayReflection.slipped);
   const [reviewTomorrow, setReviewTomorrow] = useState(todayReflection.tomorrowFocus);
   const [reviewSavedToast, setReviewSavedToast] = useState(false);
 
-  // Wall-clock anchored timers (persisted in localStorage)
-  const [skillTimer, setSkillTimer] = useState<PersistedSkillTimer | null>(readPersistedSkillTimer);
-  const [focusTimer, setFocusTimer] = useState<PersistedFocusTimer>(readPersistedFocusTimer);
-  const [breathState, setBreathState] = useState<PersistedBreathingState>(readPersistedBreathTimer);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  const soundEnabledRef = useRef(state.settings.soundEnabled);
-  const focusCompletedFiredRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    soundEnabledRef.current = state.settings.soundEnabled;
-  }, [state.settings.soundEnabled]);
-
-  const anyTimerRunning = Boolean(skillTimer || focusTimer.startedAt !== null || breathState.startedAt !== null);
-
-  // 1s tick only when a timer is active — updates wall-clock timestamp for smooth derived countdown/elapsed
-  useEffect(() => {
-    if (!anyTimerRunning) return;
-    const id = window.setInterval(() => {
-      const t = Date.now();
-      setNowMs(t);
-
-      // Check focus completion without calling synchronous setState on mount
-      if (focusTimer.startedAt !== null) {
-        const rem = focusTimer.durationMs - (t - focusTimer.startedAt);
-        if (rem <= 0 && focusCompletedFiredRef.current !== focusTimer.startedAt) {
-          focusCompletedFiredRef.current = focusTimer.startedAt;
-          playWarmChime(soundEnabledRef.current);
-          const finished: PersistedFocusTimer = {
-            startedAt: null,
-            durationMs: focusTimer.durationMs,
-            pausedRemainingMs: 0,
-          };
-          setFocusTimer(finished);
-          writePersistedFocusTimer(finished);
-        }
-      }
-    }, 500);
-    return () => window.clearInterval(id);
-  }, [anyTimerRunning, focusTimer.startedAt, focusTimer.durationMs]);
-
-  // Promises visible today: today's promises + unfinished (pending) promises carried over from earlier days
+  // Promises visible today: today's promises + unfinished (pending) promises carried over
   const visiblePromises = useMemo(() => {
     return state.promises.filter((p) => p.date === todayKey || p.status === 'pending');
   }, [state.promises, todayKey]);
@@ -161,7 +150,6 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
     }));
 
     const combined = [...promiseItems, ...habitItems];
-    // Incomplete items first (carried-over or active), completed/missed sink to bottom
     return combined.sort((a, b) => {
       const aDone = a.done || (a.kind === 'promise' && a.missed);
       const bDone = b.done || (b.kind === 'promise' && b.missed);
@@ -172,7 +160,157 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
 
   const totalTodayCount = unifiedItems.length;
   const keptTodayCount = unifiedItems.filter((i) => i.done).length;
-  const ringPct = totalTodayCount > 0 ? keptTodayCount / totalTodayCount : 0;
+  const clampedScore = Math.min(100, Math.max(0, phoenixScore));
+
+  // City-wide report metrics (Executive strip, 7-day pulse, all districts)
+  const report = useMemo(() => {
+    let bestStreak = 0;
+    for (const h of state.habits) {
+      const s = calcHabitStreak(h.completedDates, todayKey);
+      if (s > bestStreak) bestStreak = s;
+    }
+    const fullPrayerDates = Object.keys(state.prayersCompleted).filter(
+      (dateKey) => (state.prayersCompleted[dateKey]?.length ?? 0) >= 5
+    );
+    const prayerStreak = calcHabitStreak(fullPrayerDates, todayKey);
+    if (prayerStreak > bestStreak) bestStreak = prayerStreak;
+
+    // 7-day combined activity pulse
+    const last7Keys: string[] = [];
+    for (let i = 6; i >= 0; i -= 1) {
+      last7Keys.push(shiftDateKey(todayKey, -i));
+    }
+    const last7Set = new Set(last7Keys);
+
+    const activityDays = last7Keys.map((key) => {
+      const promisesKept = state.promises.filter(
+        (p) => p.date === key && p.status === 'kept'
+      ).length;
+      const prayers = (state.prayersCompleted[key] ?? []).length;
+      const workouts = state.workouts.filter((w) => w.date === key).length;
+      const dojo = state.dojoSessions.filter((s) => s.date === key).length;
+      const total = promisesKept + prayers + workouts + dojo;
+      return {
+        key,
+        label: getShortWeekday(key),
+        isToday: key === todayKey,
+        total,
+        promisesKept,
+        prayers,
+        workouts,
+        dojo,
+      };
+    });
+
+    const maxDayActivity = Math.max(1, ...activityDays.map((d) => d.total));
+    const total7DayActions = activityDays.reduce((sum, d) => sum + d.total, 0);
+
+    // Masjid
+    const todayPrayersCount = (state.prayersCompleted[todayKey] ?? []).length;
+
+    // Gym
+    const workoutsThisWeek = state.workouts.filter((w) => last7Set.has(w.date)).length;
+    const todayCalories = state.foodEntries
+      .filter((f) => f.date === todayKey)
+      .reduce((sum, f) => sum + f.calories, 0);
+    const todayWater = state.dailyWater[todayKey] ?? 0;
+
+    // Dojo
+    const totalDojoLessons = DOJO_CURRICULUM.length;
+    const completedMap = state.dojoCompletedLessons ?? {};
+    const completedDojoLessons = DOJO_CURRICULUM.filter((l) => Boolean(completedMap[l.id])).length;
+    const nextOpenLesson = DOJO_CURRICULUM.find((l) => !completedMap[l.id]);
+    const currentDojoDay =
+      (nextOpenLesson ?? DOJO_CURRICULUM[totalDojoLessons - 1])?.day ?? 1;
+    const dojoLessonRatio =
+      totalDojoLessons > 0 ? Math.min(1, completedDojoLessons / totalDojoLessons) : 0;
+    const kickUpDone = state.kickUpMilestones.filter((m) => m.done).length;
+    const kickUpTotal = state.kickUpMilestones.length;
+
+    // ESF Restaurant
+    const hasAnySocialCheckIn = state.socialChannels.some(
+      (c) =>
+        c.history.length > 0 ||
+        c.followers > 0 ||
+        c.posts > 0 ||
+        (c.rating ?? 0) > 0 ||
+        (c.reviews ?? 0) > 0
+    );
+    const totalFollowers = state.socialChannels
+      .filter((c) => c.id !== 'google_maps')
+      .reduce((sum, c) => sum + (c.followers || 0), 0);
+    const mapsRating =
+      state.socialChannels.find((c) => c.id === 'google_maps')?.rating ?? 0;
+
+    return {
+      bestStreak,
+      activityDays,
+      maxDayActivity,
+      total7DayActions,
+      todayPrayersCount,
+      workoutsThisWeek,
+      todayCalories,
+      todayWater,
+      totalDojoLessons,
+      completedDojoLessons,
+      currentDojoDay,
+      dojoLessonRatio,
+      kickUpDone,
+      kickUpTotal,
+      hasAnySocialCheckIn,
+      totalFollowers,
+      mapsRating,
+    };
+  }, [state, todayKey]);
+
+  const districts: Array<{
+    id: BuildingId;
+    name: string;
+    summary: string;
+    ratio: number;
+    barTone?: 'ok' | 'warn';
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: 'masjid',
+      name: 'Masjid',
+      summary: `Prayers ${report.todayPrayersCount}/5 · Quran p.${state.quranProgress.lastPage}/604`,
+      ratio: buildingVitality.masjid ?? 0,
+      barTone: 'ok',
+      icon: <Landmark size={16} aria-hidden="true" />,
+    },
+    {
+      id: 'gym',
+      name: 'Gym',
+      summary: `${report.workoutsThisWeek} ${report.workoutsThisWeek === 1 ? 'workout' : 'workouts'} this wk · Today ${Math.round(report.todayCalories)} kcal · ${report.todayWater.toFixed(1)}L water`,
+      ratio: buildingVitality.gym ?? 0,
+      icon: <Dumbbell size={16} aria-hidden="true" />,
+    },
+    {
+      id: 'dojo',
+      name: 'Dojo',
+      summary: `Day ${report.currentDojoDay}/${report.totalDojoLessons} (${report.completedDojoLessons}/${report.totalDojoLessons} done) · Kick-Up ${report.kickUpDone}/${report.kickUpTotal}`,
+      ratio: report.dojoLessonRatio,
+      icon: <Swords size={16} aria-hidden="true" />,
+    },
+    {
+      id: 'restaurant',
+      name: 'ESF Restaurant',
+      summary: report.hasAnySocialCheckIn
+        ? `${formatCompact(report.totalFollowers)} followers${report.mapsRating > 0 ? ` · ${report.mapsRating.toFixed(1)}★` : ''} · ${state.reelScripts.length} reel ${state.reelScripts.length === 1 ? 'script' : 'scripts'}`
+        : `${state.socialChannels.length} pages linked · ${state.reelScripts.length} reel ${state.reelScripts.length === 1 ? 'script' : 'scripts'}`,
+      ratio: buildingVitality.restaurant ?? 0,
+      barTone: 'warn',
+      icon: <Flame size={16} aria-hidden="true" />,
+    },
+    {
+      id: 'datacenter',
+      name: 'Data Center',
+      summary: `${state.dataCenterItems.length} vault ${state.dataCenterItems.length === 1 ? 'item' : 'items'} · ${state.aiProjects.length} AI ${state.aiProjects.length === 1 ? 'project' : 'projects'}`,
+      ratio: buildingVitality.datacenter ?? 0,
+      icon: <Server size={16} aria-hidden="true" />,
+    },
+  ];
 
   // Quick add handler
   const handleQuickAdd = (e: React.FormEvent) => {
@@ -282,157 +420,6 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
     }
   };
 
-  // Skill logging with daily cap enforcement
-  const logSkillMinutesCapped = useCallback(
-    (skillId: string, deltaMin: number) => {
-      if (deltaMin <= 0) return;
-      updateState((prev) => ({
-        ...prev,
-        skills: prev.skills.map((s) => {
-          if (s.id !== skillId) return s;
-          const todayLogged = getSkillTodayMinutes(s, todayKey);
-          const remainingCap = Math.max(0, s.dailyCapMinutes - todayLogged);
-          const applied = Math.min(deltaMin, remainingCap);
-          if (applied <= 0) return s;
-          playWarmChime(prev.settings.soundEnabled);
-          return {
-            ...s,
-            loggedMinutes: s.loggedMinutes + applied,
-            lastPracticed: todayKey,
-            dailyMinutesByDate: {
-              ...(s.dailyMinutesByDate ?? {}),
-              [todayKey]: todayLogged + applied,
-            },
-          };
-        }),
-      }));
-    },
-    [todayKey, updateState]
-  );
-
-  const toggleSkillTimer = (sk: SkillItem) => {
-    const t = Date.now();
-    if (skillTimer && skillTimer.skillId === sk.id) {
-      // Stop and log elapsed minutes (minimum 1m if >= 15s, else at least 1m if cap allows)
-      const elapsedMs = Math.max(0, t - skillTimer.startedAt);
-      const mins = Math.max(1, Math.round(elapsedMs / 60_000));
-      logSkillMinutesCapped(sk.id, mins);
-      setSkillTimer(null);
-      writePersistedSkillTimer(null);
-      return;
-    }
-    // If another skill timer was running, log it first
-    if (skillTimer) {
-      const elapsedMs = Math.max(0, t - skillTimer.startedAt);
-      const mins = Math.round(elapsedMs / 60_000);
-      if (mins > 0) logSkillMinutesCapped(skillTimer.skillId, mins);
-    }
-    const nextTimer: PersistedSkillTimer = { skillId: sk.id, startedAt: t };
-    setNowMs(t);
-    setSkillTimer(nextTimer);
-    writePersistedSkillTimer(nextTimer);
-  };
-
-  // Focus timer controls (wall-clock anchored)
-  const focusRemainingMs =
-    focusTimer.startedAt !== null
-      ? Math.max(0, focusTimer.durationMs - (nowMs - focusTimer.startedAt))
-      : (focusTimer.pausedRemainingMs ?? focusTimer.durationMs);
-  const focusRunning = focusTimer.startedAt !== null && focusRemainingMs > 0;
-  const focusPresetMin = Math.round(focusTimer.durationMs / 60_000);
-
-  const selectFocusPreset = (mins: number) => {
-    const dur = mins * 60_000;
-    const next: PersistedFocusTimer = { startedAt: null, durationMs: dur, pausedRemainingMs: dur };
-    focusCompletedFiredRef.current = null;
-    setFocusTimer(next);
-    writePersistedFocusTimer(next);
-  };
-
-  const toggleFocusTimer = () => {
-    const t = Date.now();
-    setNowMs(t);
-    if (focusRunning) {
-      const rem = Math.max(0, focusTimer.durationMs - (t - (focusTimer.startedAt ?? t)));
-      const next: PersistedFocusTimer = {
-        startedAt: null,
-        durationMs: focusTimer.durationMs,
-        pausedRemainingMs: rem,
-      };
-      setFocusTimer(next);
-      writePersistedFocusTimer(next);
-    } else {
-      const baseRem =
-        focusRemainingMs <= 0 ? focusTimer.durationMs : focusRemainingMs;
-      const virtualStart = t - (focusTimer.durationMs - baseRem);
-      focusCompletedFiredRef.current = null;
-      const next: PersistedFocusTimer = {
-        startedAt: virtualStart,
-        durationMs: focusTimer.durationMs,
-        pausedRemainingMs: null,
-      };
-      setFocusTimer(next);
-      writePersistedFocusTimer(next);
-    }
-  };
-
-  const resetFocusTimer = () => {
-    const next: PersistedFocusTimer = {
-      startedAt: null,
-      durationMs: focusTimer.durationMs,
-      pausedRemainingMs: focusTimer.durationMs,
-    };
-    focusCompletedFiredRef.current = null;
-    setFocusTimer(next);
-    writePersistedFocusTimer(next);
-  };
-
-  // Breathing pacer (wall-clock anchored)
-  const breathCycle =
-    breathState.mode === 'sigh'
-      ? [
-          { label: 'Inhale (Nose)', secs: 3, scale: 1.16 },
-          { label: 'Top-Up Sip', secs: 1, scale: 1.28 },
-          { label: 'Long Exhale', secs: 6, scale: 0.86 },
-        ]
-      : [
-          { label: 'Inhale', secs: 4, scale: 1.22 },
-          { label: 'Hold Full', secs: 4, scale: 1.22 },
-          { label: 'Exhale', secs: 4, scale: 0.86 },
-          { label: 'Hold Empty', secs: 4, scale: 0.86 },
-        ];
-  const breathTotalSec = breathCycle.reduce((s, p) => s + p.secs, 0);
-  const breathElapsedSec =
-    breathState.startedAt !== null ? Math.max(0, Math.floor((nowMs - breathState.startedAt) / 1000)) : 0;
-  let modSec = breathElapsedSec % breathTotalSec;
-  let activeBreathPhase = breathCycle[0];
-  let phaseCountdown = activeBreathPhase.secs;
-  for (const ph of breathCycle) {
-    if (modSec < ph.secs) {
-      activeBreathPhase = ph;
-      phaseCountdown = ph.secs - modSec;
-      break;
-    }
-    modSec -= ph.secs;
-  }
-
-  const toggleBreath = () => {
-    const t = Date.now();
-    setNowMs(t);
-    const next: PersistedBreathingState =
-      breathState.startedAt !== null
-        ? { ...breathState, startedAt: null }
-        : { ...breathState, startedAt: t };
-    setBreathState(next);
-    writePersistedBreathTimer(next);
-  };
-
-  const setBreathMode = (mode: 'sigh' | 'box') => {
-    const next: PersistedBreathingState = { mode, startedAt: null };
-    setBreathState(next);
-    writePersistedBreathTimer(next);
-  };
-
   const saveEveningReview = (e: React.FormEvent) => {
     e.preventDefault();
     playWarmChime(state.settings.soundEnabled);
@@ -452,80 +439,319 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
     window.setTimeout(() => setReviewSavedToast(false), 2200);
   };
 
-  // Ring geometry
-  const ringR = 16;
-  const ringC = 2 * Math.PI * ringR;
-  const ringOffset = ringC * (1 - ringPct);
-
-  const activeSkillElapsedMs = skillTimer ? Math.max(0, nowMs - skillTimer.startedAt) : 0;
-  const activeSkillObj = skillTimer ? state.skills.find((s) => s.id === skillTimer.skillId) ?? null : null;
-
   return (
     <div className="caliber-app th-cal-app">
-      {/* 1. Header: Today's date + Kept/Total ring + Phoenix Score */}
+      {/* 1. Header: TOWN HALL · CITY REPORT, today's date, Phoenix Score pill, Settings & Close */}
       <header className="th-header">
         <div className="th-header-left">
-          <div className="th-eyebrow">TOWN HALL · TODAY</div>
+          <div className="th-eyebrow">TOWN HALL · CITY REPORT</div>
           <h2 className="th-date-title">{formatTodayHeading(todayKey)}</h2>
         </div>
 
-        <div className="th-header-right">
-          <div className="th-ring-pill" title="Kept / Total for today">
-            <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-              <circle
-                cx="20"
-                cy="20"
-                r={ringR}
-                fill="none"
-                stroke="rgba(255,255,255,0.09)"
-                strokeWidth="3.5"
-              />
-              <circle
-                cx="20"
-                cy="20"
-                r={ringR}
-                fill="none"
-                stroke="#5ea0ff"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeDasharray={ringC}
-                strokeDashoffset={ringOffset}
-                transform="rotate(-90 20 20)"
-              />
-            </svg>
-            <div className="th-ring-meta">
-              <span className="th-ring-frac mono">
-                {keptTodayCount}/{totalTodayCount}
-              </span>
-              <span className="th-ring-sub">Kept</span>
-            </div>
-          </div>
-
+        <div className="th-header-right" style={{ gap: 6 }}>
           <div className="th-score-pill" title="Phoenix Score">
             <Flame size={13} color="#fbbf24" aria-hidden="true" />
-            <span className="mono">{phoenixScore}%</span>
+            <span className="mono">{clampedScore}%</span>
           </div>
+
+          {onOpenSettings && (
+            <button
+              type="button"
+              className="cal-circle-btn"
+              style={{ width: 44, height: 44 }}
+              aria-label="Open City Settings"
+              onClick={onOpenSettings}
+            >
+              <Settings size={17} aria-hidden="true" />
+            </button>
+          )}
 
           {onClose && (
             <button
               type="button"
-              className="cal-circle-btn th-close-btn"
+              className="cal-circle-btn"
+              style={{ width: 44, height: 44 }}
               aria-label="Close Town Hall"
               onClick={onClose}
             >
-              <X size={16} aria-hidden="true" />
+              <X size={17} aria-hidden="true" />
             </button>
           )}
         </div>
       </header>
 
-      {/* Main single scrolling screen */}
+      {/* Main scrolling body */}
       <div className="cal-scroll-body th-scroll">
-        {/* 2. Quick-Add Input + Daily Toggle */}
+        {/* 2. Daily Executive Summary Strip */}
+        <section className="cal-grid-3" style={{ gap: 8 }} aria-label="Daily Executive Summary">
+          <div
+            style={{
+              background: 'var(--cal-card)',
+              border: '1px solid var(--cal-line)',
+              borderRadius: 14,
+              padding: '11px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              minWidth: 0,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.07em',
+                textTransform: 'uppercase',
+                color: 'var(--cal-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              Phoenix Score
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 18,
+                fontWeight: 700,
+                color: '#fbbf24',
+                lineHeight: 1.15,
+              }}
+            >
+              {clampedScore}%
+            </span>
+          </div>
+
+          <div
+            style={{
+              background: 'var(--cal-card)',
+              border: '1px solid var(--cal-line)',
+              borderRadius: 14,
+              padding: '11px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              minWidth: 0,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.07em',
+                textTransform: 'uppercase',
+                color: 'var(--cal-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              Kept Today
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 18,
+                fontWeight: 700,
+                color: 'var(--cal-blue)',
+                lineHeight: 1.15,
+              }}
+            >
+              {keptTodayCount}/{totalTodayCount}
+            </span>
+          </div>
+
+          <div
+            style={{
+              background: 'var(--cal-card)',
+              border: '1px solid var(--cal-line)',
+              borderRadius: 14,
+              padding: '11px 10px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 4,
+              minWidth: 0,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 10,
+                fontWeight: 700,
+                letterSpacing: '0.07em',
+                textTransform: 'uppercase',
+                color: 'var(--cal-muted)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              Best Streak
+            </span>
+            <span
+              className="mono"
+              style={{
+                fontSize: 18,
+                fontWeight: 700,
+                color: '#34d399',
+                lineHeight: 1.15,
+              }}
+            >
+              {report.bestStreak}d
+            </span>
+          </div>
+        </section>
+
+        {/* 3. 7-Day Activity Pulse */}
+        <section className="cal-card th-section-card" aria-label="7-Day Activity Pulse">
+          <div className="th-section-head">
+            <span className="th-section-label">7-DAY ACTIVITY PULSE</span>
+            <span className="th-section-count mono">{report.total7DayActions} actions</span>
+          </div>
+
+          <div className="prog-strip">
+            {report.activityDays.map((day) => {
+              const ratio = day.total > 0 ? day.total / report.maxDayActivity : 0;
+              const heightPct = day.total > 0 ? Math.max(16, Math.round(ratio * 100)) : 6;
+              return (
+                <div
+                  key={day.key}
+                  className={`prog-strip-col ${day.isToday ? 'today' : ''}`}
+                  title={`${day.key}: ${day.total} actions (${day.promisesKept} promises, ${day.prayers} prayers, ${day.workouts} workouts, ${day.dojo} dojo)`}
+                >
+                  <span className="prog-strip-count mono">{day.total}</span>
+                  <div className="prog-strip-track">
+                    <div
+                      className={`prog-strip-bar ${day.total > 0 ? 'active' : ''}`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                  </div>
+                  <span className="prog-strip-day">{day.label}</span>
+                </div>
+              );
+            })}
+          </div>
+          <div className="prog-strip-legend">Promises · Prayers · Workouts · Dojo</div>
+        </section>
+
+        {/* 4. All-Districts Report */}
+        <section className="cal-card th-section-card" aria-label="All-Districts Report">
+          <div className="th-section-head">
+            <span className="th-section-label">ALL DISTRICTS</span>
+            <span className="th-section-count">Tap to open</span>
+          </div>
+
+          <div className="th-list">
+            {districts.map((d, idx) => {
+              const clampedRatio = Math.min(1, Math.max(0, d.ratio));
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => onSelectBuilding?.(d.id)}
+                  style={{
+                    width: '100%',
+                    minHeight: 56,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 11,
+                    padding: '10px 2px',
+                    background: 'transparent',
+                    border: 'none',
+                    borderTop: idx === 0 ? 'none' : '1px solid var(--cal-line)',
+                    textAlign: 'left',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    minWidth: 0,
+                  }}
+                >
+                  <span className={`prog-b-icon ${d.id}`} style={{ width: 32, height: 32 }}>
+                    {d.icon}
+                  </span>
+
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <span
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        minWidth: 0,
+                      }}
+                    >
+                      <span
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 600,
+                          color: 'var(--cal-ink)',
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {d.name}
+                      </span>
+                      <span
+                        className="mono"
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: 'var(--cal-ink-soft)',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {Math.round(clampedRatio * 100)}%
+                      </span>
+                    </span>
+
+                    <span
+                      style={{
+                        fontSize: 12,
+                        color: 'var(--cal-muted)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {d.summary}
+                    </span>
+
+                    <span className="prog-bar-track" style={{ height: 3 }}>
+                      <span
+                        className={`prog-bar-fill ${d.barTone ?? ''}`}
+                        style={{
+                          display: 'block',
+                          transform: `scaleX(${clampedRatio})`,
+                        }}
+                      />
+                    </span>
+                  </span>
+
+                  <ChevronRight
+                    size={16}
+                    style={{ color: 'var(--cal-muted)', flexShrink: 0 }}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 5. Today's Promises & Habits (Compact) */}
         <form className="th-quick-form" onSubmit={handleQuickAdd}>
           <input
             type="text"
             className="th-quick-input"
+            style={{ minHeight: 44 }}
             aria-label={isDailyHabit ? 'Add recurring daily habit' : 'Add promise for today'}
             placeholder={isDailyHabit ? 'New daily habit (repeats every day)...' : 'Add promise for today...'}
             value={quickText}
@@ -534,21 +760,26 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
           <button
             type="button"
             className={`th-daily-toggle ${isDailyHabit ? 'active' : ''}`}
+            style={{ minHeight: 44 }}
             aria-pressed={isDailyHabit}
             onClick={() => setIsDailyHabit((v) => !v)}
             title="Toggle between one-off promise and recurring daily habit"
           >
             Daily
           </button>
-          <button type="submit" className="th-add-btn" aria-label="Add">
-            <Plus size={16} aria-hidden="true" />
+          <button
+            type="submit"
+            className="th-add-btn"
+            style={{ width: 44, height: 44 }}
+            aria-label="Add"
+          >
+            <Plus size={17} aria-hidden="true" />
           </button>
         </form>
 
-        {/* 3. Unified Today List (Promises + Habits) */}
         <section className="cal-card th-section-card" aria-label="Today's promises and habits">
           <div className="th-section-head">
-            <span className="th-section-label">TODAY</span>
+            <span className="th-section-label">TODAY&apos;S PROMISES &amp; HABITS</span>
             <span className="th-section-count mono">
               {keptTodayCount} of {totalTodayCount}
             </span>
@@ -580,6 +811,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
                     <button
                       type="button"
                       className="th-row-tap"
+                      style={{ minHeight: 48 }}
                       onClick={() => toggleItem(item)}
                       aria-label={`Toggle ${item.title}`}
                     >
@@ -612,6 +844,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
                     <button
                       type="button"
                       className="cal-icon-quiet th-more-btn"
+                      style={{ width: 44, height: 44 }}
                       aria-label={`Options for ${item.title}`}
                       onClick={() => setMenuTarget(targetObj)}
                     >
@@ -624,211 +857,12 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
           )}
         </section>
 
-        {/* 4. Skills Section (Compact, all 10 skills) */}
-        <section className="cal-card th-section-card" aria-label="10 Skills">
-          <div className="th-section-head">
-            <span className="th-section-label">SKILLS</span>
-            <span className="th-section-count mono">
-              {(state.skills.reduce((a, s) => a + s.loggedMinutes, 0) / 60).toFixed(1)}h total
-            </span>
-          </div>
-
-          {activeSkillObj && (
-            <div className="th-active-skill-bar">
-              <div className="th-active-skill-info">
-                <span className="th-live-dot" aria-hidden="true" />
-                <span className="th-active-skill-name">{activeSkillObj.name}</span>
-                <span className="th-active-skill-time mono">
-                  {formatMmSsFromMs(activeSkillElapsedMs)}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="th-stop-btn"
-                onClick={() => toggleSkillTimer(activeSkillObj)}
-              >
-                <Square size={11} fill="currentColor" aria-hidden="true" />
-                <span>Stop & Log</span>
-              </button>
-            </div>
-          )}
-
-          <div className="th-list">
-            {state.skills.map((sk) => {
-              const todayMin = getSkillTodayMinutes(sk, todayKey);
-              const totalHours = sk.loggedMinutes / 60;
-              const isTiming = skillTimer?.skillId === sk.id;
-              const capReached = todayMin >= sk.dailyCapMinutes;
-
-              return (
-                <div key={sk.id} className={`th-skill-row ${isTiming ? 'timing' : ''}`}>
-                  <button
-                    type="button"
-                    className="th-skill-tap"
-                    onClick={() => toggleSkillTimer(sk)}
-                    aria-label={isTiming ? `Stop timer for ${sk.name}` : `Start timer for ${sk.name}`}
-                  >
-                    <span className={`th-skill-play ${isTiming ? 'active' : ''}`}>
-                      {isTiming ? (
-                        <Square size={11} fill="currentColor" aria-hidden="true" />
-                      ) : (
-                        <Play size={11} fill="currentColor" aria-hidden="true" />
-                      )}
-                    </span>
-                    <span className="th-skill-main">
-                      <span className="th-skill-name">{sk.name}</span>
-                      <span className="th-skill-sub mono">
-                        {isTiming
-                          ? `Live ${formatMmSsFromMs(activeSkillElapsedMs)}`
-                          : `${todayMin}m today · ${totalHours.toFixed(1)}/${sk.targetHours}h`}
-                        {capReached ? ' · Cap reached' : ''}
-                      </span>
-                    </span>
-                  </button>
-
-                  <div className="th-skill-actions">
-                    <button
-                      type="button"
-                      className="th-min-btn"
-                      disabled={capReached}
-                      onClick={() => logSkillMinutesCapped(sk.id, 15)}
-                      title={capReached ? `Daily cap ${sk.dailyCapMinutes}m reached` : 'Log +15 minutes'}
-                    >
-                      +15
-                    </button>
-                    <button
-                      type="button"
-                      className="th-min-btn"
-                      disabled={capReached}
-                      onClick={() => logSkillMinutesCapped(sk.id, 30)}
-                      title={capReached ? `Daily cap ${sk.dailyCapMinutes}m reached` : 'Log +30 minutes'}
-                    >
-                      +30
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* 5. Focus (Collapsed by default) */}
-        <section className="cal-card th-section-card" aria-label="Focus tools">
-          <button
-            type="button"
-            className="th-collapse-btn"
-            aria-expanded={focusOpen}
-            onClick={() => setFocusOpen((v) => !v)}
-          >
-            <span className="th-collapse-left">
-              <Wind size={15} color="#5ea0ff" aria-hidden="true" />
-              <span>Focus</span>
-              {focusRunning && (
-                <span className="th-pill-running mono">{formatMmSsFromMs(focusRemainingMs)}</span>
-              )}
-            </span>
-            {focusOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-          </button>
-
-          {focusOpen && (
-            <div className="th-collapse-body">
-              {/* Breathing Pacer */}
-              <div className="th-focus-block">
-                <div className="cal-row-between">
-                  <span className="th-sub-label">Breathing Pacer</span>
-                  <div className="th-seg">
-                    <button
-                      type="button"
-                      className={`th-seg-btn ${breathState.mode === 'sigh' ? 'active' : ''}`}
-                      onClick={() => setBreathMode('sigh')}
-                    >
-                      Phys. Sigh
-                    </button>
-                    <button
-                      type="button"
-                      className={`th-seg-btn ${breathState.mode === 'box' ? 'active' : ''}`}
-                      onClick={() => setBreathMode('box')}
-                    >
-                      Box 4-4-4-4
-                    </button>
-                  </div>
-                </div>
-
-                <div className="th-breath-row">
-                  <div
-                    className="th-breath-orb mono"
-                    style={{
-                      transform: `scale(${breathState.startedAt !== null ? activeBreathPhase.scale : 1})`,
-                    }}
-                  >
-                    {breathState.startedAt !== null ? `${phaseCountdown}s` : 'Ready'}
-                  </div>
-                  <div className="th-breath-info">
-                    <div className="th-breath-cue">
-                      {breathState.startedAt !== null
-                        ? activeBreathPhase.label
-                        : breathState.mode === 'sigh'
-                          ? 'Double nose inhale, long exhale'
-                          : '4s inhale · 4s hold · 4s exhale · 4s hold'}
-                    </div>
-                    <button type="button" className="th-pill-btn" onClick={toggleBreath}>
-                      {breathState.startedAt !== null ? (
-                        <Pause size={13} aria-hidden="true" />
-                      ) : (
-                        <Play size={13} aria-hidden="true" />
-                      )}
-                      <span>{breathState.startedAt !== null ? 'Pause' : 'Start'}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="th-divider" />
-
-              {/* 25/45/90 Focus Timer */}
-              <div className="th-focus-block">
-                <div className="cal-row-between">
-                  <span className="th-sub-label">Deep Work Timer</span>
-                  <span className="th-focus-clock mono">{formatMmSsFromMs(focusRemainingMs)}</span>
-                </div>
-
-                <div className="cal-grid-3">
-                  {[25, 45, 90].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      className={`th-preset-btn mono ${focusPresetMin === m ? 'active' : ''}`}
-                      onClick={() => selectFocusPreset(m)}
-                    >
-                      {m}m
-                    </button>
-                  ))}
-                </div>
-
-                <div className="th-focus-actions">
-                  <button type="button" className="cal-blue-btn th-focus-start" onClick={toggleFocusTimer}>
-                    {focusRunning ? <Pause size={15} aria-hidden="true" /> : <Play size={15} aria-hidden="true" />}
-                    <span>{focusRunning ? 'Pause' : focusRemainingMs === 0 ? 'Restart' : 'Start Focus'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="cal-circle-btn"
-                    aria-label="Reset focus timer"
-                    onClick={resetFocusTimer}
-                  >
-                    <RotateCcw size={15} aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
-
-        {/* 6. Evening Review (Collapsed; auto-expanded after 18:00 local if unfilled) */}
+        {/* 6. Evening Review (Collapsed by default; auto-opens after 18:00 if unfilled) */}
         <section className="cal-card th-section-card" aria-label="Evening Review">
           <button
             type="button"
             className="th-collapse-btn"
+            style={{ minHeight: 44 }}
             aria-expanded={reviewOpen}
             onClick={() => setReviewOpen((v) => !v)}
           >
@@ -837,7 +871,11 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
               <span>Evening Review</span>
               {reflectionFilledToday && <span className="th-pill-done">Saved</span>}
             </span>
-            {reviewOpen ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+            {reviewOpen ? (
+              <ChevronUp size={16} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={16} aria-hidden="true" />
+            )}
           </button>
 
           {reviewOpen && (
@@ -847,6 +885,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
                 <input
                   type="text"
                   className="cal-input th-single-input"
+                  style={{ minHeight: 44 }}
                   placeholder="What I followed through on today"
                   value={reviewWins}
                   onChange={(e) => setReviewWins(e.target.value)}
@@ -857,6 +896,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
                 <input
                   type="text"
                   className="cal-input th-single-input"
+                  style={{ minHeight: 44 }}
                   placeholder="Where I slipped or lost focus"
                   value={reviewSlipped}
                   onChange={(e) => setReviewSlipped(e.target.value)}
@@ -867,12 +907,13 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
                 <input
                   type="text"
                   className="cal-input th-single-input"
+                  style={{ minHeight: 44 }}
                   placeholder="One non-negotiable for tomorrow"
                   value={reviewTomorrow}
                   onChange={(e) => setReviewTomorrow(e.target.value)}
                 />
               </label>
-              <button type="submit" className="cal-blue-btn">
+              <button type="submit" className="cal-blue-btn" style={{ minHeight: 44 }}>
                 {reviewSavedToast ? 'Saved ✓' : 'Save Review'}
               </button>
             </form>
@@ -888,6 +929,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
             <button
               type="button"
               className="cal-sheet-row-btn"
+              style={{ minHeight: 48 }}
               onClick={() => {
                 setEditingTarget({
                   kind: menuTarget.kind,
@@ -904,6 +946,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
               <button
                 type="button"
                 className="cal-sheet-row-btn"
+                style={{ minHeight: 48 }}
                 onClick={() => {
                   markPromiseMissed(menuTarget.item.id);
                   setMenuTarget(null);
@@ -916,6 +959,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
             <button
               type="button"
               className="cal-sheet-row-btn danger"
+              style={{ minHeight: 48 }}
               onClick={() => {
                 deleteItem(menuTarget);
                 setMenuTarget(null);
@@ -945,6 +989,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
               <button
                 type="button"
                 className="cal-icon-quiet"
+                style={{ width: 44, height: 44 }}
                 aria-label="Cancel edit"
                 onClick={() => setEditingTarget(null)}
               >
@@ -954,13 +999,14 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({ onClose }) => {
             <input
               type="text"
               className="cal-input"
+              style={{ minHeight: 44 }}
               autoFocus
               value={editingTarget.text}
               onChange={(e) =>
                 setEditingTarget((prev) => (prev ? { ...prev, text: e.target.value } : null))
               }
             />
-            <button type="submit" className="cal-blue-btn">
+            <button type="submit" className="cal-blue-btn" style={{ minHeight: 44 }}>
               Save Changes
             </button>
           </form>
