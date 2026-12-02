@@ -1229,22 +1229,17 @@ export const HADITH_COLLECTIONS: HadithCollectionMeta[] = [
   },
 ];
 
-/** Common book title translations so section lists stay pure Arabic RTL. */
+/** Exact normalized English -> authentic Arabic chapter titles across all 6 Kutub al-Sittah books. */
 const SECTION_AR_MAP: Record<string, string> = {
+  // Sahih al-Bukhari (1..97)
   revelation: 'بدء الوحي',
   belief: 'الإيمان',
-  faith: 'الإيمان',
   knowledge: 'العلم',
   "ablutions (wudu')": 'الوضوء',
-  purification: 'الطهارة',
-  'purification (kitab al-taharah)': 'الطهارة',
   'bathing (ghusl)': 'الغسل',
   'menstrual periods': 'الحيض',
-  menstruation: 'الحيض',
   'rubbing hands and feet with dust (tayammum)': 'التيمم',
   'prayers (salat)': 'الصلاة',
-  prayer: 'الصلاة',
-  'the book of prayers': 'الصلاة',
   'times of the prayers': 'مواقيت الصلاة',
   'call to prayers (adhaan)': 'الأذان',
   'friday prayer': 'الجمعة',
@@ -1253,39 +1248,63 @@ const SECTION_AR_MAP: Record<string, string> = {
   'witr prayer': 'الوتر',
   'invoking allah for rain (istisqaa)': 'الاستسقاء',
   eclipses: 'الكسوف',
-  'prostration during recital of qur\'an': 'سجود القرآن',
+  "prostration during recital of qur'an": 'سجود القرآن',
   'shortening the prayers (at-taqseer)': 'التقصير',
   'prayer at night (tahajjud)': 'التهجد',
   'virtues of prayer at masjid makkah and madinah': 'فضل الصلاة في مسجد مكة والمدينة',
   'actions while praying': 'العمل في الصلاة',
-  forgetfulness: 'السهو',
-  'funerals (al-janaa\'iz)': 'الجنائز',
-  funerals: 'الجنائز',
+  'forgetfulness in prayer': 'السهو',
+  "funerals (al-janaa'iz)": 'الجنائز',
   'obligatory charity tax (zakat)': 'الزكاة',
-  zakat: 'الزكاة',
   'hajj (pilgrimage)': 'الحج',
-  pilgrimage: 'الحج',
-  umrah: 'العمرة',
+  '`umrah (minor pilgrimage)': 'العمرة',
+  'pilgrims prevented from completing the pilgrimage': 'المحصر',
+  'penalty of hunting while on pilgrimage': 'جزاء الصيد',
+  'virtues of madinah': 'فضائل المدينة',
   fasting: 'الصوم',
   'praying at night in ramadaan (taraweeh)': 'صلاة التراويح',
   'virtues of the night of qadr': 'فضل ليلة القدر',
   "retiring to a mosque for remembrance of allah (i'tikaf)": 'الاعتكاف',
   'sales and trade': 'البيوع',
-  'business transactions': 'البيوع',
-  'jihad and expeditions': 'الجهاد والسير',
+  'sales in which a price is paid for goods to be delivered later (as-salam)': 'السَّلَم',
+  "shuf'a": 'الشُّفْعة',
+  hiring: 'الإجارة',
+  'transferance of a debt from one person to another (al-hawaala)': 'الحوالات',
+  kafalah: 'الكفالة',
+  'representation, authorization, business by proxy': 'الوكالة',
+  agriculture: 'الحرث والمزارعة',
+  'distribution of water': 'المساقاة والشرب',
+  'loans, payment of loans, freezing of property, bankruptcy': 'الاستقراض وأداء الديون والحجر والتفليس',
+  khusoomaat: 'الخصومات',
+  'lost things picked up by someone (luqatah)': 'اللُّقطة',
+  oppressions: 'المظالم والغصب',
+  partnership: 'الشركة',
+  mortgaging: 'الرهن',
+  'manumission of slaves': 'العتق',
+  makaatib: 'المكاتب',
+  gifts: 'الهبة وفضلها',
+  witnesses: 'الشهادات',
+  peacemaking: 'الصلح',
+  conditions: 'الشروط',
+  'wills and testaments (wasaayaa)': 'الوصايا',
   'fighting for the cause of allah (jihaad)': 'الجهاد والسير',
+  'one-fifth of booty to the cause of allah (khumus)': 'فرض الخمس',
+  "jizyah and mawaada'ah": 'الجزية والموادعة',
   'beginning of creation': 'بدء الخلق',
   prophets: 'أحاديث الأنبياء',
   'virtues and merits of the prophet (pbuh) and his companions': 'المناقب',
   'companions of the prophet': 'فضائل أصحاب النبي ﷺ',
+  'merits of the helpers in madinah (ansaar)': 'مناقب الأنصار',
   'military expeditions led by the prophet (pbuh) (al-maghaazi)': 'المغازي',
-  'prophetic commentary on the qur\'an (tafsir of the prophet (pbuh))': 'التفسير',
+  "prophetic commentary on the qur'an (tafseer of the prophet (pbuh))": 'التفسير',
   "virtues of the qur'an": 'فضائل القرآن',
   'wedlock, marriage (nikaah)': 'النكاح',
-  marriage: 'النكاح',
   divorce: 'الطلاق',
+  'supporting the family': 'النفقات',
   'food, meals': 'الأطعمة',
-  foods: 'الأطعمة',
+  'sacrifice on occasion of birth (`aqiqa)': 'العقيقة',
+  'hunting, slaughtering': 'الذبائح والصيد',
+  'al-adha festival sacrifice (adaahi)': 'الأضاحي',
   drinks: 'الأشربة',
   patients: 'المرضى',
   medicine: 'الطب',
@@ -1296,22 +1315,264 @@ const SECTION_AR_MAP: Record<string, string> = {
   'to make the heart tender (ar-riqaq)': 'الرقاق',
   'divine will (al-qadar)': 'القدر',
   'oaths and vows': 'الأيمان والنذور',
-  'laws of inheritance (al-faraa\'id)': 'الفرائض',
+  'expiation for unfulfilled oaths': 'كفارات الأيمان',
+  "laws of inheritance (al-faraa'id)": 'الفرائض',
   'limits and punishments set by allah (hudood)': 'الحدود',
   'blood money (ad-diyat)': 'الديات',
+  apostates: 'استتابة المرتدين والمعاندين وقتالهم',
+  '(statements made under) coercion': 'الإكراه',
+  tricks: 'الحيل',
   'interpretation of dreams': 'التعبير',
   'afflictions and the end of the world': 'الفتن',
   'judgments (ahkaam)': 'الأحكام',
-  'holding fast to the qur\'an and sunnah': 'الاعتصام بالكتاب والسنة',
+  wishes: 'التمني',
+  'accepting information given by a truthful person': 'أخبار الآحاد',
+  "holding fast to the qur'an and sunnah": 'الاعتصام بالكتاب والسنة',
   'oneness, uniqueness of allah (tawheed)': 'التوحيد',
+
+  // Sahih Muslim (0..56)
+  introduction: 'المقدمة',
+  'the book of faith': 'الإيمان',
+  'the book of purification': 'الطهارة',
+  'the book of menstruation': 'الحيض',
+  'the book of prayers': 'الصلاة',
+  'the book of mosques and places of prayer': 'المساجد ومواضع الصلاة',
+  'the book of prayer - travellers': 'صلاة المسافرين وقصرها',
+  'the book of prayer - friday': 'الجمعة',
+  'the book of prayer - two eids': 'صلاة العيدين',
+  'the book of prayer - rain': 'صلاة الاستسقاء',
+  'the book of prayer - eclipses': 'الكسوف',
+  'the book of prayer - funerals': 'الجنائز',
+  'the book of zakat': 'الزكاة',
+  'the book of fasting': 'الصيام',
+  "the book of i'tikaf": 'الاعتكاف',
+  'the book of pilgrimage': 'الحج',
+  'the book of marriage': 'النكاح',
+  'the book of suckling': 'الرضاع',
+  'the book of divorce': 'الطلاق',
+  'the book of invoking curses': 'اللعان',
+  'the book of emancipating slaves': 'العتق',
+  'the book of transactions': 'البيوع',
+  'the book of musaqah': 'المساقاة',
+  'the book of the rules of inheritance': 'الفرائض',
+  'the book of gifts': 'الهبات',
+  'the book of wills': 'الوصية',
+  'the book of vows': 'النذر',
+  'the book of oaths': 'الأيمان',
+  'the book of oaths, muharibin, qasas (retaliation), and diyat (blood money)': 'القسامة والمحاربين والقصاص والديات',
+  'the book of legal punishments': 'الحدود',
+  'the book of judicial decisions': 'الأقضية',
+  'the book of lost property': 'اللُّقطة',
+  'the book of jihad and expeditions': 'الجهاد والسير',
+  'the book on government': 'الإمارة',
+  'the book of hunting, slaughter, and what may be eaten': 'الصيد والذبائح وما يؤكل من الحيوان',
+  'the book of sacrifices': 'الأضاحي',
+  'the book of drinks': 'الأشربة',
+  'the book of clothes and adornment': 'اللباس والزينة',
+  'the book of manners and etiquette': 'الآداب',
+  'the book of greetings': 'السلام',
+  'the book concerning the use of correct words': 'الألفاظ من الأدب وغيرها',
+  'the book of poetry': 'الشعر',
+  'the book of dreams': 'الرؤيا',
+  'the book of virtues': 'الفضائل',
+  'the book of the merits of the companions': 'فضائل الصحابة رضي الله عنهم',
+  'the book of virtue, enjoining good manners, and joining of the ties of kinship': 'البر والصلة والآداب',
+  'the book of destiny': 'القدر',
+  'the book of knowledge': 'العلم',
+  'the book pertaining to the remembrance of allah, supplication, repentance and seeking forgiveness': 'الذكر والدعاء والتوبة والاستغفار',
+  'the book of heart-melting traditions': 'الرقاق',
+  'the book of repentance': 'التوبة',
+  'characteristics of the hypocrites and rulings concerning them': 'صفات المنافقين وأحكامهم',
+  'characteristics of the day of judgment, paradise, and hell': 'صفة القيامة والجنة والنار',
+  'the book of paradise, its description, its bounties and its inhabitants': 'الجنة وصفة نعيمها وأهلها',
+  'the book of tribulations and portents of the last hour': 'الفتن وأشراط الساعة',
+  'the book of zuhd and softening of hearts': 'الزهد والرقائق',
+  "the book of commentary on the qur'an": 'التفسير',
+
+  // Sunan Abi Dawud (1..43)
+  'purification (kitab al-taharah)': 'الطهارة',
+  'prayer (kitab al-salat)': 'الصلاة',
+  "the book of the prayer for rain (kitab al-istisqa')": 'الاستسقاء',
+  'prayer (kitab al-salat): detailed rules of law about the prayer during journey': 'صلاة السفر',
+  'prayer (kitab al-salat): voluntary prayers': 'التطوع',
+  'prayer (kitab al-salat): detailed injunctions about ramadan': 'شهر رمضان',
+  "prayer (kitab al-salat): prostration while reciting the qur'an": 'سجود القرآن',
+  'prayer (kitab al-salat): detailed injunctions about witr': 'الوتر',
+  'zakat (kitab al-zakat)': 'الزكاة',
+  'the book of lost and found items': 'اللُّقطة',
+  "the rites of hajj (kitab al-manasik wa'l-hajj)": 'المناسك',
+  'marriage (kitab al-nikah)': 'النكاح',
+  'divorce (kitab al-talaq)': 'الطلاق',
+  'fasting (kitab al-siyam)': 'الصوم',
+  'jihad (kitab al-jihad)': 'الجهاد',
+  'sacrifice (kitab al-dahaya)': 'الضحايا',
+  'game (kitab al-said)': 'الصيد',
+  'wills (kitab al-wasaya)': 'الوصايا',
+  "shares of inheritance (kitab al-fara'id)": 'الفرائض',
+  "tribute, spoils, and rulership (kitab al-kharaj, wal-fai' wal-imarah)": 'الخراج والإمارة والفيء',
+  "funerals (kitab al-jana'iz)": 'الجنائز',
+  'oaths and vows (kitab al-aiman wa al-nudhur)': 'الأيمان والنذور',
+  'commercial transactions (kitab al-buyu)': 'البيوع',
+  'wages (kitab al-ijarah)': 'الإجارة',
+  'the office of the judge (kitab al-aqdiyah)': 'الأقضية',
+  'knowledge (kitab al-ilm)': 'العلم',
+  'drinks (kitab al-ashribah)': 'الأشربة',
+  "foods (kitab al-at'imah)": 'الأطعمة',
+  'medicine (kitab al-tibb)': 'الطب',
+  'divination and omens (kitab al-kahanah wa al-tatayyur)': 'الكهانة والتطير',
+  'the book of manumission of slaves': 'العتق',
+  "dialects and readings of the qur'an (kitab al-huruf wa al-qira'at)": 'الحروف والقراءات',
+  'hot baths (kitab al-hammam)': 'الحمّام',
+  'clothing (kitab al-libas)': 'اللباس',
+  'combing the hair (kitab al-tarajjul)': 'الترجّل',
+  'signet-rings (kitab al-khatam)': 'الخاتم',
+  'trials and fierce battles (kitab al-fitan wa al-malahim)': 'الفتن والملاحم',
+  'the promised deliverer (kitab al-mahdi)': 'المهدي',
+  'battles (kitab al-malahim)': 'الملاحم',
+  'prescribed punishments (kitab al-hudud)': 'الحدود',
+  'types of blood-wit (kitab al-diyat)': 'الديات',
+  'model behavior of the prophet (kitab al-sunnah)': 'السنة',
+  'general behavior (kitab al-adab)': 'الأدب',
+
+  // Jami' at-Tirmidhi (1..49)
+  'the book on purification': 'الطهارة',
+  'the book on salat (prayer)': 'الصلاة',
+  'the book on al-witr': 'الوتر',
+  'the book on the day of friday': 'الجمعة',
+  'the book on the two eids': 'العيدين',
+  'the book on traveling': 'السفر',
+  'the book on zakat': 'الزكاة',
+  'the book on fasting': 'الصوم',
+  'the book on hajj': 'الحج',
+  "the book on jana''iz (funerals)": 'الجنائز',
+  'the book on marriage': 'النكاح',
+  'the book on suckling': 'الرضاع',
+  "the book on divorce and li'an": 'الطلاق واللعان',
+  'the book on business': 'البيوع',
+  'the chapters on judgements from the messenger of allah': 'الأحكام',
+  'the book on blood money': 'الديات',
+  'the book on legal punishments (al-hudud)': 'الحدود',
+  'the book on hunting': 'الصيد',
+  'the book on sacrifices': 'الأضاحي',
+  'the book on vows and oaths': 'النذور والأيمان',
+  'the book on military expeditions': 'السير',
+  'the book on virtues of jihad': 'فضائل الجهاد',
+  'the book on jihad': 'الجهاد',
+  'the book on clothing': 'اللباس',
+  'the book on food': 'الأطعمة',
+  'the book on drinks': 'الأشربة',
+  'chapters on righteousness and maintaining good relations with relatives': 'البر والصلة',
+  'chapters on medicine': 'الطب',
+  'chapters on inheritance': 'الفرائض',
+  'chapters on wasaya (wills and testament)': 'الوصايا',
+  "chapters on wala' and gifts": 'الولاء والهبة',
+  'chapters on al-qadar': 'القدر',
+  'chapters on al-fitan': 'الفتن',
+  'chapters on dreams': 'الرؤيا',
+  'chapters on witnesses': 'الشهادات',
+  'chapters on zuhd': 'الزهد',
+  "chapters on the description of the day of judgement, ar-riqaq, and al-wara'": 'صفة القيامة والرقائق والورع',
+  'chapters on the description of paradise': 'صفة الجنة',
+  'the book on the description of hellfire': 'صفة جهنم',
+  'the book on faith': 'الإيمان',
+  'chapters on knowledge': 'العلم',
+  'chapters on seeking permission': 'الاستئذان والآداب',
+  'chapters on manners': 'الأدب',
+  'chapters on parables': 'الأمثال',
+  "chapters on the virtues of the qur'an": 'فضائل القرآن',
+  'chapters on recitation': 'القراءات',
+  'chapters on tafsir': 'التفسير',
+  'chapters on supplication': 'الدعوات',
+  'chapters on virtues': 'المناقب',
+
+  // Sunan an-Nasa'i (1..51)
+  'the book of water': 'المياه',
+  'the book of menstruation and istihadah': 'الحيض والاستحاضة',
+  'the book of ghusl and tayammum': 'الغسل والتيمم',
+  'the book of salah': 'الصلاة',
+  'the book of the times (of prayer)': 'المواقيت',
+  'the book of the adhan (the call to prayer)': 'الأذان',
+  'the book of the masjids': 'المساجد',
+  'the book of the qiblah': 'القبلة',
+  'the book of leading the prayer (al-imamah)': 'الإمامة',
+  'the book of the commencement of the prayer': 'الافتتاح',
+  "the book of the at-tatbiq (clasping one's hands together)": 'التطبيق',
+  'the book of forgetfulness (in prayer)': 'السهو',
+  "the book of jumu'ah (friday prayer)": 'الجمعة',
+  'the book of shortening the prayer when traveling': 'تقصير الصلاة في السفر',
+  'the book of eclipses': 'الكسوف',
+  "the book of praying for rain (al-istisqa')": 'الاستسقاء',
+  'the book of the fear prayer': 'صلاة الخوف',
+  "the book of the prayer for the two 'eids": 'صلاة العيدين',
+  'the book of qiyam al-lail (the night prayer) and voluntary prayers during the day': 'قيام الليل وتطوع النهار',
+  'the book of funerals': 'الجنائز',
+  'the book of zakah': 'الزكاة',
+  'the book of hajj': 'مناسك الحج',
+  'the book of jihad': 'الجهاد',
+  'the book of horses, races and shooting': 'الخيل والسبق والرمي',
+  'the book of endowments': 'الإحباس',
+  'the book of presents': 'النحل',
+  'the book of ar-ruqba': 'الرُّقبى',
+  "the book of 'umra": 'العُمرى',
+  'the book of agriculture': 'المزارعة',
+  'the book of the kind treatment of women': 'عشرة النساء',
+  'the book of fighting [the prohibition of bloodshed]': 'تحريم الدم',
+  "the book of distribution of al-fay'": 'قسم الفيء',
+  "the book of al-bay'ah": 'البيعة',
+  "the book of al-'aqiqah": 'العقيقة',
+  "the book of al-fara' and al-'atirah": 'الفرع والعتيرة',
+  'the book of hunting and slaughtering': 'الصيد والذبائح',
+  'the book of ad-dahaya (sacrifices)': 'الضحايا',
+  'the book of financial transactions': 'البيوع',
+  'the book of oaths (qasamah), retaliation and blood money': 'القسامة والقود والديات',
+  'the book of cutting off the hand of the thief': 'قطع السارق',
+  'the book of faith and its signs': 'الإيمان وشرائعه',
+  'the book of adornment': 'الزينة',
+  'the book of the etiquette of judges': 'آداب القضاة',
+  'the book of seeking refuge with allah': 'الاستعاذة',
+
+  // Sunan Ibn Majah (0..37)
+  'the book of the sunnah': 'السنة',
+  'the book of purification and its sunnah': 'الطهارة وسننها',
+  'the book of the prayer': 'الصلاة',
+  'the book of the adhan and the sunnah regarding it': 'الأذان والسنة فيها',
+  'the book on the mosques and the congregations': 'المساجد والجماعات',
+  'establishing the prayer and the sunnah regarding them': 'إقامة الصلاة والسنة فيها',
+  'chapters regarding funerals': 'الجنائز',
+  'the chapters regarding zakat': 'الزكاة',
+  'the chapters on marriage': 'النكاح',
+  'the chapters on divorce': 'الطلاق',
+  'the chapters on expiation': 'الكفارات',
+  'the chapters on business transactions': 'التجارات',
+  'the chapters on rulings': 'الأحكام',
+  'the chapters on gifts': 'الهبات',
+  'the chapters on charity': 'الصدقات',
+  'the chapters on pawning': 'الرهون',
+  'the chapters on pre-emption': 'الشُّفعة',
+  'the chapters on lost property': 'اللُّقطة',
+  'the chapters on manumission (of slaves)': 'العتق',
+  'the chapters on legal punishments': 'الحدود',
+  'the chapters on blood money': 'الديات',
+  'the chapters on wills': 'الوصايا',
+  'chapters on shares of inheritance': 'الفرائض',
+  'the chapters on jihad': 'الجهاد',
+  'chapters on hajj rituals': 'المناسك',
+  'chapters on sacrifices': 'الأضاحي',
+  'chapters on slaughtering': 'الذبائح',
+  'chapters on hunting': 'الصيد',
+  'chapters on food': 'الأطعمة',
+  'chapters on drinks': 'الأشربة',
+  'chapters on dress': 'اللباس',
+  'etiquette': 'الأدب',
+  'supplication': 'الدعاء',
+  'tribulations': 'الفتن',
+  'zuhd': 'الزهد',
 };
 
 function translateHadithSectionToArabic(secNum: number, englishName: string): string {
-  const key = englishName.trim().toLowerCase();
-  if (SECTION_AR_MAP[key]) return `كتاب ${SECTION_AR_MAP[key]}`;
-  for (const [k, ar] of Object.entries(SECTION_AR_MAP)) {
-    if (key.includes(k) || k.includes(key)) return `كتاب ${ar}`;
-  }
+  const key = englishName.trim().toLowerCase().replace(/\s+/g, ' ');
+  const mapped = SECTION_AR_MAP[key];
+  if (mapped) return `كتاب ${mapped}`;
   return `الكتاب ${toArabicDigits(secNum)}`;
 }
 
@@ -1364,12 +1625,20 @@ export async function fetchHadithSections(
 }
 
 const HADITH_DIAC_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u200E\u200F]/;
+const AR_BASE_LETTER_RE = /[\u0621-\u064A]/;
+const AR_DIAC_CHECK_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/;
+const isArabicWordChar = (ch: string): boolean =>
+  AR_BASE_LETTER_RE.test(ch) || AR_DIAC_CHECK_RE.test(ch);
 const ISNAD_VERB_RE =
   /(?:^|[\s،,:\-ـ])(?:و?(?:حدثنا|حدثني|اخبرنا|اخبرني|انبانا|انباني)|عن|عني)(?=\s)/g;
 const PROPHET_MATN_RE =
-  /(?:^|[\s،,:\-ـ])((?:ان|عن|قال|قالت|سمعت|كان|كانت|رايت|اتى|جاء|سئل|نهى|امر|خطب|صلى|دخل|خرج|بعث|فرض|توضا)\s+(?:رسول\s+الله|النبي|نبي\s+الله)\s+صلى\s+الله\s+عليه\s+وسلم)/;
-const STORY_START_RE = /(?:قال|قالت|قالا|قالوا)\s+(?:لما|بينا|بينما|كنت|كنا|لقينا|ان\s)/;
-const MATN_AFTER_NARR_RE = /(?:(?:قالوا|قالا|قالت|قال|يقول|تقول)\s*:?\s+|(?:ـ\s*)?(?=ان\s+))/;
+  /(?:^|[\s،,:\-ـ])((?:ان|عن|قال|قالت|سمعت|سمع|سالت|سال|كان|كانت|رايت|اتى|جاء|سئل|نهى|امر|خطب|صلى|دخل|خرج|بعث|فرض|توضا)\s+(?:رسول\s+الله|النبي|نبي\s+الله)\s+صلى\s+الله\s+عليه\s+وسلم)/;
+const STORY_START_RE =
+  /(?:^|[\s،,:\-ـ])(?:(?:و|ف)?(?:قال|قالت|قالا|قالوا|يقول|تقول)\s+(?:لما|بينا|بينما|كنت|كنا|لقينا|ان|انه|انها|سالت|سال|سمعت|سمع|رايت|راى|جاء|جاءت|اتى|اتت|اقبل|اقبلت|خرج|دخل|صليت|توضات|استحييت|شهدت)(?=[\s،,])|(?:سالت|سال|يسال|تسال|انه[،,]?\s+سال|انها[،,]?\s+سالت|انه\s+سمع\s+(?:النبي|رسول)|انها\s+سمعت\s+(?:النبي|رسول)|انه\s+شهد|ان\s+رجلا[،,]?\s+(?:ساله?|اتى|جاء)|ان\s+امراة[،,]?\s+(?:سالت|اتت|جاءت)|جاء\s+رجل|اتى\s+رجل|كنا\s+مع|كنت\s+مع|خرج\s+النبي|دخل\s+النبي|امر\s+عمار)(?=[\s،,]))/;
+const COMPANION_CONTEXT_RE =
+  /(?:^|[\s،,:\-ـ])((?:سالت|سالته|انه[،,]?\s+سال|انها[،,]?\s+سالت|جاء\s+رجل|اتى\s+رجل|كنا\s+مع|كنت\s+مع|خرج\s+النبي|دخل\s+النبي|سمع\s+النبي|سمع\s+رسول\s+الله)(?=[\s،,]))/;
+const MATN_AFTER_NARR_RE =
+  /(?:(?:^|[\s،,:\-ـ])(?:و|ف)?(?:قالوا|قالا|قالت|قال|يقول|تقول)\s*:?\s+|(?:^|[\s،,:\-ـ])(ان(?=\s+)))/;
 const RADIYALLAHU_RE = /رض[ىي]\s+الله\s+عن(?:ه|ها|هما|هم)\s*[ـ\-،,]*\s*/;
 
 /**
@@ -1419,13 +1688,18 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
 
   let splitClean: number | null = null;
 
+  // Priority 0: Companion question / narrative context starter right after the final narrator
+  const cm = COMPANION_CONTEXT_RE.exec(windowStr);
+  const compCand = cm ? lastVerbEnd + cm.index + cm[0].indexOf(cm[1]) : null;
+
   // Priority 1: Direct Prophetic attribution right after the final narrator
   const pm = PROPHET_MATN_RE.exec(windowStr);
-  if (pm) {
-    const attrStart = lastVerbEnd + pm.index + pm[0].indexOf(pm[1]);
-    if (qPos === -1 || attrStart < qPos) {
-      splitClean = attrStart;
-    }
+  const prophetCand = pm ? lastVerbEnd + pm.index + pm[0].indexOf(pm[1]) : null;
+
+  if (compCand !== null && (prophetCand === null || compCand <= prophetCand) && (qPos === -1 || compCand < qPos)) {
+    splitClean = compCand;
+  } else if (prophetCand !== null && (qPos === -1 || prophetCand < qPos)) {
+    splitClean = prophetCand;
   }
 
   // Priority 2: Narrative opening right after the final narrator's 'قال / قالت / يقول' or before 'أن ...'
@@ -1438,7 +1712,10 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
     const tail = clean.slice(searchFrom, windowEnd);
     const nm = MATN_AFTER_NARR_RE.exec(tail);
     if (nm) {
-      const cand = searchFrom + nm.index + nm[0].length;
+      const cand =
+        nm[1] !== undefined
+          ? searchFrom + nm.index + nm[0].indexOf(nm[1])
+          : searchFrom + nm.index + nm[0].length;
       splitClean = qPos !== -1 && qPos < cand ? qPos : cand;
     } else if (qPos !== -1) {
       splitClean = qPos;
@@ -1450,6 +1727,11 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
   }
 
   const rawIdx = idxMap[splitClean];
+  // Hard safety guard: never split inside an Arabic word
+  if (rawIdx > 0 && isArabicWordChar(raw[rawIdx - 1]) && isArabicWordChar(raw[rawIdx])) {
+    return { isnad: null, matn: raw };
+  }
+
   const isnad = raw.slice(0, rawIdx).trim();
   const matn = raw.slice(rawIdx).trim();
   if (isnad.length < 16 || matn.length < 15) {
@@ -1458,7 +1740,7 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
   return { isnad, matn };
 }
 
-function mapHadithGradeAr(
+export function mapHadithGradeAr(
   editionAr: string,
   grades?: Array<{ name?: string; grade?: string }>
 ): { gradeAr?: string; gradeTone?: 'sahih' | 'hasan' | 'daif' } {
@@ -1469,18 +1751,46 @@ function mapHadithGradeAr(
     grades?.find((g) => /albani/i.test(g.name ?? '')) ??
     grades?.find((g) => /arnaut|shakir|zubair/i.test(g.name ?? '')) ??
     grades?.[0];
-  const raw = (preferred?.grade ?? '').toLowerCase();
+  const raw = (preferred?.grade ?? '').toLowerCase().trim();
   if (!raw) return {};
-  if (raw.includes('mawdu') || raw.includes('munkar') || raw.includes('daif') || raw.includes('weak')) {
-    return { gradeAr: raw.includes('mawdu') ? 'موضوع' : 'ضعيف', gradeTone: 'daif' };
+
+  if (/\b(?:mawdu|fabricated)\b/.test(raw)) {
+    return { gradeAr: 'موضوع', gradeTone: 'daif' };
   }
-  if (raw.includes('hasan') && raw.includes('sahih')) {
+  if (/\bmunkar\b/.test(raw)) {
+    return { gradeAr: 'منكر', gradeTone: 'daif' };
+  }
+  if (/\b(?:shadh|shaadh)\b/.test(raw)) {
+    return { gradeAr: 'شاذ', gradeTone: 'daif' };
+  }
+  if (/\bmursal\b/.test(raw)) {
+    return { gradeAr: 'مرسل', gradeTone: 'daif' };
+  }
+  if (/\b(?:very daif|daif jiddan)\b/.test(raw)) {
+    return { gradeAr: 'ضعيف جداً', gradeTone: 'daif' };
+  }
+  if (/\bdaif\b/.test(raw) || /\bweak\b/.test(raw)) {
+    return { gradeAr: 'ضعيف', gradeTone: 'daif' };
+  }
+  if (/\bhasan\s+sahih\b(?!\s+(?:bukhari|muslim))/.test(raw)) {
     return { gradeAr: 'حسن صحيح', gradeTone: 'sahih' };
   }
-  if (raw.includes('sahih')) {
+  if (/\b(?:isnaad\s+sahih|isnad\s+sahih|sahih\s+isnaad|sahih\s+isnad)\b/.test(raw)) {
+    return { gradeAr: 'إسناده صحيح', gradeTone: 'sahih' };
+  }
+  if (/\b(?:isnaad\s+hasan|isnad\s+hasan|hasan\s+isnaad|hasan\s+isnad)\b/.test(raw)) {
+    return { gradeAr: 'إسناده حسن', gradeTone: 'hasan' };
+  }
+  if (/\bsahih\s+lighairihi\b/.test(raw)) {
+    return { gradeAr: 'صحيح لغيره', gradeTone: 'sahih' };
+  }
+  if (/\bhasan\s+lighairihi\b/.test(raw)) {
+    return { gradeAr: 'حسن لغيره', gradeTone: 'hasan' };
+  }
+  if (/\bsahih\b/.test(raw)) {
     return { gradeAr: 'صحيح', gradeTone: 'sahih' };
   }
-  if (raw.includes('hasan')) {
+  if (/\bhasan\b/.test(raw)) {
     return { gradeAr: 'حسن', gradeTone: 'hasan' };
   }
   return {};

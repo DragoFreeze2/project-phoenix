@@ -136,12 +136,14 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   const [hadithsLoading, setHadithsLoading] = useState(false);
   const [hadithsError, setHadithsError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState(80);
   const [showAllIsnads, setShowAllIsnads] = useState(false);
 
   const openBook = (col: HadithCollectionMeta) => {
     setSelectedBook(col);
     setSelectedSection(null);
     setBookTab('list');
+    setVisibleCount(80);
     setSections([]);
     setSectionsLoading(true);
     setSectionsError(null);
@@ -156,6 +158,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   const openSection = (book: HadithCollectionMeta, sec: HadithSectionMeta) => {
     setSelectedSection(sec);
     setSearchQuery('');
+    setVisibleCount(80);
     setShowAllIsnads(false);
     setHadiths([]);
     setHadithsLoading(true);
@@ -203,6 +206,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
             onClick={() => {
               setSelectedSection(null);
               setSearchQuery('');
+              setVisibleCount(80);
             }}
           >
             <ArrowLeft size={18} aria-hidden="true" />
@@ -237,7 +241,10 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
               className="cal-input hd-search-input"
               placeholder="ابحث داخل الباب (بدون تشكيل)…"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleCount(80);
+              }}
             />
           </div>
 
@@ -262,7 +269,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
             </div>
           ) : (
             <div className="cal-stack" style={{ gap: 10 }}>
-              {filteredHadiths.slice(0, 80).map((h) => (
+              {filteredHadiths.slice(0, visibleCount).map((h) => (
                 <HadithCard
                   key={`${h.hadithNumber}-${h.arabicNumber}-${showAllIsnads ? 'open' : 'closed'}`}
                   hadithNumber={h.hadithNumber}
@@ -284,6 +291,29 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
                   }
                 />
               ))}
+              {filteredHadiths.length > visibleCount && (
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 80)}
+                  style={{
+                    minHeight: 44,
+                    width: '100%',
+                    padding: '10px 16px',
+                    borderRadius: 12,
+                    background: '#151a27',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                    color: '#f5f5f5',
+                    fontSize: 14,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  عرض المزيد ({toArabicDigits(filteredHadiths.length - visibleCount)} حديث متبقٍ)
+                </button>
+              )}
             </div>
           )}
         </div>
