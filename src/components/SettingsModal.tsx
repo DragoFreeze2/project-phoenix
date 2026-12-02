@@ -7,6 +7,7 @@ import {
   importMinecraftResourcePackZip,
   type McPackMeta,
 } from '../services/mcResourcePack';
+import { DEFAULT_GEMINI_MODEL } from '../services/gemini';
 import { usePhoenix } from '../store/phoenixContext';
 import type { TimeOfDayMode } from '../types/phoenix';
 import { clampNumber } from '../utils/safety';
@@ -183,7 +184,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
               <span className="field-label">Gemini Model</span>
               <select
                 className="select"
-                value={state.settings.geminiModel}
+                value={state.settings.geminiModel || DEFAULT_GEMINI_MODEL}
                 onChange={(e) =>
                   updateState((prev) => ({
                     ...prev,
@@ -191,9 +192,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   }))
                 }
               >
-                <option value="gemini-2.5-flash">Gemini 2.5 Flash (Fast)</option>
-                <option value="gemini-2.5-pro">Gemini 2.5 Pro (Deep)</option>
-                <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
+                <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
+                <option value="gemini-3-flash-preview">Gemini 3 Flash Preview</option>
+                <option value="gemini-3-pro-preview">Gemini 3 Pro Preview</option>
               </select>
             </label>
           </div>

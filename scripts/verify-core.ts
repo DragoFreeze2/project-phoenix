@@ -130,7 +130,7 @@ async function runChecks() {
       'https://www.instagram.com/reel/abc123/',
       'High protein smoked chicken pasta recipe marinade 55g protein',
       '',
-      'gemini-2.5-flash'
+      'gemini-3.5-flash-lite'
     );
     assert.equal(recipeRes.destination, 'gym', 'Recipe Reel should route to Gym Nutrition');
 
@@ -309,6 +309,11 @@ async function runChecks() {
         'Missing nutritionTargets fields must safely fall back to defaults'
       );
       assert.ok(Array.isArray(mergedRes.state.workouts), 'Non-array corrupted field must fall back to valid array');
+      assert.equal(
+        mergedRes.state.settings.geminiModel,
+        'gemini-3.5-flash-lite',
+        'Deprecated gemini-2.5-flash saved in backup must auto-migrate to gemini-3.5-flash-lite'
+      );
     }
 
     assert.deepEqual(
@@ -338,12 +343,18 @@ async function runChecks() {
         skills: [{ id: 'sk-git', name: 'Git', track: 'personal', building: 'datacenter', summary: '', dailyCapMinutes: 60, targetHours: 10, loggedMinutes: 30, subtopics: [] }],
         workouts: [],
         dataCenterItems: [{ id: 'dc-1', title: 'Legacy item' }],
+        settings: { geminiModel: 'gemini-2.5-flash' },
       })
     );
     assert.equal(legacyBackup.ok, true, 'Legacy backup with datacenter data must still merge cleanly');
     if (legacyBackup.ok) {
       assert.equal(legacyBackup.state.skills[0]?.building, 'townhall', 'Legacy datacenter skill building must migrate to townhall');
       assert.equal(legacyBackup.state.dataCenterItems?.length, 1, 'Legacy dataCenterItems should be safely preserved if present');
+      assert.equal(
+        legacyBackup.state.settings.geminiModel,
+        'gemini-3.5-flash-lite',
+        'Legacy gemini-2.5-flash must auto-migrate to gemini-3.5-flash-lite'
+      );
     }
 
     const restActiveState = {

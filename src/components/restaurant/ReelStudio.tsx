@@ -18,6 +18,7 @@ import {
   scoreHook,
   type HookOption,
 } from '../../services/igReelEngine';
+import { DEFAULT_GEMINI_MODEL } from '../../services/gemini';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { ReelScriptItem } from '../../types/phoenix';
 import { playWarmChime } from '../../utils/sound';
@@ -199,7 +200,7 @@ export const ReelStudio: React.FC = () => {
       if (hasGeminiKey) {
         const result = await generateReelWithGemini(
           state.settings.geminiApiKey,
-          state.settings.geminiModel || 'gemini-2.5-flash',
+          state.settings.geminiModel || DEFAULT_GEMINI_MODEL,
           cleanIdea,
           targetSec,
           platform

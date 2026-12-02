@@ -1,3 +1,5 @@
+import { DEFAULT_GEMINI_MODEL } from './gemini.ts';
+
 export interface HookFormula {
   id: number;
   name: string;
@@ -1200,8 +1202,7 @@ export async function generateReelWithGemini(
     return offlineTop;
   }
 
-  const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || 'gemini-2.5-flash';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
+  const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
   const formulaList = HOOK_FORMULAS.map((f) => `#${f.id} ${f.name}: ${f.template}`).join('\n');
 
@@ -1236,8 +1237,9 @@ Follow these strict rules:
 26 Hook Formulas:
 ${formulaList}`;
 
-  try {
-    const res = await fetch(endpoint, {
+  const requestWithModel = async (targetModel: string): Promise<Response> => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+    return fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -1262,6 +1264,13 @@ ${formulaList}`;
         },
       }),
     });
+  };
+
+  try {
+    let res = await requestWithModel(safeModel);
+    if (res.status === 404 && safeModel !== DEFAULT_GEMINI_MODEL) {
+      res = await requestWithModel(DEFAULT_GEMINI_MODEL);
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');

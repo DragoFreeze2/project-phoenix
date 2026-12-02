@@ -7,6 +7,7 @@ import type {
   SocialChannel,
   SocialSnapshot,
 } from '../types/phoenix';
+import { DEFAULT_GEMINI_MODEL } from '../services/gemini.ts';
 
 export function getTodayKey(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -270,7 +271,7 @@ export function createInitialState(): PhoenixState {
     chatHistory: [],
     settings: {
       geminiApiKey: '',
-      geminiModel: 'gemini-2.5-flash',
+      geminiModel: DEFAULT_GEMINI_MODEL,
       timeOfDay: 'auto',
       stepGoal: 10000,
       show3DLabels: true,
@@ -324,6 +325,13 @@ export function mergePhoenixState(
   const incomingKey =
     typeof incomingSettings.geminiApiKey === 'string' ? incomingSettings.geminiApiKey.trim() : '';
   const finalApiKey = incomingKey || (preserveGeminiApiKey?.trim() ?? '');
+
+  const rawGeminiModel =
+    typeof incomingSettings.geminiModel === 'string' ? incomingSettings.geminiModel.trim() : '';
+  const migratedGeminiModel =
+    !rawGeminiModel || /^gemini-(1\.5|2\.0|2\.5)-/i.test(rawGeminiModel)
+      ? DEFAULT_GEMINI_MODEL
+      : rawGeminiModel;
 
   const incomingTimeZone =
     typeof incomingPrayer.timeZone === 'string' && incomingPrayer.timeZone.trim()
@@ -520,6 +528,7 @@ export function mergePhoenixState(
       ...base.settings,
       ...(incomingSettings as Partial<PhoenixState['settings']>),
       geminiApiKey: finalApiKey,
+      geminiModel: migratedGeminiModel,
       visualMode: incomingSettings.visualMode === 'minecraft' ? 'minecraft' : 'citadel',
     },
   };

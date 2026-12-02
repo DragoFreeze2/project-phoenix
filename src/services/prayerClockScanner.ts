@@ -1,4 +1,5 @@
 import type { PrayerName, PrayerSettings } from '../types/phoenix';
+import { DEFAULT_GEMINI_MODEL } from './gemini.ts';
 import { computePrayerSchedule } from './prayers.ts';
 
 export interface ScannedPrayerClock {
@@ -163,36 +164,44 @@ export async function scanPrayerClockPhoto(opts: {
   }
 
   const base64 = await resizeImageToJpegBase64(opts.file, 1280);
-  const safeModel = (opts.model || 'gemini-2.5-flash').replace(/[^a-zA-Z0-9._-]/g, '') || 'gemini-2.5-flash';
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
+  const safeModel =
+    (opts.model || DEFAULT_GEMINI_MODEL).replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: CLOCK_SCAN_PROMPT },
-            {
-              inline_data: {
-                mime_type: 'image/jpeg',
-                data: base64,
-              },
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.0,
-        responseMimeType: 'application/json',
+  const requestWithModel = async (targetModel: string): Promise<Response> => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
+    return fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
       },
-    }),
-  });
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: CLOCK_SCAN_PROMPT },
+              {
+                inline_data: {
+                  mime_type: 'image/jpeg',
+                  data: base64,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.0,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+  };
+
+  let res = await requestWithModel(safeModel);
+  if (res.status === 404 && safeModel !== DEFAULT_GEMINI_MODEL) {
+    res = await requestWithModel(DEFAULT_GEMINI_MODEL);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');

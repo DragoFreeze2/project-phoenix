@@ -1,5 +1,7 @@
 import type { ChatMessage, PhoenixState, RestaurantTask } from '../types/phoenix';
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
 export interface ClassifiedLinkResult {
   destination: 'gym' | 'restaurant' | 'townhall';
   title: string;
@@ -256,7 +258,7 @@ async function callGemini(
   systemInstruction: string,
   contents: GeminiContentTurn[]
 ): Promise<string> {
-  const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || 'gemini-2.5-flash';
+  const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
 
   const res = await fetch(endpoint, {
@@ -275,6 +277,10 @@ async function callGemini(
       },
     }),
   });
+
+  if (res.status === 404 && safeModel !== DEFAULT_GEMINI_MODEL) {
+    return callGemini(apiKey, DEFAULT_GEMINI_MODEL, systemInstruction, contents);
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
@@ -314,7 +320,7 @@ Rules:
 - Route skills, AI prompts, workflows, focus, or general personal action items to "townhall".`;
 
   try {
-    const raw = await callGemini(apiKey.trim(), model || 'gemini-2.5-flash', sys, [
+    const raw = await callGemini(apiKey.trim(), model || DEFAULT_GEMINI_MODEL, sys, [
       { role: 'user', parts: [{ text: `URL: ${url || '(none)'}\nUser caption/notes: ${note || '(none)'}` }] },
     ]);
     const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
@@ -414,5 +420,5 @@ Current live snapshot:
 ${context}`;
 
   const contents = sanitizeGeminiChatHistory(state.chatHistory, userPrompt);
-  return callGemini(apiKey, state.settings.geminiModel || 'gemini-2.5-flash', sys, contents);
+  return callGemini(apiKey, state.settings.geminiModel || DEFAULT_GEMINI_MODEL, sys, contents);
 }
