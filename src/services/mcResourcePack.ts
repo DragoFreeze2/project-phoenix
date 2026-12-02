@@ -49,6 +49,7 @@ const FILENAME_TO_SLOT: Record<string, RawMatchSlot> = {
   'dirt.png': 'dirt',
   'grass_block_side.png': 'grassSide',
   'grass_side.png': 'grassSide',
+  'grass_side_carried.png': 'grassSide',
   'grass_block_side_overlay.png': 'grassSideOverlay',
   'grass_side_overlay.png': 'grassSideOverlay',
   'stone_bricks.png': 'stoneBrick',
@@ -65,16 +66,20 @@ const FILENAME_TO_SLOT: Record<string, RawMatchSlot> = {
   'log_oak.png': 'oakLog',
   'oak_leaves.png': 'oakLeaves',
   'leaves_oak.png': 'oakLeaves',
+  'leaves_oak_opaque.png': 'oakLeaves',
   'cherry_leaves.png': 'cherryLeaves',
+  'cherry_leaves_opaque.png': 'cherryLeaves',
   'gold_block.png': 'goldBlock',
   'iron_block.png': 'ironBlock',
   'red_nether_bricks.png': 'netherBrick',
+  'red_nether_brick.png': 'netherBrick',
   'nether_bricks.png': 'netherBrickFallback',
   'nether_brick.png': 'netherBrickFallback',
   'obsidian.png': 'obsidian',
   'glass.png': 'glass',
   'glowstone.png': 'glowstone',
   'water_still.png': 'water',
+  'water_still_grey.png': 'water',
 };
 
 function openPackDb(): Promise<IDBDatabase | null> {

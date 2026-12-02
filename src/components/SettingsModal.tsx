@@ -303,10 +303,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   }}
                 >
                   <Upload size={14} aria-hidden="true" />
-                  <span>{mcImporting ? 'Loading…' : 'Import MC .zip'}</span>
+                  <span>{mcImporting ? 'Loading…' : 'Import Pack (.zip/.mcpack)'}</span>
                   <input
                     type="file"
-                    accept=".zip,.jar"
                     className="sr-only"
                     disabled={mcImporting}
                     onChange={handleImportMcPack}
