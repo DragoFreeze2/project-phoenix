@@ -33,6 +33,7 @@ export interface CityCanvasProps {
   timeOfDay: TimeOfDayMode;
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
   visualMode?: VisualMode;
+  mcPackRevision?: number;
   showLabels: boolean;
   autoOrbit: boolean;
   resetSignal: number;
@@ -235,6 +236,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   timeOfDay,
   solarPhase,
   visualMode = 'citadel',
+  mcPackRevision = 0,
   showLabels,
   autoOrbit,
   resetSignal,
@@ -331,6 +333,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const id = requestAnimationFrame(measure);
     return () => cancelAnimationFrame(id);
   }, [markers, showLabels]);
+
+  const mcRebuildKey = visualMode === 'minecraft' ? mcPackRevision : 0;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -1342,7 +1346,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         host.removeChild(renderer.domElement);
       }
     };
-  }, [visualMode]);
+  }, [visualMode, mcRebuildKey]);
 
   const hideLayer = !showLabels || isOverlayOpen;
 

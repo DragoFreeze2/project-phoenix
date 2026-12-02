@@ -1,0 +1,1 @@
+16x16 voxel block textures adapted from VoxeLibre / Pixel Perfection Legacy (https://github.com/MineClone2/MineClone2), licensed under CC-BY-SA 4.0.

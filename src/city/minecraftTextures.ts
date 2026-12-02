@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getCustomMcTextureDataUrls, type McTextureKey } from '../services/mcResourcePack';
 
 export interface MinecraftTextures {
   grassTop: THREE.CanvasTexture;
@@ -21,6 +22,8 @@ export interface MinecraftTextures {
   glowstone: THREE.CanvasTexture;
   water: THREE.CanvasTexture;
 }
+
+export type MinecraftTextureSet = MinecraftTextures;
 
 const SIZE = 16;
 
@@ -442,7 +445,7 @@ export function createMinecraftTextures(): MinecraftTextures {
     true
   );
 
-  return {
+  const result: MinecraftTextures = {
     grassTop,
     grassSide,
     dirt,
@@ -463,4 +466,101 @@ export function createMinecraftTextures(): MinecraftTextures {
     glowstone,
     water,
   };
+
+  const keys = Object.keys(result) as McTextureKey[];
+  const disposedByKey: Record<McTextureKey, boolean> = {
+    grassTop: false,
+    grassSide: false,
+    dirt: false,
+    stoneBrick: false,
+    cobblestone: false,
+    sandstone: false,
+    quartz: false,
+    oakPlanks: false,
+    darkOakPlanks: false,
+    oakLog: false,
+    oakLeaves: false,
+    cherryLeaves: false,
+    goldBlock: false,
+    ironBlock: false,
+    netherBrick: false,
+    obsidian: false,
+    glass: false,
+    glowstone: false,
+    water: false,
+  };
+  let internalRealloc = false;
+
+  for (const key of keys) {
+    result[key].addEventListener('dispose', () => {
+      if (!internalRealloc) {
+        disposedByKey[key] = true;
+      }
+    });
+  }
+
+  const applyTextureSettings = (tex: THREE.CanvasTexture, isWater: boolean) => {
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = isWater ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+    tex.wrapT = isWater ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  };
+
+  const loadTextureImage = (key: McTextureKey, srcUrl: string, fallbackUrl?: string) => {
+    if (disposedByKey[key]) return;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (disposedByKey[key]) return;
+      const tex = result[key];
+      const isWater = key === 'water';
+      const w = img.naturalWidth || SIZE;
+      const h = img.naturalHeight || SIZE;
+      if (w !== SIZE || h !== SIZE) {
+        // Higher-res packs (e.g. 32x32 / 64x64 Faithful) require reallocating WebGL2 texStorage2D
+        const hiCanvas = document.createElement('canvas');
+        hiCanvas.width = w;
+        hiCanvas.height = h;
+        const hiCtx = hiCanvas.getContext('2d');
+        if (hiCtx) {
+          hiCtx.imageSmoothingEnabled = false;
+          hiCtx.drawImage(img, 0, 0);
+        }
+        internalRealloc = true;
+        tex.dispose();
+        internalRealloc = false;
+        tex.source = new THREE.Source(hiCanvas);
+      } else {
+        (tex as unknown as THREE.Texture).image = img;
+      }
+      applyTextureSettings(tex, isWater);
+      tex.needsUpdate = true;
+    };
+    img.onerror = () => {
+      if (fallbackUrl && !disposedByKey[key]) {
+        loadTextureImage(key, fallbackUrl);
+      }
+    };
+    img.src = srcUrl;
+  };
+
+  const baseUrl = `${import.meta.env.BASE_URL}textures/mc/`;
+  void getCustomMcTextureDataUrls()
+    .catch(() => ({} as Record<string, string>))
+    .then((customUrls) => {
+      for (const key of keys) {
+        if (disposedByKey[key]) continue;
+        const builtInUrl = `${baseUrl}${key}.png`;
+        const customUrl = customUrls[key];
+        if (customUrl) {
+          loadTextureImage(key, customUrl, builtInUrl);
+        } else {
+          loadTextureImage(key, builtInUrl);
+        }
+      }
+    });
+
+  return result;
 }

@@ -1,6 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, ExternalLink, KeyRound, RotateCcw, Settings, Upload, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
+import {
+  clearCustomMcPack,
+  getCustomMcPackMeta,
+  importMinecraftResourcePackZip,
+  type McPackMeta,
+} from '../services/mcResourcePack';
 import { usePhoenix } from '../store/phoenixContext';
 import type { TimeOfDayMode } from '../types/phoenix';
 import { clampNumber } from '../utils/safety';
@@ -8,16 +14,33 @@ import { clampNumber } from '../utils/safety';
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  onMcPackChanged?: () => void;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) => {
+export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onMcPackChanged }) => {
   const { state, updateState, importJsonState, resetAllData } = usePhoenix();
   const [importMsg, setImportMsg] = useState('');
   const [confirmReset, setConfirmReset] = useState(false);
   const [stepGoalDraft, setStepGoalDraft] = useState<string | null>(null);
+  const [mcPackMeta, setMcPackMeta] = useState<McPackMeta | null>(null);
+  const [mcPackStatus, setMcPackStatus] = useState('');
+  const [mcImporting, setMcImporting] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void getCustomMcPackMeta().then((meta) => {
+      if (!cancelled) {
+        setMcPackMeta(meta);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -55,6 +78,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     const res = importJsonState(text);
     setImportMsg(res.ok ? 'Backup restored successfully.' : res.error || 'Failed to restore backup.');
     e.target.value = '';
+  };
+
+  const handleImportMcPack = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setMcImporting(true);
+    setMcPackStatus('');
+    try {
+      const res = await importMinecraftResourcePackZip(file);
+      if (res.matchedCount === 0) {
+        setMcPackStatus(`No Minecraft block textures found in ${res.name}.`);
+      } else {
+        setMcPackMeta({ name: res.name, count: res.matchedCount });
+        setMcPackStatus(`Loaded ${res.matchedCount}/19 blocks from ${res.name}.`);
+        onMcPackChanged?.();
+      }
+    } catch (err) {
+      setMcPackStatus(err instanceof Error ? err.message : 'Failed to read resource pack.');
+    } finally {
+      setMcImporting(false);
+    }
+  };
+
+  const handleResetMcPack = async () => {
+    setMcImporting(true);
+    try {
+      await clearCustomMcPack();
+      setMcPackMeta(null);
+      setMcPackStatus('Reverted to Built-in Pixel Perfection 16×16.');
+      onMcPackChanged?.();
+    } finally {
+      setMcImporting(false);
+    }
   };
 
   return (
@@ -197,6 +254,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 </button>
               </div>
             </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: '#0b0e16',
+                border: '1px solid var(--line-subtle)',
+              }}
+            >
+              <div style={{ minWidth: 0, flex: '1 1 160px' }}>
+                <div className="field-label" style={{ marginBottom: 2 }}>
+                  Minecraft Texture Pack
+                </div>
+                <div
+                  className="list-item-meta"
+                  style={{
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    color: mcPackMeta ? '#22c55e' : 'var(--ink-secondary)',
+                  }}
+                  title={
+                    mcPackMeta
+                      ? `Custom: ${mcPackMeta.name} (${mcPackMeta.count} blocks)`
+                      : 'Built-in Pixel Perfection 16×16'
+                  }
+                >
+                  {mcPackMeta
+                    ? `Custom: ${mcPackMeta.name} (${mcPackMeta.count} blocks)`
+                    : 'Built-in Pixel Perfection 16×16'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                <label
+                  className="btn btn-secondary"
+                  style={{
+                    minHeight: 44,
+                    padding: '0 12px',
+                    cursor: mcImporting ? 'wait' : 'pointer',
+                    background: '#151a27',
+                    borderColor: 'var(--line-subtle)',
+                  }}
+                >
+                  <Upload size={14} aria-hidden="true" />
+                  <span>{mcImporting ? 'Loading…' : 'Import MC .zip'}</span>
+                  <input
+                    type="file"
+                    accept=".zip,.jar"
+                    className="sr-only"
+                    disabled={mcImporting}
+                    onChange={handleImportMcPack}
+                  />
+                </label>
+                {mcPackMeta && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{
+                      minHeight: 44,
+                      padding: '0 12px',
+                      background: '#151a27',
+                      border: '1px solid var(--line-subtle)',
+                    }}
+                    disabled={mcImporting}
+                    onClick={handleResetMcPack}
+                  >
+                    <RotateCcw size={14} aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {mcPackStatus && (
+              <div className="list-item-meta" role="status" aria-live="polite">
+                {mcPackStatus}
+              </div>
+            )}
 
             <label className="field-group">
               <span className="field-label">City Atmosphere</span>

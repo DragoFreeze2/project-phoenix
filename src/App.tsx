@@ -133,6 +133,7 @@ const PhoenixAppShell: React.FC = () => {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [mcPackRevision, setMcPackRevision] = useState(0);
   const [progressOpen, setProgressOpen] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -551,6 +552,7 @@ const PhoenixAppShell: React.FC = () => {
           timeOfDay={state.settings.timeOfDay}
           solarPhase={prayerSchedule.solarPhase}
           visualMode={state.settings.visualMode}
+          mcPackRevision={mcPackRevision}
           showLabels={state.settings.show3DLabels}
           autoOrbit={state.settings.autoOrbit}
           resetSignal={0}
@@ -810,7 +812,11 @@ const PhoenixAppShell: React.FC = () => {
         }}
       />
 
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onMcPackChanged={() => setMcPackRevision((r) => r + 1)}
+      />
 
       <ProgressModal
         open={progressOpen}
