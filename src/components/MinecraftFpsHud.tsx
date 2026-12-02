@@ -19,7 +19,10 @@ export interface MinecraftFpsHudProps {
   hasTarget: boolean;
 }
 
-type DpadDir = 'up' | 'down' | 'left' | 'right';
+const JOYSTICK_SIZE = 120;
+const KNOB_SIZE = 52;
+const JOYSTICK_MAX_R = 40;
+const JOYSTICK_DEADZONE = 0.12;
 
 const OBSIDIAN_BG = 'rgba(11, 14, 22, 0.92)';
 const OBSIDIAN_ACTIVE_BG = 'rgba(30, 38, 56, 0.96)';
@@ -42,16 +45,12 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   hasTarget,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
-  const [pressedDirs, setPressedDirs] = useState<Record<DpadDir, boolean>>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-  });
+  const [joystickActive, setJoystickActive] = useState(false);
   const [isAscending, setIsAscending] = useState(false);
   const [isDescending, setIsDescending] = useState(false);
 
-  const dpadPointersRef = useRef<Map<number, DpadDir>>(new Map());
+  const activePointerIdRef = useRef<number | null>(null);
+  const knobElRef = useRef<HTMLDivElement | null>(null);
   const ascendPointerRef = useRef<number | null>(null);
   const descendPointerRef = useRef<number | null>(null);
   const lastJumpTapRef = useRef<number>(0);
@@ -77,33 +76,21 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     return () => window.clearTimeout(t);
   }, [confirmReset]);
 
-  const syncMoveFromMap = useCallback(() => {
-    let up = false;
-    let down = false;
-    let left = false;
-    let right = false;
-    for (const dir of dpadPointersRef.current.values()) {
-      if (dir === 'up') up = true;
-      else if (dir === 'down') down = true;
-      else if (dir === 'left') left = true;
-      else if (dir === 'right') right = true;
+  const resetJoystickVisualAndInput = useCallback(() => {
+    activePointerIdRef.current = null;
+    if (knobElRef.current) {
+      knobElRef.current.style.transition = 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)';
+      knobElRef.current.style.transform = 'translate3d(0px, 0px, 0)';
     }
-    const fwd = (up ? 1 : 0) - (down ? 1 : 0);
-    const rightVal = (right ? 1 : 0) - (left ? 1 : 0);
-    onMoveInputRef.current(fwd, rightVal);
-    setPressedDirs((prev) =>
-      prev.up === up && prev.down === down && prev.left === left && prev.right === right
-        ? prev
-        : { up, down, left, right }
-    );
+    onMoveInputRef.current(0, 0);
   }, []);
 
   // Reset held inputs on unmount or window blur
   useEffect(() => {
-    const clearAll = () => {
-      if (dpadPointersRef.current.size > 0) {
-        dpadPointersRef.current.clear();
-        syncMoveFromMap();
+    const onBlur = () => {
+      if (activePointerIdRef.current !== null) {
+        resetJoystickVisualAndInput();
+        setJoystickActive(false);
       }
       if (ascendPointerRef.current !== null) {
         ascendPointerRef.current = null;
@@ -116,33 +103,85 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         onDescendChangeRef.current(false);
       }
     };
-    window.addEventListener('blur', clearAll);
+    window.addEventListener('blur', onBlur);
     return () => {
-      window.removeEventListener('blur', clearAll);
-      clearAll();
+      window.removeEventListener('blur', onBlur);
+      if (activePointerIdRef.current !== null) {
+        resetJoystickVisualAndInput();
+      }
+      if (ascendPointerRef.current !== null) {
+        ascendPointerRef.current = null;
+        onAscendChangeRef.current(false);
+      }
+      if (descendPointerRef.current !== null) {
+        descendPointerRef.current = null;
+        onDescendChangeRef.current(false);
+      }
     };
-  }, [syncMoveFromMap]);
+  }, [resetJoystickVisualAndInput]);
 
-  const handleDpadDown = (dir: DpadDir, e: React.PointerEvent<HTMLButtonElement>) => {
+  const updateJoystickFromClient = (baseEl: HTMLDivElement, clientX: number, clientY: number) => {
+    const rect = baseEl.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+
+    let kx = dx;
+    let ky = dy;
+    if (dist > JOYSTICK_MAX_R && dist > 0) {
+      const clampScale = JOYSTICK_MAX_R / dist;
+      kx = dx * clampScale;
+      ky = dy * clampScale;
+    }
+
+    if (knobElRef.current) {
+      knobElRef.current.style.transform = `translate3d(${kx.toFixed(2)}px, ${ky.toFixed(2)}px, 0)`;
+    }
+
+    const clampedDist = Math.min(dist, JOYSTICK_MAX_R);
+    const normMag = clampedDist / JOYSTICK_MAX_R;
+    if (normMag < JOYSTICK_DEADZONE || clampedDist <= 0) {
+      onMoveInputRef.current(0, 0);
+      return;
+    }
+
+    const rescaled = (normMag - JOYSTICK_DEADZONE) / (1 - JOYSTICK_DEADZONE);
+    const nx = (kx / clampedDist) * rescaled;
+    const ny = (ky / clampedDist) * rescaled;
+    onMoveInputRef.current(-ny, nx);
+  };
+
+  const handleJoystickDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
     e.preventDefault();
+    if (activePointerIdRef.current !== null) return;
+
+    activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Ignore if pointer capture is unsupported
     }
-    dpadPointersRef.current.set(e.pointerId, dir);
-    syncMoveFromMap();
+    if (knobElRef.current) {
+      knobElRef.current.style.transition = 'none';
+    }
+    setJoystickActive(true);
+    updateJoystickFromClient(e.currentTarget, e.clientX, e.clientY);
   };
 
-  const handleDpadRelease = (e: React.PointerEvent<HTMLButtonElement>, isLeave = false) => {
+  const handleJoystickMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== activePointerIdRef.current) return;
     e.stopPropagation();
-    if (isLeave && e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-      return;
-    }
-    if (dpadPointersRef.current.delete(e.pointerId)) {
-      syncMoveFromMap();
-    }
+    updateJoystickFromClient(e.currentTarget, e.clientX, e.clientY);
+  };
+
+  const handleJoystickRelease = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== activePointerIdRef.current) return;
+    e.stopPropagation();
+    resetJoystickVisualAndInput();
+    setJoystickActive(false);
   };
 
   const handleJumpDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -212,26 +251,6 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     }
   };
 
-  const dpadBtnStyle = (active: boolean): React.CSSProperties => ({
-    width: 48,
-    height: 48,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 10,
-    backgroundColor: active ? OBSIDIAN_ACTIVE_BG : OBSIDIAN_BG,
-    border: active ? '1px solid rgba(255, 255, 255, 0.36)' : HAIRLINE_BORDER,
-    color: active ? '#ffffff' : '#cbd5e1',
-    fontSize: 15,
-    fontWeight: 700,
-    lineHeight: 1,
-    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.45)',
-    touchAction: 'none',
-    userSelect: 'none',
-    WebkitUserSelect: 'none',
-    transform: active ? 'scale(0.95)' : 'scale(1)',
-    transition: 'transform 80ms ease, background-color 80ms ease, border-color 80ms ease',
-  });
 
   const actionBtnBase: React.CSSProperties = {
     width: 52,
@@ -391,81 +410,144 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </button>
       </div>
 
-      {/* 3. Bottom-Left Pocket Edition Cross D-Pad */}
+      {/* 3. Bottom-Left 360° Analog Virtual Move Joystick */}
       <div
-        onPointerDown={(e) => e.stopPropagation()}
+        role="slider"
+        aria-label="Move analog joystick"
+        aria-valuetext={joystickActive ? 'Moving' : 'Centered'}
+        onPointerDown={handleJoystickDown}
+        onPointerMove={handleJoystickMove}
+        onPointerUp={handleJoystickRelease}
+        onPointerCancel={handleJoystickRelease}
+        onLostPointerCapture={handleJoystickRelease}
         style={{
           position: 'absolute',
-          left: 12,
+          left: 14,
           bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
-          display: 'grid',
-          gridTemplateColumns: '48px 48px 48px',
-          gridTemplateRows: '48px 48px 48px',
-          gap: 2,
+          width: JOYSTICK_SIZE,
+          height: JOYSTICK_SIZE,
+          borderRadius: '50%',
+          background:
+            'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
+          border: joystickActive ? '1px solid rgba(255, 255, 255, 0.3)' : HAIRLINE_BORDER,
+          boxShadow: joystickActive
+            ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
+            : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
           pointerEvents: 'auto',
           touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          transition: 'border-color 120ms ease, box-shadow 120ms ease',
         }}
       >
-        <div />
-        <button
-          type="button"
-          aria-label="Move forward"
-          onPointerDown={(e) => handleDpadDown('up', e)}
-          onPointerUp={(e) => handleDpadRelease(e)}
-          onPointerCancel={(e) => handleDpadRelease(e)}
-          onPointerLeave={(e) => handleDpadRelease(e, true)}
-          style={dpadBtnStyle(pressedDirs.up)}
-        >
-          ▲
-        </button>
-        <div />
-
-        <button
-          type="button"
-          aria-label="Strafe left"
-          onPointerDown={(e) => handleDpadDown('left', e)}
-          onPointerUp={(e) => handleDpadRelease(e)}
-          onPointerCancel={(e) => handleDpadRelease(e)}
-          onPointerLeave={(e) => handleDpadRelease(e, true)}
-          style={dpadBtnStyle(pressedDirs.left)}
-        >
-          ◀
-        </button>
+        {/* Subtle inner travel guide ring */}
         <div
           aria-hidden="true"
           style={{
-            width: 48,
-            height: 48,
-            borderRadius: 10,
-            backgroundColor: 'rgba(11, 14, 22, 0.55)',
+            position: 'absolute',
+            width: JOYSTICK_MAX_R * 2,
+            height: JOYSTICK_MAX_R * 2,
+            borderRadius: '50%',
             border: '1px solid rgba(255, 255, 255, 0.06)',
+            pointerEvents: 'none',
           }}
         />
-        <button
-          type="button"
-          aria-label="Strafe right"
-          onPointerDown={(e) => handleDpadDown('right', e)}
-          onPointerUp={(e) => handleDpadRelease(e)}
-          onPointerCancel={(e) => handleDpadRelease(e)}
-          onPointerLeave={(e) => handleDpadRelease(e, true)}
-          style={dpadBtnStyle(pressedDirs.right)}
-        >
-          ▶
-        </button>
+        {/* Cardinal tick marks (N / S / W / E) */}
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: 7,
+            left: '50%',
+            width: 2,
+            height: 6,
+            marginLeft: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.24)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            bottom: 7,
+            left: '50%',
+            width: 2,
+            height: 6,
+            marginLeft: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.24)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: 7,
+            top: '50%',
+            width: 6,
+            height: 2,
+            marginTop: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.24)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            right: 7,
+            top: '50%',
+            width: 6,
+            height: 2,
+            marginTop: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.24)',
+            pointerEvents: 'none',
+          }}
+        />
 
-        <div />
-        <button
-          type="button"
-          aria-label="Move backward"
-          onPointerDown={(e) => handleDpadDown('down', e)}
-          onPointerUp={(e) => handleDpadRelease(e)}
-          onPointerCancel={(e) => handleDpadRelease(e)}
-          onPointerLeave={(e) => handleDpadRelease(e, true)}
-          style={dpadBtnStyle(pressedDirs.down)}
+        {/* Tactile glowing 52x52 inner thumb knob */}
+        <div
+          ref={knobElRef}
+          aria-hidden="true"
+          style={{
+            width: KNOB_SIZE,
+            height: KNOB_SIZE,
+            borderRadius: '50%',
+            background: joystickActive
+              ? 'radial-gradient(circle at 38% 32%, #2a334a 0%, #151a27 78%, #0b0e16 100%)'
+              : 'radial-gradient(circle at 38% 32%, #232a3e 0%, #151a27 80%, #0b0e16 100%)',
+            border: joystickActive
+              ? '1px solid rgba(255, 255, 255, 0.48)'
+              : '1px solid rgba(255, 255, 255, 0.24)',
+            boxShadow: joystickActive
+              ? '0 6px 18px rgba(0, 0, 0, 0.72), 0 0 18px rgba(240, 136, 67, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28)'
+              : '0 4px 14px rgba(0, 0, 0, 0.65), 0 0 10px rgba(240, 136, 67, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+            willChange: 'transform',
+          }}
         >
-          ▼
-        </button>
-        <div />
+          <div
+            style={{
+              width: 12,
+              height: 12,
+              borderRadius: '50%',
+              backgroundColor: joystickActive ? 'rgba(240, 136, 67, 0.9)' : 'rgba(255, 255, 255, 0.26)',
+              boxShadow: joystickActive ? '0 0 10px rgba(240, 136, 67, 0.7)' : 'none',
+              transition: 'background-color 120ms ease, box-shadow 120ms ease',
+            }}
+          />
+        </div>
       </div>
 
       {/* 4. Bottom-Right Action Cluster (Break, Place, Jump/Up + Fly Down) */}

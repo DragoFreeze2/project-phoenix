@@ -427,6 +427,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = isMinecraft ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = isMinecraft ? 1.0 : 1.02;
+    renderer.domElement.style.touchAction = 'none';
     host.appendChild(renderer.domElement);
 
     const onContextLost = (e: Event) => {
@@ -905,6 +906,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     const onPointerDown = (e: PointerEvent) => {
       if (fpsModeRef.current) {
+        if (e.target !== renderer.domElement) return;
         if (fpsLookPointerId === null) {
           fpsLookPointerId = e.pointerId;
           fpsLookLastX = e.clientX;
@@ -913,6 +915,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsLookDownY = e.clientY;
           fpsLookDownTime = performance.now();
           fpsLookDidDrag = false;
+          try {
+            renderer.domElement.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore if pointer capture is unsupported
+          }
         }
         return;
       }
@@ -933,6 +940,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     const onPointerMove = (e: PointerEvent) => {
       if (fpsModeRef.current) {
+        if (e.target !== renderer.domElement) return;
         if (e.pointerId === fpsLookPointerId) {
           const dx = e.clientX - fpsLookLastX;
           const dy = e.clientY - fpsLookLastY;
@@ -1019,6 +1027,12 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
     };
 
+    const onLostPointerCapture = (e: PointerEvent) => {
+      if (fpsModeRef.current && e.pointerId === fpsLookPointerId) {
+        fpsLookPointerId = null;
+      }
+    };
+
     const onContextMenu = (e: MouseEvent) => {
       if (fpsModeRef.current) {
         e.preventDefault();
@@ -1029,6 +1043,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('lostpointercapture', onLostPointerCapture);
     renderer.domElement.addEventListener('contextmenu', onContextMenu);
 
     // Desktop keyboard navigation (WASD / Arrows pan, Q/E orbit, +/- zoom, R reset, T tilt; FPS walk/fly & edit)
@@ -1781,6 +1796,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('lostpointercapture', onLostPointerCapture);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
