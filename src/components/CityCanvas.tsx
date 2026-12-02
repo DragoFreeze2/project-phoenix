@@ -448,7 +448,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const scene = new THREE.Scene();
 
     const frame0 = getOverviewFrame(width0, height0, isMinecraft);
-    const camera = new THREE.PerspectiveCamera(frame0.fov, width0 / height0, 0.5, 280);
+    const camera = new THREE.PerspectiveCamera(frame0.fov, width0 / height0, 0.5, 1400);
     camera.position.copy(frame0.pos);
     scene.add(camera);
 

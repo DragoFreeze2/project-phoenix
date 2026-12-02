@@ -377,7 +377,8 @@ const noopRaycast = (): void => {};
 
 export function createMinecraftBuildingSigns(
   transforms: Record<BuildingId, BuildingSignTransform>,
-  voxelSize: number
+  voxelSize: number,
+  anchors?: Partial<Record<BuildingId, { lx: number; ly: number; lz: number; localYaw: number }>>
 ): MinecraftSignsHandle {
   const S = voxelSize;
   const group = new THREE.Group();
@@ -400,17 +401,23 @@ export function createMinecraftBuildingSigns(
 
   for (const spec of SIGN_SPECS) {
     const t = transforms[spec.id];
+    const anchor = anchors?.[spec.id];
+    const lx = anchor?.lx ?? spec.lx;
+    const ly = anchor?.ly ?? spec.ly;
+    const lz = anchor?.lz ?? spec.lz;
+    const localYaw = anchor?.localYaw ?? 0;
+
     const signGroup = new THREE.Group();
     signGroup.name = `MinecraftSign_${spec.id}`;
 
-    const rx = spec.lx * t.cos + spec.lz * t.sin;
-    const rz = -spec.lx * t.sin + spec.lz * t.cos;
+    const rx = lx * t.cos + lz * t.sin;
+    const rz = -lx * t.sin + lz * t.cos;
     signGroup.position.set(
       (t.offsetX + rx) * S,
-      (t.offsetY + spec.ly) * S,
+      (t.offsetY + ly) * S,
       (t.offsetZ + rz) * S
     );
-    signGroup.rotation.y = t.steps * (Math.PI / 2);
+    signGroup.rotation.y = t.steps * (Math.PI / 2) + localYaw;
 
     const boardWidth = spec.widthVoxels * S;
     const boardGeo = new THREE.BoxGeometry(boardWidth, boardHeight, boardDepth);
