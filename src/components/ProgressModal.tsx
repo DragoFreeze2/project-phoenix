@@ -139,10 +139,26 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
 
     // ESF Restaurant
     const channelMap = new Map(state.socialChannels.map((c) => [c.id, c]));
-    const igFollowers = channelMap.get('instagram')?.followers ?? 0;
-    const ttFollowers = channelMap.get('tiktok')?.followers ?? 0;
-    const fbFollowers = channelMap.get('facebook')?.followers ?? 0;
-    const mapsRating = channelMap.get('google_maps')?.rating ?? 0;
+    const igCh = channelMap.get('instagram');
+    const ttCh = channelMap.get('tiktok');
+    const fbCh = channelMap.get('facebook');
+    const mapsCh = channelMap.get('google_maps');
+    const igFollowers = igCh?.followers ?? 0;
+    const ttFollowers = ttCh?.followers ?? 0;
+    const fbFollowers = fbCh?.followers ?? 0;
+    const igLogged = Boolean(igCh && (igCh.history.length > 0 || igCh.followers > 0 || igCh.posts > 0));
+    const ttLogged = Boolean(ttCh && (ttCh.history.length > 0 || ttCh.followers > 0 || ttCh.posts > 0));
+    const fbLogged = Boolean(fbCh && (fbCh.history.length > 0 || fbCh.followers > 0 || fbCh.posts > 0));
+    const mapsRating = mapsCh?.rating ?? 0;
+    const mapsLogged = Boolean(
+      mapsCh &&
+        (mapsCh.history.length > 0 ||
+          mapsCh.followers > 0 ||
+          mapsCh.posts > 0 ||
+          (mapsCh.rating ?? 0) > 0 ||
+          (mapsCh.reviews ?? 0) > 0)
+    );
+    const hasAnySocialCheckIn = igLogged || ttLogged || fbLogged || mapsLogged;
     const reelsDrafted = state.reelScripts.filter((r) => r.status === 'draft').length;
     const reelsPosted = state.reelScripts.filter((r) => r.status === 'posted').length;
 
@@ -172,7 +188,11 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
       igFollowers,
       ttFollowers,
       fbFollowers,
+      igLogged,
+      ttLogged,
+      fbLogged,
       mapsRating,
+      hasAnySocialCheckIn,
       reelsDrafted,
       reelsPosted,
       vaultQueued,
@@ -507,14 +527,28 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                   />
                 </div>
                 <div className="prog-b-metrics">
-                  <span>
-                    IG <strong className="mono">{formatCompact(metrics.igFollowers)}</strong> · TT{' '}
-                    <strong className="mono">{formatCompact(metrics.ttFollowers)}</strong> · FB{' '}
-                    <strong className="mono">{formatCompact(metrics.fbFollowers)}</strong> · Maps{' '}
-                    <strong className="mono">
-                      {metrics.mapsRating > 0 ? `${metrics.mapsRating.toFixed(1)}★` : '—'}
-                    </strong>
-                  </span>
+                  {metrics.hasAnySocialCheckIn ? (
+                    <span>
+                      IG{' '}
+                      <strong className="mono">
+                        {metrics.igLogged ? formatCompact(metrics.igFollowers) : '—'}
+                      </strong>{' '}
+                      · TT{' '}
+                      <strong className="mono">
+                        {metrics.ttLogged ? formatCompact(metrics.ttFollowers) : '—'}
+                      </strong>{' '}
+                      · FB{' '}
+                      <strong className="mono">
+                        {metrics.fbLogged ? formatCompact(metrics.fbFollowers) : '—'}
+                      </strong>{' '}
+                      · Maps{' '}
+                      <strong className="mono">
+                        {metrics.mapsRating > 0 ? `${metrics.mapsRating.toFixed(1)}★` : '—'}
+                      </strong>
+                    </span>
+                  ) : (
+                    <span>4 pages linked · Tap to log stats</span>
+                  )}
                   <span>
                     Reels <strong className="mono">{metrics.reelsDrafted}</strong> drafted ·{' '}
                     <strong className="mono">{metrics.reelsPosted}</strong> posted

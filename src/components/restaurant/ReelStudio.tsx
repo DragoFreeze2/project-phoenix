@@ -300,10 +300,17 @@ export const ReelStudio: React.FC = () => {
   };
 
   return (
-    <div className="cal-stack" style={{ gap: 12 }}>
+    <div
+      className="cal-stack"
+      style={{
+        gap: 12,
+        minWidth: 0,
+        paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+      }}
+    >
       {/* Prompt & Controls Card */}
-      <div className="cal-card" style={{ padding: 14, gap: 10 }}>
-        <div className="cal-row-between">
+      <div className="cal-card" style={{ padding: 14, gap: 10, minWidth: 0 }}>
+        <div className="cal-row-between" style={{ flexWrap: 'wrap', gap: 6 }}>
           <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--cal-muted)' }}>
             IG-REEL AGENT · 26 HOOK FORMULAS
           </span>
@@ -362,7 +369,7 @@ export const ReelStudio: React.FC = () => {
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
             {PLATFORM_CHIPS.map((p) => {
               const active = platform === p.id;
               return (
@@ -371,10 +378,10 @@ export const ReelStudio: React.FC = () => {
                   type="button"
                   onClick={() => setPlatform(p.id)}
                   style={{
-                    height: 30,
-                    padding: '0 10px',
+                    minHeight: 40,
+                    padding: '0 12px',
                     borderRadius: 999,
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight: 600,
                     background: active ? 'rgba(94, 160, 255, 0.18)' : 'var(--cal-soft)',
                     border: `1px solid ${active ? 'rgba(94, 160, 255, 0.5)' : 'var(--cal-line)'}`,
@@ -387,7 +394,7 @@ export const ReelStudio: React.FC = () => {
             })}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             {LENGTH_CHIPS.map((len) => {
               const active = targetSec === len;
               return (
@@ -397,10 +404,11 @@ export const ReelStudio: React.FC = () => {
                   onClick={() => setTargetSec(len)}
                   className="mono"
                   style={{
-                    height: 30,
-                    padding: '0 9px',
-                    borderRadius: 8,
-                    fontSize: 12,
+                    minHeight: 40,
+                    minWidth: 44,
+                    padding: '0 11px',
+                    borderRadius: 9,
+                    fontSize: 12.5,
                     fontWeight: 700,
                     background: active ? 'rgba(47, 111, 237, 0.25)' : 'var(--cal-input)',
                     border: `1px solid ${active ? 'rgba(94, 160, 255, 0.55)' : 'var(--cal-line)'}`,
@@ -419,7 +427,7 @@ export const ReelStudio: React.FC = () => {
           disabled={isGenerating}
           onClick={() => void handleGenerateHooks()}
           style={{
-            height: 40,
+            minHeight: 44,
             borderRadius: 11,
             background: 'var(--cal-blue-solid)',
             color: '#ffffff',
@@ -454,8 +462,8 @@ export const ReelStudio: React.FC = () => {
 
       {/* 3 Scored Hooks Ranking */}
       {hooks.length > 0 && (
-        <div className="cal-stack" style={{ gap: 8 }}>
-          <div className="cal-row-between" style={{ padding: '0 2px' }}>
+        <div className="cal-stack" style={{ gap: 8, minWidth: 0 }}>
+          <div className="cal-row-between" style={{ padding: '0 2px', flexWrap: 'wrap', gap: 6 }}>
             <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--cal-muted)' }}>
               HOOKS (EDIT LIVE TO RE-SCORE)
             </span>
@@ -478,6 +486,7 @@ export const ReelStudio: React.FC = () => {
                   flexDirection: 'column',
                   gap: 8,
                   cursor: 'pointer',
+                  minWidth: 0,
                 }}
               >
                 <div className="cal-row-between" style={{ gap: 8 }}>
@@ -516,8 +525,8 @@ export const ReelStudio: React.FC = () => {
                 </div>
 
                 {/* Live Editable Spoken Hook */}
-                <input
-                  type="text"
+                <textarea
+                  rows={2}
                   value={h.spoken}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => handleEditHookSpoken(h.id, e.target.value)}
@@ -525,18 +534,21 @@ export const ReelStudio: React.FC = () => {
                   style={{
                     width: '100%',
                     minWidth: 0,
-                    padding: '7px 9px',
+                    minHeight: 44,
+                    resize: 'vertical',
+                    padding: '8px 10px',
                     borderRadius: 9,
                     background: 'var(--cal-input)',
                     border: '1px solid var(--cal-line)',
                     color: 'var(--cal-ink)',
                     fontSize: 13.5,
                     fontWeight: 500,
+                    lineHeight: 1.4,
                   }}
                 />
 
                 {/* ON SCREEN Card */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   <span
                     className="mono"
                     style={{
@@ -558,12 +570,13 @@ export const ReelStudio: React.FC = () => {
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      padding: '4px 8px',
-                      borderRadius: 7,
+                      minHeight: 40,
+                      padding: '6px 9px',
+                      borderRadius: 8,
                       background: 'rgba(255, 255, 255, 0.04)',
                       border: '1px solid var(--cal-line)',
                       color: '#f7ad77',
-                      fontSize: 11.5,
+                      fontSize: 12,
                       fontWeight: 700,
                     }}
                   />
@@ -664,8 +677,8 @@ export const ReelStudio: React.FC = () => {
                     gap: 3,
                   }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
                       <span className="mono" style={{ fontSize: 11, color: 'var(--cal-blue)', fontWeight: 700 }}>
                         {formatTimecode(b.start)}
                       </span>
@@ -704,12 +717,15 @@ export const ReelStudio: React.FC = () => {
                         fontSize: 10.5,
                         color: hasBeatFlag ? '#fcd34d' : 'var(--cal-muted)',
                         fontWeight: hasBeatFlag ? 700 : 500,
+                        flexShrink: 0,
                       }}
                     >
                       {b.dur.toFixed(1)}s
                     </span>
                   </div>
-                  <div style={{ fontSize: 13, color: 'var(--cal-ink)', lineHeight: 1.4 }}>{b.text}</div>
+                  <div style={{ fontSize: 13, color: 'var(--cal-ink)', lineHeight: 1.4, overflowWrap: 'anywhere' }}>
+                    {b.text}
+                  </div>
                   {hasBeatFlag && (
                     <div style={{ fontSize: 10.5, color: '#fcd34d' }}>^ {b.flags.join(' · ')}</div>
                   )}
@@ -759,7 +775,7 @@ export const ReelStudio: React.FC = () => {
               type="button"
               onClick={() => void handleCopyShootSheet()}
               style={{
-                height: 38,
+                minHeight: 44,
                 borderRadius: 10,
                 background: 'var(--cal-soft)',
                 border: '1px solid var(--cal-line-strong)',
@@ -779,7 +795,7 @@ export const ReelStudio: React.FC = () => {
               type="button"
               onClick={handleSaveScript}
               style={{
-                height: 38,
+                minHeight: 44,
                 borderRadius: 10,
                 background: savedNotice ? 'rgba(52, 211, 153, 0.2)' : 'var(--cal-blue-solid)',
                 border: savedNotice ? '1px solid rgba(52, 211, 153, 0.45)' : 'none',
@@ -848,6 +864,7 @@ export const ReelStudio: React.FC = () => {
                     style={{
                       flex: 1,
                       minWidth: 0,
+                      minHeight: 44,
                       textAlign: 'left',
                       display: 'flex',
                       flexDirection: 'column',
@@ -886,7 +903,7 @@ export const ReelStudio: React.FC = () => {
                     >
                       {item.hookText}
                     </div>
-                    <div style={{ fontSize: 11, color: 'var(--cal-muted)' }}>
+                    <div style={{ fontSize: 11, color: 'var(--cal-muted)', overflowWrap: 'anywhere' }}>
                       {item.hookFormula} · ON SCREEN: {item.onScreenHook}
                     </div>
                   </button>
@@ -897,13 +914,13 @@ export const ReelStudio: React.FC = () => {
                       onClick={() => handleCycleStatus(item)}
                       title="Tap to cycle Draft -> Shot -> Posted"
                       style={{
-                        height: 26,
-                        padding: '0 9px',
+                        minHeight: 40,
+                        padding: '0 12px',
                         borderRadius: 999,
                         background: sc.bg,
                         border: `1px solid ${sc.border}`,
                         color: sc.text,
-                        fontSize: 11,
+                        fontSize: 11.5,
                         fontWeight: 700,
                       }}
                     >
@@ -914,16 +931,18 @@ export const ReelStudio: React.FC = () => {
                       aria-label={`Delete script ${item.hookText}`}
                       onClick={() => deleteReelScript(item.id)}
                       style={{
-                        width: 28,
-                        height: 28,
-                        borderRadius: 8,
+                        width: 42,
+                        height: 42,
+                        minWidth: 42,
+                        minHeight: 42,
+                        borderRadius: 10,
                         color: 'var(--cal-muted)',
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
                       }}
                     >
-                      <Trash2 size={13} aria-hidden="true" />
+                      <Trash2 size={15} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
