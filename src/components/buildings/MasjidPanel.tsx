@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   BookText,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +20,11 @@ import {
 } from 'lucide-react';
 import { formatHijriDate } from '../../services/masjidApi';
 import { computePrayerSchedule } from '../../services/prayers';
+import {
+  computeCalibratedOffsets,
+  scanPrayerClockPhoto,
+  type ScannedPrayerClock,
+} from '../../services/prayerClockScanner';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { PrayerMethodKey, PrayerName } from '../../types/phoenix';
 import { playWarmChime } from '../../utils/sound';
@@ -52,6 +59,20 @@ const PRAYER_ICONS: Record<PrayerName, React.FC<{ size?: number; className?: str
   isha: Moon,
 };
 
+const PRAYER_META: Array<{ key: PrayerName; label: string }> = [
+  { key: 'fajr', label: 'Fajr' },
+  { key: 'sunrise', label: 'Sunrise' },
+  { key: 'dhuhr', label: 'Dhuhr' },
+  { key: 'asr', label: 'Asr' },
+  { key: 'maghrib', label: 'Maghrib' },
+  { key: 'isha', label: 'Isha' },
+];
+
+function formatOffsetBadge(offset: number): string {
+  if (offset > 0) return `+${offset}m`;
+  return `${offset}m`;
+}
+
 function toDateKey(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -75,10 +96,27 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const [showSettings, setShowSettings] = useState(false);
   const [liveNow, setLiveNow] = useState(() => now);
 
+  // Clock / Timetable OCR Scanner state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [showApiKeyBanner, setShowApiKeyBanner] = useState(false);
+  const [scannedClock, setScannedClock] = useState<ScannedPrayerClock | null>(null);
+  const [calibrationToast, setCalibrationToast] = useState<string | null>(null);
+
   // Live 1-second tick for crisp HH:MM:SS countdown on the Masjid Home screen (IMG_3259)
   useEffect(() => {
     const id = window.setInterval(() => setLiveNow(new Date()), 1000);
     return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
   }, []);
 
   const viewedDate = useMemo(() => {
@@ -99,6 +137,13 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     () => (dayOffset === 0 ? todaySchedule : computePrayerSchedule(state.prayerSettings, viewedDate)),
     [dayOffset, todaySchedule, state.prayerSettings, viewedDate]
   );
+
+  const calibratedOffsets = useMemo(() => {
+    if (!scannedClock) return null;
+    return computeCalibratedOffsets(scannedClock, state.prayerSettings, todayKey);
+  }, [scannedClock, state.prayerSettings, todayKey]);
+
+  const hasGeminiKey = Boolean(state.settings.geminiApiKey?.trim());
 
   const nextPrayer = todaySchedule.nextPrayer;
   const countdownHms = nextPrayer
@@ -124,7 +169,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
   const adjustOffset = (key: PrayerName, delta: number) => {
     updateState((prev) => {
-      const next = Math.max(-30, Math.min(30, (prev.prayerSettings.offsets[key] ?? 0) + delta));
+      const next = Math.max(-60, Math.min(60, (prev.prayerSettings.offsets[key] ?? 0) + delta));
       return {
         ...prev,
         prayerSettings: {
@@ -133,6 +178,82 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
         },
       };
     });
+  };
+
+  const handleScanButtonClick = () => {
+    if (isScanning) return;
+    setScanError(null);
+    if (!hasGeminiKey) {
+      setShowApiKeyBanner(true);
+      return;
+    }
+    setShowApiKeyBanner(false);
+    fileInputRef.current?.click();
+  };
+
+  const handleClockPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const apiKey = state.settings.geminiApiKey?.trim() ?? '';
+    if (!apiKey) {
+      setShowApiKeyBanner(true);
+      return;
+    }
+
+    setScanError(null);
+    setShowApiKeyBanner(false);
+    setIsScanning(true);
+
+    try {
+      const result = await scanPrayerClockPhoto({
+        file,
+        apiKey,
+        model: state.settings.geminiModel,
+      });
+      setScannedClock(result);
+    } catch (err) {
+      setScanError(err instanceof Error ? err.message : 'Failed to read masjid clock photo.');
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleScannedTimeEdit = (key: PrayerName, nextVal: string) => {
+    if (!/^\d{2}:\d{2}$/.test(nextVal)) return;
+    setScannedClock((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        times: {
+          ...prev.times,
+          [key]: nextVal,
+        },
+      };
+    });
+  };
+
+  const handleApplyOffsets = () => {
+    if (!calibratedOffsets) return;
+    playWarmChime(state.settings.soundEnabled);
+    updateState((prev) => ({
+      ...prev,
+      prayerSettings: {
+        ...prev.prayerSettings,
+        offsets: calibratedOffsets,
+      },
+    }));
+    setScannedClock(null);
+    setScanError(null);
+    setCalibrationToast('Prayer times calibrated to your masjid clock!');
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setCalibrationToast(null);
+      toastTimerRef.current = null;
+    }, 4500);
   };
 
   /* ---------------- Sub-Screens (ONLY the 4 GREEN items from IMG_3259!) ---------------- */
@@ -297,6 +418,363 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
               </button>
             </div>
           </div>
+
+          {/* Prayer Times Header + Scan Masjid Clock CTA */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+            }}
+          >
+            <span
+              style={{
+                fontSize: 12,
+                fontWeight: 700,
+                letterSpacing: '0.06em',
+                textTransform: 'uppercase',
+                color: 'var(--cal-muted)',
+              }}
+            >
+              Prayer Times
+            </span>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              aria-label="Upload or capture masjid clock photo"
+              style={{ display: 'none' }}
+              onChange={handleClockPhotoChange}
+            />
+
+            <button
+              type="button"
+              onClick={handleScanButtonClick}
+              disabled={isScanning}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 7,
+                minHeight: 44,
+                padding: '0 14px',
+                borderRadius: 12,
+                background: 'rgba(34, 197, 94, 0.14)',
+                border: '1px solid rgba(74, 222, 128, 0.36)',
+                color: '#4ade80',
+                fontSize: 13.5,
+                fontWeight: 700,
+                cursor: isScanning ? 'wait' : 'pointer',
+                opacity: isScanning ? 0.7 : 1,
+              }}
+            >
+              <Camera size={16} aria-hidden="true" />
+              <span>Scan Clock</span>
+            </button>
+          </div>
+
+          {/* Missing Gemini API Key Banner */}
+          {showApiKeyBanner && !hasGeminiKey && (
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'rgba(245, 158, 11, 0.12)',
+                border: '1px solid rgba(251, 191, 36, 0.34)',
+                color: '#fde68a',
+                fontSize: 12.5,
+                lineHeight: 1.4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <AlertCircle size={16} style={{ flexShrink: 0, color: '#fbbf24' }} aria-hidden="true" />
+                <span>
+                  Add your free Gemini API key in Settings (<strong style={{ color: '#fef3c7' }}>Phoenix | % → ⚙</strong>) to scan a masjid clock or timetable.
+                </span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss API key notice"
+                onClick={() => setShowApiKeyBanner(false)}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  margin: '-6px -6px -6px 0',
+                  borderRadius: 8,
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#fde68a',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Scanning Spinner Pill */}
+          {isScanning && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                alignSelf: 'flex-start',
+                gap: 8,
+                minHeight: 38,
+                padding: '6px 14px',
+                borderRadius: 999,
+                background: 'rgba(34, 197, 94, 0.16)',
+                border: '1px solid rgba(74, 222, 128, 0.36)',
+                color: '#4ade80',
+                fontSize: 13,
+                fontWeight: 700,
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" stroke="rgba(74, 222, 128, 0.25)" strokeWidth="3" />
+                <path d="M12 3a9 9 0 0 1 9 9" stroke="#4ade80" strokeWidth="3" strokeLinecap="round">
+                  <animateTransform
+                    attributeName="transform"
+                    type="rotate"
+                    from="0 12 12"
+                    to="360 12 12"
+                    dur="0.8s"
+                    repeatCount="indefinite"
+                  />
+                </path>
+              </svg>
+              <span>Reading masjid clock...</span>
+            </div>
+          )}
+
+          {/* Scan Error Banner */}
+          {scanError && (
+            <div
+              role="alert"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'rgba(239, 68, 68, 0.12)',
+                border: '1px solid rgba(248, 113, 113, 0.34)',
+                color: '#fecaca',
+                fontSize: 12.5,
+                lineHeight: 1.4,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                <AlertCircle size={16} style={{ flexShrink: 0, color: '#f87171' }} aria-hidden="true" />
+                <span>{scanError}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss scan error"
+                onClick={() => setScanError(null)}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  margin: '-6px -6px -6px 0',
+                  borderRadius: 8,
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#fecaca',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Calibration Success Toast */}
+          {calibrationToast && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'rgba(34, 197, 94, 0.16)',
+                border: '1px solid rgba(74, 222, 128, 0.4)',
+                color: '#dcfce7',
+                fontSize: 13,
+                fontWeight: 700,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Check size={16} style={{ color: '#4ade80', flexShrink: 0 }} aria-hidden="true" />
+                <span>{calibrationToast}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Dismiss confirmation"
+                onClick={() => setCalibrationToast(null)}
+                style={{
+                  minWidth: 44,
+                  minHeight: 44,
+                  margin: '-6px -6px -6px 0',
+                  borderRadius: 8,
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#86efac',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Inline Confirm Scanned Times Card */}
+          {scannedClock && calibratedOffsets && (
+            <div
+              style={{
+                background: 'var(--cal-card)',
+                border: '1px solid rgba(74, 222, 128, 0.36)',
+                borderRadius: 16,
+                padding: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: 'var(--cal-ink)' }}>
+                    Confirm Scanned Times
+                  </h3>
+                  <span style={{ fontSize: 12, color: 'var(--cal-muted)' }}>
+                    Review or adjust any time before calibrating offsets
+                  </span>
+                </div>
+                <span className="masjid-emerald-badge mono">
+                  {scannedClock.date ?? 'Today'}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+                  gap: 8,
+                }}
+              >
+                {PRAYER_META.map(({ key, label }) => {
+                  const offsetVal = calibratedOffsets[key];
+                  return (
+                    <label
+                      key={key}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        padding: '8px 10px',
+                        borderRadius: 12,
+                        background: 'var(--cal-input)',
+                        border: '1px solid var(--cal-line)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--cal-ink-soft)' }}>
+                          {label}
+                        </span>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 700,
+                            padding: '2px 6px',
+                            borderRadius: 6,
+                            background:
+                              offsetVal === 0 ? 'rgba(255, 255, 255, 0.06)' : 'rgba(74, 222, 128, 0.14)',
+                            color: offsetVal === 0 ? 'var(--cal-muted)' : '#4ade80',
+                          }}
+                        >
+                          {formatOffsetBadge(offsetVal)}
+                        </span>
+                      </div>
+                      <input
+                        type="time"
+                        aria-label={`${label} scanned time`}
+                        value={scannedClock.times[key]}
+                        onChange={(e) => handleScannedTimeEdit(key, e.target.value)}
+                        style={{
+                          width: '100%',
+                          minHeight: 40,
+                          padding: '4px 8px',
+                          borderRadius: 9,
+                          border: '1px solid var(--cal-line-strong)',
+                          background: 'var(--cal-card)',
+                          color: 'var(--cal-ink)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 14.5,
+                          fontWeight: 700,
+                          colorScheme: 'dark',
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+
+              {scannedClock.note && (
+                <p style={{ margin: 0, fontSize: 12, color: 'var(--cal-muted)' }}>{scannedClock.note}</p>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  className="masjid-primary-btn"
+                  onClick={handleApplyOffsets}
+                  style={{ flex: 1, minHeight: 44 }}
+                >
+                  <Check size={16} strokeWidth={2.6} aria-hidden="true" />
+                  <span>Apply Offsets</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScannedClock(null)}
+                  style={{
+                    minHeight: 44,
+                    padding: '0 16px',
+                    borderRadius: 12,
+                    border: '1px solid var(--cal-line)',
+                    background: 'var(--cal-soft)',
+                    color: 'var(--cal-ink-soft)',
+                    fontSize: 14,
+                    fontWeight: 700,
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* 6-Row Prayer Schedule with Right-Side 1-Tap Checkboxes (IMG_3259 GREEN!) */}
           <div className="masjid-prayer-list">
