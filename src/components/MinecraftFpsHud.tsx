@@ -8,6 +8,7 @@ export interface MinecraftFpsHudProps {
   flyMode: boolean;
   onToggleFly: () => void;
   onMoveInput: (forward: number, right: number) => void;
+  onLookInput?: (yawRate: number, pitchRate: number) => void;
   onJumpPress: () => void;
   onDescendChange: (down: boolean) => void;
   onAscendChange: (up: boolean) => void;
@@ -24,6 +25,13 @@ const KNOB_SIZE = 52;
 const JOYSTICK_MAX_R = 40;
 const JOYSTICK_DEADZONE = 0.12;
 
+const LOOK_JOYSTICK_SIZE = 112;
+const LOOK_KNOB_SIZE = 48;
+const LOOK_MAX_R = 36;
+const LOOK_DEADZONE = 0.1;
+const MAX_YAW_RATE = 2.35;
+const MAX_PITCH_RATE = 1.65;
+
 const OBSIDIAN_BG = 'rgba(11, 14, 22, 0.92)';
 const OBSIDIAN_ACTIVE_BG = 'rgba(30, 38, 56, 0.96)';
 const HAIRLINE_BORDER = '1px solid rgba(255, 255, 255, 0.14)';
@@ -34,6 +42,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   flyMode,
   onToggleFly,
   onMoveInput,
+  onLookInput,
   onJumpPress,
   onDescendChange,
   onAscendChange,
@@ -46,16 +55,25 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [joystickActive, setJoystickActive] = useState(false);
+  const [lookActive, setLookActive] = useState(false);
   const [isAscending, setIsAscending] = useState(false);
   const [isDescending, setIsDescending] = useState(false);
+  const [isLandscape, setIsLandscape] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(orientation: landscape)').matches || window.innerWidth > window.innerHeight
+      : false
+  );
 
   const activePointerIdRef = useRef<number | null>(null);
   const knobElRef = useRef<HTMLDivElement | null>(null);
+  const lookPointerIdRef = useRef<number | null>(null);
+  const lookKnobElRef = useRef<HTMLDivElement | null>(null);
   const ascendPointerRef = useRef<number | null>(null);
   const descendPointerRef = useRef<number | null>(null);
   const lastJumpTapRef = useRef<number>(0);
 
   const onMoveInputRef = useRef(onMoveInput);
+  const onLookInputRef = useRef(onLookInput);
   const onAscendChangeRef = useRef(onAscendChange);
   const onDescendChangeRef = useRef(onDescendChange);
 
@@ -63,11 +81,28 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     onMoveInputRef.current = onMoveInput;
   }, [onMoveInput]);
   useEffect(() => {
+    onLookInputRef.current = onLookInput;
+  }, [onLookInput]);
+  useEffect(() => {
     onAscendChangeRef.current = onAscendChange;
   }, [onAscendChange]);
   useEffect(() => {
     onDescendChangeRef.current = onDescendChange;
   }, [onDescendChange]);
+
+  // Track portrait vs landscape orientation for comfortable iPhone safe-area insets
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: landscape)');
+    const syncOrientation = () => {
+      setIsLandscape(mq.matches || window.innerWidth > window.innerHeight);
+    };
+    mq.addEventListener('change', syncOrientation);
+    window.addEventListener('resize', syncOrientation);
+    return () => {
+      mq.removeEventListener('change', syncOrientation);
+      window.removeEventListener('resize', syncOrientation);
+    };
+  }, []);
 
   // Auto-dismiss 2-tap Reset confirmation after 2.5s
   useEffect(() => {
@@ -85,12 +120,25 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     onMoveInputRef.current(0, 0);
   }, []);
 
+  const resetLookJoystickVisualAndInput = useCallback(() => {
+    lookPointerIdRef.current = null;
+    if (lookKnobElRef.current) {
+      lookKnobElRef.current.style.transition = 'transform 140ms cubic-bezier(0.22, 1, 0.36, 1)';
+      lookKnobElRef.current.style.transform = 'translate3d(0px, 0px, 0)';
+    }
+    onLookInputRef.current?.(0, 0);
+  }, []);
+
   // Reset held inputs on unmount or window blur
   useEffect(() => {
     const onBlur = () => {
       if (activePointerIdRef.current !== null) {
         resetJoystickVisualAndInput();
         setJoystickActive(false);
+      }
+      if (lookPointerIdRef.current !== null) {
+        resetLookJoystickVisualAndInput();
+        setLookActive(false);
       }
       if (ascendPointerRef.current !== null) {
         ascendPointerRef.current = null;
@@ -109,6 +157,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
       if (activePointerIdRef.current !== null) {
         resetJoystickVisualAndInput();
       }
+      if (lookPointerIdRef.current !== null) {
+        resetLookJoystickVisualAndInput();
+      }
       if (ascendPointerRef.current !== null) {
         ascendPointerRef.current = null;
         onAscendChangeRef.current(false);
@@ -118,7 +169,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         onDescendChangeRef.current(false);
       }
     };
-  }, [resetJoystickVisualAndInput]);
+  }, [resetJoystickVisualAndInput, resetLookJoystickVisualAndInput]);
 
   const updateJoystickFromClient = (baseEl: HTMLDivElement, clientX: number, clientY: number) => {
     const rect = baseEl.getBoundingClientRect();
@@ -182,6 +233,71 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     e.stopPropagation();
     resetJoystickVisualAndInput();
     setJoystickActive(false);
+  };
+
+  const updateLookFromClient = (baseEl: HTMLDivElement, clientX: number, clientY: number) => {
+    const rect = baseEl.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+
+    let kx = dx;
+    let ky = dy;
+    if (dist > LOOK_MAX_R && dist > 0) {
+      const clampScale = LOOK_MAX_R / dist;
+      kx = dx * clampScale;
+      ky = dy * clampScale;
+    }
+
+    if (lookKnobElRef.current) {
+      lookKnobElRef.current.style.transform = `translate3d(${kx.toFixed(2)}px, ${ky.toFixed(2)}px, 0)`;
+    }
+
+    const clampedDist = Math.min(dist, LOOK_MAX_R);
+    const normMag = clampedDist / LOOK_MAX_R;
+    if (normMag < LOOK_DEADZONE || clampedDist <= 0) {
+      onLookInputRef.current?.(0, 0);
+      return;
+    }
+
+    const rescaled = (normMag - LOOK_DEADZONE) / (1 - LOOK_DEADZONE);
+    const curve = Math.pow(rescaled, 1.35);
+    const nx = (kx / clampedDist) * curve;
+    const ny = (ky / clampedDist) * curve;
+    onLookInputRef.current?.(-nx * MAX_YAW_RATE, -ny * MAX_PITCH_RATE);
+  };
+
+  const handleLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    if (lookPointerIdRef.current !== null) return;
+
+    lookPointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+    if (lookKnobElRef.current) {
+      lookKnobElRef.current.style.transition = 'none';
+    }
+    setLookActive(true);
+    updateLookFromClient(e.currentTarget, e.clientX, e.clientY);
+  };
+
+  const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== lookPointerIdRef.current) return;
+    e.stopPropagation();
+    updateLookFromClient(e.currentTarget, e.clientX, e.clientY);
+  };
+
+  const handleLookRelease = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== lookPointerIdRef.current) return;
+    e.stopPropagation();
+    resetLookJoystickVisualAndInput();
+    setLookActive(false);
   };
 
   const handleJumpDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -324,8 +440,12 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
-          top: 'calc(18px + env(safe-area-inset-top, 0px))',
-          right: 12,
+          top: isLandscape
+            ? 'calc(14px + env(safe-area-inset-top, 0px))'
+            : 'calc(18px + env(safe-area-inset-top, 0px))',
+          right: isLandscape
+            ? 'calc(16px + env(safe-area-inset-right, 0px))'
+            : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
           display: 'flex',
           alignItems: 'center',
           gap: 6,
@@ -422,8 +542,12 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         onLostPointerCapture={handleJoystickRelease}
         style={{
           position: 'absolute',
-          left: 14,
-          bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
+          left: isLandscape
+            ? 'calc(56px + env(safe-area-inset-left, 0px))'
+            : 'max(20px, calc(12px + env(safe-area-inset-left, 0px)))',
+          bottom: isLandscape
+            ? 'calc(56px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(68px + env(safe-area-inset-bottom, 0px))',
           width: JOYSTICK_SIZE,
           height: JOYSTICK_SIZE,
           borderRadius: '50%',
@@ -550,13 +674,158 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </div>
       </div>
 
+      {/* 3b. Right 360° Analog Look Joystick (112x112 ring + 48x48 knob, pointerId-isolated) */}
+      <div
+        role="slider"
+        aria-label="Look analog joystick"
+        aria-valuetext={lookActive ? 'Looking' : 'Centered'}
+        onPointerDown={handleLookDown}
+        onPointerMove={handleLookMove}
+        onPointerUp={handleLookRelease}
+        onPointerCancel={handleLookRelease}
+        onLostPointerCapture={handleLookRelease}
+        style={{
+          position: 'absolute',
+          right: isLandscape
+            ? 'calc(140px + env(safe-area-inset-right, 0px))'
+            : 'max(18px, calc(12px + env(safe-area-inset-right, 0px)))',
+          bottom: isLandscape
+            ? 'calc(56px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(192px + env(safe-area-inset-bottom, 0px))',
+          width: LOOK_JOYSTICK_SIZE,
+          height: LOOK_JOYSTICK_SIZE,
+          borderRadius: '50%',
+          background:
+            'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
+          border: lookActive ? '1px solid rgba(56, 189, 248, 0.42)' : HAIRLINE_BORDER,
+          boxShadow: lookActive
+            ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
+            : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          pointerEvents: 'auto',
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          transition: 'border-color 120ms ease, box-shadow 120ms ease',
+        }}
+      >
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            width: LOOK_MAX_R * 2,
+            height: LOOK_MAX_R * 2,
+            borderRadius: '50%',
+            border: '1px solid rgba(255, 255, 255, 0.06)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            top: 7,
+            left: '50%',
+            width: 2,
+            height: 5,
+            marginLeft: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.22)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            bottom: 7,
+            left: '50%',
+            width: 2,
+            height: 5,
+            marginLeft: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.22)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: 7,
+            top: '50%',
+            width: 5,
+            height: 2,
+            marginTop: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.22)',
+            pointerEvents: 'none',
+          }}
+        />
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            right: 7,
+            top: '50%',
+            width: 5,
+            height: 2,
+            marginTop: -1,
+            borderRadius: 1,
+            backgroundColor: 'rgba(255, 255, 255, 0.22)',
+            pointerEvents: 'none',
+          }}
+        />
+
+        <div
+          ref={lookKnobElRef}
+          aria-hidden="true"
+          style={{
+            width: LOOK_KNOB_SIZE,
+            height: LOOK_KNOB_SIZE,
+            borderRadius: '50%',
+            background: lookActive
+              ? 'radial-gradient(circle at 38% 32%, #2a334a 0%, #151a27 78%, #0b0e16 100%)'
+              : 'radial-gradient(circle at 38% 32%, #232a3e 0%, #151a27 80%, #0b0e16 100%)',
+            border: lookActive
+              ? '1px solid rgba(56, 189, 248, 0.56)'
+              : '1px solid rgba(255, 255, 255, 0.24)',
+            boxShadow: lookActive
+              ? '0 6px 18px rgba(0, 0, 0, 0.72), 0 0 18px rgba(34, 211, 238, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28)'
+              : '0 4px 14px rgba(0, 0, 0, 0.65), 0 0 10px rgba(34, 211, 238, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'none',
+            willChange: 'transform',
+          }}
+        >
+          <div
+            style={{
+              width: 11,
+              height: 11,
+              borderRadius: '50%',
+              backgroundColor: lookActive ? 'rgba(34, 211, 238, 0.92)' : 'rgba(255, 255, 255, 0.26)',
+              boxShadow: lookActive ? '0 0 10px rgba(34, 211, 238, 0.7)' : 'none',
+              transition: 'background-color 120ms ease, box-shadow 120ms ease',
+            }}
+          />
+        </div>
+      </div>
+
       {/* 4. Bottom-Right Action Cluster (Break, Place, Jump/Up + Fly Down) */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
-          right: 12,
-          bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))',
+          right: isLandscape
+            ? 'calc(16px + env(safe-area-inset-right, 0px))'
+            : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
+          bottom: isLandscape
+            ? 'calc(56px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(68px + env(safe-area-inset-bottom, 0px))',
           display: 'flex',
           alignItems: 'flex-end',
           gap: 8,
@@ -672,14 +941,16 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         style={{
           position: 'absolute',
           left: '50%',
-          bottom: 'calc(10px + env(safe-area-inset-bottom, 0px))',
+          bottom: isLandscape
+            ? 'calc(8px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(10px + env(safe-area-inset-bottom, 0px))',
           transform: 'translateX(-50%)',
           maxWidth: 'calc(100vw - 12px)',
           overflowX: 'auto',
           display: 'flex',
           alignItems: 'center',
           gap: 3,
-          padding: 4,
+          padding: isLandscape ? 3 : 4,
           borderRadius: 10,
           backgroundColor: OBSIDIAN_BG,
           border: HAIRLINE_BORDER,
@@ -700,8 +971,8 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               aria-pressed={isSelected}
               title={b.label}
               style={{
-                width: 38,
-                height: 38,
+                width: isLandscape ? 36 : 38,
+                height: isLandscape ? 36 : 38,
                 flexShrink: 0,
                 padding: 4,
                 borderRadius: 7,

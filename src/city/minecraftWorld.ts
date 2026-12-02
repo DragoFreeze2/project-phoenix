@@ -53,6 +53,7 @@ export interface MinecraftWorldHandle {
   setTargetHighlight: (cell: [number, number, number] | null) => void;
   resetCustomEdits: () => void;
   getEditCount: () => number;
+  getBlockMaterial: (type: EditableBlockType) => THREE.Material | THREE.Material[];
   update: (
     elapsed: number,
     dt: number,
@@ -1520,11 +1521,28 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const inst = new THREE.InstancedMesh(sharedBoxGeo, blockMaterials[blockType], bucket.size);
     const ox = owner === 'island' ? 0 : buildingTransforms[owner].offsetX;
     const oz = owner === 'island' ? 0 : buildingTransforms[owner].offsetZ;
+    let hasActivePop = false;
+    for (let i = 0; i < popPool.length; i++) {
+      if (popPool[i].active) {
+        hasActivePop = true;
+        break;
+      }
+    }
     let idx = 0;
     for (const c of bucket.values()) {
+      let popHidden = false;
+      if (hasActivePop) {
+        const cellKey = `${c.gx},${c.gy},${c.gz}`;
+        for (let i = 0; i < popPool.length; i++) {
+          if (popPool[i].active && popPool[i].key === cellKey) {
+            popHidden = true;
+            break;
+          }
+        }
+      }
       meshDummy.position.set((c.gx - ox) * S, (c.gy + 0.5) * S, (c.gz - oz) * S);
       meshDummy.rotation.set(0, 0, 0);
-      meshDummy.scale.set(1, 1, 1);
+      meshDummy.scale.setScalar(popHidden ? 0.0001 : 1);
       meshDummy.updateMatrix();
       inst.setMatrixAt(idx, meshDummy.matrix);
       idx++;
@@ -1541,6 +1559,204 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
     parent.add(inst);
     ownerMeshes.set(bucketKey, inst);
+  };
+
+  // ---- Pre-allocated Zero-GC Break Shatter & Place Pop/Dust Pools ----
+  const DEBRIS_PER_BREAK = 14;
+  const DEBRIS_POOL_SIZE = 56;
+  const DEBRIS_DURATION = 0.48;
+  const DEBRIS_GRAVITY = -14;
+  const debrisGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.11));
+  interface DebrisSlot {
+    mesh: THREE.Mesh;
+    active: boolean;
+    age: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+  }
+  const debrisPool: DebrisSlot[] = [];
+  for (let i = 0; i < DEBRIS_POOL_SIZE; i++) {
+    const m = new THREE.Mesh(debrisGeo, blockMaterials.stoneBrick);
+    m.visible = false;
+    m.castShadow = false;
+    m.receiveShadow = false;
+    m.frustumCulled = false;
+    m.raycast = () => {};
+    root.add(m);
+    debrisPool.push({
+      mesh: m,
+      active: false,
+      age: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      rx: 0,
+      ry: 0,
+      rz: 0,
+    });
+  }
+  let debrisCursor = 0;
+
+  const POP_POOL_SIZE = 4;
+  const POP_DURATION = 0.12;
+  interface PopSlot {
+    mesh: THREE.Mesh;
+    active: boolean;
+    age: number;
+    owner: VoxelOwner;
+    blockType: BlockType;
+    key: string;
+  }
+  const popPool: PopSlot[] = [];
+  for (let i = 0; i < POP_POOL_SIZE; i++) {
+    const m = new THREE.Mesh(sharedBoxGeo, blockMaterials.stoneBrick);
+    m.visible = false;
+    m.castShadow = false;
+    m.receiveShadow = false;
+    m.frustumCulled = false;
+    m.raycast = () => {};
+    root.add(m);
+    popPool.push({
+      mesh: m,
+      active: false,
+      age: 0,
+      owner: 'island',
+      blockType: 'stoneBrick',
+      key: '',
+    });
+  }
+  let popCursor = 0;
+
+  const DUST_PER_PLACE = 6;
+  const DUST_POOL_SIZE = 24;
+  const DUST_DURATION = 0.22;
+  const dustGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.055, 0.055));
+  const dustMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    })
+  );
+  interface DustSlot {
+    mesh: THREE.Mesh;
+    active: boolean;
+    age: number;
+    vx: number;
+    vy: number;
+    vz: number;
+  }
+  const dustPool: DustSlot[] = [];
+  for (let i = 0; i < DUST_POOL_SIZE; i++) {
+    const m = new THREE.Mesh(dustGeo, dustMat);
+    m.visible = false;
+    m.castShadow = false;
+    m.receiveShadow = false;
+    m.frustumCulled = false;
+    m.raycast = () => {};
+    root.add(m);
+    dustPool.push({
+      mesh: m,
+      active: false,
+      age: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+    });
+  }
+  let dustCursor = 0;
+
+  const PLACE_CORNER_DIRS: ReadonlyArray<readonly [number, number, number]> = [
+    [1, 1, 1],
+    [-1, 1, 1],
+    [1, 1, -1],
+    [-1, 1, -1],
+    [1, -0.5, 1],
+    [-1, -0.5, -1],
+  ];
+
+  const spawnBreakDebris = (gx: number, gy: number, gz: number, type: BlockType): void => {
+    const cx = gx * S;
+    const cy = (gy + 0.5) * S;
+    const cz = gz * S;
+    const mat = blockMaterials[type];
+    for (let i = 0; i < DEBRIS_PER_BREAK; i++) {
+      const slot = debrisPool[debrisCursor];
+      debrisCursor = (debrisCursor + 1) % DEBRIS_POOL_SIZE;
+
+      const theta = (i / DEBRIS_PER_BREAK) * Math.PI * 2 + (Math.random() - 0.5) * 0.55;
+      const hSpeed = 0.85 + Math.random() * 1.65;
+      slot.active = true;
+      slot.age = 0;
+      slot.vx = Math.cos(theta) * hSpeed;
+      slot.vz = Math.sin(theta) * hSpeed;
+      slot.vy = 1.45 + Math.random() * 2.45;
+      slot.rx = (Math.random() - 0.5) * 18;
+      slot.ry = (Math.random() - 0.5) * 18;
+      slot.rz = (Math.random() - 0.5) * 18;
+
+      slot.mesh.material = mat;
+      slot.mesh.position.set(
+        cx + (Math.random() - 0.5) * 0.24,
+        cy + (Math.random() - 0.5) * 0.24,
+        cz + (Math.random() - 0.5) * 0.24
+      );
+      slot.mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, 0);
+      slot.mesh.scale.setScalar(1);
+      slot.mesh.visible = true;
+    }
+  };
+
+  const spawnPlacePop = (
+    gx: number,
+    gy: number,
+    gz: number,
+    owner: VoxelOwner,
+    type: EditableBlockType,
+    key: string
+  ): void => {
+    const slot = popPool[popCursor];
+    popCursor = (popCursor + 1) % POP_POOL_SIZE;
+    if (slot.active) {
+      slot.active = false;
+      slot.mesh.visible = false;
+      rebuildOwnerMesh(slot.owner, slot.blockType);
+    }
+
+    const cx = gx * S;
+    const cy = (gy + 0.5) * S;
+    const cz = gz * S;
+
+    slot.active = true;
+    slot.age = 0;
+    slot.owner = owner;
+    slot.blockType = type;
+    slot.key = key;
+    slot.mesh.material = blockMaterials[type];
+    slot.mesh.position.set(cx, cy, cz);
+    slot.mesh.rotation.set(0, 0, 0);
+    slot.mesh.scale.setScalar(0.55);
+    slot.mesh.visible = true;
+
+    for (let i = 0; i < DUST_PER_PLACE; i++) {
+      const dSlot = dustPool[dustCursor];
+      dustCursor = (dustCursor + 1) % DUST_POOL_SIZE;
+      const dir = PLACE_CORNER_DIRS[i];
+      dSlot.active = true;
+      dSlot.age = 0;
+      dSlot.vx = dir[0] * (0.65 + Math.random() * 0.3);
+      dSlot.vy = 0.28 + dir[1] * 0.35;
+      dSlot.vz = dir[2] * (0.65 + Math.random() * 0.3);
+      dSlot.mesh.position.set(cx + dir[0] * 0.2, cy + dir[1] * 0.18, cz + dir[2] * 0.2);
+      dSlot.mesh.rotation.set(0, 0, 0);
+      dSlot.mesh.scale.setScalar(1);
+      dSlot.mesh.visible = true;
+    }
   };
 
   // Initialize worldVoxels from baseVoxels, then apply saved edits from localStorage
@@ -1752,6 +1968,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       edits[key] = type;
     }
 
+    spawnPlacePop(x, y, z, owner, type, key);
     rebuildOwnerMesh(owner, type);
     saveVoxelEdits(edits);
     return true;
@@ -1765,6 +1982,13 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const existing = worldVoxels.get(key);
     if (!existing) return false;
 
+    for (let i = 0; i < popPool.length; i++) {
+      if (popPool[i].active && popPool[i].key === key) {
+        popPool[i].active = false;
+        popPool[i].mesh.visible = false;
+      }
+    }
+
     worldVoxels.delete(key);
     removeFromBucket(existing.owner, existing.type, key);
 
@@ -1774,6 +1998,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       delete edits[key];
     }
 
+    spawnBreakDebris(x, y, z, existing.type);
     rebuildOwnerMesh(existing.owner, existing.type);
     saveVoxelEdits(edits);
     return true;
@@ -1797,6 +2022,19 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   };
 
   const resetCustomEdits = (): void => {
+    for (let i = 0; i < debrisPool.length; i++) {
+      debrisPool[i].active = false;
+      debrisPool[i].mesh.visible = false;
+    }
+    for (let i = 0; i < popPool.length; i++) {
+      popPool[i].active = false;
+      popPool[i].mesh.visible = false;
+    }
+    for (let i = 0; i < dustPool.length; i++) {
+      dustPool[i].active = false;
+      dustPool[i].mesh.visible = false;
+    }
+
     const dirtyBuckets = new Set<string>(ownerMeshes.keys());
     for (const k of Object.keys(edits)) {
       delete edits[k];
@@ -1822,6 +2060,9 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   };
 
   const getEditCount = (): number => Object.keys(edits).length;
+
+  const getBlockMaterial = (type: EditableBlockType): THREE.Material | THREE.Material[] =>
+    blockMaterials[type];
 
   // Pre-allocated helpers for zero-allocation 60fps update()
   const tmpDummy = new THREE.Object3D();
@@ -1933,6 +2174,67 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       beaconAuraMat.opacity = 0.32 + pulse * 0.1;
       beaconAura.scale.set(1 + pulse * 0.08, 1, 1 + pulse * 0.08);
     }
+
+    // Update transient break debris, place pop-in, and place dust pools
+    const fxDt = Math.min(dt, 0.05);
+    for (let i = 0; i < debrisPool.length; i++) {
+      const p = debrisPool[i];
+      if (!p.active) continue;
+      p.age += reducedMotion ? DEBRIS_DURATION : fxDt;
+      if (p.age >= DEBRIS_DURATION) {
+        p.active = false;
+        p.mesh.visible = false;
+        continue;
+      }
+      p.vy += DEBRIS_GRAVITY * fxDt;
+      p.mesh.position.x += p.vx * fxDt;
+      p.mesh.position.y += p.vy * fxDt;
+      p.mesh.position.z += p.vz * fxDt;
+      p.mesh.rotation.x += p.rx * fxDt;
+      p.mesh.rotation.y += p.ry * fxDt;
+      p.mesh.rotation.z += p.rz * fxDt;
+      const t = p.age / DEBRIS_DURATION;
+      p.mesh.scale.setScalar(Math.max(0.001, 1 - t * t));
+    }
+
+    for (let i = 0; i < popPool.length; i++) {
+      const p = popPool[i];
+      if (!p.active) continue;
+      p.age += reducedMotion ? POP_DURATION : fxDt;
+      if (p.age >= POP_DURATION) {
+        p.active = false;
+        p.mesh.visible = false;
+        rebuildOwnerMesh(p.owner, p.blockType);
+        continue;
+      }
+      const t = p.age / POP_DURATION;
+      let sc: number;
+      if (t < 0.65) {
+        const u = t / 0.65;
+        const ease = 1 - (1 - u) * (1 - u);
+        sc = 0.55 + (1.06 - 0.55) * ease;
+      } else {
+        const u = (t - 0.65) / 0.35;
+        sc = 1.06 + (1.0 - 1.06) * u;
+      }
+      p.mesh.scale.setScalar(sc);
+    }
+
+    for (let i = 0; i < dustPool.length; i++) {
+      const d = dustPool[i];
+      if (!d.active) continue;
+      d.age += reducedMotion ? DUST_DURATION : fxDt;
+      if (d.age >= DUST_DURATION) {
+        d.active = false;
+        d.mesh.visible = false;
+        continue;
+      }
+      d.mesh.position.x += d.vx * fxDt;
+      d.mesh.position.y += d.vy * fxDt;
+      d.mesh.position.z += d.vz * fxDt;
+      const t = d.age / DUST_DURATION;
+      d.mesh.scale.setScalar(Math.max(0.001, 1 - t));
+    }
   };
 
   const dispose = (): void => {
@@ -1963,6 +2265,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     setTargetHighlight,
     resetCustomEdits,
     getEditCount,
+    getBlockMaterial,
     update,
     dispose,
   };

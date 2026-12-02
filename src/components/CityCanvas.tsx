@@ -35,6 +35,7 @@ export interface FpsControllerHandle {
   toggleFly: () => void;
   jump: () => void;
   setMove: (forward: number, right: number) => void;
+  setLookRate: (yawRate: number, pitchRate: number) => void;
   setVertical: (up: boolean, down: boolean) => void;
   resetEdits: () => void;
 }
@@ -449,6 +450,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const frame0 = getOverviewFrame(width0, height0, isMinecraft);
     const camera = new THREE.PerspectiveCamera(frame0.fov, width0 / height0, 0.5, 280);
     camera.position.copy(frame0.pos);
+    scene.add(camera);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -557,6 +559,23 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           }
         }
       });
+    }
+
+    // ---- First-Person Held Voxel Block attached to Camera (Minecraft mode) ----
+    let heldBlockGeo: THREE.BoxGeometry | null = null;
+    let heldBlockMesh: THREE.Mesh | null = null;
+    let lastHeldBlockType: EditableBlockType | null = null;
+    if (mcWorld) {
+      heldBlockGeo = new THREE.BoxGeometry(0.145, 0.145, 0.145);
+      heldBlockMesh = new THREE.Mesh(heldBlockGeo, mcWorld.getBlockMaterial(selectedBlockRef.current));
+      heldBlockMesh.name = 'FpsHeldBlock';
+      heldBlockMesh.visible = false;
+      heldBlockMesh.castShadow = false;
+      heldBlockMesh.receiveShadow = false;
+      heldBlockMesh.frustumCulled = false;
+      heldBlockMesh.raycast = () => {};
+      lastHeldBlockType = selectedBlockRef.current;
+      camera.add(heldBlockMesh);
     }
 
     // ---- Warm Architectural Local Accent Lights & Embers (Citadel Mode) ----
@@ -748,6 +767,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const fpsAimDir = new THREE.Vector3();
     let fpsMoveFwd = 0;
     let fpsMoveRight = 0;
+    let fpsLookYawRate = 0;
+    let fpsLookPitchRate = 0;
     let fpsAscend = false;
     let fpsDescend = false;
     let fpsAimHit: { hit: [number, number, number]; adjacent: [number, number, number] } | null = null;
@@ -755,6 +776,75 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let lastReportedFly: boolean | null = null;
     let lastReportedHasTarget: boolean | null = null;
     let lastReportedEditCount: number | null = null;
+    let heldWalkPhase = 0;
+    let heldSwingTimer = 0;
+    const HELD_SWING_DURATION = 0.2;
+
+    let audioCtx: AudioContext | null = null;
+    let noiseBuffer: AudioBuffer | null = null;
+    const playVoxelSound = (kind: 'break' | 'place') => {
+      try {
+        const AudioCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtx) {
+          audioCtx = new AudioCtor();
+        }
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume();
+        }
+        const nowT = audioCtx.currentTime;
+
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        if (kind === 'break') {
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(155, nowT);
+          osc.frequency.exponentialRampToValueAtTime(64, nowT + 0.075);
+          gain.gain.setValueAtTime(0.085, nowT);
+          gain.gain.exponentialRampToValueAtTime(0.001, nowT + 0.08);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(nowT);
+          osc.stop(nowT + 0.085);
+
+          if (!noiseBuffer) {
+            const len = Math.floor(audioCtx.sampleRate * 0.05);
+            noiseBuffer = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+            const data = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < len; i++) {
+              data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+            }
+          }
+          const src = audioCtx.createBufferSource();
+          src.buffer = noiseBuffer;
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = 'bandpass';
+          filter.frequency.value = 920;
+          filter.Q.value = 1.4;
+          const nGain = audioCtx.createGain();
+          nGain.gain.setValueAtTime(0.045, nowT);
+          nGain.gain.exponentialRampToValueAtTime(0.001, nowT + 0.048);
+          src.connect(filter);
+          filter.connect(nGain);
+          nGain.connect(audioCtx.destination);
+          src.start(nowT);
+        } else {
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(205, nowT);
+          osc.frequency.exponentialRampToValueAtTime(315, nowT + 0.055);
+          gain.gain.setValueAtTime(0.075, nowT);
+          gain.gain.exponentialRampToValueAtTime(0.001, nowT + 0.06);
+          osc.connect(gain);
+          gain.connect(audioCtx.destination);
+          osc.start(nowT);
+          osc.stop(nowT + 0.065);
+        }
+      } catch {
+        // Ignore Web Audio errors on unsupported/restricted environments
+      }
+    };
 
     let fpsLookPointerId: number | null = null;
     let fpsLookLastX = 0;
@@ -816,14 +906,19 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     const fpsController: FpsControllerHandle = {
       breakTargeted: () => {
-        if (!mcWorld || !fpsModeRef.current || !fpsAimHit) return;
+        if (!mcWorld || !fpsModeRef.current) return;
+        heldSwingTimer = HELD_SWING_DURATION;
+        if (!fpsAimHit) return;
         const [gx, gy, gz] = fpsAimHit.hit;
         if (mcWorld.breakBlock(gx, gy, gz)) {
+          playVoxelSound('break');
           refreshFpsAim();
         }
       },
       placeTargeted: (blockType: EditableBlockType) => {
-        if (!mcWorld || !fpsModeRef.current || !fpsAimHit) return;
+        if (!mcWorld || !fpsModeRef.current) return;
+        heldSwingTimer = HELD_SWING_DURATION;
+        if (!fpsAimHit) return;
         const [ax, ay, az] = fpsAimHit.adjacent;
         const vMinX = (ax - 0.5) * VOXEL_SIZE;
         const vMaxX = (ax + 0.5) * VOXEL_SIZE;
@@ -840,6 +935,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsPos.z - PLAYER_HALF_W < vMaxZ - 1e-4;
         if (overlapsPlayer) return;
         if (mcWorld.placeBlock(ax, ay, az, blockType)) {
+          playVoxelSound('place');
           refreshFpsAim();
         }
       },
@@ -862,6 +958,10 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       setMove: (forward: number, right: number) => {
         fpsMoveFwd = Math.max(-1, Math.min(1, forward));
         fpsMoveRight = Math.max(-1, Math.min(1, right));
+      },
+      setLookRate: (yawRate: number, pitchRate: number) => {
+        fpsLookYawRate = Math.max(-6, Math.min(6, yawRate));
+        fpsLookPitchRate = Math.max(-6, Math.min(6, pitchRate));
       },
       setVertical: (up: boolean, down: boolean) => {
         fpsAscend = up;
@@ -1130,6 +1230,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       fpsLookPointerId = null;
       fpsMoveFwd = 0;
       fpsMoveRight = 0;
+      fpsLookYawRate = 0;
+      fpsLookPitchRate = 0;
       fpsAscend = false;
       fpsDescend = false;
     };
@@ -1242,15 +1344,20 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsPitch = -0.05;
           fpsMoveFwd = 0;
           fpsMoveRight = 0;
+          fpsLookYawRate = 0;
+          fpsLookPitchRate = 0;
           fpsAscend = false;
           fpsDescend = false;
           fpsLookPointerId = null;
+          heldSwingTimer = 0;
+          heldWalkPhase = 0;
           lastReportedFly = null;
           lastReportedHasTarget = null;
           lastReportedEditCount = null;
           camera.rotation.order = 'YXZ';
           camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
           camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
+          if (heldBlockMesh) heldBlockMesh.visible = true;
           refreshFpsAim();
         } else {
           controls.enabled = true;
@@ -1262,8 +1369,12 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsLookPointerId = null;
           fpsMoveFwd = 0;
           fpsMoveRight = 0;
+          fpsLookYawRate = 0;
+          fpsLookPitchRate = 0;
           fpsAscend = false;
           fpsDescend = false;
+          heldSwingTimer = 0;
+          if (heldBlockMesh) heldBlockMesh.visible = false;
           mcWorld?.setTargetHighlight(null);
           runOverviewReset(now);
         }
@@ -1292,6 +1403,13 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       if (isFps && mcWorld) {
         controls.autoRotate = false;
         const physDt = Math.min(0.05, dt);
+        if (fpsLookYawRate !== 0) {
+          fpsYaw += fpsLookYawRate * physDt;
+        }
+        if (fpsLookPitchRate !== 0) {
+          fpsPitch = Math.max(-1.42, Math.min(1.42, fpsPitch + fpsLookPitchRate * physDt));
+        }
+
         let moveF = fpsMoveFwd;
         let moveR = fpsMoveRight;
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveF += 1;
@@ -1385,6 +1503,57 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
         camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
         camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
+
+        // Held-block hand: update material, responsive corner placement, figure-8 walk bob, and 0.20s swing
+        if (heldBlockMesh) {
+          heldBlockMesh.visible = true;
+          const activeBlock = selectedBlockRef.current;
+          if (lastHeldBlockType !== activeBlock) {
+            lastHeldBlockType = activeBlock;
+            heldBlockMesh.material = mcWorld.getBlockMaterial(activeBlock);
+          }
+
+          const d = 0.42;
+          const halfH = d * Math.tan((camera.fov * Math.PI) / 360);
+          const halfW = halfH * Math.max(0.4, camera.aspect);
+          const handScale = Math.min(1.0, Math.max(0.5, halfW / 0.16));
+          const baseX = Math.min(halfW * 0.65, halfH * 1.12);
+          const baseY = -halfH * 0.6;
+          const baseZ = -d;
+
+          let bobX = 0;
+          let bobY = 0;
+          if (!reducedMotion) {
+            if (moveLen > 0.05) {
+              heldWalkPhase += physDt * 8.2 * Math.min(1, moveLen);
+              const amp = Math.min(1, moveLen) * (fpsFlyMode ? 0.55 : 1.0);
+              bobX = Math.sin(heldWalkPhase) * 0.014 * handScale * amp;
+              bobY = Math.sin(heldWalkPhase * 2) * 0.01 * handScale * amp;
+            } else {
+              bobY = Math.sin(elapsed * 2.1) * 0.003 * handScale;
+            }
+          }
+
+          let swingArc = 0;
+          if (heldSwingTimer > 0) {
+            heldSwingTimer = Math.max(0, heldSwingTimer - (reducedMotion ? HELD_SWING_DURATION : physDt));
+            const p = 1 - heldSwingTimer / HELD_SWING_DURATION;
+            swingArc = Math.sin(p * Math.PI);
+          }
+
+          heldBlockMesh.position.set(
+            baseX + bobX - swingArc * 0.095 * handScale,
+            baseY + bobY - swingArc * 0.055 * handScale,
+            baseZ - swingArc * 0.135 * handScale
+          );
+          heldBlockMesh.rotation.set(
+            0.14 - swingArc * 1.15,
+            0.68 + swingArc * 0.55,
+            -0.06 + swingArc * 0.44
+          );
+          heldBlockMesh.scale.setScalar(handScale);
+        }
+
         refreshFpsAim();
       } else {
         const idleEnoughForAutoOrbit = now - lastUserInteractNow > AUTO_ORBIT_IDLE_MS;
@@ -1818,6 +1987,18 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
 
       // Complete recursive GPU memory disposal (ZERO leaks on unmount / StrictMode!)
+      if (audioCtx) {
+        try {
+          void audioCtx.close();
+        } catch {
+          // Ignore close errors
+        }
+        audioCtx = null;
+      }
+      if (heldBlockMesh) {
+        camera.remove(heldBlockMesh);
+      }
+      heldBlockGeo?.dispose();
       mcWorld?.dispose();
       disposeSceneResources(scene);
       atmosphere?.dispose();

@@ -416,6 +416,10 @@ const PhoenixAppShell: React.FC = () => {
     fpsActionRef.current?.setMove(forward, right);
   }, []);
 
+  const handleFpsLook = useCallback((yawRate: number, pitchRate: number) => {
+    fpsActionRef.current?.setLookRate(yawRate, pitchRate);
+  }, []);
+
   const handleFpsAscendChange = useCallback((up: boolean) => {
     fpsVerticalRef.current.up = up;
     fpsActionRef.current?.setVertical(up, fpsVerticalRef.current.down);
@@ -774,6 +778,7 @@ const PhoenixAppShell: React.FC = () => {
           flyMode={fpsState.flyMode}
           onToggleFly={() => fpsActionRef.current?.toggleFly()}
           onMoveInput={handleFpsMove}
+          onLookInput={handleFpsLook}
           onJumpPress={() => fpsActionRef.current?.jump()}
           onDescendChange={handleFpsDescendChange}
           onAscendChange={handleFpsAscendChange}
