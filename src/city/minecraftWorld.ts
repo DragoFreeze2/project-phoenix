@@ -276,7 +276,7 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     }
   }
 
-  // Grand arched front portal (+Z) & glowing windows on all 4 facades
+  // Grand arched front portal (+Z) & warm facade lanterns
   for (let y = 1; y <= 3; y++) {
     batch.clear(0, y, 4);
     batch.clear(-1, y, 4);
@@ -285,8 +285,10 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
   batch.set('goldBlock', -1, 4, 4);
   batch.set('goldBlock', 0, 4, 4);
   batch.set('goldBlock', 1, 4, 4);
-  batch.set('glowstone', -2, 2, 4);
-  batch.set('glowstone', 2, 2, 4);
+  batch.set('glowstone', -3, 2, 4);
+  batch.set('glowstone', 3, 2, 4);
+  batch.set('glowstone', -2, 5, 4);
+  batch.set('glowstone', 2, 5, 4);
 
   // Side & rear tall stained-glass & glowstone windows
   for (const s of [-1, 1]) {
@@ -306,7 +308,7 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
   }
   batch.set('glowstone', 0, 3, -4);
 
-  // Roof deck & upper quartz gallery (gy = 6..7)
+  // Roof deck & upper quartz/gold gallery (gy = 6..7)
   batch.fill('quartz', -4, 6, -4, 4, 6, 4);
   batch.hollowWalls('goldBlock', -4, 7, -4, 4, 7, 4);
   for (const sx of [-3, 0, 3]) {
@@ -323,16 +325,28 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     }
   }
 
-  // Stepped Gold Block Crown Dome (gy = 7..12)
+  // Proud Stepped Gold Block Dome (gy = 7..13)
   batch.fill('quartz', -3, 7, -3, 3, 7, 3);
-  batch.fill('goldBlock', -2, 8, -2, 2, 9, 2);
-  batch.clear(-2, 9, -2);
-  batch.clear(2, 9, -2);
-  batch.clear(-2, 9, 2);
-  batch.clear(2, 9, 2);
-  batch.fill('goldBlock', -1, 10, -1, 1, 10, 1);
-  batch.set('glowstone', 0, 11, 0);
-  batch.set('goldBlock', 0, 12, 0);
+  batch.clear(-3, 7, -3);
+  batch.clear(3, 7, -3);
+  batch.clear(-3, 7, 3);
+  batch.clear(3, 7, 3);
+
+  batch.fill('goldBlock', -3, 8, -3, 3, 8, 3);
+  batch.clear(-3, 8, -3);
+  batch.clear(3, 8, -3);
+  batch.clear(-3, 8, 3);
+  batch.clear(3, 8, 3);
+
+  batch.fill('goldBlock', -2, 9, -2, 2, 10, 2);
+  batch.clear(-2, 10, -2);
+  batch.clear(2, 10, -2);
+  batch.clear(-2, 10, 2);
+  batch.clear(2, 10, 2);
+
+  batch.fill('goldBlock', -1, 11, -1, 1, 11, 1);
+  batch.set('glowstone', 0, 12, 0);
+  batch.set('goldBlock', 0, 13, 0);
 }
 
 function buildMasjidVoxels(batch: VoxelBatch): void {
@@ -340,10 +354,10 @@ function buildMasjidVoxels(batch: VoxelBatch): void {
   batch.fill('sandstone', -4, 0, -4, 4, 0, 4);
   batch.fill('quartz', -1, 0, 5, 1, 0, 5);
 
-  // Smooth sandstone sanctuary walls (gy = 1..5)
+  // Bright sandstone sanctuary walls (gy = 1..5)
   batch.hollowWalls('sandstone', -4, 1, -4, 4, 5, 4);
 
-  // Quartz corner accents & top frieze
+  // Quartz corner pilasters & top frieze
   for (let y = 1; y <= 5; y++) {
     for (const cx of [-4, 4]) {
       for (const cz of [-4, 4]) {
@@ -361,7 +375,9 @@ function buildMasjidVoxels(batch: VoxelBatch): void {
   batch.clear(-1, 2, 4);
   batch.clear(1, 1, 4);
   batch.clear(1, 2, 4);
+  batch.set('goldBlock', -1, 4, 4);
   batch.set('goldBlock', 0, 4, 4);
+  batch.set('goldBlock', 1, 4, 4);
   batch.set('glowstone', -2, 2, 4);
   batch.set('glowstone', 2, 2, 4);
 
@@ -377,36 +393,54 @@ function buildMasjidVoxels(batch: VoxelBatch): void {
     batch.set('glowstone', o, 3, -4);
   }
 
-  // Roof deck & stepped Gold Block voxel dome (gy = 6..10)
+  // Roof deck & Larger, Fuller Stepped Gold Block Dome (gy = 6..12)
   batch.fill('sandstone', -4, 6, -4, 4, 6, 4);
   batch.fill('quartz', -3, 6, -3, 3, 6, 3);
-  batch.fill('goldBlock', -2, 7, -2, 2, 8, 2);
-  batch.clear(-2, 8, -2);
-  batch.clear(2, 8, -2);
-  batch.clear(-2, 8, 2);
-  batch.clear(2, 8, 2);
-  batch.fill('goldBlock', -1, 9, -1, 1, 9, 1);
-  batch.set('goldBlock', 0, 10, 0);
+  batch.clear(-3, 6, -3);
+  batch.clear(3, 6, -3);
+  batch.clear(-3, 6, 3);
+  batch.clear(3, 6, 3);
+
+  batch.fill('goldBlock', -3, 7, -3, 3, 7, 3);
+  batch.clear(-3, 7, -3);
+  batch.clear(3, 7, -3);
+  batch.clear(-3, 7, 3);
+  batch.clear(3, 7, 3);
+
+  batch.fill('goldBlock', -2, 8, -2, 2, 9, 2);
+  batch.clear(-2, 9, -2);
+  batch.clear(2, 9, -2);
+  batch.clear(-2, 9, 2);
+  batch.clear(2, 9, 2);
+
+  batch.fill('goldBlock', -1, 10, -1, 1, 10, 1);
+  batch.set('goldBlock', 0, 11, 0);
+  batch.set('goldBlock', 0, 12, 0);
 
   // Tall slender voxel minaret at back-right (gx = 4, gz = -4)
-  for (let y = 1; y <= 11; y++) {
+  for (let y = 1; y <= 9; y++) {
     batch.set('sandstone', 4, y, -4);
   }
-  // Minaret balcony ring at gy = 8
+  // Clear glowing top balcony at gy = 9..11
   for (let dz = -5; dz <= -3; dz++) {
     for (let dx = 3; dx <= 5; dx++) {
       if (dx === 4 && dz === -4) continue;
-      batch.set('quartz', dx, 8, dz);
+      batch.set('quartz', dx, 9, dz);
     }
   }
-  // Glowstone lantern top & golden spire
+  batch.set('glowstone', 3, 10, -4);
+  batch.set('glowstone', 5, 10, -4);
+  batch.set('glowstone', 4, 10, -3);
+  batch.set('glowstone', 4, 10, -5);
   batch.set('glowstone', 4, 10, -4);
-  batch.set('goldBlock', 4, 11, -4);
-  batch.set('goldBlock', 4, 12, -4);
+  batch.set('glowstone', 4, 11, -4);
+  batch.set('quartz', 4, 12, -4);
+  batch.set('goldBlock', 4, 13, -4);
+  batch.set('goldBlock', 4, 14, -4);
 }
 
 function buildRestaurantVoxels(batch: VoxelBatch): void {
-  // Cobblestone foundation & wooden front porch (gx -4..4, gz -3..4)
+  // Cobblestone foundation & oak plank porch (gx -4..4, gz -3..4)
   batch.fill('cobblestone', -4, 0, -3, 4, 0, 3);
   batch.fill('oakPlanks', -4, 0, 4, 4, 0, 4);
 
@@ -445,80 +479,84 @@ function buildRestaurantVoxels(batch: VoxelBatch): void {
   batch.set('glass', 4, 2, -1);
   batch.set('glass', 4, 2, 0);
 
-  // Glowing BBQ Hearth / Smoker Pit on left porch
+  // Glowing BBQ Campfire / Smoker Furnace on left porch
   batch.fill('cobblestone', -4, 1, 3, -2, 1, 3);
   batch.set('glowstone', -3, 1, 3);
   batch.set('glowstone', -3, 2, 3);
   batch.set('cobblestone', -4, 2, 3);
   batch.set('cobblestone', -2, 2, 3);
+  batch.set('stoneBrick', -3, 3, 3);
 
-  // Stepped gable dark oak roof + porch awning
-  batch.fill('darkOakPlanks', -4, 4, -3, 4, 4, 4);
-  batch.fill('darkOakPlanks', -4, 5, -2, 4, 5, 1);
-  batch.fill('oakPlanks', -4, 6, -1, 4, 6, 0);
+  // Pitched stepped dark-oak & oak-plank gable roof with overhanging eaves
+  batch.fill('darkOakPlanks', -5, 4, -4, 5, 4, 4);
+  batch.fill('darkOakPlanks', -5, 5, -2, 5, 5, 2);
+  batch.fill('oakPlanks', -5, 6, -1, 5, 6, 1);
+  batch.fill('oakPlanks', -5, 7, 0, 5, 7, 0);
 
-  // Cobblestone smoker chimney rising on back-right (gx = 3, gz = -2)
-  for (let y = 1; y <= 8; y++) {
+  // Prominent cobblestone smoker chimney rising on back-right (gx = 3, gz = -2)
+  for (let y = 1; y <= 9; y++) {
     batch.set('cobblestone', 3, y, -2);
   }
-  batch.set('stoneBrick', 3, 8, -2);
+  batch.set('stoneBrick', 3, 9, -2);
 }
 
 function buildDojoVoxels(batch: VoxelBatch): void {
-  // Stone brick foundation (gx -3..3, gz -4..2) + stone steps
-  batch.fill('stoneBrick', -3, 0, -4, 3, 0, 2);
-  batch.fill('cobblestone', -1, 0, 3, 1, 0, 3);
+  // Stone brick foundation (gx -3..3, gz -5..1) + stone steps
+  batch.fill('stoneBrick', -3, 0, -5, 3, 0, 1);
+  batch.fill('cobblestone', -1, 0, 2, 1, 0, 3);
 
-  // Tier 1: Quartz & Oak columns (gy = 1..3)
-  batch.hollowWalls('quartz', -3, 1, -4, 3, 3, 2);
+  // Tier 1: Clean White Quartz & Oak columns (gy = 1..3)
+  batch.hollowWalls('quartz', -3, 1, -5, 3, 3, 1);
   for (let y = 1; y <= 3; y++) {
     for (const cx of [-3, 3]) {
-      for (const cz of [-4, 2]) {
+      for (const cz of [-5, 1]) {
         batch.set('oakLog', cx, y, cz);
       }
     }
   }
-  // Open front doorway & paper-lantern glowstone blocks
-  batch.clear(0, 1, 2);
-  batch.clear(0, 2, 2);
-  batch.set('glowstone', -2, 2, 2);
-  batch.set('glowstone', 2, 2, 2);
-  batch.set('glowstone', -3, 2, -1);
-  batch.set('glowstone', 3, 2, -1);
-  batch.set('glowstone', 0, 2, -4);
+  // Open front doorway & warm paper-lantern glowstone blocks
+  batch.clear(0, 1, 1);
+  batch.clear(0, 2, 1);
+  batch.set('glowstone', -2, 2, 1);
+  batch.set('glowstone', 2, 2, 1);
+  batch.set('glowstone', -3, 2, -2);
+  batch.set('glowstone', 3, 2, -2);
+  batch.set('glowstone', 0, 2, -5);
 
-  // Sweeping Red Nether Brick Pagoda Roof 1 (gy = 4..5)
-  batch.fill('netherBrick', -4, 4, -5, 4, 4, 3);
-  // Upturned pagoda corner tips
-  for (const cx of [-4, 4]) {
-    for (const cz of [-5, 3]) {
+  // Sweeping Red Nether Brick Pagoda Roof 1 with wider overhanging eaves (gy = 4..5)
+  batch.fill('netherBrick', -5, 4, -6, 5, 4, 2);
+  batch.fill('netherBrick', -4, 5, -5, 4, 5, 1);
+  // Dramatic upturned pagoda corner tips
+  for (const cx of [-5, 5]) {
+    for (const cz of [-6, 2]) {
       batch.set('netherBrick', cx, 5, cz);
     }
   }
 
   // Tier 2: Upper sanctum (5x5, gy = 5..6)
-  batch.hollowWalls('quartz', -2, 5, -3, 2, 6, 1);
+  batch.hollowWalls('quartz', -2, 5, -4, 2, 6, 0);
   for (let y = 5; y <= 6; y++) {
     for (const cx of [-2, 2]) {
-      for (const cz of [-3, 1]) {
+      for (const cz of [-4, 0]) {
         batch.set('oakLog', cx, y, cz);
       }
     }
   }
-  batch.set('glowstone', 0, 6, 1);
-  batch.set('glowstone', -2, 6, -1);
-  batch.set('glowstone', 2, 6, -1);
+  batch.set('glowstone', 0, 6, 0);
+  batch.set('glowstone', -2, 6, -2);
+  batch.set('glowstone', 2, 6, -2);
 
-  // Sweeping Red Nether Brick Pagoda Roof 2 + Golden Finial (gy = 7..9)
-  batch.fill('netherBrick', -3, 7, -4, 3, 7, 2);
-  for (const cx of [-3, 3]) {
-    for (const cz of [-4, 2]) {
+  // Sweeping Red Nether Brick Pagoda Roof 2 + Golden Finial (gy = 7..11)
+  batch.fill('netherBrick', -4, 7, -5, 4, 7, 1);
+  for (const cx of [-4, 4]) {
+    for (const cz of [-5, 1]) {
       batch.set('netherBrick', cx, 8, cz);
     }
   }
-  batch.fill('netherBrick', -1, 8, -2, 1, 8, 0);
-  batch.set('goldBlock', 0, 9, -1);
-  batch.set('goldBlock', 0, 10, -1);
+  batch.fill('netherBrick', -2, 8, -3, 2, 8, -1);
+  batch.fill('netherBrick', -1, 9, -2, 1, 9, -2);
+  batch.set('goldBlock', 0, 10, -2);
+  batch.set('goldBlock', 0, 11, -2);
 
   // Iconic Crimson Torii Gate in front (gz = 4)
   batch.set('obsidian', -2, 0, 4);
@@ -531,13 +569,16 @@ function buildDojoVoxels(batch: VoxelBatch): void {
   for (let x = -2; x <= 2; x++) {
     batch.set('netherBrick', x, 3, 4);
   }
-  // Sweeping top lintel
+  // Wide sweeping top lintel with upturned tips
   for (let x = -3; x <= 3; x++) {
     batch.set('netherBrick', x, 4, 4);
   }
+  batch.set('netherBrick', -4, 5, 4);
   batch.set('netherBrick', -3, 5, 4);
   batch.set('netherBrick', 3, 5, 4);
-  batch.set('glowstone', 0, 4, 4);
+  batch.set('netherBrick', 4, 5, 4);
+  batch.set('goldBlock', 0, 4, 4);
+  batch.set('glowstone', 0, 3, 4);
 }
 
 function buildGymVoxels(batch: VoxelBatch): void {
@@ -555,9 +596,9 @@ function buildGymVoxels(batch: VoxelBatch): void {
     }
   }
 
-  // Huge front glass-pane windows (+Z) + overhead glowstone strip
+  // Bright full glass-pane front wall (+Z)
   for (let y = 1; y <= 3; y++) {
-    for (let x = -2; x <= 2; x++) {
+    for (let x = -3; x <= 3; x++) {
       batch.set('glass', x, y, 3);
     }
   }
@@ -581,18 +622,18 @@ function buildGymVoxels(batch: VoxelBatch): void {
   batch.fill('ironBlock', -4, 5, -3, 4, 5, 3);
   batch.hollowWalls('obsidian', -4, 5, -3, 4, 5, 3);
 
-  // Giant Blocky Iron & Obsidian Voxel Barbell mounted on the roof! (gy = 6..8)
+  // Bold Iron & Obsidian Voxel Barbell mounted on the roof! (gy = 6..8)
   batch.set('ironBlock', -2, 6, 0);
   batch.set('ironBlock', 2, 6, 0);
   // Barbell shaft
   for (let x = -4; x <= 4; x++) {
     batch.set('ironBlock', x, 7, 0);
   }
-  // Massive 3x3 obsidian weight plates at x = -3 and x = +3
+  // Bold 3x3 obsidian weight plates with iron hubs at x = -3 and x = +3
   for (const wx of [-3, 3]) {
     for (let y = 6; y <= 8; y++) {
       for (let z = -1; z <= 1; z++) {
-        batch.set('obsidian', wx, y, z);
+        batch.set(y === 7 && z === 0 ? 'ironBlock' : 'obsidian', wx, y, z);
       }
     }
   }
@@ -615,44 +656,44 @@ interface MoodPalette {
 
 const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
   day: {
-    skyHex: 0x78b6ff,
-    fogHex: 0xa2ccff,
-    sunColorHex: 0xfff5c0,
-    sunIntensity: 1.55,
-    sunPos: [26, 36, -18],
-    hemiSkyHex: 0xc8e4ff,
-    hemiGroundHex: 0x5c7548,
+    skyHex: 0x78a7ff,
+    fogHex: 0x78a7ff,
+    sunColorHex: 0xfff8e2,
+    sunIntensity: 1.45,
+    sunPos: [26, 38, 20],
+    hemiSkyHex: 0xcbe4ff,
+    hemiGroundHex: 0x5c7848,
     hemiIntensity: 0.95,
-    glowIntensity: 0.65,
+    glowIntensity: 0.72,
     starOpacity: 0.0,
     showSun: true,
     showMoon: false,
   },
   dusk: {
-    skyHex: 0xd86b43,
-    fogHex: 0xc97458,
-    sunColorHex: 0xffac52,
-    sunIntensity: 1.35,
-    sunPos: [34, 12, -26],
-    hemiSkyHex: 0xffb782,
-    hemiGroundHex: 0x48353c,
-    hemiIntensity: 0.72,
-    glowIntensity: 1.2,
+    skyHex: 0xe8884f,
+    fogHex: 0xe8884f,
+    sunColorHex: 0xffb25e,
+    sunIntensity: 1.3,
+    sunPos: [34, 14, 18],
+    hemiSkyHex: 0xffc08c,
+    hemiGroundHex: 0x4d353a,
+    hemiIntensity: 0.78,
+    glowIntensity: 1.25,
     starOpacity: 0.28,
     showSun: true,
     showMoon: false,
   },
   night: {
-    skyHex: 0x0b1021,
-    fogHex: 0x0e1529,
+    skyHex: 0x060918,
+    fogHex: 0x060918,
     sunColorHex: 0x99b8ff,
-    sunIntensity: 0.82,
-    sunPos: [-24, 30, -20],
-    hemiSkyHex: 0x3b5284,
+    sunIntensity: 0.85,
+    sunPos: [-24, 32, 18],
+    hemiSkyHex: 0x3b548a,
     hemiGroundHex: 0x161d2e,
-    hemiIntensity: 0.64,
-    glowIntensity: 1.65,
-    starOpacity: 0.95,
+    hemiIntensity: 0.68,
+    glowIntensity: 1.7,
+    starOpacity: 1.0,
     showSun: false,
     showMoon: true,
   },
@@ -729,7 +770,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const skyColor = new THREE.Color(initPalette.skyHex);
   const fogColor = new THREE.Color(initPalette.fogHex);
   scene.background = skyColor;
-  const fog = new THREE.Fog(fogColor.getHex(), 56, 170);
+  const fog = new THREE.Fog(fogColor.getHex(), 85, 220);
   scene.fog = fog;
 
   const hemiLight = new THREE.HemisphereLight(
@@ -745,7 +786,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   sunLight.shadow.mapSize.set(1024, 1024);
   sunLight.shadow.camera.near = 4;
   sunLight.shadow.camera.far = 90;
-  const shadowExtent = 16;
+  const shadowExtent = 18;
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
@@ -754,41 +795,40 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   sunLight.shadow.normalBias = 0.03;
   root.add(sunLight);
 
-  const fillLight = new THREE.DirectionalLight(0xc4dcff, 0.35);
-  fillLight.position.set(-18, 14, 22);
+  const fillLight = new THREE.DirectionalLight(0xc8e0ff, 0.28);
+  fillLight.position.set(-22, 16, -18);
   root.add(fillLight);
 
-  // ---- Stepped Voxel Island, Pathways, Fountains & Trees ----
+  // ---- 3-Block Tall Tiered Voxel Island, Pier, Pathways, Fountains & Trees ----
   const islandGroup = new THREE.Group();
   islandGroup.name = 'MinecraftIsland';
   root.add(islandGroup);
 
   const islandBatch = new VoxelBatch();
-  const R_OUTER = 26.6;
-  const R_INNER = 24.8;
+  const R_PLATEAU = 24.8;
+  const R_OUTER_LEDGE = 26.5;
 
   for (let gz = -27; gz <= 27; gz++) {
     for (let gx = -27; gx <= 27; gx++) {
       const r = Math.hypot(gx, gz);
-      if (r > R_OUTER + 0.5) continue;
+      if (r > R_OUTER_LEDGE + 0.4) continue;
 
-      if (r <= R_OUTER) {
-        if (r >= R_INNER) {
-          // Outer Citadel retaining wall (stone brick & sandstone)
-          islandBatch.set('stoneBrick', gx, -3, gz);
-          islandBatch.set('stoneBrick', gx, -2, gz);
-          islandBatch.set('sandstone', gx, -1, gz);
-          if ((Math.abs(gx) + Math.abs(gz)) % 5 === 0) {
-            islandBatch.set('stoneBrick', gx, 0, gz);
-          }
-        } else {
-          // Grass plaza surface (top face at y = 0)
-          islandBatch.set('grass', gx, -1, gz);
-          if (r >= 21.5) {
-            islandBatch.set('dirt', gx, -2, gz);
-            islandBatch.set('stoneBrick', gx, -3, gz);
-          }
+      // Subtle organic voxel edge jitter on the outermost cliff rim
+      const edgeNoise = ((Math.abs(gx * 7 + gz * 13) % 5) - 2) * 0.22;
+      if (r <= R_PLATEAU + edgeNoise * 0.6) {
+        // Top vibrant grass surface (gy = -1, top face at y = 0)
+        islandBatch.set('grass', gx, -1, gz);
+        if (r >= 21.6) {
+          // 1-block dirt layer + 2-block cobblestone/stone-brick cliff dipping into ocean
+          islandBatch.set('dirt', gx, -2, gz);
+          islandBatch.set((gx + gz) % 3 === 0 ? 'cobblestone' : 'stoneBrick', gx, -3, gz);
+          islandBatch.set((gx + gz) % 2 === 0 ? 'cobblestone' : 'stoneBrick', gx, -4, gz);
         }
+      } else if (r <= R_OUTER_LEDGE + edgeNoise) {
+        // Stepped lower rocky shore ledge rising out of the water
+        islandBatch.set('cobblestone', gx, -2, gz);
+        islandBatch.set((gx + gz) % 2 === 0 ? 'stoneBrick' : 'cobblestone', gx, -3, gz);
+        islandBatch.set('cobblestone', gx, -4, gz);
       }
     }
   }
@@ -805,7 +845,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
           }
         }
       }
-      // Courtyard cobblestone pad around each outer building (5x5)
+      // Courtyard cobblestone pad around each outer building (9x9)
       for (let dz = -4; dz <= 4; dz++) {
         for (let dx = -4; dx <= 4; dx++) {
           if (Math.abs(dx) === 4 || Math.abs(dz) === 4) {
@@ -814,6 +854,41 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
             islandBatch.set('cobblestone', sx * 12 + dx, -1, sz * 12 + dz);
           }
         }
+      }
+    }
+  }
+
+  // Front promenade path & Oak Wood Pier/Dock (+Z front edge)
+  for (let gz = 12; gz <= 24; gz++) {
+    for (let gx = -1; gx <= 1; gx++) {
+      islandBatch.set('cobblestone', gx, -1, gz);
+    }
+  }
+  // Pathway lantern posts near pier entrance
+  for (const lx of [-2, 2]) {
+    islandBatch.set('oakLog', lx, 0, 22);
+    islandBatch.set('glowstone', lx, 1, 22);
+  }
+  // Pier planks extending over the water (gx = -2..2, gz = 25..31, gy = -2)
+  for (let gz = 25; gz <= 31; gz++) {
+    for (let gx = -2; gx <= 2; gx++) {
+      islandBatch.set('oakPlanks', gx, -2, gz);
+    }
+  }
+  // Step down onto the pier at gz = 25
+  for (let gx = -1; gx <= 1; gx++) {
+    islandBatch.set('stoneBrick', gx, -2, 24);
+  }
+  // Pier support pilings dipping into water + glowing corner post lanterns
+  for (const px of [-2, 2]) {
+    for (const pz of [26, 28, 31]) {
+      islandBatch.set('oakLog', px, -4, pz);
+      islandBatch.set('oakLog', px, -3, pz);
+      islandBatch.set('oakLog', px, -2, pz);
+      if (pz === 26 || pz === 31) {
+        islandBatch.set('oakLog', px, -1, pz);
+        islandBatch.set('oakLog', px, 0, pz);
+        islandBatch.set('glowstone', px, 1, pz);
       }
     }
   }
@@ -839,9 +914,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     addOakTree(islandBatch, tx, tz);
   }
 
-  // Minecraft 1.20 Cherry Blossom Trees beside the Dojo (SW: -12, +12)
+  // Lush Minecraft 1.20 Cherry Blossom Trees beside the Dojo (SW: -12, +12)
   addCherryTree(islandBatch, -19, 10);
   addCherryTree(islandBatch, -10, 19);
+  addCherryTree(islandBatch, -18, 15);
 
   islandBatch.flush(islandGroup, sharedBoxGeo, blockMaterials, {
     castShadow: true,
@@ -866,17 +942,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     receiveShadow: true,
   });
 
-  // ---- Surrounding Pixelated Minecraft Water Plane ----
-  const oceanGeo = trackGeo(new THREE.PlaneGeometry(340, 340));
+  // ---- Surrounding Pixelated Minecraft Ocean Plane ----
+  const oceanGeo = trackGeo(new THREE.PlaneGeometry(360, 360));
   oceanGeo.rotateX(-Math.PI / 2);
-  textures.water.repeat.set(84, 84);
+  textures.water.repeat.set(88, 88);
   const oceanMat = trackMat(
     new THREE.MeshLambertMaterial({
       map: textures.water,
     })
   );
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
-  oceanMesh.position.y = -0.68;
+  oceanMesh.position.y = -1.30;
   oceanMesh.receiveShadow = true;
   root.add(oceanMesh);
 
@@ -891,25 +967,25 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     speed: number;
   }
   const cloudClusters: CloudCluster[] = [
-    { x: -34, y: 33.5, z: -26, sx: 6.4, sy: 1.0, sz: 3.6, speed: 0.42 },
-    { x: -32, y: 33.5, z: -23.5, sx: 4.8, sy: 1.0, sz: 3.2, speed: 0.42 },
-    { x: -12, y: 34.5, z: -38, sx: 8.2, sy: 1.0, sz: 4.4, speed: 0.36 },
-    { x: 18, y: 33.0, z: -30, sx: 6.4, sy: 1.0, sz: 3.6, speed: 0.45 },
-    { x: 20, y: 33.0, z: -27.5, sx: 3.6, sy: 1.0, sz: 2.6, speed: 0.45 },
-    { x: 38, y: 34.2, z: -12, sx: 7.4, sy: 1.0, sz: 4.0, speed: 0.38 },
-    { x: -42, y: 33.8, z: 6, sx: 6.6, sy: 1.0, sz: 3.6, speed: 0.4 },
-    { x: -16, y: 35.0, z: 24, sx: 7.8, sy: 1.0, sz: 4.4, speed: 0.34 },
-    { x: -13, y: 35.0, z: 27, sx: 4.2, sy: 1.0, sz: 2.8, speed: 0.34 },
-    { x: 14, y: 33.6, z: 28, sx: 6.6, sy: 1.0, sz: 3.8, speed: 0.41 },
-    { x: 36, y: 34.6, z: 18, sx: 5.8, sy: 1.0, sz: 3.6, speed: 0.39 },
-    { x: 2, y: 35.5, z: -18, sx: 5.8, sy: 1.0, sz: 3.2, speed: 0.37 },
+    { x: -34, y: 34.5, z: -26, sx: 6.4, sy: 1.0, sz: 3.6, speed: 0.42 },
+    { x: -32, y: 34.5, z: -23.5, sx: 4.8, sy: 1.0, sz: 3.2, speed: 0.42 },
+    { x: -12, y: 35.5, z: -38, sx: 8.2, sy: 1.0, sz: 4.4, speed: 0.36 },
+    { x: 18, y: 34.0, z: -30, sx: 6.4, sy: 1.0, sz: 3.6, speed: 0.45 },
+    { x: 20, y: 34.0, z: -27.5, sx: 3.6, sy: 1.0, sz: 2.6, speed: 0.45 },
+    { x: 38, y: 35.2, z: -12, sx: 7.4, sy: 1.0, sz: 4.0, speed: 0.38 },
+    { x: -42, y: 34.8, z: 6, sx: 6.6, sy: 1.0, sz: 3.6, speed: 0.4 },
+    { x: -16, y: 36.2, z: 24, sx: 7.8, sy: 1.0, sz: 4.4, speed: 0.34 },
+    { x: -13, y: 36.2, z: 27, sx: 4.2, sy: 1.0, sz: 2.8, speed: 0.34 },
+    { x: 14, y: 34.6, z: 28, sx: 6.6, sy: 1.0, sz: 3.8, speed: 0.41 },
+    { x: 36, y: 35.8, z: 18, sx: 5.8, sy: 1.0, sz: 3.6, speed: 0.39 },
+    { x: 2, y: 36.8, z: -18, sx: 5.8, sy: 1.0, sz: 3.2, speed: 0.37 },
   ];
   const cloudUnitGeo = trackGeo(new THREE.BoxGeometry(1, 1, 1));
   const cloudMat = trackMat(
     new THREE.MeshLambertMaterial({
-      color: 0xeaf2ff,
+      color: 0xf2f7ff,
       transparent: true,
-      opacity: 0.86,
+      opacity: 0.85,
       fog: false,
     })
   );
@@ -1035,12 +1111,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   // ---- Town Hall Minecraft Beacon Beam ----
   const beaconGroup = new THREE.Group();
-  beaconGroup.position.set(0, 12.2 * S, 0);
+  beaconGroup.position.set(0, 13.4 * S, 0);
   const beaconCoreMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xa6f9ff,
+      color: 0xffffff,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.38,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
@@ -1048,19 +1124,19 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   );
   const beaconAuraMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffe484,
+      color: 0x9af6ff,
       transparent: true,
-      opacity: 0.24,
+      opacity: 0.38,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       fog: false,
     })
   );
-  const beaconCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 13.0, 0.18)), beaconCoreMat);
-  beaconCore.position.y = 6.5;
+  const beaconCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 14.0, 0.18)), beaconCoreMat);
+  beaconCore.position.y = 7.0;
   beaconCore.userData.buildingId = 'townhall';
-  const beaconAura = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.36, 13.0, 0.36)), beaconAuraMat);
-  beaconAura.position.y = 6.5;
+  const beaconAura = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 14.0, 0.38)), beaconAuraMat);
+  beaconAura.position.y = 7.0;
   beaconAura.userData.buildingId = 'townhall';
   beaconGroup.add(beaconCore, beaconAura);
   buildingGroups.townhall.add(beaconGroup);
@@ -1070,9 +1146,9 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const smokeGeo = trackGeo(new THREE.BoxGeometry(0.22, 0.22, 0.22));
   const smokeMat = trackMat(
     new THREE.MeshLambertMaterial({
-      color: 0xd9dee6,
+      color: 0xe2e6ed,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.54,
       depthWrite: false,
     })
   );
@@ -1108,7 +1184,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const updateSmoke = (elapsed: number, reducedMotion: boolean) => {
     const t = reducedMotion ? 0.5 : elapsed;
     const baseX = 3 * S;
-    const baseY = 8.7 * S;
+    const baseY = 9.7 * S;
     const baseZ = -2 * S;
     for (let i = 0; i < smokeCount; i++) {
       const phase = i / smokeCount;
@@ -1189,9 +1265,9 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.4);
       beaconGroup.rotation.y = elapsed * 0.7;
-      beaconCoreMat.opacity = 0.55 + pulse * 0.25;
-      beaconAuraMat.opacity = 0.18 + pulse * 0.14;
-      beaconAura.scale.set(1 + pulse * 0.16, 1, 1 + pulse * 0.16);
+      beaconCoreMat.opacity = 0.33 + pulse * 0.10;
+      beaconAuraMat.opacity = 0.32 + pulse * 0.10;
+      beaconAura.scale.set(1 + pulse * 0.08, 1, 1 + pulse * 0.08);
     }
   };
 

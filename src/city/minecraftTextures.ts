@@ -78,14 +78,14 @@ function createPixelTexture(
 }
 
 function drawDirtPixels(ctx: CanvasRenderingContext2D, rng: () => number, startY = 0): void {
-  const dirtPalette = ['#866043', '#7a563b', '#936a4a', '#6c4b32', '#8e6748'] as const;
+  const dirtPalette = ['#866043', '#6f4e35', '#966d4d', '#7c583c'] as const;
   for (let y = startY; y < SIZE; y++) {
     for (let x = 0; x < SIZE; x++) {
       const r = rng();
-      if (r < 0.08) {
-        px(ctx, x, y, '#5b3e28'); // dark pebble
-      } else if (r > 0.93) {
-        px(ctx, x, y, '#a47d5a'); // warm sand fleck
+      if (r < 0.09) {
+        px(ctx, x, y, '#543925'); // dark pebble
+      } else if (r > 0.92) {
+        px(ctx, x, y, '#a67d5a'); // warm highlight fleck
       } else {
         px(ctx, x, y, pick(rng, dirtPalette));
       }
@@ -95,10 +95,15 @@ function drawDirtPixels(ctx: CanvasRenderingContext2D, rng: () => number, startY
 
 export function createMinecraftTextures(): MinecraftTextures {
   const grassTop = createPixelTexture(10101, (ctx, rng) => {
-    const greens = ['#6ab042', '#75bc4b', '#5ea138', '#7ec752', '#529330'] as const;
+    const greens = ['#5db836', '#6dc742', '#4ea32c', '#76cf4b'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
-        px(ctx, x, y, pick(rng, greens));
+        const r = rng();
+        if (r < 0.07) {
+          px(ctx, x, y, '#459425');
+        } else {
+          px(ctx, x, y, pick(rng, greens));
+        }
       }
     }
   });
@@ -109,13 +114,15 @@ export function createMinecraftTextures(): MinecraftTextures {
 
   const grassSide = createPixelTexture(10303, (ctx, rng) => {
     drawDirtPixels(ctx, rng, 0);
-    const grassColors = ['#6ab042', '#79c04e', '#5ca037'] as const;
-    const overhangHeights = [3, 4, 3, 2, 3, 4, 4, 3, 2, 3, 4, 3, 3, 4, 2, 3];
+    const grassColors = ['#5db836', '#6dc742', '#52ab2e'] as const;
+    const overhangHeights = [3, 4, 5, 4, 3, 4, 5, 4, 3, 3, 4, 5, 4, 3, 4, 3];
     for (let x = 0; x < SIZE; x++) {
       const h = overhangHeights[x];
       for (let y = 0; y < h; y++) {
         if (y === h - 1) {
-          px(ctx, x, y, '#4a852b');
+          px(ctx, x, y, '#4a9c28');
+        } else if (y === 0) {
+          px(ctx, x, y, rng() > 0.45 ? '#6dc742' : '#5db836');
         } else {
           px(ctx, x, y, pick(rng, grassColors));
         }
@@ -124,7 +131,7 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const stoneBrick = createPixelTexture(10404, (ctx, rng) => {
-    const stoneTones = ['#7c7c7c', '#858585', '#747474', '#8d8d8d'] as const;
+    const stoneTones = ['#8a8f96', '#737880', '#9fa4ab', '#80858c'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         const isMortar =
@@ -133,14 +140,14 @@ export function createMinecraftTextures(): MinecraftTextures {
           (y < 8 && x === 0) ||
           (y >= 8 && x === 8);
         if (isMortar) {
-          px(ctx, x, y, '#525252');
+          px(ctx, x, y, '#52575e');
         } else if (
           y === 1 ||
           y === 9 ||
           (y < 8 && x === 1) ||
           (y >= 8 && x === 9)
         ) {
-          px(ctx, x, y, '#9b9b9b'); // crisp top/left highlight
+          px(ctx, x, y, '#aeb3ba'); // crisp top/left highlight
         } else {
           px(ctx, x, y, pick(rng, stoneTones));
         }
@@ -149,14 +156,12 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const cobblestone = createPixelTexture(10505, (ctx, rng) => {
-    // Base stone fill
-    const tones = ['#848484', '#767676', '#929292', '#6b6b6b'] as const;
+    const tones = ['#8a8f96', '#737880', '#9fa4ab', '#7c8189'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         px(ctx, x, y, pick(rng, tones));
       }
     }
-    // Chunky pixel mortar borders between cobbles
     const mortar: [number, number][] = [
       [0, 0], [1, 0], [2, 0], [5, 0], [6, 0], [11, 0], [12, 0],
       [3, 1], [7, 1], [13, 1],
@@ -170,23 +175,32 @@ export function createMinecraftTextures(): MinecraftTextures {
       [0, 15], [1, 15], [6, 15], [7, 15], [11, 15], [12, 15],
     ];
     for (const [mx, my] of mortar) {
-      px(ctx, mx, my, '#4f4f4f');
-      if (my + 1 < SIZE && rng() > 0.35) {
-        px(ctx, mx, my + 1, '#a0a0a0');
+      px(ctx, mx, my, '#52575e');
+      if (my + 1 < SIZE && rng() > 0.3) {
+        px(ctx, mx, my + 1, '#aeb3ba');
       }
     }
   });
 
   const sandstone = createPixelTexture(10606, (ctx, rng) => {
-    const warmSand = ['#dfd1a3', '#d6c593', '#e7daae', '#cbb884'] as const;
+    const warmSand = ['#e8daab', '#dfd09b', '#d4c28b', '#efe3b8'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
-        if (y === 0 || y === 8) {
-          px(ctx, x, y, '#bca774');
-        } else if (y === 1 || y === 9) {
-          px(ctx, x, y, '#ede2ba');
-        } else if ((y < 8 && x === 0) || (y >= 8 && x === 8)) {
-          px(ctx, x, y, '#c2ae7a');
+        if (y === 0 || y === 4 || y === 15) {
+          px(ctx, x, y, '#c4b078'); // horizontal carved top-band & base seam
+        } else if (y === 1) {
+          px(ctx, x, y, '#f4ebd0');
+        } else if (y === 2 || y === 3) {
+          // Carved horizontal frieze block motif
+          if (x % 4 === 0) {
+            px(ctx, x, y, '#c4b078');
+          } else if (y === 2 && x % 4 === 1) {
+            px(ctx, x, y, '#f4ebd0');
+          } else {
+            px(ctx, x, y, '#dfd09b');
+          }
+        } else if (y === 5) {
+          px(ctx, x, y, '#f2e8c9');
         } else {
           px(ctx, x, y, pick(rng, warmSand));
         }
@@ -195,15 +209,15 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const quartz = createPixelTexture(10707, (ctx, rng) => {
-    const whites = ['#edeae2', '#f1eee7', '#e7e2d8'] as const;
+    const whites = ['#f2efe8', '#e6e1d8', '#f6f3ed'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         if (x === 0 || y === 0) {
-          px(ctx, x, y, '#f8f6f0');
+          px(ctx, x, y, '#fbf9f5');
         } else if (x === SIZE - 1 || y === SIZE - 1) {
-          px(ctx, x, y, '#d5cec0');
+          px(ctx, x, y, '#d4cdc0');
         } else if (y === 8 && x > 1 && x < 14) {
-          px(ctx, x, y, '#dfd9cc');
+          px(ctx, x, y, '#dcd6ca');
         } else {
           px(ctx, x, y, pick(rng, whites));
         }
@@ -212,16 +226,16 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const oakPlanks = createPixelTexture(10808, (ctx, rng) => {
-    const wood = ['#b88f54', '#ac8349', '#c3995d', '#a0783f'] as const;
+    const wood = ['#b88850', '#a57641', '#c6965c'] as const;
     for (let y = 0; y < SIZE; y++) {
       const rowInPlank = y % 4;
       const plankIdx = Math.floor(y / 4);
       const jointX = (plankIdx * 5 + 3) % SIZE;
       for (let x = 0; x < SIZE; x++) {
         if (rowInPlank === 3 || x === jointX) {
-          px(ctx, x, y, '#73532b');
+          px(ctx, x, y, '#734f27');
         } else if (rowInPlank === 0) {
-          px(ctx, x, y, '#caa165');
+          px(ctx, x, y, '#d4a66c');
         } else {
           px(ctx, x, y, pick(rng, wood));
         }
@@ -230,16 +244,16 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const darkOakPlanks = createPixelTexture(10909, (ctx, rng) => {
-    const darkWood = ['#4b321c', '#432c17', '#553a22', '#3c2613'] as const;
+    const darkWood = ['#4b311b', '#3d2614', '#5a3c22'] as const;
     for (let y = 0; y < SIZE; y++) {
       const rowInPlank = y % 4;
       const plankIdx = Math.floor(y / 4);
       const jointX = (plankIdx * 6 + 2) % SIZE;
       for (let x = 0; x < SIZE; x++) {
         if (rowInPlank === 3 || x === jointX) {
-          px(ctx, x, y, '#291a0d');
+          px(ctx, x, y, '#241509');
         } else if (rowInPlank === 0) {
-          px(ctx, x, y, '#5e4126');
+          px(ctx, x, y, '#664528');
         } else {
           px(ctx, x, y, pick(rng, darkWood));
         }
@@ -248,15 +262,15 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const oakLog = createPixelTexture(11010, (ctx, rng) => {
-    const barkCols = ['#6a4e2e', '#563e23', '#775835', '#46321b', '#624729'];
+    const barkCols = ['#6e4d29', '#593d1f', '#7c5933', '#493118', '#654625'];
     for (let x = 0; x < SIZE; x++) {
       const colBase = barkCols[x % barkCols.length];
       for (let y = 0; y < SIZE; y++) {
         const r = rng();
         if (r < 0.2) {
-          px(ctx, x, y, '#3f2c17');
+          px(ctx, x, y, '#3b2713');
         } else if (r > 0.85) {
-          px(ctx, x, y, '#7e5f3a');
+          px(ctx, x, y, '#8a663d');
         } else {
           px(ctx, x, y, colBase);
         }
@@ -265,15 +279,15 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const oakLeaves = createPixelTexture(11111, (ctx, rng) => {
-    const leafTones = ['#4b8f29', '#5ca636', '#3d7920', '#6bb742', '#2c5a16'] as const;
+    const leafTones = ['#3f9428', '#2f7a1e', '#52ad36', '#469e2d'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         const cluster = ((x >> 1) + (y >> 1)) % 2 === 0;
         const r = rng();
-        if (r < 0.16) {
-          px(ctx, x, y, '#244b11');
-        } else if (cluster && r > 0.55) {
-          px(ctx, x, y, '#72c247');
+        if (r < 0.14) {
+          px(ctx, x, y, '#225914');
+        } else if (cluster && r > 0.56) {
+          px(ctx, x, y, '#61bf42');
         } else {
           px(ctx, x, y, pick(rng, leafTones));
         }
@@ -282,14 +296,14 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const cherryLeaves = createPixelTexture(11212, (ctx, rng) => {
-    const petals = ['#f3b0cb', '#f7c7dc', '#e58eb3', '#d4719c', '#fde3ef'] as const;
+    const petals = ['#f7a8c8', '#f28ab5', '#ffc2db', '#e572a1'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         const r = rng();
-        if (r < 0.11) {
-          px(ctx, x, y, '#9d4c71'); // deep blossom shadow
+        if (r < 0.1) {
+          px(ctx, x, y, '#c25282'); // blossom shadow
         } else if (r > 0.84) {
-          px(ctx, x, y, '#fff0f7'); // crisp bright petal glint
+          px(ctx, x, y, '#ffdeec'); // crisp bright petal glint
         } else {
           px(ctx, x, y, pick(rng, petals));
         }
@@ -298,19 +312,19 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const goldBlock = createPixelTexture(11313, (ctx, rng) => {
-    const golds = ['#ffd83d', '#f6c229', '#ffe566', '#ebb01e'] as const;
+    const golds = ['#ffd83d', '#f5bc1d', '#ffe55c'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         if (x === 0 || y === 0) {
-          px(ctx, x, y, '#fff58f');
+          px(ctx, x, y, '#fff08a'); // top-left pixel shine
         } else if (x === SIZE - 1 || y === SIZE - 1) {
-          px(ctx, x, y, '#c98712');
-        } else if (x === 1 || y === 1) {
-          px(ctx, x, y, '#ffe970');
+          px(ctx, x, y, '#d99612'); // bottom-right bevel
+        } else if ((x === 1 && y < SIZE - 1) || (y === 1 && x < SIZE - 1)) {
+          px(ctx, x, y, '#fff08a');
         } else if (x === SIZE - 2 || y === SIZE - 2) {
-          px(ctx, x, y, '#e09d18');
-        } else if ((x + y >= 11 && x + y <= 14) && x > 2 && x < 13) {
-          px(ctx, x, y, '#fff6a8'); // diagonal metallic shimmer
+          px(ctx, x, y, '#e3a114');
+        } else if (x + y >= 11 && x + y <= 14 && x > 2 && x < 13) {
+          px(ctx, x, y, '#fff39e'); // diagonal metallic shine
         } else {
           px(ctx, x, y, pick(rng, golds));
         }
@@ -319,18 +333,18 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const ironBlock = createPixelTexture(11414, (ctx, rng) => {
-    const irons = ['#d9d9d9', '#e3e3e3', '#cfcfcf'] as const;
+    const irons = ['#dde1e6', '#e6eaee', '#d2d7dd'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         if (x === 0 || y === 0) {
-          px(ctx, x, y, '#f4f4f4');
+          px(ctx, x, y, '#f8fafc');
         } else if (x === SIZE - 1 || y === SIZE - 1) {
-          px(ctx, x, y, '#a8a8a8');
+          px(ctx, x, y, '#a5acb5');
         } else if (
           ((x === 2 || x === 13) && y >= 2 && y <= 13) ||
           ((y === 2 || y === 13) && x >= 2 && x <= 13)
         ) {
-          px(ctx, x, y, '#c2c2c2'); // classic Minecraft iron inner panel seam
+          px(ctx, x, y, '#c0c6cf'); // classic Minecraft iron inner panel seam
         } else {
           px(ctx, x, y, pick(rng, irons));
         }
@@ -339,13 +353,15 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const netherBrick = createPixelTexture(11515, (ctx, rng) => {
-    const bricks = ['#471d23', '#52232a', '#3d181e', '#5c2830'] as const;
+    const bricks = ['#6e1d23', '#571419', '#85262d', '#782027'] as const;
     for (let y = 0; y < SIZE; y++) {
       const row = y % 4;
       const offset = (Math.floor(y / 4) % 2) * 4;
       for (let x = 0; x < SIZE; x++) {
         if (row === 0 || (x + offset) % 8 === 0) {
-          px(ctx, x, y, '#270f13');
+          px(ctx, x, y, '#380b0f');
+        } else if (row === 1) {
+          px(ctx, x, y, '#8f2b33');
         } else {
           px(ctx, x, y, pick(rng, bricks));
         }
@@ -354,14 +370,14 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const obsidian = createPixelTexture(11616, (ctx, rng) => {
-    const darks = ['#140f1e', '#1c142b', '#0d0914', '#261a3b'] as const;
+    const darks = ['#171124', '#211833', '#0f0a17', '#2b1e42'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         const r = rng();
-        if (r > 0.88) {
-          px(ctx, x, y, '#3f2963'); // purple crystalline fleck
+        if (r > 0.87) {
+          px(ctx, x, y, '#4a3175'); // purple crystalline fleck
         } else if (r < 0.14) {
-          px(ctx, x, y, '#09060e');
+          px(ctx, x, y, '#0a0710');
         } else {
           px(ctx, x, y, pick(rng, darks));
         }
@@ -371,14 +387,14 @@ export function createMinecraftTextures(): MinecraftTextures {
 
   const glass = createPixelTexture(11717, (ctx) => {
     ctx.clearRect(0, 0, SIZE, SIZE);
-    ctx.fillStyle = 'rgba(154, 218, 246, 0.34)';
+    ctx.fillStyle = 'rgba(182, 236, 255, 0.30)';
     ctx.fillRect(1, 1, SIZE - 2, SIZE - 2);
-    // Crisp glass border frame
+    // Crisp pale cyan glass border frame
     for (let i = 0; i < SIZE; i++) {
-      px(ctx, i, 0, '#c6ecfb');
-      px(ctx, i, SIZE - 1, '#98d6f0');
-      px(ctx, 0, i, '#c6ecfb');
-      px(ctx, SIZE - 1, i, '#98d6f0');
+      px(ctx, i, 0, '#c9f0ff');
+      px(ctx, i, SIZE - 1, '#a3dcf2');
+      px(ctx, 0, i, '#c9f0ff');
+      px(ctx, SIZE - 1, i, '#a3dcf2');
     }
     // Classic diagonal white glints
     const glints: [number, number][] = [
@@ -392,15 +408,15 @@ export function createMinecraftTextures(): MinecraftTextures {
   });
 
   const glowstone = createPixelTexture(11818, (ctx, rng) => {
-    const amber = ['#f7b83c', '#ffcf56', '#e08922', '#fff099', '#c26918'] as const;
+    const amber = ['#ffd559', '#ffae2b', '#fff2a6', '#f29b1d'] as const;
     for (let y = 0; y < SIZE; y++) {
       for (let x = 0; x < SIZE; x++) {
         if (x === 0 || y === 0 || x === SIZE - 1 || y === SIZE - 1) {
-          px(ctx, x, y, '#b55e14');
-        } else if ((x % 5 === 0 || y % 5 === 0) && rng() > 0.35) {
-          px(ctx, x, y, '#c96f1a');
-        } else if (rng() > 0.72) {
-          px(ctx, x, y, '#fff3ab');
+          px(ctx, x, y, '#cc7718');
+        } else if ((x % 5 === 0 || y % 5 === 0) && rng() > 0.4) {
+          px(ctx, x, y, '#e0891e');
+        } else if (rng() > 0.68) {
+          px(ctx, x, y, '#fff2a6');
         } else {
           px(ctx, x, y, pick(rng, amber));
         }
@@ -411,11 +427,15 @@ export function createMinecraftTextures(): MinecraftTextures {
   const water = createPixelTexture(
     11919,
     (ctx, rng) => {
-      const blues = ['#2b6ee0', '#3379ec', '#2561ca', '#3d86f7'] as const;
+      const blues = ['#2b74e4', '#3683f2', '#2465cc'] as const;
       for (let y = 0; y < SIZE; y++) {
         for (let x = 0; x < SIZE; x++) {
-          const ripple = (x + y * 2) % 8 === 0 && rng() > 0.35;
-          px(ctx, x, y, ripple ? '#63abff' : pick(rng, blues));
+          // Clean subtle horizontal wave highlights instead of noisy checkerboard
+          const waveBand =
+            (y === 3 && x >= 2 && x <= 5) ||
+            (y === 8 && x >= 9 && x <= 13) ||
+            (y === 13 && x >= 4 && x <= 7);
+          px(ctx, x, y, waveBand ? '#5da3ff' : pick(rng, blues));
         }
       }
     },

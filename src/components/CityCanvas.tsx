@@ -129,6 +129,65 @@ function disposeSceneResources(scene: THREE.Scene): void {
   });
 }
 
+/**
+ * Attaches a 4x4 Bayer screen-door dither fade to opaque building materials without
+ * mutating `transparent` or `depthWrite` (eliminates multi-mesh / InstancedMesh x-ray flicker).
+ * Returns false for additive/particle materials so they can continue using simple opacity fade.
+ */
+function attachDitherFade(mat: THREE.Material, uFade: { value: number }): boolean {
+  if (
+    mat.blending === THREE.AdditiveBlending ||
+    mat instanceof THREE.PointsMaterial ||
+    mat instanceof THREE.SpriteMaterial
+  ) {
+    return false;
+  }
+  if (
+    !(
+      mat instanceof THREE.MeshStandardMaterial ||
+      mat instanceof THREE.MeshLambertMaterial ||
+      mat instanceof THREE.MeshPhongMaterial ||
+      mat instanceof THREE.MeshBasicMaterial
+    )
+  ) {
+    return false;
+  }
+
+  const prevCacheKey =
+    mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
+      ? mat.customProgramCacheKey.bind(mat)
+      : null;
+  mat.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|phoenix-dither-fade-v1` : 'phoenix-dither-fade-v1';
+  };
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile.call(mat, shader, renderer);
+    }
+    shader.uniforms.uPhoenixFade = uFade;
+    shader.fragmentShader = shader.fragmentShader.replace(
+      /void\s+main\s*\(\s*\)\s*\{/,
+      `uniform float uPhoenixFade;
+void main() {
+  if (uPhoenixFade < 0.995) {
+    vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
+    int idx = int(p.x) + int(p.y) * 4;
+    float thresh = 0.0;
+    if (idx == 0) thresh = 0.0625; else if (idx == 1) thresh = 0.5625; else if (idx == 2) thresh = 0.1875; else if (idx == 3) thresh = 0.6875;
+    else if (idx == 4) thresh = 0.8125; else if (idx == 5) thresh = 0.3125; else if (idx == 6) thresh = 0.9375; else if (idx == 7) thresh = 0.4375;
+    else if (idx == 8) thresh = 0.25; else if (idx == 9) thresh = 0.75; else if (idx == 10) thresh = 0.125; else if (idx == 11) thresh = 0.625;
+    else if (idx == 12) thresh = 1.0; else if (idx == 13) thresh = 0.5; else if (idx == 14) thresh = 0.875; else thresh = 0.375;
+    if (uPhoenixFade < thresh) discard;
+  }`
+    );
+  };
+
+  return true;
+}
+
 /** Deterministic PRNG for Phoenix ember seeds */
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -267,14 +326,15 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       return;
     }
 
+    const isMinecraft = visualMode === 'minecraft';
     const dprCap = (narrow: boolean) => Math.min(window.devicePixelRatio || 1, narrow ? 1.5 : 2);
     renderer.setPixelRatio(dprCap(isNarrow0));
     renderer.setSize(width0, height0);
     renderer.shadowMap.enabled = true;
     // Use THREE.PCFShadowMap (THREE.PCFSoftShadowMap is removed in Three r187+)
     renderer.shadowMap.type = THREE.PCFShadowMap;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    renderer.toneMapping = isMinecraft ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = isMinecraft ? 1.0 : 1.02;
     host.appendChild(renderer.domElement);
 
     const onContextLost = (e: Event) => {
@@ -313,7 +373,6 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     // ---- 3D World Landmarks (Erbil Citadel OR Minecraft Voxel World) ----
-    const isMinecraft = visualMode === 'minecraft';
     const landmarks = isMinecraft ? null : buildAllCityLandmarks(scene);
     const mcWorld: MinecraftWorldHandle | null = isMinecraft ? createMinecraftWorld(scene) : null;
     const buildingGroups: Record<BuildingId, THREE.Group> = mcWorld
@@ -339,8 +398,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     interface BuildingFadeMaterial {
       mat: THREE.Material;
       origOpacity: number;
-      origTransparent: boolean;
-      origDepthWrite: boolean;
+      usesDither: boolean;
     }
 
     interface BuildingFadeEntry {
@@ -350,6 +408,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       invMatrixWorld: THREE.Matrix4;
       worldCenter: THREE.Vector3;
       worldRadius: number;
+      uFade: { value: number };
       materials: BuildingFadeMaterial[];
       currentFade: number;
       appliedFade: number;
@@ -367,6 +426,24 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     {
       const claimedByOtherBuilding = new Set<THREE.Material>();
+      const buildingGroupSet = new Set<THREE.Object3D>(Object.values(buildingGroups));
+      const isInsideAnyBuilding = (obj: THREE.Object3D): boolean => {
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (buildingGroupSet.has(cur)) return true;
+          cur = cur.parent;
+        }
+        return false;
+      };
+      // Protect shared terrain/island/prop materials from being mutated by any building's fade shader
+      scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh) || isInsideAnyBuilding(obj)) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m) claimedByOtherBuilding.add(m);
+        }
+      });
+
       const tmpWorldBox = new THREE.Box3();
       const tmpSphere = new THREE.Sphere();
 
@@ -377,6 +454,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         const ringMat = landmarks ? landmarks.selectionRings[id] : null;
         const clonedForThisBuilding = new Map<THREE.Material, THREE.Material>();
         const seenInThisBuilding = new Set<THREE.Material>();
+        const uFade = { value: 1.0 };
         const materials: BuildingFadeMaterial[] = [];
 
         const savedPosX = group.position.x;
@@ -407,8 +485,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
                 materials.push({
                   mat: targetMat,
                   origOpacity: targetMat.opacity,
-                  origTransparent: targetMat.transparent,
-                  origDepthWrite: targetMat.depthWrite,
+                  usesDither: attachDitherFade(targetMat, uFade),
                 });
               }
             }
@@ -426,8 +503,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
               materials.push({
                 mat: targetMat,
                 origOpacity: targetMat.opacity,
-                origTransparent: targetMat.transparent,
-                origDepthWrite: targetMat.depthWrite,
+                usesDither: attachDitherFade(targetMat, uFade),
               });
             }
           } else {
@@ -465,6 +541,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           invMatrixWorld,
           worldCenter: tmpSphere.center.clone(),
           worldRadius: tmpSphere.radius,
+          uFade,
           materials,
           currentFade: 1,
           appliedFade: 1,
@@ -538,17 +615,21 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       scene.add(new THREE.Points(emberGeo, emberMat));
     }
 
-    // ---- Half-Resolution Selective Bloom Post-Processing ----
-    const composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(width0 / 2)), Math.max(1, Math.floor(height0 / 2))),
-      atmosphere ? atmosphere.current.bloomStrength : 0.22,
-      0.55,
-      atmosphere ? atmosphere.current.bloomThreshold : 0.9
-    );
-    composer.addPass(bloomPass);
-    composer.addPass(new OutputPass());
+    // ---- Half-Resolution Selective Bloom Post-Processing (Citadel Mode only; Minecraft renders directly for razor-sharp pixels) ----
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (!isMinecraft) {
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(width0 / 2)), Math.max(1, Math.floor(height0 / 2))),
+        atmosphere ? atmosphere.current.bloomStrength : 0.22,
+        0.55,
+        atmosphere ? atmosphere.current.bloomThreshold : 0.9
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    }
 
     // ---- Reduced Motion & Visibility Listeners ----
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -824,8 +905,10 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       controls.maxDistance = Math.max(85, nextFrame.dist * 1.45);
       renderer.setPixelRatio(dprCap(narrow));
       renderer.setSize(w, h);
-      composer.setSize(w, h);
-      bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+      if (composer && bloomPass) {
+        composer.setSize(w, h);
+        bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+      }
 
       // Refresh cached marker dimensions on resize
       for (const spec of BUILDING_LAYOUT) {
@@ -1058,9 +1141,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       // ---- Smooth 4-Mood Atmosphere & Procedural Environment / Minecraft World Update ----
       if (atmosphere) {
         atmosphere.update(dt, elapsed, targetMood, reducedMotion);
-        bloomPass.strength = atmosphere.current.bloomStrength;
-        bloomPass.threshold = atmosphere.current.bloomThreshold;
-      } else {
+        if (bloomPass) {
+          bloomPass.strength = atmosphere.current.bloomStrength;
+          bloomPass.threshold = atmosphere.current.bloomThreshold;
+        }
+      } else if (bloomPass) {
         bloomPass.strength = targetMood === 'night' ? 0.32 : targetMood === 'dusk' || targetMood === 'dawn' ? 0.26 : 0.2;
         bloomPass.threshold = 0.88;
       }
@@ -1190,8 +1275,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         const b = buildingFadeEntries[bi];
         let targetFade = 1.0;
 
-        // Condition A — Blocking line of sight (camera.position -> controls.target)
-        if (b.id !== sel && occSegLen > 0.85) {
+        // Condition A — Blocking line of sight only when zoomed in (camera.position -> controls.target)
+        if (b.id !== sel && occSegLen > 0.85 && occSegLen < 17) {
           _occToObj.copy(b.worldCenter).sub(camera.position);
           const distCamToObj = _occToObj.length();
           const tProj = _occToObj.dot(_occSeg) / occSegLenSq;
@@ -1219,7 +1304,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
                   if (distSegToBox < 0.85) {
                     const u = Math.max(0, Math.min(1, (distSegToBox - 0.25) / (0.85 - 0.25)));
                     const smoothU = u * u * (3 - 2 * u);
-                    const fadeA = 0.16 + smoothU * (1.0 - 0.16);
+                    const fadeA = 0.22 + smoothU * (1.0 - 0.22);
                     if (fadeA < targetFade) targetFade = fadeA;
                   }
                 }
@@ -1232,9 +1317,14 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         _occLocalCam.copy(camera.position).applyMatrix4(b.invMatrixWorld);
         const distToBox = b.localBox.distanceToPoint(_occLocalCam);
         if (distToBox < 2.2) {
-          const u = Math.max(0, Math.min(1, (distToBox - 0.35) / (2.2 - 0.35)));
-          const smoothU = u * u * (3 - 2 * u);
-          const fadeB = 0.14 + smoothU * (1.0 - 0.14);
+          let fadeB: number;
+          if (distToBox < 0.25) {
+            fadeB = 0.0;
+          } else {
+            const u = Math.max(0, Math.min(1, (distToBox - 0.25) / (2.2 - 0.25)));
+            const smoothU = u * u * (3 - 2 * u);
+            fadeB = 0.22 + smoothU * (1.0 - 0.22);
+          }
           if (fadeB < targetFade) targetFade = fadeB;
         }
 
@@ -1246,15 +1336,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         b.currentFade = nextFade;
         buildingFadeMap[b.id] = nextFade;
 
-        if (nextFade < 0.985) {
+        if (nextFade < 0.995) {
           if (!b.isFaded || Math.abs(nextFade - b.appliedFade) > 0.001) {
             b.isFaded = true;
             b.appliedFade = nextFade;
+            b.uFade.value = nextFade;
             for (let mi = 0; mi < b.materials.length; mi++) {
               const entry = b.materials[mi];
-              entry.mat.transparent = true;
-              entry.mat.depthWrite = false;
-              entry.mat.opacity = entry.origOpacity * nextFade;
+              if (!entry.usesDither) {
+                entry.mat.opacity = entry.origOpacity * nextFade;
+              }
             }
             if (b.id === 'dojo' && landmarks) {
               (landmarks.animated.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9 * nextFade;
@@ -1263,11 +1354,12 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         } else if (b.isFaded) {
           b.isFaded = false;
           b.appliedFade = 1.0;
+          b.uFade.value = 1.0;
           for (let mi = 0; mi < b.materials.length; mi++) {
             const entry = b.materials[mi];
-            entry.mat.transparent = entry.origTransparent;
-            entry.mat.depthWrite = entry.origDepthWrite;
-            entry.mat.opacity = entry.origOpacity;
+            if (!entry.usesDither) {
+              entry.mat.opacity = entry.origOpacity;
+            }
           }
           if (b.id === 'dojo' && landmarks) {
             (landmarks.animated.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9;
@@ -1275,7 +1367,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
-      if (landmarks && buildingFadeMap.restaurant < 0.985) {
+      if (landmarks && buildingFadeMap.restaurant < 0.995) {
         for (let si = 0; si < landmarks.animated.smokeSprites.length; si++) {
           (landmarks.animated.smokeSprites[si].sprite.material as THREE.SpriteMaterial).opacity *=
             buildingFadeMap.restaurant;
@@ -1300,7 +1392,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         onTopDownRef.current?.(isTopDownNow);
       }
 
-      composer.render();
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       // ---- Clamped, Collision-Free GPU translate3d 2D Markers ----
       const hideMarkers = overlayOpen || !showLabelsRef.current;
@@ -1437,8 +1533,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       mcWorld?.dispose();
       disposeSceneResources(scene);
       atmosphere?.dispose();
-      bloomPass.dispose();
-      composer.dispose();
+      bloomPass?.dispose();
+      composer?.dispose();
       controls.dispose();
       renderer.dispose();
 
