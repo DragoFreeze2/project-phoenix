@@ -361,6 +361,12 @@ function createArchedBridgeGeometry(width: number, span: number, archRise: numbe
 export interface EnvironmentSystem {
   group: THREE.Group;
   update: (elapsed: number, mood: MoodConfig, reducedMotion: boolean) => void;
+  updateFoliageOcclusion: (
+    camPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    dt: number,
+    reducedMotion: boolean
+  ) => void;
 }
 
 export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodConfig): EnvironmentSystem {
@@ -949,6 +955,163 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
   const nearMat = mountainNear.material as THREE.MeshStandardMaterial;
   const farMat = mountainFar.material as THREE.MeshStandardMaterial;
 
+  const cypressState = cypressCoords.map(([x, z, sc], i) => ({
+    x,
+    z,
+    sc,
+    rot: i * 1.17,
+    curScale: 1,
+  }));
+  const oliveState = oliveCoords.map(([x, z, sc], i) => {
+    const yaw = i * 2.13;
+    return {
+      x,
+      z,
+      sc,
+      yaw,
+      cosY: Math.cos(yaw),
+      sinY: Math.sin(yaw),
+      curScale: 1,
+    };
+  });
+
+  const occSeg = new THREE.Vector3();
+  const occDummy = new THREE.Object3D();
+
+  const computeTreeTargetScale = (tx: number, ty: number, tz: number, camPos: THREE.Vector3, segLenSq: number): number => {
+    const dx = tx - camPos.x;
+    const dy = ty - camPos.y;
+    const dz = tz - camPos.z;
+    const distSq = dx * dx + dy * dy + dz * dz;
+    let target = 1;
+
+    if (distSq < 4.84) {
+      const dist = Math.sqrt(distSq);
+      const u = Math.max(0, Math.min(1, (dist - 0.55) / (2.2 - 0.55)));
+      target = 0.02 + u * u * (3 - 2 * u) * 0.98;
+    }
+
+    if (distSq < 12.25 && segLenSq > 1e-4) {
+      const t = (dx * occSeg.x + dy * occSeg.y + dz * occSeg.z) / segLenSq;
+      if (t > 0 && t < 0.88) {
+        const px = dx - t * occSeg.x;
+        const py = dy - t * occSeg.y;
+        const pz = dz - t * occSeg.z;
+        const perpSq = px * px + py * py + pz * pz;
+        if (perpSq < 0.9025) {
+          const perp = Math.sqrt(perpSq);
+          const u = Math.max(0, Math.min(1, (perp - 0.45) / (0.95 - 0.45)));
+          const blockTarget = 0.02 + u * u * (3 - 2 * u) * 0.98;
+          if (blockTarget < target) target = blockTarget;
+        }
+      }
+    }
+
+    return target;
+  };
+
+  const updateFoliageOcclusion = (
+    camPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    dt: number,
+    reducedMotion: boolean
+  ) => {
+    occSeg.copy(targetPos).sub(camPos);
+    const segLenSq = occSeg.lengthSq();
+    const lerpAlpha = reducedMotion ? 1 : Math.min(1, dt * 10);
+
+    let cypressDirty = false;
+    for (let i = 0; i < cypressState.length; i++) {
+      const c = cypressState[i];
+      const target = computeTreeTargetScale(c.x, 1.25 * c.sc, c.z, camPos, segLenSq);
+      let next = c.curScale + (target - c.curScale) * lerpAlpha;
+      if (Math.abs(target - next) < 0.002) next = target;
+      if (Math.abs(next - c.curScale) > 0.001) {
+        c.curScale = next;
+        cypressDirty = true;
+        const effSc = c.sc * next;
+        occDummy.rotation.set(0, c.rot, 0);
+        occDummy.scale.set(effSc, effSc, effSc);
+
+        occDummy.position.set(c.x, 0.27 * effSc, c.z);
+        occDummy.updateMatrix();
+        cTrunkInst.setMatrixAt(i, occDummy.matrix);
+
+        occDummy.position.set(c.x, 0.98 * effSc, c.z);
+        occDummy.updateMatrix();
+        cTier1Inst.setMatrixAt(i, occDummy.matrix);
+
+        occDummy.position.set(c.x, 1.55 * effSc, c.z);
+        occDummy.updateMatrix();
+        cTier2Inst.setMatrixAt(i, occDummy.matrix);
+
+        occDummy.position.set(c.x, 2.08 * effSc, c.z);
+        occDummy.updateMatrix();
+        cTier3Inst.setMatrixAt(i, occDummy.matrix);
+      }
+    }
+    if (cypressDirty) {
+      cTrunkInst.instanceMatrix.needsUpdate = true;
+      cTier1Inst.instanceMatrix.needsUpdate = true;
+      cTier2Inst.instanceMatrix.needsUpdate = true;
+      cTier3Inst.instanceMatrix.needsUpdate = true;
+    }
+
+    let oliveDirty = false;
+    const anchorY = 0.28;
+    for (let i = 0; i < oliveState.length; i++) {
+      const o = oliveState[i];
+      const target = computeTreeTargetScale(o.x, 1.15 * o.sc, o.z, camPos, segLenSq);
+      let next = o.curScale + (target - o.curScale) * lerpAlpha;
+      if (Math.abs(target - next) < 0.002) next = target;
+      if (Math.abs(next - o.curScale) > 0.001) {
+        o.curScale = next;
+        oliveDirty = true;
+        const effSc = o.sc * next;
+
+        occDummy.position.set(o.x, anchorY + (0.65 * o.sc - anchorY) * next, o.z);
+        occDummy.rotation.set(0.08, o.yaw, -0.1);
+        occDummy.scale.set(effSc, effSc, effSc);
+        occDummy.updateMatrix();
+        oTrunkInst.setMatrixAt(i, occDummy.matrix);
+
+        occDummy.position.set(
+          o.x - 0.06 * effSc,
+          anchorY + (1.32 * o.sc - anchorY) * next,
+          o.z + 0.04 * effSc
+        );
+        occDummy.rotation.set(0, o.yaw, 0);
+        occDummy.scale.set(effSc * 1.15, effSc * 0.78, effSc * 1.1);
+        occDummy.updateMatrix();
+        oCanopy1.setMatrixAt(i, occDummy.matrix);
+
+        occDummy.position.set(
+          o.x + o.cosY * 0.34 * effSc,
+          anchorY + (1.18 * o.sc - anchorY) * next,
+          o.z + o.sinY * 0.34 * effSc
+        );
+        occDummy.scale.set(effSc * 1.05, effSc * 0.72, effSc * 1.0);
+        occDummy.updateMatrix();
+        oCanopy2.setMatrixAt(i, occDummy.matrix);
+
+        occDummy.position.set(
+          o.x - o.cosY * 0.3 * effSc,
+          anchorY + (1.48 * o.sc - anchorY) * next,
+          o.z - o.sinY * 0.25 * effSc
+        );
+        occDummy.scale.set(effSc * 0.95, effSc * 0.68, effSc * 0.95);
+        occDummy.updateMatrix();
+        oCanopy3.setMatrixAt(i, occDummy.matrix);
+      }
+    }
+    if (oliveDirty) {
+      oTrunkInst.instanceMatrix.needsUpdate = true;
+      oCanopy1.instanceMatrix.needsUpdate = true;
+      oCanopy2.instanceMatrix.needsUpdate = true;
+      oCanopy3.instanceMatrix.needsUpdate = true;
+    }
+  };
+
   const update = (elapsed: number, mood: MoodConfig, reducedMotion: boolean) => {
     const t = reducedMotion ? 0 : elapsed;
 
@@ -975,5 +1138,5 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
     lampGlassMat.emissiveIntensity = mood.lampStrength;
   };
 
-  return { group, update };
+  return { group, update, updateFoliageOcclusion };
 }

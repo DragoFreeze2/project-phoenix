@@ -312,6 +312,140 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     // ---- 5 Handcrafted Landmarks ----
     const landmarks = buildAllCityLandmarks(scene);
 
+    // ---- Per-Building Occlusion & Proximity Fade Metadata (built ONCE at init) ----
+    interface BuildingFadeMaterial {
+      mat: THREE.Material;
+      origOpacity: number;
+      origTransparent: boolean;
+      origDepthWrite: boolean;
+    }
+
+    interface BuildingFadeEntry {
+      id: BuildingId;
+      localBox: THREE.Box3;
+      outerLocalBox: THREE.Box3;
+      invMatrixWorld: THREE.Matrix4;
+      worldCenter: THREE.Vector3;
+      worldRadius: number;
+      materials: BuildingFadeMaterial[];
+      currentFade: number;
+      appliedFade: number;
+      isFaded: boolean;
+    }
+
+    const buildingFadeEntries: BuildingFadeEntry[] = [];
+    const buildingFadeMap: Record<BuildingId, number> = {
+      townhall: 1,
+      masjid: 1,
+      gym: 1,
+      restaurant: 1,
+      dojo: 1,
+    };
+
+    {
+      const claimedByOtherBuilding = new Set<THREE.Material>();
+      const tmpWorldBox = new THREE.Box3();
+      const tmpSphere = new THREE.Sphere();
+
+      for (const spec of BUILDING_LAYOUT) {
+        const id = spec.id;
+        const group = landmarks.groups[id];
+        const ringMat = landmarks.selectionRings[id];
+        const clonedForThisBuilding = new Map<THREE.Material, THREE.Material>();
+        const seenInThisBuilding = new Set<THREE.Material>();
+        const materials: BuildingFadeMaterial[] = [];
+
+        const savedPosX = group.position.x;
+        const savedPosY = group.position.y;
+        const savedPosZ = group.position.z;
+        const savedRotY = group.rotation.y;
+        group.position.set(0, 0, 0);
+        group.rotation.y = 0;
+        group.updateMatrixWorld(true);
+
+        const localBox = new THREE.Box3();
+        group.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          if (Array.isArray(obj.material)) {
+            if (obj.material.includes(ringMat)) return;
+            for (let i = 0; i < obj.material.length; i++) {
+              const m = obj.material[i];
+              let targetMat = m;
+              if (claimedByOtherBuilding.has(m)) {
+                const cloned = clonedForThisBuilding.get(m) ?? m.clone();
+                clonedForThisBuilding.set(m, cloned);
+                obj.material[i] = cloned;
+                targetMat = cloned;
+              }
+              if (!seenInThisBuilding.has(targetMat)) {
+                seenInThisBuilding.add(targetMat);
+                materials.push({
+                  mat: targetMat,
+                  origOpacity: targetMat.opacity,
+                  origTransparent: targetMat.transparent,
+                  origDepthWrite: targetMat.depthWrite,
+                });
+              }
+            }
+          } else if (obj.material && obj.material !== ringMat) {
+            const m = obj.material;
+            let targetMat = m;
+            if (claimedByOtherBuilding.has(m)) {
+              const cloned = clonedForThisBuilding.get(m) ?? m.clone();
+              clonedForThisBuilding.set(m, cloned);
+              obj.material = cloned;
+              targetMat = cloned;
+            }
+            if (!seenInThisBuilding.has(targetMat)) {
+              seenInThisBuilding.add(targetMat);
+              materials.push({
+                mat: targetMat,
+                origOpacity: targetMat.opacity,
+                origTransparent: targetMat.transparent,
+                origDepthWrite: targetMat.depthWrite,
+              });
+            }
+          } else {
+            return;
+          }
+          localBox.expandByObject(obj);
+        });
+
+        for (let wi = 0; wi < landmarks.windowMats[id].length; wi++) {
+          const wm = landmarks.windowMats[id][wi];
+          const cloned = clonedForThisBuilding.get(wm);
+          if (cloned instanceof THREE.MeshStandardMaterial) {
+            landmarks.windowMats[id][wi] = cloned;
+          }
+        }
+
+        for (const m of seenInThisBuilding) {
+          claimedByOtherBuilding.add(m);
+        }
+
+        group.position.set(savedPosX, savedPosY, savedPosZ);
+        group.rotation.y = savedRotY;
+        group.updateMatrixWorld(true);
+
+        const invMatrixWorld = group.matrixWorld.clone().invert();
+        tmpWorldBox.copy(localBox).applyMatrix4(group.matrixWorld);
+        tmpWorldBox.getBoundingSphere(tmpSphere);
+
+        buildingFadeEntries.push({
+          id,
+          localBox,
+          outerLocalBox: localBox.clone().expandByScalar(0.85),
+          invMatrixWorld,
+          worldCenter: tmpSphere.center.clone(),
+          worldRadius: tmpSphere.radius,
+          materials,
+          currentFade: 1,
+          appliedFade: 1,
+          isFaded: false,
+        });
+      }
+    }
+
     // ---- Physically-Ordered Atmosphere, Starfield & Procedural Sky PMREM ----
     const initialMood = resolveMood(timeModeRef.current, solarPhaseRef.current);
     const atmosphere = createAtmosphereSystem(
@@ -692,6 +826,20 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       dojo: 0,
     };
 
+    // Pre-allocated scratch math objects for 60fps zero-GC occlusion & proximity checks
+    const _occSeg = new THREE.Vector3();
+    const _occToObj = new THREE.Vector3();
+    const _occClosest = new THREE.Vector3();
+    const _occLocalCam = new THREE.Vector3();
+    const _occLocalStart = new THREE.Vector3();
+    const _occLocalEnd = new THREE.Vector3();
+    const _occHitIn = new THREE.Vector3();
+    const _occHitOut = new THREE.Vector3();
+    const _occMid = new THREE.Vector3();
+    const _occRayFwd = new THREE.Ray();
+    const _occRayBack = new THREE.Ray();
+    let anyBuildingFading = false;
+
     const tick = (now: number) => {
       if (!isRunning) return;
       rafId = requestAnimationFrame(tick);
@@ -716,7 +864,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         targetMood !== prevMood ||
         resetSigRef.current !== prevResetSig ||
         hasNewCmd ||
-        pressedKeys.size > 0;
+        pressedKeys.size > 0 ||
+        anyBuildingFading;
       const throttleMs = isNarrow ? 280 : 65;
       if (overlayOpen && !stateChanged && now - lastRenderNow < throttleMs) {
         return;
@@ -971,6 +1120,110 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         camera.position.y = MIN_CAM_Y;
       }
 
+      // ---- Camera-Occlusion & Close-Proximity Building + Foliage Fading (Zero-Allocation 60fps) ----
+      _occSeg.copy(controls.target).sub(camera.position);
+      const occSegLenSq = _occSeg.lengthSq();
+      const occSegLen = occSegLenSq > 1e-6 ? Math.sqrt(occSegLenSq) : 0;
+      const fadeLerp = reducedMotion ? 1 : Math.min(1, dt * 10);
+      anyBuildingFading = false;
+
+      for (let bi = 0; bi < buildingFadeEntries.length; bi++) {
+        const b = buildingFadeEntries[bi];
+        let targetFade = 1.0;
+
+        // Condition A — Blocking line of sight (camera.position -> controls.target)
+        if (b.id !== sel && occSegLen > 0.85) {
+          _occToObj.copy(b.worldCenter).sub(camera.position);
+          const distCamToObj = _occToObj.length();
+          const tProj = _occToObj.dot(_occSeg) / occSegLenSq;
+          if (tProj > 0 && tProj < 0.88 && distCamToObj < occSegLen - 0.8) {
+            _occClosest.copy(camera.position).addScaledVector(_occSeg, tProj);
+            const perpDist = _occClosest.distanceTo(b.worldCenter);
+            if (perpDist < b.worldRadius * 1.15 + 0.9) {
+              _occLocalStart.copy(camera.position).applyMatrix4(b.invMatrixWorld);
+              _occLocalEnd.copy(controls.target).applyMatrix4(b.invMatrixWorld);
+              _occRayFwd.origin.copy(_occLocalStart);
+              _occRayFwd.direction.copy(_occLocalEnd).sub(_occLocalStart).divideScalar(occSegLen);
+
+              if (_occRayFwd.intersectBox(b.outerLocalBox, _occHitIn)) {
+                const tIn = _occLocalStart.distanceTo(_occHitIn);
+                if (tIn < occSegLen * 0.9) {
+                  _occRayBack.origin.copy(_occLocalEnd);
+                  _occRayBack.direction.copy(_occRayFwd.direction).negate();
+                  const hasOut = _occRayBack.intersectBox(b.outerLocalBox, _occHitOut);
+                  const tOutFromStart = hasOut
+                    ? Math.max(tIn, occSegLen - _occLocalEnd.distanceTo(_occHitOut))
+                    : occSegLen * 0.9;
+                  const tMid = Math.min(occSegLen * 0.9, 0.5 * (tIn + Math.min(occSegLen, tOutFromStart)));
+                  _occMid.copy(_occLocalStart).addScaledVector(_occRayFwd.direction, tMid);
+                  const distSegToBox = b.localBox.distanceToPoint(_occMid);
+                  if (distSegToBox < 0.85) {
+                    const u = Math.max(0, Math.min(1, (distSegToBox - 0.25) / (0.85 - 0.25)));
+                    const smoothU = u * u * (3 - 2 * u);
+                    const fadeA = 0.16 + smoothU * (1.0 - 0.16);
+                    if (fadeA < targetFade) targetFade = fadeA;
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Condition B — Camera too close / clipping into building bounding box
+        _occLocalCam.copy(camera.position).applyMatrix4(b.invMatrixWorld);
+        const distToBox = b.localBox.distanceToPoint(_occLocalCam);
+        if (distToBox < 2.2) {
+          const u = Math.max(0, Math.min(1, (distToBox - 0.35) / (2.2 - 0.35)));
+          const smoothU = u * u * (3 - 2 * u);
+          const fadeB = 0.14 + smoothU * (1.0 - 0.14);
+          if (fadeB < targetFade) targetFade = fadeB;
+        }
+
+        let nextFade = b.currentFade + (targetFade - b.currentFade) * fadeLerp;
+        if (Math.abs(targetFade - nextFade) < 0.002) nextFade = targetFade;
+        if (Math.abs(nextFade - targetFade) > 0.002) {
+          anyBuildingFading = true;
+        }
+        b.currentFade = nextFade;
+        buildingFadeMap[b.id] = nextFade;
+
+        if (nextFade < 0.985) {
+          if (!b.isFaded || Math.abs(nextFade - b.appliedFade) > 0.001) {
+            b.isFaded = true;
+            b.appliedFade = nextFade;
+            for (let mi = 0; mi < b.materials.length; mi++) {
+              const entry = b.materials[mi];
+              entry.mat.transparent = true;
+              entry.mat.depthWrite = false;
+              entry.mat.opacity = entry.origOpacity * nextFade;
+            }
+            if (b.id === 'dojo') {
+              (anim.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9 * nextFade;
+            }
+          }
+        } else if (b.isFaded) {
+          b.isFaded = false;
+          b.appliedFade = 1.0;
+          for (let mi = 0; mi < b.materials.length; mi++) {
+            const entry = b.materials[mi];
+            entry.mat.transparent = entry.origTransparent;
+            entry.mat.depthWrite = entry.origDepthWrite;
+            entry.mat.opacity = entry.origOpacity;
+          }
+          if (b.id === 'dojo') {
+            (anim.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9;
+          }
+        }
+      }
+
+      if (buildingFadeMap.restaurant < 0.985) {
+        for (let si = 0; si < anim.smokeSprites.length; si++) {
+          (anim.smokeSprites[si].sprite.material as THREE.SpriteMaterial).opacity *= buildingFadeMap.restaurant;
+        }
+      }
+
+      environment.updateFoliageOcclusion(camera.position, controls.target, dt, reducedMotion);
+
       // Live 60fps HUD Compass needle rotation (zero React re-renders!)
       const compassEl = compassRefRef.current?.current;
       if (compassEl) {
@@ -1070,7 +1323,12 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
       for (const pm of projectedMarkers) {
         const dimmed = sel !== null && sel !== pm.id;
-        pm.el.style.opacity = dimmed ? '0.38' : '1';
+        let op = dimmed ? 0.38 : 1;
+        const bFade = buildingFadeMap[pm.id];
+        if (bFade < 0.6) {
+          op *= 0.25 + (bFade / 0.6) * 0.75;
+        }
+        pm.el.style.opacity = op === 1 ? '1' : op.toFixed(2);
         pm.el.style.pointerEvents = 'auto';
         pm.el.style.transform = `translate3d(${Math.round(pm.x)}px, ${Math.round(pm.y)}px, 0) translate(-50%, -100%)`;
       }
