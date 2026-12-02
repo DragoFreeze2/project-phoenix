@@ -25,6 +25,8 @@ const PLATFORM_META: Record<
     title: string;
     accent: string;
     softBg: string;
+    badgeBorder: string;
+    badgeShadow: string;
     handleLabel: string;
     handlePlaceholder: string;
     icon: React.FC<{ size?: number; color?: string }>;
@@ -33,15 +35,19 @@ const PLATFORM_META: Record<
   instagram: {
     title: 'Instagram',
     accent: '#f472b6',
-    softBg: 'rgba(244, 114, 182, 0.14)',
+    softBg: 'linear-gradient(135deg, rgba(244, 114, 182, 0.22) 0%, rgba(168, 85, 247, 0.22) 100%)',
+    badgeBorder: 'rgba(244, 114, 182, 0.38)',
+    badgeShadow: '0 0 16px rgba(217, 70, 239, 0.18)',
     handleLabel: 'Handle or URL',
     handlePlaceholder: '@embersmoke.erbil',
     icon: Camera,
   },
   tiktok: {
     title: 'TikTok',
-    accent: '#38bdf8',
-    softBg: 'rgba(56, 189, 248, 0.14)',
+    accent: '#22d3ee',
+    softBg: 'rgba(34, 211, 238, 0.15)',
+    badgeBorder: 'rgba(34, 211, 238, 0.34)',
+    badgeShadow: '0 0 14px rgba(34, 211, 238, 0.14)',
     handleLabel: 'Handle or URL',
     handlePlaceholder: '@embersmoke.erbil',
     icon: Music2,
@@ -49,7 +55,9 @@ const PLATFORM_META: Record<
   facebook: {
     title: 'Facebook Page',
     accent: '#5ea0ff',
-    softBg: 'rgba(94, 160, 255, 0.14)',
+    softBg: 'rgba(94, 160, 255, 0.15)',
+    badgeBorder: 'rgba(94, 160, 255, 0.34)',
+    badgeShadow: '0 0 14px rgba(94, 160, 255, 0.14)',
     handleLabel: 'Page slug or URL',
     handlePlaceholder: 'embersmokeandflavor',
     icon: Share2,
@@ -57,7 +65,9 @@ const PLATFORM_META: Record<
   google_maps: {
     title: 'Google Maps',
     accent: '#34d399',
-    softBg: 'rgba(52, 211, 153, 0.14)',
+    softBg: 'rgba(52, 211, 153, 0.15)',
+    badgeBorder: 'rgba(52, 211, 153, 0.34)',
+    badgeShadow: '0 0 14px rgba(52, 211, 153, 0.14)',
     handleLabel: 'Listing name or URL',
     handlePlaceholder: 'Ember Smoke & Flavor Erbil',
     icon: MapPin,
@@ -363,26 +373,56 @@ export const SocialsDashboard: React.FC = () => {
       className="cal-stack"
       style={{
         gap: 12,
-        paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))',
+        minWidth: 0,
+        paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
       }}
     >
-      {/* Compact Brand Strip */}
+      {/* Total Social Audience Hero Card */}
       <div
         className="cal-card"
         style={{
-          padding: '12px 14px',
+          padding: '14px 16px',
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 10,
+          gap: 12,
+          background:
+            'linear-gradient(135deg, rgba(234, 88, 12, 0.12) 0%, #151a27 58%)',
+          border: '1px solid rgba(249, 115, 22, 0.3)',
+          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.32)',
         }}
       >
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: 'var(--cal-muted)' }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div
+            style={{
+              fontSize: 10.5,
+              fontWeight: 700,
+              letterSpacing: '0.09em',
+              color: '#fb923c',
+            }}
+          >
             TOTAL SOCIAL AUDIENCE
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 2, flexWrap: 'wrap' }}>
-            <span className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--cal-ink)' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              gap: 8,
+              marginTop: 4,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span
+              className="mono"
+              style={{
+                fontSize: 26,
+                fontWeight: 800,
+                lineHeight: 1.05,
+                letterSpacing: '-0.02em',
+                color: allFeedsUnlogged ? 'var(--cal-muted)' : 'var(--cal-ink)',
+                fontVariantNumeric: 'tabular-nums',
+              }}
+            >
               {allFeedsUnlogged ? '—' : totalFollowers.toLocaleString()}
             </span>
             <span style={{ fontSize: 12, color: 'var(--cal-muted)' }}>
@@ -396,17 +436,18 @@ export const SocialsDashboard: React.FC = () => {
               display: 'inline-flex',
               alignItems: 'center',
               gap: 5,
-              padding: '6px 10px',
+              padding: '7px 11px',
               borderRadius: 999,
-              background: 'rgba(52, 211, 153, 0.12)',
-              border: '1px solid rgba(52, 211, 153, 0.3)',
+              background: 'rgba(52, 211, 153, 0.14)',
+              border: '1px solid rgba(52, 211, 153, 0.34)',
+              boxShadow: '0 0 12px rgba(52, 211, 153, 0.14)',
               color: '#6ee7b7',
-              fontSize: 12.5,
+              fontSize: 13,
               fontWeight: 700,
               flexShrink: 0,
             }}
           >
-            <Star size={12} fill="#34d399" color="#34d399" aria-hidden="true" />
+            <Star size={13} fill="#34d399" color="#34d399" aria-hidden="true" />
             <span className="mono">{(mapsChannel.rating ?? 0).toFixed(1)}</span>
           </div>
         )}
@@ -436,9 +477,14 @@ export const SocialsDashboard: React.FC = () => {
                 }
               }}
               style={{
-                background: isSelected ? 'var(--cal-soft)' : 'var(--cal-card)',
-                border: `1px solid ${isSelected ? 'rgba(94, 160, 255, 0.55)' : 'var(--cal-line)'}`,
-                borderRadius: 14,
+                background: isSelected
+                  ? 'linear-gradient(180deg, rgba(249, 115, 22, 0.08) 0%, #192030 100%)'
+                  : 'var(--cal-card)',
+                border: `1px solid ${isSelected ? meta.badgeBorder : 'var(--cal-line)'}`,
+                boxShadow: isSelected
+                  ? '0 8px 20px rgba(0, 0, 0, 0.35)'
+                  : '0 4px 14px rgba(0, 0, 0, 0.22)',
+                borderRadius: 15,
                 padding: 14,
                 display: 'flex',
                 flexDirection: 'column',
@@ -450,14 +496,16 @@ export const SocialsDashboard: React.FC = () => {
                 transition: 'background-color 0.15s ease, border-color 0.15s ease',
               }}
             >
-              {/* Card Top Row: icon left, 1-tap open link right */}
+              {/* Card Top Row: platform glow badge left, 44px 1-tap link right */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <span
                   style={{
-                    width: 34,
-                    height: 34,
-                    borderRadius: 10,
+                    width: 38,
+                    height: 38,
+                    borderRadius: 11,
                     background: meta.softBg,
+                    border: `1px solid ${meta.badgeBorder}`,
+                    boxShadow: meta.badgeShadow,
                     color: meta.accent,
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -465,7 +513,7 @@ export const SocialsDashboard: React.FC = () => {
                     flexShrink: 0,
                   }}
                 >
-                  <Icon size={16} color={meta.accent} />
+                  <Icon size={17} color={meta.accent} />
                 </span>
 
                 {linkUrl && (
@@ -477,14 +525,14 @@ export const SocialsDashboard: React.FC = () => {
                     aria-label={`Open ${meta.title}`}
                     title={`Open ${meta.title}`}
                     style={{
-                      width: 40,
-                      height: 40,
-                      minWidth: 40,
-                      minHeight: 40,
-                      borderRadius: 10,
-                      background: 'rgba(94, 160, 255, 0.12)',
-                      border: '1px solid rgba(94, 160, 255, 0.28)',
-                      color: 'var(--cal-blue)',
+                      width: 44,
+                      height: 44,
+                      minWidth: 44,
+                      minHeight: 44,
+                      borderRadius: 11,
+                      background: 'var(--cal-soft)',
+                      border: '1px solid var(--cal-line-strong)',
+                      color: 'var(--cal-ink-soft)',
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
@@ -500,10 +548,15 @@ export const SocialsDashboard: React.FC = () => {
               {/* Platform Title (full width, never breaks mid-word on 390px iPhone) */}
               <div
                 style={{
+                  width: '100%',
                   fontSize: 14,
                   fontWeight: 700,
-                  lineHeight: 1.2,
+                  lineHeight: 1.25,
+                  letterSpacing: '-0.01em',
                   color: 'var(--cal-ink)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
                 }}
               >
                 {meta.title}
@@ -513,7 +566,15 @@ export const SocialsDashboard: React.FC = () => {
               {ch.id === 'google_maps' ? (
                 <div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
-                    <span className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--cal-ink)' }}>
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: 22,
+                        fontWeight: 700,
+                        color: unlogged ? 'var(--cal-muted)' : 'var(--cal-ink)',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
                       {unlogged
                         ? '—'
                         : (ch.rating ?? 0) > 0
@@ -546,7 +607,15 @@ export const SocialsDashboard: React.FC = () => {
               ) : (
                 <div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
-                    <span className="mono" style={{ fontSize: 22, fontWeight: 700, color: 'var(--cal-ink)' }}>
+                    <span
+                      className="mono"
+                      style={{
+                        fontSize: 22,
+                        fontWeight: 700,
+                        color: unlogged ? 'var(--cal-muted)' : 'var(--cal-ink)',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
                       {unlogged ? '—' : formatCompactCount(ch.followers)}
                     </span>
                     {delta && (
@@ -584,10 +653,12 @@ export const SocialsDashboard: React.FC = () => {
               <div
                 style={{
                   display: 'flex',
-                  alignItems: 'flex-end',
+                  alignItems: 'center',
                   justifyContent: 'space-between',
                   gap: 6,
                   marginTop: 'auto',
+                  paddingTop: 6,
+                  borderTop: '1px solid var(--cal-line)',
                 }}
               >
                 <span
@@ -601,10 +672,10 @@ export const SocialsDashboard: React.FC = () => {
                     flex: 1,
                   }}
                 >
-                  {ch.handle || 'Tap to connect & check in'}
+                  {ch.handle || 'Not connected'}
                 </span>
                 {isSelected ? (
-                  <ChevronUp size={15} color="var(--cal-muted)" aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <ChevronUp size={15} color={meta.accent} aria-hidden="true" style={{ flexShrink: 0 }} />
                 ) : (
                   <ChevronDown size={15} color="var(--cal-muted)" aria-hidden="true" style={{ flexShrink: 0 }} />
                 )}
@@ -614,24 +685,29 @@ export const SocialsDashboard: React.FC = () => {
         })}
       </div>
 
-      {/* Inline Platform Detail & Check-In Panel */}
+      {/* Inline Platform Detail & Check-In Drawer */}
       {selectedChannel && (
         <div
           className="cal-card"
           style={{
-            padding: 14,
+            padding: 15,
             gap: 14,
-            borderColor: 'rgba(94, 160, 255, 0.35)',
+            background:
+              'linear-gradient(180deg, rgba(234, 88, 12, 0.06) 0%, #151a27 32%)',
+            borderColor: PLATFORM_META[selectedChannel.id].badgeBorder,
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.36)',
           }}
         >
           <div className="cal-row-between">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               <span
                 style={{
-                  width: 28,
-                  height: 28,
-                  borderRadius: 8,
+                  width: 34,
+                  height: 34,
+                  borderRadius: 10,
                   background: PLATFORM_META[selectedChannel.id].softBg,
+                  border: `1px solid ${PLATFORM_META[selectedChannel.id].badgeBorder}`,
+                  boxShadow: PLATFORM_META[selectedChannel.id].badgeShadow,
                   color: PLATFORM_META[selectedChannel.id].accent,
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -640,15 +716,15 @@ export const SocialsDashboard: React.FC = () => {
                 }}
               >
                 {React.createElement(PLATFORM_META[selectedChannel.id].icon, {
-                  size: 15,
+                  size: 16,
                   color: PLATFORM_META[selectedChannel.id].accent,
                 })}
               </span>
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 14.5, fontWeight: 700, color: 'var(--cal-ink)' }}>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--cal-ink)' }}>
                   {PLATFORM_META[selectedChannel.id].title}
                 </div>
-                <div style={{ fontSize: 11, color: 'var(--cal-muted)' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--cal-muted)' }}>
                   {selectedChannel.updatedAt
                     ? `Updated ${selectedChannel.updatedAt.slice(0, 10)}`
                     : 'No check-ins logged yet'}
@@ -668,15 +744,15 @@ export const SocialsDashboard: React.FC = () => {
                   padding: '0 14px',
                   borderRadius: 999,
                   background: 'var(--cal-soft)',
-                  border: '1px solid var(--cal-line)',
-                  color: 'var(--cal-blue)',
+                  border: '1px solid var(--cal-line-strong)',
+                  color: 'var(--cal-ink)',
                   fontSize: 12.5,
                   fontWeight: 600,
                   textDecoration: 'none',
                   flexShrink: 0,
                 }}
               >
-                <Globe size={14} aria-hidden="true" />
+                <Globe size={14} color={PLATFORM_META[selectedChannel.id].accent} aria-hidden="true" />
                 <span>Open</span>
               </a>
             )}
@@ -911,12 +987,13 @@ export const SocialsDashboard: React.FC = () => {
             <button
               type="submit"
               style={{
-                minHeight: 44,
-                borderRadius: 10,
-                background: 'var(--cal-blue-solid)',
-                color: '#ffffff',
+                minHeight: 46,
+                borderRadius: 11,
+                background: 'linear-gradient(180deg, #fb923c 0%, #f97316 100%)',
+                color: '#0b0e16',
                 fontSize: 13.5,
                 fontWeight: 700,
+                boxShadow: '0 6px 16px rgba(249, 115, 22, 0.24)',
               }}
             >
               Log Snapshot

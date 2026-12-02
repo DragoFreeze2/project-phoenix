@@ -1,7 +1,7 @@
-import type { ChatMessage, DataCenterItem, PhoenixState } from '../types/phoenix';
+import type { ChatMessage, PhoenixState, RestaurantTask } from '../types/phoenix';
 
 export interface ClassifiedLinkResult {
-  destination: 'gym' | 'datacenter';
+  destination: 'gym' | 'restaurant' | 'townhall';
   title: string;
   summary: string;
   tags: string[];
@@ -9,26 +9,18 @@ export interface ClassifiedLinkResult {
   ingredients?: string[];
   estimatedCalories?: number;
   estimatedProtein?: number;
-  // Data Center-specific
-  dataCategory?: DataCenterItem['category'];
-  targetAgent?: DataCenterItem['targetAgent'];
-  promptSnippet?: string;
+  // Restaurant-specific
+  taskArea?: RestaurantTask['area'];
   usedAI: boolean;
   /** Optional reason when Gemini API failed/rejected and local smart match was used instead */
   errorReason?: string;
 }
 
 export type ClassificationResult = ClassifiedLinkResult;
+export type ShareRouteResult = ClassifiedLinkResult;
 
-const VALID_DESTINATIONS = new Set<ClassifiedLinkResult['destination']>(['gym', 'datacenter']);
-const VALID_DATA_CATEGORIES = new Set<DataCenterItem['category']>([
-  'skill',
-  'prompt',
-  'connector',
-  'workflow',
-  'tool',
-]);
-const VALID_TARGET_AGENTS = new Set<DataCenterItem['targetAgent']>(['antigravity', 'ai-studio', 'both']);
+const VALID_DESTINATIONS = new Set<ClassifiedLinkResult['destination']>(['gym', 'restaurant', 'townhall']);
+const VALID_TASK_AREAS = new Set<RestaurantTask['area']>(['marketing', 'sales', 'voice', 'ops']);
 
 const RECIPE_KEYWORDS = [
   'recipe',
@@ -99,42 +91,25 @@ const RECIPE_KEYWORDS = [
   'air fryer',
 ];
 
-const AI_KEYWORDS = [
-  'ai',
-  'prompt',
-  'prompts',
-  'claude',
-  'gemini',
-  'chatgpt',
-  'gpt',
-  'mcp',
-  'connector',
-  'connectors',
-  'agent',
-  'agents',
-  'skill',
-  'skills',
-  'workflow',
-  'workflows',
-  'n8n',
-  'cursor',
-  'antigravity',
-  'ai studio',
-  'coding',
-  'github',
-  'api',
-  'automation',
-  'llm',
-  'llms',
-  'vercel',
-  'react',
-  'app',
-  'saas',
-  'typescript',
-  'python',
-  'openai',
-  'anthropic',
-  'notebooklm',
+const RESTAURANT_KEYWORDS = [
+  'marketing',
+  'sales',
+  'outreach',
+  'influencer',
+  'restaurant',
+  'smokehouse',
+  'menu',
+  'promo',
+  'erbil',
+  'pitch',
+  'hook',
+  'viral',
+  'customer',
+  'upsell',
+  'catering',
+  'voice training',
+  'esf',
+  'ember',
 ];
 
 function escapeRegExp(str: string): string {
@@ -143,30 +118,24 @@ function escapeRegExp(str: string): string {
 
 function buildWordBoundaryRegex(keyword: string): RegExp {
   // Match whole word/phrase bounded by non-alphanumeric characters so short tokens
-  // like 'ai', 'app', 'api' never false-match inside 'thai', 'braised', 'apple', 'tilapia', 'dairy'.
+  // never false-match inside unrelated words like 'thai', 'braised', 'apple', 'tilapia', 'dairy'.
   return new RegExp(`(^|[^a-z0-9])${escapeRegExp(keyword)}([^a-z0-9]|$)`, 'i');
 }
 
 const RECIPE_PATTERNS = RECIPE_KEYWORDS.map(buildWordBoundaryRegex);
-const AI_PATTERNS = AI_KEYWORDS.map(buildWordBoundaryRegex);
+const RESTAURANT_PATTERNS = RESTAURANT_KEYWORDS.map(buildWordBoundaryRegex);
 
-const PROMPT_RE = buildWordBoundaryRegex('prompt');
-const PROMPTS_RE = buildWordBoundaryRegex('prompts');
-const MCP_RE = buildWordBoundaryRegex('mcp');
-const CONNECTOR_RE = buildWordBoundaryRegex('connector');
-const WORKFLOW_RE = buildWordBoundaryRegex('workflow');
-const N8N_RE = buildWordBoundaryRegex('n8n');
-const AUTOMATION_RE = buildWordBoundaryRegex('automation');
-const TOOL_RE = buildWordBoundaryRegex('tool');
-const AI_STUDIO_RE = buildWordBoundaryRegex('ai studio');
-const ANTIGRAVITY_RE = buildWordBoundaryRegex('antigravity');
+const VOICE_RE = buildWordBoundaryRegex('voice');
+const SALES_RE = buildWordBoundaryRegex('sales');
+const PITCH_RE = buildWordBoundaryRegex('pitch');
+const OPS_RE = buildWordBoundaryRegex('ops');
+const MENU_RE = buildWordBoundaryRegex('menu');
 
 function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
   const combined = `${url} ${note}`.toLowerCase();
   const recipeScore = RECIPE_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
-  const aiScore = AI_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
+  const restScore = RESTAURANT_PATTERNS.reduce((acc, re) => acc + (re.test(combined) ? 1 : 0), 0);
 
-  const isRecipe = recipeScore > aiScore;
   const cleanNote = note.trim();
   const fallbackTitle = cleanNote
     ? cleanNote.slice(0, 68)
@@ -175,7 +144,7 @@ function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
         .split('?')[0]
         .slice(0, 56);
 
-  if (isRecipe) {
+  if (recipeScore > 0 && recipeScore >= restScore) {
     return {
       destination: 'gym',
       title: fallbackTitle || 'Saved Video Recipe',
@@ -186,28 +155,27 @@ function heuristicClassify(url: string, note: string): ClassifiedLinkResult {
     };
   }
 
-  let dataCategory: DataCenterItem['category'] = 'skill';
-  if (PROMPT_RE.test(combined) || PROMPTS_RE.test(combined)) dataCategory = 'prompt';
-  else if (MCP_RE.test(combined) || CONNECTOR_RE.test(combined)) dataCategory = 'connector';
-  else if (WORKFLOW_RE.test(combined) || N8N_RE.test(combined) || AUTOMATION_RE.test(combined))
-    dataCategory = 'workflow';
-  else if (TOOL_RE.test(combined)) dataCategory = 'tool';
+  if (restScore > 0) {
+    let taskArea: RestaurantTask['area'] = 'marketing';
+    if (VOICE_RE.test(combined)) taskArea = 'voice';
+    else if (SALES_RE.test(combined) || PITCH_RE.test(combined)) taskArea = 'sales';
+    else if (OPS_RE.test(combined) || MENU_RE.test(combined)) taskArea = 'ops';
 
-  let targetAgent: DataCenterItem['targetAgent'] = 'both';
-  if (AI_STUDIO_RE.test(combined) && !ANTIGRAVITY_RE.test(combined)) {
-    targetAgent = 'ai-studio';
-  } else if (ANTIGRAVITY_RE.test(combined) && !AI_STUDIO_RE.test(combined)) {
-    targetAgent = 'antigravity';
+    return {
+      destination: 'restaurant',
+      title: fallbackTitle || 'ESF Growth Idea',
+      summary: cleanNote || 'Saved to Ember Smoke & Flavor HQ.',
+      tags: ['esf', taskArea],
+      taskArea,
+      usedAI: false,
+    };
   }
 
   return {
-    destination: 'datacenter',
-    title: fallbackTitle || 'Saved AI / Tech Video',
-    summary: cleanNote || 'Queued in Data Center for Antigravity / AI Studio.',
-    tags: ['ai-vault', dataCategory],
-    dataCategory,
-    targetAgent,
-    promptSnippet: `Analyze this idea/video (${url || 'saved note'}) and help me apply "${fallbackTitle}" to my workflow or Project Phoenix.`,
+    destination: 'townhall',
+    title: fallbackTitle || 'Saved Action / Skill Note',
+    summary: cleanNote || 'Queued as an action item in Town Hall HQ.',
+    tags: ['townhall', 'skill'],
     usedAI: false,
   };
 }
@@ -331,20 +299,19 @@ export async function classifySharedVideo(
   const sys = `You route shared social video links (Instagram Reels, TikTok, YouTube, Telegram saves) for a personal app called Project Phoenix.
 Return ONLY valid JSON with no markdown fences matching this schema:
 {
-  "destination": "gym" | "datacenter",
+  "destination": "gym" | "restaurant" | "townhall",
   "title": "short clean title",
   "summary": "1-2 sentence useful takeaway",
   "tags": ["tag1", "tag2"],
   "ingredients": ["optional ingredient list if destination is gym"],
   "estimatedCalories": 500,
   "estimatedProtein": 40,
-  "dataCategory": "skill" | "prompt" | "connector" | "workflow" | "tool",
-  "targetAgent": "antigravity" | "ai-studio" | "both",
-  "promptSnippet": "ready-to-paste prompt for Antigravity or Google AI Studio if destination is datacenter"
+  "taskArea": "marketing" | "sales" | "voice" | "ops"
 }
 Rules:
-- Route food, cooking, meal prep, nutrition, or BBQ recipes to "gym".
-- Route AI skills, prompts, MCP connectors, coding tricks, apps, or automation ideas to "datacenter".`;
+- Route food, cooking, meal prep, nutrition, or recipes to "gym".
+- Route restaurant marketing, BBQ promos, social hooks, outreach, or sales ideas to "restaurant".
+- Route skills, AI prompts, workflows, focus, or general personal action items to "townhall".`;
 
   try {
     const raw = await callGemini(apiKey.trim(), model || 'gemini-2.5-flash', sys, [
@@ -364,24 +331,10 @@ Rules:
       ? (rawDest as ClassifiedLinkResult['destination'])
       : fallback.destination;
 
-    const rawCat = typeof obj.dataCategory === 'string' ? obj.dataCategory.trim().toLowerCase() : '';
-    const dataCategory: DataCenterItem['category'] = VALID_DATA_CATEGORIES.has(
-      rawCat as DataCenterItem['category']
-    )
-      ? (rawCat as DataCenterItem['category'])
-      : (fallback.dataCategory ?? 'skill');
-
-    const rawTarget =
-      typeof obj.targetAgent === 'string'
-        ? obj.targetAgent.trim().toLowerCase()
-        : typeof obj.suggestedTarget === 'string'
-          ? obj.suggestedTarget.trim().toLowerCase()
-          : '';
-    const targetAgent: DataCenterItem['targetAgent'] = VALID_TARGET_AGENTS.has(
-      rawTarget as DataCenterItem['targetAgent']
-    )
-      ? (rawTarget as DataCenterItem['targetAgent'])
-      : (fallback.targetAgent ?? 'both');
+    const rawArea = typeof obj.taskArea === 'string' ? obj.taskArea.trim().toLowerCase() : '';
+    const taskArea: RestaurantTask['area'] = VALID_TASK_AREAS.has(rawArea as RestaurantTask['area'])
+      ? (rawArea as RestaurantTask['area'])
+      : (fallback.taskArea ?? 'marketing');
 
     const estimatedCalories =
       typeof obj.estimatedCalories === 'number' && Number.isFinite(obj.estimatedCalories) && obj.estimatedCalories >= 0
@@ -404,12 +357,7 @@ Rules:
         : fallback.ingredients,
       estimatedCalories,
       estimatedProtein,
-      dataCategory,
-      targetAgent,
-      promptSnippet:
-        typeof obj.promptSnippet === 'string' && obj.promptSnippet.trim()
-          ? obj.promptSnippet.trim()
-          : fallback.promptSnippet,
+      taskArea,
       usedAI: true,
     };
   } catch (err) {
@@ -428,7 +376,6 @@ export function buildCityContextSummary(state: PhoenixState, todayKey: string): 
   const cals = todayFoods.reduce((s, f) => s + f.calories, 0);
   const protein = todayFoods.reduce((s, f) => s + f.protein, 0);
   const prayersDone = state.prayersCompleted[todayKey]?.length ?? 0;
-  const inboxCount = state.dataCenterItems.filter((i) => i.status === 'inbox').length;
   const openRestTasks = state.restaurantTasks.filter((t) => !t.done).length;
   const topSkills = state.skills
     .slice(0, 6)
@@ -442,7 +389,6 @@ export function buildCityContextSummary(state: PhoenixState, todayKey: string): 
     `Steps (Casio GBD-H2000): ${steps}/${state.settings.stepGoal}`,
     `Nutrition today: ${cals}/${state.nutritionTargets.calories} kcal, ${protein}/${state.nutritionTargets.protein}g protein`,
     `Ember Smoke & Flavor open tasks: ${openRestTasks}, sales reps logged: ${state.salesRepsLogged}`,
-    `Data Center AI inbox items: ${inboxCount}`,
     `Active skills: ${topSkills}`,
     `Saved recipes: ${state.recipes.length}, Workouts logged: ${state.workouts.length}, Dojo sessions: ${state.dojoSessions.length}`,
   ].join('\n');
@@ -457,12 +403,12 @@ export async function askPhoenixAI(
   const context = buildCityContextSummary(state, todayKey);
 
   if (!apiKey) {
-    return `Gemini API key isn't connected yet — open Settings (gear icon) and paste your free Google AI Studio key to unlock live Gemini coaching.\n\nMeanwhile, here's your live Project Phoenix snapshot:\n${context}\n\nTip: You can still copy any Data Center prompt snippet straight into Antigravity or Google AI Studio.`;
+    return `Gemini API key isn't connected yet — open Settings (gear icon) and paste your free Google AI Studio key to unlock live Gemini coaching.\n\nMeanwhile, here's your live Project Phoenix snapshot:\n${context}`;
   }
 
   const sys = `You are Phoenix, the direct, grounded, no-fluff personal AI coach inside the user's 3D city app "Project Phoenix".
 The user is rebuilding discipline and momentum ("getting back on my feet"). Be honest, concise, practical, and encouraging without cheesy clichés.
-You know their active buildings: Gym (Caliber-style workouts + Casio GBD-H2000 steps), Kitchen (Cronometer-style macros + saved video recipes), Restaurant HQ (Ember Smoke & Flavor in Erbil — Marketing/Sales & Voice training), Data Center (AI skills/prompts/connectors for Antigravity & AI Studio), Masjid (prayer times with offsets), Dojo (boxing/martial arts/kick-up), and Town Hall (daily promises, habits, 10 selected skills).
+You know their 5 active buildings: Town Hall HQ (daily promises, habits, 10 selected skills), The Masjid (prayer times with offsets, Tajweed Mushaf, Azkar, Qibla & Hadith), Iron Loft Gym (Caliber-style workouts, Cronometer-style macros, saved recipes & Casio GBD-H2000 steps), Ember Smoke & Flavor HQ (Erbil restaurant socials, Reel Agent, sales reps & outreach), and The Dojo (boxing, martial arts & kick-up).
 
 Current live snapshot:
 ${context}`;

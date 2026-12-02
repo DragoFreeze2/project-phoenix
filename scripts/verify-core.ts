@@ -138,7 +138,13 @@ async function runChecks() {
       'https://www.instagram.com/reel/xyz999/',
       'Insane Claude and Gemini MCP connector skill prompt for AI Studio workflow'
     );
-    assert.equal(aiRes.destination, 'datacenter', 'AI Skill Reel should route to Data Center');
+    assert.equal(aiRes.destination, 'townhall', 'Skill/AI Reel should route to Town Hall');
+
+    const esfRes = classifyLinkHeuristic(
+      'https://www.instagram.com/reel/esf777/',
+      'Erbil smokehouse marketing hook & catering sales outreach'
+    );
+    assert.equal(esfRes.destination, 'restaurant', 'Restaurant marketing/sales Reel should route to ESF BBQ');
 
     const falsePositiveFoodCases = [
       'Thai marinade',
@@ -243,15 +249,17 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 7 buildings)
+  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 5 buildings)
   {
     const today = getTodayKey();
     const init = createInitialState();
+    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo']);
     assert.equal(init.promises.length, 0, 'Clean-slate state must have 0 dummy promises');
     assert.equal(init.habits.length, 0, 'Clean-slate state must have 0 dummy habits');
     // Skills are structural (the 10-skill curriculum), seeded with zero logged progress.
     assert.equal(init.skills.length, 10, 'Initial state must seed the 10-skill curriculum');
     assert.ok(init.skills.some((s) => s.id === 'sk-voice'), 'Seeded skills must include sk-voice (ESF voice log target)');
+    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 5 active buildings');
     assert.ok(init.skills.every((s) => s.loggedMinutes === 0), 'Seeded skills must start with 0 logged minutes');
     assert.equal(init.workouts.length, 0, 'Clean-slate state must have 0 dummy workouts');
     assert.equal(init.gymPlans.length, 0, 'Clean-slate state must have 0 dummy gym plans');
@@ -263,8 +271,6 @@ async function runChecks() {
     assert.equal(init.recipes.length, 0, 'Clean-slate state must have 0 dummy recipes');
     assert.equal(init.restaurantTasks.length, 0, 'Clean-slate state must have 0 dummy restaurant tasks');
     assert.equal(init.outreachContacts.length, 0, 'Clean-slate state must have 0 dummy outreach contacts');
-    assert.equal(init.dataCenterItems.length, 0, 'Clean-slate state must have 0 dummy data center items');
-    assert.equal(init.aiProjects.length, 0, 'Clean-slate state must have 0 dummy AI projects');
     assert.equal(init.dojoSessions.length, 0, 'Clean-slate state must have 0 dummy dojo sessions');
     assert.ok(init.kickUpMilestones.length > 0 && init.kickUpMilestones.every((m) => !m.done), 'Kick-up milestones must be seeded as targets, none completed');
     assert.equal(init.dailySteps[today] ?? 0, 0, 'Clean-slate state must start with 0 steps');
@@ -305,35 +311,40 @@ async function runChecks() {
       assert.ok(Array.isArray(mergedRes.state.workouts), 'Non-array corrupted field must fall back to valid array');
     }
 
-    const dcActiveState = {
+    assert.deepEqual(
+      Object.keys(baseMetrics.buildingVitality).sort(),
+      ['dojo', 'gym', 'masjid', 'restaurant', 'townhall'],
+      'buildingVitality must contain exactly the 5 active buildings'
+    );
+
+    const thActiveState = {
       ...base,
-      dataCenterItems: [
+      promises: [
         {
-          id: 'dc-1',
-          title: 'MCP Skill',
-          url: 'https://example.com',
-          category: 'skill' as const,
-          targetAgent: 'antigravity' as const,
-          summary: 'Summary',
-          promptSnippet: 'Snippet',
-          status: 'sent' as const,
-          createdAt: today,
-        },
-      ],
-      aiProjects: [
-        {
-          id: 'ai-1',
-          name: 'Phoenix',
-          platform: 'github' as const,
-          url: 'https://github.com/DragoFreeze2/project-phoenix',
-          status: 'shipped' as const,
-          notes: '',
+          id: 'prm-1',
+          date: today,
+          text: 'Ship daily focus block',
+          status: 'kept' as const,
+          category: 'townhall' as const,
         },
       ],
     };
-    const dcMetrics = computePhoenixMetrics(dcActiveState, today);
-    assert.ok(dcMetrics.buildingVitality.datacenter > 0.5, 'Data Center activity should raise datacenter vitality');
-    assert.ok(dcMetrics.phoenixScore > baseMetrics.phoenixScore, 'Data Center must contribute > 0 weight to phoenixScore');
+    const thMetrics = computePhoenixMetrics(thActiveState, today);
+    assert.ok(thMetrics.buildingVitality.townhall > 0.5, 'Kept Town Hall promise should raise townhall vitality');
+    assert.ok(thMetrics.phoenixScore > baseMetrics.phoenixScore, 'Town Hall activity should raise phoenixScore');
+
+    const legacyBackup = parseAndMergeBackup(
+      JSON.stringify({
+        skills: [{ id: 'sk-git', name: 'Git', track: 'personal', building: 'datacenter', summary: '', dailyCapMinutes: 60, targetHours: 10, loggedMinutes: 30, subtopics: [] }],
+        workouts: [],
+        dataCenterItems: [{ id: 'dc-1', title: 'Legacy item' }],
+      })
+    );
+    assert.equal(legacyBackup.ok, true, 'Legacy backup with datacenter data must still merge cleanly');
+    if (legacyBackup.ok) {
+      assert.equal(legacyBackup.state.skills[0]?.building, 'townhall', 'Legacy datacenter skill building must migrate to townhall');
+      assert.equal(legacyBackup.state.dataCenterItems?.length, 1, 'Legacy dataCenterItems should be safely preserved if present');
+    }
 
     const restActiveState = {
       ...base,

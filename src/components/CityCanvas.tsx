@@ -309,7 +309,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
 
-    // ---- 7 Handcrafted Landmarks ----
+    // ---- 5 Handcrafted Landmarks ----
     const landmarks = buildAllCityLandmarks(scene);
 
     // ---- Physically-Ordered Atmosphere, Starfield & Procedural Sky PMREM ----
@@ -689,7 +689,6 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       masjid: 0,
       gym: 0,
       restaurant: 0,
-      datacenter: 0,
       dojo: 0,
     };
 
@@ -932,16 +931,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
-      // Data Center Wired Telemetry LED Pulse + Cooling Turbines + Dish + Beacon
-      for (let i = 0; i < anim.dcLedMats.length; i++) {
-        const pulse = Math.sin(t * 2.8 + i * 1.1) * 0.14;
-        anim.dcLedMats[i].emissiveIntensity = Math.max(0.25, anim.dcLedMats[i].emissiveIntensity + pulse);
-      }
-      for (const fan of anim.dcFans) fan.rotation.y = t * 4.6;
-      anim.dcDish.rotation.y = Math.sin(t * 0.55) * 0.85;
-      anim.dcBeacon.emissiveIntensity = Math.sin(t * 3.8) > 0.2 ? 2.4 : 0.22;
-
-      // Soft Wispy Translucent Sprite Smoke Plumes (Kitchen steam & ESF BBQ woodsmoke)
+      // Soft Wispy Translucent Sprite Smoke Plumes (ESF BBQ woodsmoke)
       for (const sp of anim.smokeSprites) {
         const cycle = ((t * sp.speed + sp.phase) % 2.8) / 2.8;
         sp.sprite.position.set(

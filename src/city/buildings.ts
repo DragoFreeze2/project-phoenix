@@ -6,7 +6,6 @@ import {
   createBrickMaps,
   createLoftWindowMaps,
   createRoofTileMaps,
-  createServerRackMaps,
   createShojiMaps,
   createSmokehouseWindowMaps,
   createSoftGlowSpriteTexture,
@@ -37,10 +36,6 @@ export interface BuiltCityLandmarks {
     astrolabe1: THREE.Mesh;
     astrolabe2: THREE.Mesh;
     phoenixWings: THREE.Group;
-    dcFans: THREE.Object3D[];
-    dcLedMats: THREE.MeshStandardMaterial[];
-    dcDish: THREE.Object3D;
-    dcBeacon: THREE.MeshStandardMaterial;
     smokeSprites: SmokeSpriteItem[];
     sakuraPetals: THREE.Points;
     sakuraSeeds: Array<{ x: number; y: number; z: number; speed: number; phase: number }>;
@@ -378,7 +373,6 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   const archedWinMaps = createArchedWindowMaps();
   const loftWinMaps = createLoftWindowMaps();
   const smokeWinMaps = createSmokehouseWindowMaps();
-  const serverMaps = createServerRackMaps();
   const shojiMaps = createShojiMaps();
   const zenGravelTex = createZenGravelTexture();
 
@@ -429,7 +423,6 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     masjid: [],
     gym: [],
     restaurant: [],
-    datacenter: [],
     dojo: [],
   };
   const selectionRings = {} as Record<BuildingId, THREE.MeshBasicMaterial>;
@@ -1493,158 +1486,7 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   }
 
   // =========================================================================
-  // 6. THE DATA CENTER (North-East — Brutalist Obsidian & Titanium Monolith)
-  // =========================================================================
-  const dcFans: THREE.Object3D[] = [];
-  const dcLedMats: THREE.MeshStandardMaterial[] = [];
-  let dcDish!: THREE.Object3D;
-  let dcBeacon!: THREE.MeshStandardMaterial;
-  {
-    const place = getPlacement('datacenter');
-    const g = new THREE.Group();
-    addSelectionRing(g, 'datacenter', place.ringRadius);
-
-    const obsidian = mat(0x1b1f26, 0.34, 0.56);
-    const titanium = mat(0x636c7a, 0.26, 0.78);
-    const rackMat = new THREE.MeshStandardMaterial({
-      map: serverMaps.map,
-      roughnessMap: serverMaps.roughnessMap,
-      emissiveMap: serverMaps.map,
-      emissive: new THREE.Color(0x7af09e),
-      emissiveIntensity: 1.15,
-      roughness: 0.22,
-      metalness: 0.35,
-    });
-    dcLedMats.push(rackMat);
-    windowMats.datacenter.push(rackMat);
-
-    // Stepped Dark Basalt Architectural Podium + Shallow Cooling Reflection Basin
-    const podium = new THREE.Mesh(new THREE.BoxGeometry(3.15, 0.26, 2.85), basaltMat);
-    podium.position.y = 0.13;
-    podium.receiveShadow = true;
-    podium.castShadow = true;
-    g.add(podium);
-
-    const coolingBasin = new THREE.Mesh(
-      new THREE.BoxGeometry(2.88, 0.04, 2.58),
-      mat(0x142c36, 0.1, 0.7, 0x0e2a30, 0.22)
-    );
-    coolingBasin.position.y = 0.27;
-    g.add(coolingBasin);
-
-    // Recessed Lower Obsidian Core + Bold Cantilevered Upper Server Vault
-    const lowerCore = new THREE.Mesh(new THREE.BoxGeometry(2.02, 1.12, 1.78), obsidian);
-    lowerCore.position.y = 0.84;
-    lowerCore.castShadow = true;
-    g.add(lowerCore);
-
-    const upperVault = new THREE.Mesh(new THREE.BoxGeometry(2.58, 1.76, 2.18), obsidian);
-    upperVault.position.y = 2.26;
-    upperVault.castShadow = true;
-    upperVault.receiveShadow = true;
-    g.add(upperVault);
-
-    // Tinted Glass Server-Rack Curtain Walls (Front & Back — proudly flush outside upperVault's ±1.09 face, recessed behind titanium fins)
-    for (const fz of [1.1, -1.1]) {
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(2.18, 1.36, 0.04), rackMat);
-      panel.position.set(0, 2.26, fz);
-      g.add(panel);
-    }
-
-    // Vertical Anodized Brushed-Titanium Architectural Fins / Louvers (InstancedMesh!)
-    const finSpecs: Array<[number, number, number, number]> = [];
-    // Front & Back curtain-wall mullions
-    for (const fz of [1.14, -1.14]) {
-      for (let i = -3; i <= 3; i++) {
-        finSpecs.push([i * 0.35, 2.26, fz, 0]);
-      }
-    }
-    // Deep Side Cooling Louver Arrays
-    for (const sx of [-1.31, 1.31]) {
-      for (let i = -3; i <= 3; i++) {
-        finSpecs.push([sx, 2.26, i * 0.29, Math.PI / 2]);
-      }
-    }
-    const dcFinInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.055, 1.68, 0.12), titanium, finSpecs.length);
-    finSpecs.forEach(([fx, fy, fz, ry], i) => {
-      dummy.position.set(fx, fy, fz);
-      dummy.rotation.set(0, ry, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      dcFinInst.setMatrixAt(i, dummy.matrix);
-    });
-    dcFinInst.instanceMatrix.needsUpdate = true;
-    g.add(dcFinInst);
-
-    // Titanium Crown Fascia Trim
-    const crownTrim = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.1, 2.34), titanium);
-    crownTrim.position.y = 3.16;
-    g.add(crownTrim);
-
-    // Rooftop Twin Recessed Ducted Cooling Shrouds + Spinning Brushed-Brass Rotors
-    for (const fx of [-0.64, 0.64]) {
-      const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.5, 0.3, 16), titanium);
-      shroud.position.set(fx, 3.34, 0.12);
-      shroud.castShadow = true;
-      g.add(shroud);
-
-      const coreWell = new THREE.Mesh(new THREE.CylinderGeometry(0.39, 0.39, 0.32, 14), obsidian);
-      coreWell.position.set(fx, 3.34, 0.12);
-      g.add(coreWell);
-
-      const rotor = new THREE.Group();
-      const b1 = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.04, 0.13), brassMat);
-      const b2 = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.04, 0.72), brassMat);
-      rotor.add(b1, b2);
-      rotor.position.set(fx, 3.48, 0.12);
-      rotor.userData.noMerge = true;
-      g.add(rotor);
-      dcFans.push(rotor);
-    }
-
-    // Articulated Parabolic Uplink Dish on Tripod Mast + Blinking Amber-Red Beacon
-    const tripod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.14, 0.42, 6), titanium);
-    tripod.position.set(-0.34, 3.38, -0.64);
-    g.add(tripod);
-
-    dcDish = new THREE.Group();
-    const dishMat = new THREE.MeshStandardMaterial({
-      color: 0xc8ccd4,
-      roughness: 0.32,
-      metalness: 0.65,
-      side: THREE.DoubleSide,
-    });
-    const dish = new THREE.Mesh(
-      new THREE.SphereGeometry(0.44, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
-      dishMat
-    );
-    dish.rotation.x = Math.PI * 1.24;
-    const feedHorn = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 6), brassMat);
-    feedHorn.position.set(0, 0.22, 0.16);
-    feedHorn.rotation.x = 0.68;
-    dcDish.add(dish, feedHorn);
-    dcDish.position.set(-0.34, 3.58, -0.64);
-    dcDish.userData.noMerge = true;
-    g.add(dcDish);
-
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.048, 1.08, 6), titanium);
-    mast.position.set(0.92, 3.68, -0.68);
-    g.add(mast);
-
-    dcBeacon = mat(0xff6040, 0.2, 0, 0xff4420, 2.2);
-    const beaconBulb = new THREE.Mesh(new THREE.SphereGeometry(0.082, 10, 10), dcBeacon);
-    beaconBulb.position.set(0.92, 4.24, -0.68);
-    g.add(beaconBulb);
-
-    g.position.set(...place.pos);
-    g.rotation.y = place.rotY;
-    tagGroup(g, 'datacenter');
-    scene.add(g);
-    groups.datacenter = g;
-  }
-
-  // =========================================================================
-  // 7. THE DOJO (West — Sweeping Concave Pagoda Eaves + Torii + Zen Garden + Sakura)
+  // 5. THE DOJO (South-West — Sweeping Concave Pagoda Eaves + Torii + Zen Garden + Sakura)
   // =========================================================================
   let sakuraPetals!: THREE.Points;
   const sakuraSeeds: BuiltCityLandmarks['animated']['sakuraSeeds'] = [];
@@ -1928,10 +1770,6 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
       astrolabe1,
       astrolabe2,
       phoenixWings,
-      dcFans,
-      dcLedMats,
-      dcDish,
-      dcBeacon,
       smokeSprites,
       sakuraPetals,
       sakuraSeeds,

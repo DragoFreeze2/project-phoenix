@@ -5,7 +5,6 @@ import {
   Flame,
   Landmark,
   Moon,
-  Server,
   Sun,
   SunMoon,
   Sunset,
@@ -13,7 +12,6 @@ import {
   X,
 } from 'lucide-react';
 import { CityCanvas, type BuildingMarkerInfo } from './components/CityCanvas';
-import { DataCenterPanel } from './components/buildings/DataCenterPanel';
 import { DojoPanel } from './components/buildings/DojoPanel';
 import { GymPanel } from './components/buildings/GymPanel';
 import { MasjidPanel } from './components/buildings/MasjidPanel';
@@ -91,13 +89,6 @@ const BUILDINGS: BuildingMeta[] = [
     icon: Flame,
   },
   {
-    id: 'datacenter',
-    shortName: 'Data',
-    fullName: 'The Data Center',
-    subtitle: 'Saved AI reels, skills, connectors & projects',
-    icon: Server,
-  },
-  {
     id: 'dojo',
     shortName: 'Dojo',
     fullName: 'The Dojo',
@@ -138,8 +129,6 @@ const PhoenixAppShell: React.FC = () => {
   const [openedBuilding, setOpenedBuilding] = useState<BuildingId | null>(null);
   const [initialShare] = useState(readInitialShareParams);
   const [shareOpen, setShareOpen] = useState(initialShare.hasShare);
-  const [shareInitUrl, setShareInitUrl] = useState(initialShare.url);
-  const [shareInitNote, setShareInitNote] = useState(initialShare.note);
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -317,7 +306,6 @@ const PhoenixAppShell: React.FC = () => {
     [state.prayerSettings, now]
   );
 
-  const inboxCount = state.dataCenterItems.filter((i) => i.status === 'inbox').length;
   const todayPromises = state.promises.filter((p) => p.date === todayKey || p.status === 'pending');
   const keptPromises = todayPromises.filter((p) => p.status === 'kept').length;
   const stepsToday = state.dailySteps[todayKey] ?? 0;
@@ -359,12 +347,6 @@ const PhoenixAppShell: React.FC = () => {
         color: 'var(--accent-restaurant)',
       },
       {
-        id: 'datacenter',
-        name: 'Data Center',
-        meta: inboxCount > 0 ? `${inboxCount} inbox` : state.aiProjects.length > 0 ? `${state.aiProjects.length} proj` : '',
-        color: 'var(--accent-datacenter)',
-      },
-      {
         id: 'dojo',
         name: 'Dojo',
         meta: state.dojoSessions.length > 0 ? `${state.dojoSessions.length} logs` : '',
@@ -378,8 +360,6 @@ const PhoenixAppShell: React.FC = () => {
       stepsToday,
       state.workouts.length,
       openRestTasks,
-      inboxCount,
-      state.aiProjects.length,
       state.dojoSessions.length,
     ]
   );
@@ -527,51 +507,6 @@ const PhoenixAppShell: React.FC = () => {
     }
   };
 
-  const renderBuildingContent = (id: BuildingId) => {
-    switch (id) {
-      case 'townhall':
-        return (
-          <TownHallPanel
-            onClose={() => navigateToBuilding(null)}
-            onSelectBuilding={navigateToBuilding}
-            onOpenSettings={() => {
-              navigateToBuilding(null);
-              setSettingsOpen(true);
-            }}
-          />
-        );
-      case 'masjid':
-        return <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />;
-      case 'gym':
-        return (
-          <GymPanel
-            onOpenPhoenixAI={(prompt) => {
-              setAiPrefill(prompt);
-              setAiOpen(true);
-            }}
-          />
-        );
-      case 'restaurant':
-        return <RestaurantPanel />;
-      case 'datacenter':
-        return (
-          <DataCenterPanel
-            onOpenShareRouter={() => {
-              setShareInitUrl('');
-              setShareInitNote('');
-              setShareOpen(true);
-            }}
-            onSendToPhoenixAI={(prompt) => {
-              setAiPrefill(prompt);
-              setAiOpen(true);
-            }}
-          />
-        );
-      case 'dojo':
-        return <DojoPanel />;
-    }
-  };
-
   const sheetDragStyle: React.CSSProperties | undefined = (() => {
     if (isDesktop) return undefined;
     if (isSwipingBack && swipeBackX > 0) {
@@ -662,13 +597,15 @@ const PhoenixAppShell: React.FC = () => {
         </button>
       </div>
 
-      {/* Zero-Overflow 6-Column Bottom City Dock */}
+      {/* Zero-Overflow 5-Column Bottom City Dock */}
       <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
-        <div className="bottom-dock">
+        <div
+          className="bottom-dock"
+          style={{ gridTemplateColumns: `repeat(${BUILDINGS.length}, minmax(0, 1fr))` }}
+        >
           {BUILDINGS.map((b) => {
             const Icon = b.icon;
             const isSelected = focusedBuilding === b.id;
-            const badge = b.id === 'datacenter' && inboxCount > 0 ? inboxCount : null;
             return (
               <button
                 key={b.id}
@@ -682,7 +619,6 @@ const PhoenixAppShell: React.FC = () => {
               >
                 <Icon size={18} />
                 <span className="dock-item-label">{b.shortName}</span>
-                {badge !== null && <span className="dock-badge">{badge}</span>}
               </button>
             );
           })}
@@ -699,7 +635,7 @@ const PhoenixAppShell: React.FC = () => {
       {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' || activeMeta?.id === 'townhall' || activeMeta?.id === 'dojo' || activeMeta?.id === 'restaurant' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${activeMeta?.id === 'townhall' ? 'townhall-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
+        className={`building-sheet ${activeMeta ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${activeMeta?.id === 'townhall' ? 'townhall-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
         style={sheetDragStyle}
         onTouchStart={handleSheetTouchStart}
         onTouchMove={handleSheetTouchMove}
@@ -796,75 +732,15 @@ const PhoenixAppShell: React.FC = () => {
             </div>
             <RestaurantCaliberPanel onClose={() => navigateToBuilding(null)} />
           </>
-        ) : (
-          <>
-            <div
-              className="sheet-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="sheet-grabber" aria-hidden="true" />
-              {activeMeta && (
-                <div className="sheet-header">
-                  <div className="sheet-title-wrap">
-                    <div className="sheet-icon-box">
-                      <activeMeta.icon size={20} />
-                    </div>
-                    <div>
-                      <h2>{activeMeta.fullName}</h2>
-                      <div className="sheet-subtitle">{activeMeta.subtitle}</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="sheet-close-btn"
-                    aria-label="Close building panel"
-                    onClick={() => navigateToBuilding(null)}
-                  >
-                    <X size={18} aria-hidden="true" />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {activeMeta && (
-              <>
-                <nav className="sheet-quick-nav" aria-label="Switch building">
-                  {BUILDINGS.map((b) => {
-                    const Icon = b.icon;
-                    const isCurrent = activeMeta.id === b.id;
-                    return (
-                      <button
-                        key={b.id}
-                        type="button"
-                        data-building={b.id}
-                        className={`sheet-quick-btn ${isCurrent ? 'active' : ''}`}
-                        aria-label={b.fullName}
-                        aria-current={isCurrent ? 'page' : undefined}
-                        onClick={() => navigateToBuilding(b.id)}
-                      >
-                        <Icon size={16} />
-                        <span className="dock-item-label">{b.shortName}</span>
-                      </button>
-                    );
-                  })}
-                </nav>
-
-                <div className="sheet-body">{renderBuildingContent(activeMeta.id)}</div>
-              </>
-            )}
-          </>
-        )}
+        ) : null}
       </aside>
       </div>
 
       {/* Global Modals */}
       {shareOpen && (
         <ShareRouterModal
-          initialUrl={shareInitUrl}
-          initialNote={shareInitNote}
+          initialUrl={initialShare.url}
+          initialNote={initialShare.note}
           onClose={() => setShareOpen(false)}
           onRouted={(dest) => navigateToBuilding(dest)}
         />

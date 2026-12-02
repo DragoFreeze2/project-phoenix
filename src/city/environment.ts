@@ -104,7 +104,7 @@ export interface BuildingPlacement {
   ringRadius: number;
 }
 
-/** Single source of truth for all 7 Erbil Citadel landmarks, avenues, bridges & camera targets. */
+/** Single source of truth for all 5 Erbil Citadel landmarks, avenues, bridges & camera targets. */
 export const BUILDING_LAYOUT: BuildingPlacement[] = [
   {
     id: 'townhall',
@@ -117,47 +117,38 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
   },
   {
     id: 'masjid',
-    pos: [7.3, 0, -0.9],
-    rotY: -1.12,
+    pos: [5.4, 0, -5.4],
+    rotY: -0.72,
     labelHeight: 5.55,
     focusTargetY: 2.35,
-    focusOffset: [-4.4, 4.1, 3.3],
+    focusOffset: [-3.8, 4.0, 4.6],
     ringRadius: 2.55,
   },
   {
     id: 'restaurant',
-    pos: [4.6, 0, 5.6],
-    rotY: 0.24,
+    pos: [5.4, 0, 5.4],
+    rotY: 0.18,
     labelHeight: 3.35,
     focusTargetY: 1.5,
-    focusOffset: [1.8, 3.2, 6.2],
+    focusOffset: [1.6, 3.2, 6.2],
     ringRadius: 2.55,
   },
   {
     id: 'dojo',
-    pos: [-7.3, 0, 0.9],
-    rotY: 1.15,
+    pos: [-5.4, 0, 5.4],
+    rotY: 0.55,
     labelHeight: 4.35,
     focusTargetY: 1.85,
-    focusOffset: [4.8, 3.6, 3.1],
+    focusOffset: [3.6, 3.5, 5.1],
     ringRadius: 2.55,
   },
   {
     id: 'gym',
-    pos: [-5.7, 0, -4.7],
+    pos: [-5.4, 0, -5.4],
     rotY: 0.72,
     labelHeight: 3.55,
     focusTargetY: 1.65,
-    focusOffset: [2.8, 3.5, 5.3],
-    ringRadius: 2.35,
-  },
-  {
-    id: 'datacenter',
-    pos: [2.8, 0, -6.8],
-    rotY: -0.34,
-    labelHeight: 4.75,
-    focusTargetY: 2.05,
-    focusOffset: [1.8, 4.2, 4.7],
+    focusOffset: [3.9, 3.5, 4.8],
     ringRadius: 2.35,
   },
 ];
@@ -552,7 +543,7 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
     }))
     .sort((a, b) => a.angle - b.angle);
 
-  // 6 Landscaped Courtyard Garden Lawns (olive-emerald stepped turf wedges between avenues)
+  // 4 Landscaped Cardinal Courtyard Garden Lawns (olive-emerald stepped turf wedges between avenues)
   const grassMat = new THREE.MeshStandardMaterial({
     color: 0x4f6d43,
     roughness: 0.92,
@@ -566,8 +557,8 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
     const mid = (a0 + a1) * 0.5;
     gardenMidAngles.push(mid);
 
-    // Subtle wedge garden bed nestled safely between r=4.35 and r=10.8, well clear of buildings
-    const halfSpan = Math.min(0.24, (a1 - a0) * 0.26);
+    // Subtle wedge garden bed nestled safely between r=4.55 and r=10.65, well clear of 4-quadrant buildings
+    const halfSpan = Math.min(0.3, (a1 - a0) * 0.28);
     const shape = new THREE.Shape();
     const rIn = 4.55;
     const rOut = 10.65;
@@ -608,7 +599,7 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
     group.add(lawnMesh);
   }
 
-  // 6 Clean Radial Travertine Avenues (strictly outside canal r=3.55..5.65 — ZERO water Z-fighting!)
+  // 4 Clean Radial Travertine Avenues (strictly outside canal r=3.55..5.65 — ZERO water Z-fighting!)
   const avenueMat = new THREE.MeshStandardMaterial({
     map: stoneDetailMaps.map,
     bumpMap: stoneDetailMaps.bumpMap,
@@ -619,15 +610,6 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
   });
   const bridgeGeo = createArchedBridgeGeometry(1.16, 1.32, 0.24);
   const railGeo = createArchedBridgeGeometry(0.1, 1.32, 0.36);
-
-  // Subtle fiber-optic conduit trace along Data Center avenue
-  const conduitMat = new THREE.MeshStandardMaterial({
-    color: 0x62e88e,
-    emissive: 0x3ec870,
-    emissiveIntensity: 1.1,
-    roughness: 0.25,
-    metalness: 0.3,
-  });
 
   for (const spec of outerSpecs) {
     const dx = spec.pos[0];
@@ -649,11 +631,8 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
     ave.receiveShadow = true;
     group.add(ave);
 
-    // Subtle brass center guide strip (or glowing emerald conduit for Data Center)
-    const strip = new THREE.Mesh(
-      new THREE.BoxGeometry(spec.id === 'datacenter' ? 0.11 : 0.065, 0.056, segLen - 0.18),
-      spec.id === 'datacenter' ? conduitMat : brassMat
-    );
+    // Subtle brass center guide strip along every diagonal avenue
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.056, segLen - 0.18), brassMat);
     strip.position.set(ux * midR, 0.028, uz * midR);
     strip.rotation.y = yaw;
     group.add(strip);
@@ -676,18 +655,6 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
       group.add(rail);
     }
   }
-
-  // Sleek gliding emerald data-pulse orb traveling along Data Center conduit -> Town Hall
-  const dcSpec = BUILDING_LAYOUT.find((b) => b.id === 'datacenter')!;
-  const packetMat = new THREE.MeshStandardMaterial({
-    color: 0xa6f7be,
-    emissive: 0x56e486,
-    emissiveIntensity: 2.0,
-    roughness: 0.15,
-  });
-  const dataPacket = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), packetMat);
-  dataPacket.userData.noMerge = true;
-  group.add(dataPacket);
 
   // =========================================================================
   // 5. TIER 2 — RECESSED GLSL REFLECTING CANAL & CENTRAL ACROPOLIS PODIUM
@@ -754,13 +721,11 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
   const cypressCoords: Array<[number, number, number]> = [];
   for (let i = 0; i < gardenMidAngles.length; i++) {
     const a = gardenMidAngles[i];
-    // Two tall sentinel cypresses framing each garden wedge + outer promenade accent
-    cypressCoords.push([Math.sin(a - 0.12) * 9.8, Math.cos(a - 0.12) * 9.8, 1.08 + (i % 2) * 0.18]);
-    cypressCoords.push([Math.sin(a + 0.12) * 9.6, Math.cos(a + 0.12) * 9.6, 0.95 + ((i + 1) % 2) * 0.15]);
+    // Two tall sentinel cypresses framing each cardinal garden wedge + outer promenade accent
+    cypressCoords.push([Math.sin(a - 0.14) * 9.8, Math.cos(a - 0.14) * 9.8, 1.08 + (i % 2) * 0.18]);
+    cypressCoords.push([Math.sin(a + 0.14) * 9.6, Math.cos(a + 0.14) * 9.6, 0.95 + ((i + 1) % 2) * 0.15]);
     cypressCoords.push([Math.sin(a) * 10.75, Math.cos(a) * 10.75, 1.2]);
   }
-  // Extra pair of ceremonial cypresses flanking Masjid courtyard
-  cypressCoords.push([9.55, 1.45, 1.22], [9.45, -3.15, 1.15]);
 
   const barkMat = new THREE.MeshStandardMaterial({ color: 0x543c2c, roughness: 0.92 });
   const cypressDarkMat = new THREE.MeshStandardMaterial({ color: 0x2a4930, roughness: 0.86 });
@@ -947,6 +912,37 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
   benchBaseInst.instanceMatrix.needsUpdate = true;
   group.add(benchSeatInst, benchBaseInst);
 
+  // --- Symmetrical Cardinal Garden Stone Lantern Pillars (InstancedMesh) ---
+  const gLanternCount = gardenMidAngles.length;
+  const gLanternPlinth = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.34, 0.34, 8), limestoneTrimMat, gLanternCount);
+  const gLanternCore = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.14, 0.14, 0.28, 6), lampGlassMat, gLanternCount);
+  const gLanternCap = new THREE.InstancedMesh(new THREE.ConeGeometry(0.28, 0.22, 8), ironMat, gLanternCount);
+  gLanternPlinth.castShadow = true;
+
+  gardenMidAngles.forEach((a, i) => {
+    const r = 9.65;
+    const x = Math.sin(a) * r;
+    const z = Math.cos(a) * r;
+    dummy.rotation.set(0, a, 0);
+    dummy.scale.set(1, 1, 1);
+
+    dummy.position.set(x, 0.22, z);
+    dummy.updateMatrix();
+    gLanternPlinth.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x, 0.52, z);
+    dummy.updateMatrix();
+    gLanternCore.setMatrixAt(i, dummy.matrix);
+
+    dummy.position.set(x, 0.76, z);
+    dummy.updateMatrix();
+    gLanternCap.setMatrixAt(i, dummy.matrix);
+  });
+  gLanternPlinth.instanceMatrix.needsUpdate = true;
+  gLanternCore.instanceMatrix.needsUpdate = true;
+  gLanternCap.instanceMatrix.needsUpdate = true;
+  group.add(gLanternPlinth, gLanternCore, gLanternCap);
+
   optimizeStaticGroup(group);
   scene.add(group);
 
@@ -977,19 +973,6 @@ export function createCitadelEnvironment(scene: THREE.Scene, initialMood: MoodCo
     farMat.color.copy(mood.mountainFar);
 
     lampGlassMat.emissiveIntensity = mood.lampStrength;
-    conduitMat.emissiveIntensity = 0.65 + 0.55 * mood.windowBase + Math.sin(t * 2.4) * 0.2;
-
-    // Smooth data-pulse gliding along Data Center -> Town Hall conduit
-    const pktT = (t * 0.36) % 1;
-    const pStart = 5.45;
-    const pEnd = 2.45;
-    const curR = pStart + (pEnd - pStart) * pktT;
-    const dcLen = Math.hypot(dcSpec.pos[0], dcSpec.pos[2]);
-    const ux = dcSpec.pos[0] / dcLen;
-    const uz = dcSpec.pos[2] / dcLen;
-    // Gently arches over the footbridge around r=3.02
-    const bridgeArc = Math.exp(-Math.pow((curR - 3.02) * 2.2, 2)) * 0.26;
-    dataPacket.position.set(ux * curR, 0.14 + bridgeArc, uz * curR);
   };
 
   return { group, update };

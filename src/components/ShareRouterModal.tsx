@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChefHat, Layers, Link2, Server, Sparkles, X } from 'lucide-react';
+import { Building2, Check, ChefHat, Flame, Layers, Link2, Sparkles, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { classifyLinkHeuristic, classifySharedVideo, type ClassifiedLinkResult } from '../services/gemini';
 import { usePhoenix } from '../store/phoenixContext';
-import type { BuildingId, DataCenterItem, RecipeItem } from '../types/phoenix';
+import type { BuildingId, DailyPromise, RecipeItem, RestaurantTask } from '../types/phoenix';
 import { extractFirstUrl, newId, sanitizeHttpUrl } from '../utils/safety';
 import { playWarmChime } from '../utils/sound';
 
@@ -95,24 +95,32 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
         recipes: [newRecipe, ...prev.recipes],
       }));
       onRouted('gym');
-    } else {
-      const newItem: DataCenterItem = {
-        id: newId('dc'),
+    } else if (result.destination === 'restaurant') {
+      const newTask: RestaurantTask = {
+        id: newId('rt'),
         title: result.title,
-        url: safeUrl,
-        category: result.dataCategory ?? 'skill',
-        targetAgent: result.targetAgent ?? 'both',
-        summary: result.summary,
-        promptSnippet:
-          result.promptSnippet ?? `Review "${result.title}" and apply it to my workflow.`,
-        status: 'inbox',
-        createdAt: todayKey,
+        area: result.taskArea ?? 'marketing',
+        done: false,
+        notes: [result.summary, safeUrl].filter(Boolean).join(' · '),
       };
       updateState((prev) => ({
         ...prev,
-        dataCenterItems: [newItem, ...prev.dataCenterItems],
+        restaurantTasks: [newTask, ...prev.restaurantTasks],
       }));
-      onRouted('datacenter');
+      onRouted('restaurant');
+    } else {
+      const newPromise: DailyPromise = {
+        id: newId('prm'),
+        date: todayKey,
+        text: safeUrl ? `${result.title} — ${safeUrl}` : result.title,
+        status: 'pending',
+        category: 'townhall',
+      };
+      updateState((prev) => ({
+        ...prev,
+        promises: [newPromise, ...prev.promises],
+      }));
+      onRouted('townhall');
     }
     onClose();
   };
@@ -126,7 +134,8 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
     if (lines.length === 0) return;
 
     const addedRecipes: RecipeItem[] = [];
-    const addedDc: DataCenterItem[] = [];
+    const addedTasks: RestaurantTask[] = [];
+    const addedPromises: DailyPromise[] = [];
 
     for (const line of lines) {
       const url = extractFirstUrl(line);
@@ -144,33 +153,41 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
           notes: cls.summary,
           createdAt: todayKey,
         });
-      } else {
-        addedDc.unshift({
-          id: newId('dc'),
+      } else if (cls.destination === 'restaurant') {
+        addedTasks.unshift({
+          id: newId('rt'),
           title: cls.title,
-          url,
-          category: cls.dataCategory ?? 'skill',
-          targetAgent: cls.targetAgent ?? 'both',
-          summary: cls.summary,
-          promptSnippet: cls.promptSnippet ?? `Review "${cls.title}"`,
-          status: 'inbox',
-          createdAt: todayKey,
+          area: cls.taskArea ?? 'marketing',
+          done: false,
+          notes: [cls.summary, url].filter(Boolean).join(' · '),
+        });
+      } else {
+        addedPromises.unshift({
+          id: newId('prm'),
+          date: todayKey,
+          text: url ? `${cls.title} — ${url}` : cls.title,
+          status: 'pending',
+          category: 'townhall',
         });
       }
     }
 
     const nutritionCount = addedRecipes.length;
-    const dcCount = addedDc.length;
+    const restCount = addedTasks.length;
+    const thCount = addedPromises.length;
 
     updateState((prev) => ({
       ...prev,
       recipes: [...addedRecipes, ...prev.recipes],
-      dataCenterItems: [...addedDc, ...prev.dataCenterItems],
+      restaurantTasks: [...addedTasks, ...prev.restaurantTasks],
+      promises: [...addedPromises, ...prev.promises],
     }));
 
     playWarmChime(state.settings.soundEnabled);
     setBulkText('');
-    setBulkSummary(`Sorted ${lines.length} saved links: ${nutritionCount} to Gym Nutrition, ${dcCount} to Data Center.`);
+    setBulkSummary(
+      `Sorted ${lines.length} saved links: ${nutritionCount} to Gym Nutrition, ${restCount} to ESF BBQ, ${thCount} to Town Hall.`
+    );
   };
 
   return (
@@ -191,7 +208,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
             </div>
             <div>
               <h2 id="share-router-title">Smart Reel Router</h2>
-              <div className="sheet-subtitle">Auto-sort shared links to Gym Nutrition or Data Center</div>
+              <div className="sheet-subtitle">Auto-sort shared links to Gym, ESF BBQ, or Town Hall</div>
             </div>
           </div>
           <button type="button" className="sheet-close-btn" aria-label="Close router" onClick={onClose}>
@@ -285,10 +302,17 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                       </button>
                       <button
                         type="button"
-                        className={`btn btn-sm ${result.destination === 'datacenter' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => setResult({ ...result, destination: 'datacenter' })}
+                        className={`btn btn-sm ${result.destination === 'restaurant' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setResult({ ...result, destination: 'restaurant' })}
                       >
-                        <Server size={14} aria-hidden="true" /> Data Center
+                        <Flame size={14} aria-hidden="true" /> ESF BBQ
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn btn-sm ${result.destination === 'townhall' ? 'btn-primary' : 'btn-secondary'}`}
+                        onClick={() => setResult({ ...result, destination: 'townhall' })}
+                      >
+                        <Building2 size={14} aria-hidden="true" /> Town Hall
                       </button>
                     </div>
                   </div>
@@ -326,12 +350,12 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                 Dump Telegram / WhatsApp Saved Messages (one link per line)
               </div>
               <p className="modal-help-copy">
-                Paste up to 40 links with optional notes on each line. Recipe videos file into Gym Nutrition; AI skills, prompts &amp; connectors go straight to The Data Center.
+                Paste up to 40 links with optional notes on each line. Recipe videos file into Gym Nutrition, promo/marketing ideas route to ESF BBQ, and skills or action notes file into Town Hall.
               </p>
               <textarea
                 className="textarea"
                 rows={5}
-                placeholder={`https://instagram.com/reel/abc High protein chicken pasta recipe\nhttps://youtube.com/shorts/xyz New MCP connector prompt for AI Studio`}
+                placeholder={`https://instagram.com/reel/abc High protein chicken pasta recipe\nhttps://youtube.com/shorts/xyz Viral brisket promo hook for ESF`}
                 value={bulkText}
                 onChange={(e) => setBulkText(e.target.value)}
               />
@@ -350,11 +374,11 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                     type="button"
                     className="btn btn-secondary btn-sm"
                     onClick={() => {
-                      onRouted('datacenter');
+                      onRouted('townhall');
                       onClose();
                     }}
                   >
-                    View Vault
+                    Open Town Hall
                   </button>
                 </div>
               )}
@@ -366,7 +390,12 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
           <div className="modal-footer">
             <button type="button" className="btn btn-primary" onClick={commitRoute}>
               <Check size={16} aria-hidden="true" />
-              Save to {result.destination === 'gym' ? 'Gym Nutrition' : 'Data Center'}
+              Save to{' '}
+              {result.destination === 'gym'
+                ? 'Gym Nutrition'
+                : result.destination === 'restaurant'
+                  ? 'ESF BBQ'
+                  : 'Town Hall'}
             </button>
           </div>
         )}

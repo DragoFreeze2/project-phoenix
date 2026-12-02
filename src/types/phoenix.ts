@@ -2,7 +2,6 @@ export type BuildingId =
   | 'townhall'
   | 'gym'
   | 'restaurant'
-  | 'datacenter'
   | 'masjid'
   | 'dojo';
 
@@ -288,7 +287,7 @@ export interface ReelScriptItem {
   status: 'draft' | 'shot' | 'posted';
 }
 
-/* ---- Data Center: Saved AI Reels, Prompts, Skills & Projects ---- */
+/* ---- Legacy Data Center Types (retained optional for persisted localStorage migration) ---- */
 
 export interface DataCenterItem {
   id: string;
@@ -459,8 +458,8 @@ export interface PhoenixState {
   socialChannels: SocialChannel[];
   reelScripts: ReelScriptItem[];
 
-  dataCenterItems: DataCenterItem[];
-  aiProjects: AIProjectLink[];
+  dataCenterItems?: DataCenterItem[];
+  aiProjects?: AIProjectLink[];
 
   prayerSettings: PrayerSettings;
   prayersCompleted: Record<string, PrayerName[]>; // YYYY-MM-DD -> prayers prayed

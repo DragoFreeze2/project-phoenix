@@ -65,59 +65,150 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
             }),
       }}
     >
-      {/* Caliber Header */}
-      <header className="th-header">
-        <div className="th-header-left">
-          <div className="th-eyebrow">EMBER SMOKE &amp; FLAVOR · HQ</div>
-          <h2 className="th-date-title">Growth &amp; Reels</h2>
-        </div>
-
-        <div className="th-header-right">
-          <div className="th-score-pill" title="Total followers across IG, TikTok & Facebook">
-            <Flame size={13} color="#ef6d48" aria-hidden="true" />
-            <span className="mono">{totalFollowers.toLocaleString()}</span>
+      {/* Signature Smokehouse Ember Top Hero */}
+      <div
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(234, 88, 12, 0.16) 0%, rgba(11, 14, 22, 0) 100%)',
+          flexShrink: 0,
+        }}
+      >
+        <header
+          className="th-header"
+          style={{
+            background: 'transparent',
+            borderBottom: 'none',
+            padding: '10px 16px 12px',
+          }}
+        >
+          <div className="th-header-left">
+            <div
+              className="th-eyebrow"
+              style={{
+                color: '#fb923c',
+                letterSpacing: '0.09em',
+              }}
+            >
+              EMBER SMOKE &amp; FLAVOR · HQ
+            </div>
+            <h2 className="th-date-title" style={{ letterSpacing: '-0.02em' }}>
+              Growth &amp; Reels
+            </h2>
           </div>
 
-          {onClose && (
-            <button
-              type="button"
-              className="cal-circle-btn th-close-btn"
-              aria-label="Close Restaurant HQ"
-              onClick={onClose}
+          <div className="th-header-right">
+            <div
+              className="th-score-pill"
+              title="Total followers across IG, TikTok & Facebook"
+              style={{
+                height: 34,
+                padding: '0 11px',
+                background: 'rgba(234, 88, 12, 0.12)',
+                border: '1px solid rgba(249, 115, 22, 0.32)',
+                gap: 6,
+              }}
             >
-              <X size={16} aria-hidden="true" />
-            </button>
-          )}
-        </div>
-      </header>
+              <Flame size={14} color="#f97316" aria-hidden="true" />
+              <span className="mono" style={{ color: '#fed7aa' }}>
+                {totalFollowers.toLocaleString()}
+              </span>
+            </div>
 
-      {/* 2 Clean Caliber Underline Tabs */}
-      <div
-        className="cal-underline-tabs"
-        role="tablist"
-        aria-label="Ember Smoke & Flavor sections"
-        onKeyDown={handleTabKeyDown}
-      >
-        {TABS.map((t) => {
-          const active = tab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`cal-underline-tab ${active ? 'active' : ''}`}
-              onClick={() => setTab(t.id)}
-            >
-              {t.label}
-              {t.id === 'reel' && state.reelScripts.length > 0 ? (
-                <span className="mono" style={{ marginLeft: 6, fontSize: 11, opacity: 0.75 }}>
-                  ({state.reelScripts.length})
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
+            {onClose && (
+              <button
+                type="button"
+                className="cal-circle-btn th-close-btn"
+                aria-label="Close Restaurant HQ"
+                onClick={onClose}
+                style={{
+                  width: 44,
+                  height: 44,
+                  minWidth: 44,
+                  minHeight: 44,
+                }}
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Crisp Underline Tabs Highlighted in Warm Ember */}
+        <div
+          role="tablist"
+          aria-label="Ember Smoke & Flavor sections"
+          onKeyDown={handleTabKeyDown}
+          style={{
+            display: 'flex',
+            alignItems: 'stretch',
+            padding: '0 14px',
+            borderBottom: '1px solid var(--cal-line)',
+            gap: 6,
+          }}
+        >
+          {TABS.map((t) => {
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.id)}
+                style={{
+                  position: 'relative',
+                  flex: 1,
+                  minWidth: 0,
+                  minHeight: 46,
+                  padding: '10px 12px',
+                  background: 'transparent',
+                  border: 'none',
+                  color: active ? '#fb923c' : 'var(--cal-muted)',
+                  fontSize: 14.5,
+                  fontWeight: active ? 700 : 600,
+                  whiteSpace: 'nowrap',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  transition: 'color 0.15s ease',
+                }}
+              >
+                <span>{t.label}</span>
+                {t.id === 'reel' && state.reelScripts.length > 0 ? (
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '1px 6px',
+                      borderRadius: 999,
+                      background: active ? 'rgba(249, 115, 22, 0.16)' : 'rgba(255, 255, 255, 0.06)',
+                      color: active ? '#fdba74' : 'var(--cal-muted)',
+                    }}
+                  >
+                    {state.reelScripts.length}
+                  </span>
+                ) : null}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute',
+                      left: 16,
+                      right: 16,
+                      bottom: 0,
+                      height: 3,
+                      borderRadius: '3px 3px 0 0',
+                      background: '#f97316',
+                      boxShadow: '0 0 10px rgba(249, 115, 22, 0.45)',
+                    }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Main Content */}
@@ -125,10 +216,12 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
         className="cal-scroll-body th-scroll"
         style={
           onClose
-            ? undefined
+            ? {
+                padding: '14px 14px calc(24px + env(safe-area-inset-bottom, 0px))',
+              }
             : {
                 overflowY: 'visible',
-                paddingBottom: 16,
+                padding: '14px 14px calc(20px + env(safe-area-inset-bottom, 0px))',
               }
         }
       >

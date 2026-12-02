@@ -1,4 +1,5 @@
 import type {
+  BuildingId,
   KickUpMilestone,
   PhoenixState,
   ReelScriptItem,
@@ -53,7 +54,7 @@ export function createDefaultSkills(): SkillItem[] {
       id: 'sk-git',
       name: 'Git & GitHub Fundamentals',
       track: 'personal',
-      building: 'datacenter',
+      building: 'townhall',
       summary: 'Understand commits, branches, merges, and the AI Studio / Antigravity → GitHub → Pages pipeline.',
       dailyCapMinutes: 180,
       targetHours: 10,
@@ -75,7 +76,7 @@ export function createDefaultSkills(): SkillItem[] {
       id: 'sk-mental',
       name: 'Mental Skills',
       track: 'personal',
-      building: 'datacenter',
+      building: 'townhall',
       summary: 'Analytical problem-solving, pattern recognition, PAO mnemonic archiving, and Trachtenberg speed math.',
       dailyCapMinutes: 120,
       targetHours: 50,
@@ -232,9 +233,6 @@ export function createInitialState(): PhoenixState {
     socialChannels: createDefaultSocialChannels(),
     reelScripts: [],
 
-    dataCenterItems: [],
-    aiProjects: [],
-
     prayerSettings: {
       cityLabel: 'Erbil, Kurdistan',
       latitude: 36.1911,
@@ -334,7 +332,15 @@ export function mergePhoenixState(
   const cleanRecords = <T,>(arr: unknown, fallback: T[]): T[] =>
     Array.isArray(arr) ? (arr.filter((item) => isPlainRecord(item)) as T[]) : fallback;
 
-  const incomingSkills = cleanRecords<SkillItem>(parsed.skills, []);
+  const normalizeBuildingId = (val: unknown): BuildingId =>
+    val === 'townhall' || val === 'gym' || val === 'restaurant' || val === 'masjid' || val === 'dojo'
+      ? val
+      : 'townhall';
+
+  const incomingSkills = cleanRecords<SkillItem>(parsed.skills, []).map((s) => ({
+    ...s,
+    building: normalizeBuildingId(s.building),
+  }));
   const seededSkills = createDefaultSkills();
   let finalSkills: SkillItem[];
   if (incomingSkills.length === 0) {
@@ -406,8 +412,14 @@ export function mergePhoenixState(
   }
 
   return {
-    promises: cleanRecords(parsed.promises, base.promises),
-    habits: cleanRecords(parsed.habits, base.habits),
+    promises: cleanRecords<PhoenixState['promises'][number]>(parsed.promises, base.promises).map((p) => ({
+      ...p,
+      category: normalizeBuildingId(p.category),
+    })),
+    habits: cleanRecords<PhoenixState['habits'][number]>(parsed.habits, base.habits).map((h) => ({
+      ...h,
+      building: normalizeBuildingId(h.building),
+    })),
     reflections: isPlainRecord(parsed.reflections)
       ? (parsed.reflections as PhoenixState['reflections'])
       : base.reflections,
@@ -449,8 +461,12 @@ export function mergePhoenixState(
     socialChannels: finalSocialChannels,
     reelScripts: cleanRecords<ReelScriptItem>(parsed.reelScripts, base.reelScripts),
 
-    dataCenterItems: cleanRecords(parsed.dataCenterItems, base.dataCenterItems),
-    aiProjects: cleanRecords(parsed.aiProjects, base.aiProjects),
+    ...(Array.isArray(parsed.dataCenterItems)
+      ? { dataCenterItems: cleanRecords(parsed.dataCenterItems, []) }
+      : {}),
+    ...(Array.isArray(parsed.aiProjects)
+      ? { aiProjects: cleanRecords(parsed.aiProjects, []) }
+      : {}),
 
     prayerSettings: {
       ...base.prayerSettings,
@@ -577,11 +593,6 @@ export function computePhoenixMetrics(
     taskRatio * 0.45 + repsRatio * 0.25 + outreachRatio * 0.15 + (restPracticedToday ? 0.25 : 0)
   );
 
-  const processedDc = state.dataCenterItems.filter((d) => d.status === 'sent' || d.status === 'archived').length;
-  const processedRatio = state.dataCenterItems.length > 0 ? processedDc / state.dataCenterItems.length : 0;
-  const shippedProjectBonus = state.aiProjects.some((p) => p.status === 'shipped') ? 0.25 : 0;
-  const datacenterRatio = Math.min(1, processedRatio * 0.75 + shippedProjectBonus);
-
   const dojoToday = state.dojoSessions.some((s) => s.date === todayKey);
   const kuDone = state.kickUpMilestones.filter((m) => m.done).length;
   const dojoRatio = Math.min(
@@ -590,22 +601,20 @@ export function computePhoenixMetrics(
       (state.kickUpMilestones.length > 0 ? (kuDone / state.kickUpMilestones.length) * 0.5 : 0)
   );
 
-  const vitality = {
+  const vitality: Record<BuildingId, number> = {
     townhall: townhallRatio,
     masjid: masjidRatio,
     gym: gymRatio,
     restaurant: restaurantRatio,
-    datacenter: datacenterRatio,
     dojo: dojoRatio,
   };
 
   const score = Math.round(
-    townhallRatio * 20 +
+    townhallRatio * 24 +
       masjidRatio * 28 +
       gymRatio * 28 +
-      restaurantRatio * 10 +
-      datacenterRatio * 8 +
-      dojoRatio * 6
+      restaurantRatio * 12 +
+      dojoRatio * 8
   );
 
   return { phoenixScore: Math.min(100, Math.max(0, score)), buildingVitality: vitality };
