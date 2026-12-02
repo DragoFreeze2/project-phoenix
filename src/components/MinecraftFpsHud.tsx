@@ -6,7 +6,6 @@ import {
   Check,
   Eye,
   EyeOff,
-  Feather,
   Pickaxe,
   RotateCcw,
   SlidersHorizontal,
@@ -195,6 +194,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   const [layouts, setLayouts] = useState<SavedHudLayouts>(() => loadHudLayouts());
   const [editHud, setEditHud] = useState(false);
   const [selectedControl, setSelectedControl] = useState<HudControlId | null>(null);
+  const [flyBanner, setFlyBanner] = useState<'on' | 'off' | null>(null);
 
   const hudRootRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -215,6 +215,8 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   const ascendPointerRef = useRef<number | null>(null);
   const descendPointerRef = useRef<number | null>(null);
   const lastJumpTapRef = useRef<number>(0);
+  const prevFlyModeRef = useRef<boolean>(flyMode);
+  const flyBannerTimerRef = useRef<number | null>(null);
 
   const onMoveInputRef = useRef(onMoveInput);
   const onLookInputRef = useRef(onLookInput);
@@ -258,6 +260,35 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     return () => window.clearTimeout(t);
   }, [confirmReset]);
 
+  // Brief 1.2s top-center Fly ON/OFF feedback pill when flyMode toggles
+  useEffect(() => {
+    if (prevFlyModeRef.current === flyMode) return;
+    prevFlyModeRef.current = flyMode;
+    const nextBanner: 'on' | 'off' = flyMode ? 'on' : 'off';
+    const showTimer = window.setTimeout(() => {
+      setFlyBanner(nextBanner);
+    }, 0);
+    if (flyBannerTimerRef.current !== null) {
+      window.clearTimeout(flyBannerTimerRef.current);
+    }
+    flyBannerTimerRef.current = window.setTimeout(() => {
+      setFlyBanner(null);
+      flyBannerTimerRef.current = null;
+    }, 1200);
+    return () => {
+      window.clearTimeout(showTimer);
+    };
+  }, [flyMode]);
+
+  useEffect(() => {
+    return () => {
+      if (flyBannerTimerRef.current !== null) {
+        window.clearTimeout(flyBannerTimerRef.current);
+        flyBannerTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const resetJoystickVisualAndInput = useCallback(() => {
     activePointerIdRef.current = null;
     if (knobElRef.current) {
@@ -280,6 +311,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   useEffect(() => {
     const onBlur = () => {
       dragStateRef.current = null;
+      lastJumpTapRef.current = 0;
       if (activePointerIdRef.current !== null) {
         resetJoystickVisualAndInput();
         setJoystickActive(false);
@@ -463,7 +495,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
       // Ignore
     }
     const now = performance.now();
-    if (now - lastJumpTapRef.current < 300) {
+    if (lastJumpTapRef.current > 0 && now - lastJumpTapRef.current <= 340) {
       lastJumpTapRef.current = 0;
       onToggleFly();
     } else {
@@ -523,6 +555,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
 
 
   const handleEnterEditHud = () => {
+    lastJumpTapRef.current = 0;
     resetJoystickVisualAndInput();
     setJoystickActive(false);
     resetLookJoystickVisualAndInput();
@@ -815,7 +848,40 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         />
       </div>
 
-      {/* 2. Top Bar: Edit Layout Banner OR Live Top-Right Pill */}
+      {/* 2. Top Bar: Fly ON/OFF Pill + Edit Layout Banner OR Standalone Top-Right Icon Buttons */}
+      {!editHud && flyBanner !== null && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            top: isLandscape
+              ? 'calc(14px + env(safe-area-inset-top, 0px))'
+              : 'calc(18px + env(safe-area-inset-top, 0px))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '6px 14px',
+            borderRadius: 999,
+            backgroundColor: 'rgba(11, 14, 22, 0.88)',
+            border:
+              flyBanner === 'on'
+                ? '1px solid rgba(34, 211, 238, 0.45)'
+                : '1px solid rgba(255, 255, 255, 0.14)',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+            color: flyBanner === 'on' ? '#22d3ee' : '#94a3b8',
+            fontSize: 11.5,
+            fontWeight: 700,
+            letterSpacing: '0.03em',
+            lineHeight: 1.2,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            zIndex: 28,
+          }}
+        >
+          {flyBanner === 'on' ? 'Fly ON' : 'Fly OFF'}
+        </div>
+      )}
+
       {editHud ? (
         <div
           onPointerDown={(e) => e.stopPropagation()}
@@ -917,110 +983,98 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
-            padding: 4,
-            borderRadius: 999,
-            backgroundColor: OBSIDIAN_BG,
-            border: HAIRLINE_BORDER,
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+            gap: 8,
             pointerEvents: 'auto',
             touchAction: 'manipulation',
             zIndex: 30,
           }}
         >
-          <button
-            type="button"
-            onClick={onToggleFly}
-            aria-pressed={flyMode}
-            aria-label={flyMode ? 'Disable Creative Fly' : 'Enable Creative Fly'}
-            style={{
-              height: 36,
-              padding: '0 12px',
-              borderRadius: 999,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: '0.01em',
-              backgroundColor: flyMode ? 'rgba(34, 211, 238, 0.18)' : '#151a27',
-              border: flyMode ? '1px solid rgba(34, 211, 238, 0.6)' : HAIRLINE_BORDER,
-              color: flyMode ? '#22d3ee' : '#e2e8f0',
-            }}
-          >
-            <Feather size={14} aria-hidden="true" />
-            <span>Fly</span>
-          </button>
+          {editCount > 0 && (
+            <button
+              type="button"
+              onClick={handleResetTap}
+              aria-label={confirmReset ? 'Confirm reset all placed or broken blocks' : 'Reset block edits'}
+              title={confirmReset ? 'Tap again to reset edits' : 'Reset edits'}
+              style={
+                confirmReset
+                  ? {
+                      height: 42,
+                      padding: '0 13px',
+                      borderRadius: 999,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      backgroundColor: 'rgba(244, 63, 94, 0.24)',
+                      border: '1px solid rgba(244, 63, 94, 0.6)',
+                      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+                      color: '#fda4af',
+                    }
+                  : {
+                      width: 42,
+                      height: 42,
+                      padding: 0,
+                      borderRadius: '50%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: 'rgba(11, 14, 22, 0.86)',
+                      border: HAIRLINE_BORDER,
+                      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
+                      color: '#e2e8f0',
+                    }
+              }
+            >
+              <RotateCcw size={confirmReset ? 14 : 17} aria-hidden="true" />
+              {confirmReset && <span>Sure?</span>}
+            </button>
+          )}
 
           <button
             type="button"
             onClick={handleEnterEditHud}
             aria-label="Customize HUD layout"
             aria-pressed={editHud}
+            title="Customize HUD"
             style={{
-              height: 36,
-              padding: '0 11px',
-              borderRadius: 999,
+              width: 42,
+              height: 42,
+              padding: 0,
+              borderRadius: '50%',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 5,
-              fontSize: 12,
-              fontWeight: 700,
-              letterSpacing: '0.01em',
-              backgroundColor: '#151a27',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(11, 14, 22, 0.86)',
               border: HAIRLINE_BORDER,
+              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
               color: '#e2e8f0',
             }}
           >
-            <SlidersHorizontal size={13} aria-hidden="true" />
-            <span>HUD</span>
+            <SlidersHorizontal size={17} aria-hidden="true" />
           </button>
-
-          {editCount > 0 && (
-            <button
-              type="button"
-              onClick={handleResetTap}
-              aria-label={confirmReset ? 'Confirm reset all placed or broken blocks' : 'Reset block edits'}
-              style={{
-                height: 36,
-                padding: '0 11px',
-                borderRadius: 999,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: 12,
-                fontWeight: 700,
-                backgroundColor: confirmReset ? 'rgba(244, 63, 94, 0.22)' : '#151a27',
-                border: confirmReset ? '1px solid rgba(244, 63, 94, 0.6)' : HAIRLINE_BORDER,
-                color: confirmReset ? '#fda4af' : '#e2e8f0',
-              }}
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>{confirmReset ? 'Sure?' : 'Reset'}</span>
-            </button>
-          )}
 
           <button
             type="button"
             onClick={onExit}
             aria-label="Exit first-person mode"
+            title="Exit"
             style={{
-              height: 44,
-              minWidth: 44,
-              padding: '0 13px',
-              borderRadius: 999,
+              width: 42,
+              height: 42,
+              padding: 0,
+              borderRadius: '50%',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: 5,
-              fontSize: 12,
-              fontWeight: 700,
-              backgroundColor: '#151a27',
+              justifyContent: 'center',
+              backgroundColor: 'rgba(11, 14, 22, 0.86)',
               border: HAIRLINE_BORDER,
+              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
               color: '#f8fafc',
             }}
           >
-            <X size={14} aria-hidden="true" />
-            <span>Exit</span>
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
       )}

@@ -1250,10 +1250,9 @@ const MC_FOUNTAIN_WATER_FRAGMENT = /* glsl */ `
     vec3 waterBase;
 
     if (isTop) {
-      float ySign = baseN.y >= 0.0 ? 1.0 : -1.0;
       vec2 p = vWorldPos.xz;
 
-      // Gentle animated rippling wave normal matching the ocean shader
+      // Gentle animated rippling wave normal matching the ocean shader, preserving 45° slope normal
       float p1 = p.x * 5.2 + p.y * 3.6 - uTime * 2.35;
       float p2 = -p.x * 4.4 + p.y * 6.1 + uTime * 1.95;
       float p3 = p.x * 2.8 - p.y * 7.2 - uTime * 2.80;
@@ -1264,7 +1263,7 @@ const MC_FOUNTAIN_WATER_FRAGMENT = /* glsl */ `
 
       float dHdx = (5.2 * c1 - 4.4 * c2 + 2.8 * c3) * 0.35;
       float dHdz = (3.6 * c1 + 6.1 * c2 - 7.2 * c3) * 0.35;
-      N = normalize(vec3(-dHdx, ySign, -dHdz));
+      N = normalize(baseN + vec3(-dHdx, 0.0, -dHdz));
 
       vec2 waterUv = vUv + vec2(uTime * 0.08, uTime * 0.05) + N.xz * 0.14;
       vec3 texSample = texture2D(uWaterTex, waterUv).rgb;
@@ -2228,7 +2227,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   };
 
-  // ---- Minecraft Cellular Water Automaton (Single Pre-Allocated InstancedMesh) ----
+  // ---- Minecraft Cellular Water Automaton (Single Dynamic Sloped BufferGeometry Mesh) ----
   interface WaterCell {
     gx: number;
     gy: number;
@@ -2238,7 +2237,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   }
 
   const MAX_FLOWING_CELLS = 360;
-  const MAX_WATER_INSTANCES = 640;
   const WATER_TICK_INTERVAL = 0.2;
   const WATER_MIN_Y = -3;
   const WATER_MAX_Y = 32;
@@ -2255,29 +2253,274 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   let waterDirty = false;
   let waterTickAccum = 0;
 
-  const waterInst = new THREE.InstancedMesh(sharedBoxGeo, fountainWaterMat, MAX_WATER_INSTANCES);
-  waterInst.name = 'MinecraftWater';
-  waterInst.count = 0;
-  waterInst.frustumCulled = false;
-  waterInst.castShadow = false;
-  waterInst.receiveShadow = true;
-  waterInst.raycast = () => {};
-  root.add(waterInst);
+  let waterGeo = new THREE.BufferGeometry();
+  const waterMesh = new THREE.Mesh(waterGeo, fountainWaterMat);
+  waterMesh.name = 'MinecraftWater';
+  waterMesh.frustumCulled = false;
+  waterMesh.castShadow = false;
+  waterMesh.receiveShadow = true;
+  waterMesh.raycast = () => {};
+  root.add(waterMesh);
+
+  const isOpaqueSolidForWater = (gx: number, gy: number, gz: number): boolean => {
+    const v = worldVoxels.get(`${gx},${gy},${gz}`);
+    return v !== undefined && v.type !== 'glass';
+  };
+
+  const hasAdjacentWater = (gx: number, gy: number, gz: number): boolean => {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (waterCells.has(`${gx + dx},${gy + dy},${gz + dz}`)) return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const cornerHeight = (
+    gx: number,
+    gy: number,
+    gz: number,
+    cell: WaterCell,
+    dx: number,
+    dz: number
+  ): number => {
+    if (cell.falling || waterCells.has(`${gx},${gy + 1},${gz}`)) {
+      return 1.0;
+    }
+    for (let ox = dx - 1; ox <= dx; ox++) {
+      for (let oz = dz - 1; oz <= dz; oz++) {
+        if (waterCells.has(`${gx + ox},${gy + 1},${gz + oz}`)) {
+          return 1.0;
+        }
+      }
+    }
+    let sum = 0;
+    let count = 0;
+    for (let ox = dx - 1; ox <= dx; ox++) {
+      for (let oz = dz - 1; oz <= dz; oz++) {
+        const nx = gx + ox;
+        const nz = gz + oz;
+        const nKey = `${nx},${gy},${nz}`;
+        if (worldVoxels.has(nKey)) continue;
+        const nCell = waterCells.get(nKey);
+        if (nCell) {
+          if (nCell.level === 8) {
+            return 0.88;
+          }
+          sum += 0.12 + (nCell.level / 8) * 0.76;
+          count++;
+        } else {
+          sum += 0.06;
+          count++;
+        }
+      }
+    }
+    return count > 0 ? sum / count : 0.12 + (cell.level / 8) * 0.76;
+  };
 
   const rebuildWaterMesh = (): void => {
-    let idx = 0;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+
+    const pushTri = (
+      ax: number,
+      ay: number,
+      az: number,
+      au: number,
+      av: number,
+      bx: number,
+      by: number,
+      bz: number,
+      bu: number,
+      bv: number,
+      cx: number,
+      cy: number,
+      cz: number,
+      cu: number,
+      cv: number,
+      nx: number,
+      ny: number,
+      nz: number
+    ) => {
+      positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+      normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+      uvs.push(au, av, bu, bv, cu, cv);
+    };
+
+    const pushQuadWithNormal = (
+      ax: number,
+      ay: number,
+      az: number,
+      au: number,
+      av: number,
+      bx: number,
+      by: number,
+      bz: number,
+      bu: number,
+      bv: number,
+      cx: number,
+      cy: number,
+      cz: number,
+      cu: number,
+      cv: number,
+      dx: number,
+      dy: number,
+      dz: number,
+      du: number,
+      dv: number,
+      nx: number,
+      ny: number,
+      nz: number
+    ) => {
+      pushTri(ax, ay, az, au, av, bx, by, bz, bu, bv, cx, cy, cz, cu, cv, nx, ny, nz);
+      pushTri(ax, ay, az, au, av, cx, cy, cz, cu, cv, dx, dy, dz, du, dv, nx, ny, nz);
+    };
+
+    const pushSlopedTri = (
+      ax: number,
+      ay: number,
+      az: number,
+      au: number,
+      av: number,
+      bx: number,
+      by: number,
+      bz: number,
+      bu: number,
+      bv: number,
+      cx: number,
+      cy: number,
+      cz: number,
+      cu: number,
+      cv: number
+    ) => {
+      const e1x = bx - ax;
+      const e1y = by - ay;
+      const e1z = bz - az;
+      const e2x = cx - ax;
+      const e2y = cy - ay;
+      const e2z = cz - az;
+      let nx = e1y * e2z - e1z * e2y;
+      let ny = e1z * e2x - e1x * e2z;
+      let nz = e1x * e2y - e1y * e2x;
+      const len = Math.hypot(nx, ny, nz);
+      if (len > 1e-8) {
+        nx /= len;
+        ny /= len;
+        nz /= len;
+      } else {
+        nx = 0;
+        ny = 1;
+        nz = 0;
+      }
+      pushTri(ax, ay, az, au, av, bx, by, bz, bu, bv, cx, cy, cz, cu, cv, nx, ny, nz);
+    };
+
     for (const cell of waterCells.values()) {
-      if (idx >= MAX_WATER_INSTANCES) break;
-      const height = cell.falling || cell.level >= 8 ? 1.0 : 0.16 + (cell.level / 8) * 0.84;
-      meshDummy.position.set(cell.gx * S, (cell.gy + height * 0.5) * S, cell.gz * S);
-      meshDummy.rotation.set(0, 0, 0);
-      meshDummy.scale.set(1, height, 1);
-      meshDummy.updateMatrix();
-      waterInst.setMatrixAt(idx, meshDummy.matrix);
-      idx++;
+      const { gx, gy, gz } = cell;
+      const x0 = (gx - 0.5) * S;
+      const x1 = (gx + 0.5) * S;
+      const y0 = gy * S;
+      const z0 = (gz - 0.5) * S;
+      const z1 = (gz + 0.5) * S;
+
+      const h00 = cornerHeight(gx, gy, gz, cell, 0, 0);
+      const h10 = cornerHeight(gx, gy, gz, cell, 1, 0);
+      const h11 = cornerHeight(gx, gy, gz, cell, 1, 1);
+      const h01 = cornerHeight(gx, gy, gz, cell, 0, 1);
+
+      const y00 = (gy + h00) * S;
+      const y10 = (gy + h10) * S;
+      const y11 = (gy + h11) * S;
+      const y01 = (gy + h01) * S;
+
+      // Top face (culled only if another water cell sits directly above)
+      if (!waterCells.has(`${gx},${gy + 1},${gz}`)) {
+        pushSlopedTri(
+          x0, y00, z0, 0, 1,
+          x0, y01, z1, 0, 0,
+          x1, y11, z1, 1, 0
+        );
+        pushSlopedTri(
+          x0, y00, z0, 0, 1,
+          x1, y11, z1, 1, 0,
+          x1, y10, z0, 1, 1
+        );
+      }
+
+      // Bottom face (emitted only against non-water, non-opaque cells below)
+      if (!waterCells.has(`${gx},${gy - 1},${gz}`) && !isOpaqueSolidForWater(gx, gy - 1, gz)) {
+        pushQuadWithNormal(
+          x0, y0, z0, 0, 0,
+          x1, y0, z0, 1, 0,
+          x1, y0, z1, 1, 1,
+          x0, y0, z1, 0, 1,
+          0, -1, 0
+        );
+      }
+
+      // +X side face
+      if (!waterCells.has(`${gx + 1},${gy},${gz}`) && !isOpaqueSolidForWater(gx + 1, gy, gz)) {
+        pushQuadWithNormal(
+          x1, y0, z1, 0, 0,
+          x1, y0, z0, 1, 0,
+          x1, y10, z0, 1, h10,
+          x1, y11, z1, 0, h11,
+          1, 0, 0
+        );
+      }
+
+      // -X side face
+      if (!waterCells.has(`${gx - 1},${gy},${gz}`) && !isOpaqueSolidForWater(gx - 1, gy, gz)) {
+        pushQuadWithNormal(
+          x0, y0, z0, 0, 0,
+          x0, y0, z1, 1, 0,
+          x0, y01, z1, 1, h01,
+          x0, y00, z0, 0, h00,
+          -1, 0, 0
+        );
+      }
+
+      // +Z side face
+      if (!waterCells.has(`${gx},${gy},${gz + 1}`) && !isOpaqueSolidForWater(gx, gy, gz + 1)) {
+        pushQuadWithNormal(
+          x0, y0, z1, 0, 0,
+          x1, y0, z1, 1, 0,
+          x1, y11, z1, 1, h11,
+          x0, y01, z1, 0, h01,
+          0, 0, 1
+        );
+      }
+
+      // -Z side face
+      if (!waterCells.has(`${gx},${gy},${gz - 1}`) && !isOpaqueSolidForWater(gx, gy, gz - 1)) {
+        pushQuadWithNormal(
+          x1, y0, z0, 0, 0,
+          x0, y0, z0, 1, 0,
+          x0, y00, z0, 1, h00,
+          x1, y10, z0, 0, h10,
+          0, 0, -1
+        );
+      }
     }
-    waterInst.count = idx;
-    waterInst.instanceMatrix.needsUpdate = true;
+
+    const nextGeo = new THREE.BufferGeometry();
+    if (positions.length > 0) {
+      nextGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      nextGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      nextGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      nextGeo.computeBoundingBox();
+      nextGeo.computeBoundingSphere();
+      waterMesh.visible = true;
+    } else {
+      waterMesh.visible = false;
+    }
+    const prevGeo = waterGeo;
+    waterGeo = nextGeo;
+    waterMesh.geometry = waterGeo;
+    prevGeo.dispose();
   };
 
   const markWaterDirty = (): void => {
@@ -2755,7 +2998,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
     const displacedSource = waterSources.delete(key);
     const displacedFlow = waterCells.delete(key);
-    if (displacedSource || displacedFlow) {
+    if (displacedSource || displacedFlow || hasAdjacentWater(x, y, z)) {
       rebuildWaterMesh();
       markWaterDirty();
     }
@@ -2813,6 +3056,9 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
     spawnBreakDebris(x, y, z, existing.type);
     rebuildOwnerMesh(existing.owner, existing.type);
+    if (hasAdjacentWater(x, y, z)) {
+      rebuildWaterMesh();
+    }
     markWaterDirty();
     saveVoxelEdits(edits);
     return true;
@@ -3154,7 +3400,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       inst.dispose();
     }
     ownerMeshes.clear();
-    waterInst.dispose();
+    waterGeo.dispose();
     splashInst.dispose();
     cloudInst.dispose();
     smokeInst.dispose();
