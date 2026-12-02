@@ -984,6 +984,7 @@ interface MoodPalette {
   cloudTintHex: number;
   lanternIntensity: number;
   glowIntensity: number;
+  glowLightIntensity: number;
   starOpacity: number;
   showSun: boolean;
   showMoon: boolean;
@@ -1010,7 +1011,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterShallowHex: 0x20b4d6,
     cloudTintHex: 0xf4f8ff,
     lanternIntensity: 0.55,
-    glowIntensity: 0.78,
+    glowIntensity: 1.05,
+    glowLightIntensity: 2.6,
     starOpacity: 0.0,
     showSun: true,
     showMoon: false,
@@ -1035,7 +1037,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterShallowHex: 0x32647d,
     cloudTintHex: 0xffcaa6,
     lanternIntensity: 2.45,
-    glowIntensity: 1.35,
+    glowIntensity: 1.55,
+    glowLightIntensity: 4.2,
     starOpacity: 0.28,
     showSun: true,
     showMoon: false,
@@ -1060,7 +1063,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterShallowHex: 0x0f284b,
     cloudTintHex: 0x47597e,
     lanternIntensity: 3.60,
-    glowIntensity: 1.85,
+    glowIntensity: 2.15,
+    glowLightIntensity: 5.4,
     starOpacity: 1.0,
     showSun: false,
     showMoon: true,
@@ -1367,7 +1371,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       map: textures.glowstone,
       emissiveMap: textures.glowstone,
       emissive: new THREE.Color(0xffb444),
-      emissiveIntensity: 0.65,
+      emissiveIntensity: MOOD_PALETTES.day.glowIntensity,
     })
   );
 
@@ -1389,6 +1393,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
   const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
   let currentLanternIntensity = initPalette.lanternIntensity;
+  let currentGlowLightIntensity = initPalette.glowLightIntensity;
 
   const oceanUniforms = {
     uTime: { value: 0 },
@@ -1520,6 +1525,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     pt.castShadow = false;
     root.add(pt);
     lanternLights.push(pt);
+  }
+
+  // Dynamic reusable PointLight pool for world & player-placed glowstone blocks
+  const GLOW_POOL_SIZE = 12;
+  const glowLights: THREE.PointLight[] = [];
+  for (let i = 0; i < GLOW_POOL_SIZE; i++) {
+    const pt = new THREE.PointLight(0xffbe55, 0, 7.2, 1.5);
+    pt.castShadow = false;
+    pt.visible = true;
+    root.add(pt);
+    glowLights.push(pt);
   }
 
   // ---- 3-Block Tall Tiered Voxel Island (radius ~34), Pier, Avenues, Fountains & Trees ----
@@ -1886,11 +1902,194 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     gz: number;
   }
 
+  interface GlowstoneCell {
+    gx: number;
+    gy: number;
+    gz: number;
+    isUserPlaced: boolean;
+  }
+
+  interface GlowCandidate {
+    wx: number;
+    wy: number;
+    wz: number;
+    distSq: number;
+  }
+
   const baseVoxels = new Map<string, WorldVoxel>();
   const baseWaterSources = new Map<string, CoordEntry>();
   const worldVoxels = new Map<string, WorldVoxel>();
+  const glowstoneCells = new Map<string, GlowstoneCell>();
   const ownerTypeBuckets = new Map<string, Map<string, CoordEntry>>();
   const ownerMeshes = new Map<string, THREE.InstancedMesh>();
+
+  let glowLightsDirty = true;
+  let activeGlowLightCount = 0;
+  const lastGlowAssignCamPos = new THREE.Vector3(0, 10, 22);
+  const userGlowCandidates: GlowCandidate[] = [];
+  const worldGlowCandidates: GlowCandidate[] = [];
+  const assignedGlowPositions: Array<{ wx: number; wy: number; wz: number }> = Array.from(
+    { length: GLOW_POOL_SIZE },
+    () => ({ wx: 0, wy: 0, wz: 0 })
+  );
+
+  const hasAdjacentGlowstone = (gx: number, gy: number, gz: number): boolean =>
+    glowstoneCells.has(`${gx + 1},${gy},${gz}`) ||
+    glowstoneCells.has(`${gx - 1},${gy},${gz}`) ||
+    glowstoneCells.has(`${gx},${gy + 1},${gz}`) ||
+    glowstoneCells.has(`${gx},${gy - 1},${gz}`) ||
+    glowstoneCells.has(`${gx},${gy},${gz + 1}`) ||
+    glowstoneCells.has(`${gx},${gy},${gz - 1}`);
+
+  const sortGlowCandidates = (arr: GlowCandidate[], count: number): void => {
+    for (let i = 1; i < count; i++) {
+      const key = arr[i];
+      const keyDist = key.distSq;
+      let j = i - 1;
+      while (j >= 0 && arr[j].distSq > keyDist) {
+        arr[j + 1] = arr[j];
+        j--;
+      }
+      arr[j + 1] = key;
+    }
+  };
+
+  const assignGlowstoneLights = (camPos: THREE.Vector3): void => {
+    let userCount = 0;
+    let worldCount = 0;
+
+    for (const cell of glowstoneCells.values()) {
+      const { gx, gy, gz, isUserPlaced } = cell;
+      let dx = 0;
+      let dy = 0;
+      let dz = 0;
+      let openCount = 0;
+
+      if (!worldVoxels.has(`${gx + 1},${gy},${gz}`)) {
+        dx += 1;
+        openCount++;
+      }
+      if (!worldVoxels.has(`${gx - 1},${gy},${gz}`)) {
+        dx -= 1;
+        openCount++;
+      }
+      if (!worldVoxels.has(`${gx},${gy + 1},${gz}`)) {
+        dy += 1;
+        openCount++;
+      }
+      if (!worldVoxels.has(`${gx},${gy - 1},${gz}`)) {
+        dy -= 1;
+        openCount++;
+      }
+      if (!worldVoxels.has(`${gx},${gy},${gz + 1}`)) {
+        dz += 1;
+        openCount++;
+      }
+      if (!worldVoxels.has(`${gx},${gy},${gz - 1}`)) {
+        dz -= 1;
+        openCount++;
+      }
+
+      if (openCount === 0) continue;
+
+      let wx = gx * S;
+      let wy = (gy + 0.5) * S;
+      let wz = gz * S;
+      const dirLen = Math.hypot(dx, dy, dz);
+      if (dirLen > 0) {
+        const offsetDist = (openCount <= 3 ? 0.62 : 0.22) * S;
+        const scale = offsetDist / dirLen;
+        wx += dx * scale;
+        wy += dy * scale;
+        wz += dz * scale;
+      }
+
+      const cdx = wx - camPos.x;
+      const cdy = wy - camPos.y;
+      const cdz = wz - camPos.z;
+      const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
+
+      if (isUserPlaced) {
+        if (userCount < userGlowCandidates.length) {
+          const slot = userGlowCandidates[userCount];
+          slot.wx = wx;
+          slot.wy = wy;
+          slot.wz = wz;
+          slot.distSq = distSq;
+        } else {
+          userGlowCandidates.push({ wx, wy, wz, distSq });
+        }
+        userCount++;
+      } else {
+        if (worldCount < worldGlowCandidates.length) {
+          const slot = worldGlowCandidates[worldCount];
+          slot.wx = wx;
+          slot.wy = wy;
+          slot.wz = wz;
+          slot.distSq = distSq;
+        } else {
+          worldGlowCandidates.push({ wx, wy, wz, distSq });
+        }
+        worldCount++;
+      }
+    }
+
+    sortGlowCandidates(userGlowCandidates, userCount);
+    sortGlowCandidates(worldGlowCandidates, worldCount);
+
+    let assigned = 0;
+
+    // Pass 1: Player-placed glowstone (minimum separation 1.1 world units -> distSq >= 1.21)
+    for (let i = 0; i < userCount && assigned < GLOW_POOL_SIZE; i++) {
+      const cand = userGlowCandidates[i];
+      let tooClose = false;
+      for (let j = 0; j < assigned; j++) {
+        const a = assignedGlowPositions[j];
+        const ax = cand.wx - a.wx;
+        const ay = cand.wy - a.wy;
+        const az = cand.wz - a.wz;
+        if (ax * ax + ay * ay + az * az < 1.21) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      assignedGlowPositions[assigned].wx = cand.wx;
+      assignedGlowPositions[assigned].wy = cand.wy;
+      assignedGlowPositions[assigned].wz = cand.wz;
+      glowLights[assigned].position.set(cand.wx, cand.wy, cand.wz);
+      assigned++;
+    }
+
+    // Pass 2: World glowstone (minimum separation 2.2 world units -> distSq >= 4.84)
+    for (let i = 0; i < worldCount && assigned < GLOW_POOL_SIZE; i++) {
+      const cand = worldGlowCandidates[i];
+      let tooClose = false;
+      for (let j = 0; j < assigned; j++) {
+        const a = assignedGlowPositions[j];
+        const ax = cand.wx - a.wx;
+        const ay = cand.wy - a.wy;
+        const az = cand.wz - a.wz;
+        if (ax * ax + ay * ay + az * az < 4.84) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+      assignedGlowPositions[assigned].wx = cand.wx;
+      assignedGlowPositions[assigned].wy = cand.wy;
+      assignedGlowPositions[assigned].wz = cand.wz;
+      glowLights[assigned].position.set(cand.wx, cand.wy, cand.wz);
+      assigned++;
+    }
+
+    activeGlowLightCount = assigned;
+    for (let i = assigned; i < GLOW_POOL_SIZE; i++) {
+      glowLights[i].intensity = 0;
+    }
+    glowLightsDirty = false;
+    lastGlowAssignCamPos.copy(camPos);
+  };
 
   const setBaseVoxel = (gx: number, gy: number, gz: number, type: BlockType, owner: VoxelOwner) => {
     const key = `${gx},${gy},${gz}`;
@@ -2020,7 +2219,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     inst.computeBoundingSphere();
 
     const isTranslucent = blockType === 'glass' || blockType === 'water';
-    inst.castShadow = !isTranslucent;
+    inst.castShadow = !isTranslucent && blockType !== 'glowstone';
     inst.receiveShadow = true;
     if (owner !== 'island') {
       inst.userData.buildingId = owner;
@@ -2735,6 +2934,14 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   for (const [key, voxel] of worldVoxels.entries()) {
     addToBucket(voxel.owner, voxel.type, key, voxel.gx, voxel.gy, voxel.gz);
+    if (voxel.type === 'glowstone') {
+      glowstoneCells.set(key, {
+        gx: voxel.gx,
+        gy: voxel.gy,
+        gz: voxel.gz,
+        isUserPlaced: edits[key] === 'glowstone',
+      });
+    }
   }
 
   for (const bucketKey of ownerTypeBuckets.keys()) {
@@ -2755,6 +2962,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   waterDirty = false;
   waterTickAccum = 0;
   rebuildWaterMesh();
+
+  assignGlowstoneLights(lastGlowAssignCamPos);
+  for (let i = 0; i < activeGlowLightCount; i++) {
+    glowLights[i].intensity = currentGlowLightIntensity;
+  }
+  glowLightsDirty = true;
 
   // ---- Classic Minecraft Black Wireframe Selection Cube ----
   const highlightBoxTemp = new THREE.BoxGeometry(S * 1.012, S * 1.012, S * 1.012);
@@ -3009,6 +3222,18 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       edits[key] = type;
     }
 
+    if (type === 'glowstone') {
+      glowstoneCells.set(key, {
+        gx: x,
+        gy: y,
+        gz: z,
+        isUserPlaced: edits[key] === 'glowstone',
+      });
+      glowLightsDirty = true;
+    } else if (hasAdjacentGlowstone(x, y, z)) {
+      glowLightsDirty = true;
+    }
+
     spawnPlacePop(x, y, z, owner, type, key);
     rebuildOwnerMesh(owner, type);
     saveVoxelEdits(edits);
@@ -3047,6 +3272,13 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
     worldVoxels.delete(key);
     removeFromBucket(existing.owner, existing.type, key);
+
+    if (existing.type === 'glowstone') {
+      glowstoneCells.delete(key);
+      glowLightsDirty = true;
+    } else if (hasAdjacentGlowstone(x, y, z)) {
+      glowLightsDirty = true;
+    }
 
     if (baseVoxels.has(key) || baseWaterSources.has(key)) {
       edits[key] = null;
@@ -3100,13 +3332,23 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       delete edits[k];
     }
     worldVoxels.clear();
+    glowstoneCells.clear();
     ownerTypeBuckets.clear();
 
     for (const [key, voxel] of baseVoxels.entries()) {
       worldVoxels.set(key, { ...voxel });
       addToBucket(voxel.owner, voxel.type, key, voxel.gx, voxel.gy, voxel.gz);
+      if (voxel.type === 'glowstone') {
+        glowstoneCells.set(key, {
+          gx: voxel.gx,
+          gy: voxel.gy,
+          gz: voxel.gz,
+          isUserPlaced: false,
+        });
+      }
       dirtyBuckets.add(`${voxel.owner}:${voxel.type}`);
     }
+    glowLightsDirty = true;
 
     for (const bucketKey of dirtyBuckets) {
       const sep = bucketKey.indexOf(':');
@@ -3230,7 +3472,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     elapsed: number,
     dt: number,
     mode: 'day' | 'dusk' | 'night',
-    _camPos: THREE.Vector3,
+    camPos: THREE.Vector3,
     _targetPos: THREE.Vector3,
     reducedMotion: boolean
   ): void => {
@@ -3285,6 +3527,19 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     for (let i = 0; i < lanternLights.length; i++) {
       const flicker = reducedMotion ? 1.0 : 1.0 + Math.sin(elapsed * 3.4 + i * 1.7) * 0.035;
       lanternLights[i].intensity = currentLanternIntensity * flicker;
+    }
+
+    if (glowLightsDirty || camPos.distanceToSquared(lastGlowAssignCamPos) > 0.81) {
+      assignGlowstoneLights(camPos);
+    }
+    currentGlowLightIntensity += (p.glowLightIntensity - currentGlowLightIntensity) * alpha;
+    for (let i = 0; i < GLOW_POOL_SIZE; i++) {
+      if (i < activeGlowLightCount) {
+        const flicker = reducedMotion ? 1.0 : 1.0 + Math.sin(elapsed * 2.8 + i * 1.9) * 0.03;
+        glowLights[i].intensity = currentGlowLightIntensity * flicker;
+      } else {
+        glowLights[i].intensity = 0;
+      }
     }
 
     // Square Sun & Moon positioning + synced shader celestial direction
@@ -3400,6 +3655,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       inst.dispose();
     }
     ownerMeshes.clear();
+    glowstoneCells.clear();
+    for (let i = 0; i < glowLights.length; i++) {
+      glowLights[i].dispose();
+    }
     waterGeo.dispose();
     splashInst.dispose();
     cloudInst.dispose();
