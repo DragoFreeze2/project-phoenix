@@ -1,24 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Building2,
-  Compass,
   Dumbbell,
   Flame,
   Landmark,
-  Link2,
-  Minus,
   Moon,
-  Plus,
   Server,
-  Settings,
-  Sparkles,
   Sun,
   SunMoon,
   Sunset,
   Swords,
   X,
 } from 'lucide-react';
-import { CityCanvas, type BuildingMarkerInfo, type CameraCommand } from './components/CityCanvas';
+import { CityCanvas, type BuildingMarkerInfo } from './components/CityCanvas';
 import { DataCenterPanel } from './components/buildings/DataCenterPanel';
 import { DojoPanel } from './components/buildings/DojoPanel';
 import { GymPanel } from './components/buildings/GymPanel';
@@ -149,13 +143,6 @@ const PhoenixAppShell: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
-  const [resetSignal, setResetSignal] = useState(0);
-  const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
-  const [isTopDown, setIsTopDown] = useState(false);
-  const compassNeedleRef = useRef<SVGSVGElement | null>(null);
-  const sendCameraCommand = useCallback((type: CameraCommand['type']) => {
-    setCameraCommand((prev) => ({ id: (prev?.id ?? 0) + 1, type }));
-  }, []);
   const [now, setNow] = useState(() => new Date());
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 900px)').matches : false
@@ -606,10 +593,7 @@ const PhoenixAppShell: React.FC = () => {
           solarPhase={prayerSchedule.solarPhase}
           showLabels={state.settings.show3DLabels}
           autoOrbit={state.settings.autoOrbit}
-          resetSignal={resetSignal}
-          cameraCommand={cameraCommand}
-          compassNeedleRef={compassNeedleRef}
-          onTopDownChange={setIsTopDown}
+          resetSignal={0}
           markers={markers}
           isOverlayOpen={isOverlayOpen}
           desktopDrawerWidth={desktopDrawerWidth}
@@ -617,65 +601,18 @@ const PhoenixAppShell: React.FC = () => {
 
       {/* Slim Single-Row Top HUD (<= 56px tall) */}
       <header className="top-hud">
-        <div className="hud-brand">
-          <button
-            type="button"
-            className="hud-brand-main"
-            onClick={() => navigateToBuilding(focusedBuilding === 'townhall' ? null : 'townhall')}
-            aria-label="Open Town Hall HQ"
-          >
-            <span className="hud-brand-crest">
-              <PhoenixCrestSvg />
-            </span>
-            <h1 className="hud-brand-title">Phoenix</h1>
-          </button>
-          <button
-            type="button"
-            className="hud-flame-pill"
-            onClick={() => setProgressOpen(true)}
-            aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
-          >
-            {phoenixScore}%
-          </button>
-        </div>
-
-        <div className="hud-actions" role="toolbar" aria-label="Quick actions">
-          <button
-            id="btn-route-reel"
-            type="button"
-            className="hud-action-btn primary"
-            onClick={() => {
-              setShareInitUrl('');
-              setShareInitNote('');
-              setShareOpen(true);
-            }}
-            aria-label="Route shared video or reel link"
-          >
-            <Link2 size={15} aria-hidden="true" />
-            <span>Route</span>
-          </button>
-
-          <button
-            id="btn-phoenix-ai"
-            type="button"
-            className="hud-action-btn"
-            onClick={() => setAiOpen(true)}
-            aria-label="Open Phoenix AI Copilot"
-          >
-            <Sparkles size={15} aria-hidden="true" />
-            <span>AI</span>
-          </button>
-
-          <button
-            id="btn-settings"
-            type="button"
-            className="hud-action-btn icon-only"
-            onClick={() => setSettingsOpen(true)}
-            aria-label="Open City Settings"
-          >
-            <Settings size={17} aria-hidden="true" />
-          </button>
-        </div>
+        <button
+          type="button"
+          className="hud-brand"
+          onClick={() => setProgressOpen(true)}
+          aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
+        >
+          <span className="hud-brand-crest">
+            <PhoenixCrestSvg />
+          </span>
+          <h1 className="hud-brand-title">Phoenix</h1>
+          <span className="hud-flame-pill">{phoenixScore}%</span>
+        </button>
       </header>
 
       {/* Subtle Toast for Apple Health Sync or Fly-In Arrival */}
@@ -695,62 +632,12 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Corner Camera & Stage Controls (Live Compass, 3D/Top Tilt, +/- Zoom, Sky Mode) */}
+      {/* Floating Corner Sky Lighting Mode Toggle */}
       <div
         className={`stage-controls ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
         role="group"
-        aria-label="3D camera and stage controls"
+        aria-label="3D stage lighting control"
       >
-        <button
-          id="btn-reset-view"
-          type="button"
-          className="stage-ctrl-btn"
-          onClick={() => {
-            navigateToBuilding(null);
-            setResetSignal((n) => n + 1);
-          }}
-          title="Reset 3D city overview (R or double-tap sky)"
-          aria-label="Reset 3D camera to city overview"
-        >
-          <Compass ref={compassNeedleRef} size={18} className="stage-compass-icon" aria-hidden="true" />
-        </button>
-
-        <button
-          id="btn-tilt-view"
-          type="button"
-          className={`stage-ctrl-btn ${isTopDown ? 'active' : ''}`}
-          onClick={() => sendCameraCommand('toggleTilt')}
-          title={isTopDown ? 'Switch to 3D diorama view (T)' : 'Switch to top-down bird’s-eye view (T)'}
-          aria-label={isTopDown ? 'Switch to 3D diorama camera angle' : 'Switch to top-down bird’s-eye camera angle'}
-          aria-pressed={isTopDown}
-        >
-          <span className="stage-tilt-tag">{isTopDown ? '3D' : 'TOP'}</span>
-        </button>
-
-        <button
-          id="btn-zoom-in"
-          type="button"
-          className="stage-ctrl-btn"
-          onClick={() => sendCameraCommand('zoomIn')}
-          title="Zoom in (+)"
-          aria-label="Zoom camera in"
-        >
-          <Plus size={16} aria-hidden="true" />
-        </button>
-
-        <button
-          id="btn-zoom-out"
-          type="button"
-          className="stage-ctrl-btn"
-          onClick={() => sendCameraCommand('zoomOut')}
-          title="Zoom out (-)"
-          aria-label="Zoom camera out"
-        >
-          <Minus size={16} aria-hidden="true" />
-        </button>
-
-        <span className="stage-ctrl-divider" aria-hidden="true" />
-
         <button
           id="btn-cycle-sky"
           type="button"
@@ -984,6 +871,10 @@ const PhoenixAppShell: React.FC = () => {
         onSelectBuilding={(id) => {
           setProgressOpen(false);
           navigateToBuilding(id);
+        }}
+        onOpenSettings={() => {
+          setProgressOpen(false);
+          setSettingsOpen(true);
         }}
       />
     </main>

@@ -6,6 +6,7 @@ import {
   Flame,
   Landmark,
   Server,
+  Settings,
   Swords,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ interface ProgressModalProps {
   open: boolean;
   onClose: () => void;
   onSelectBuilding: (id: BuildingId) => void;
+  onOpenSettings: () => void;
 }
 
 const TOTAL_DOJO_LESSONS = 25;
@@ -50,6 +52,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
   open,
   onClose,
   onSelectBuilding,
+  onOpenSettings,
 }) => {
   const { state, todayKey, phoenixScore, buildingVitality } = usePhoenix();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -227,14 +230,27 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
             </h2>
             <span className="prog-date-sub">{formatTodayHeading(todayKey)}</span>
           </div>
-          <button
-            type="button"
-            className="cal-circle-btn"
-            onClick={onClose}
-            aria-label="Close City Progress"
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
+          <div className="prog-header-actions">
+            <button
+              type="button"
+              className="cal-circle-btn prog-header-btn"
+              onClick={() => {
+                onClose();
+                onOpenSettings();
+              }}
+              aria-label="Open City Settings"
+            >
+              <Settings size={18} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="cal-circle-btn prog-header-btn"
+              onClick={onClose}
+              aria-label="Close City Progress"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
         </header>
 
         <div className="prog-scroll">
