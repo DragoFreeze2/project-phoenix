@@ -1274,28 +1274,22 @@ const MC_FOUNTAIN_WATER_FRAGMENT = /* glsl */ `
       float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.20, 1.2);
       waterBase = mix(depthCol * texDetail, texSample * moodLuma, 0.34);
     } else {
-      // Vertical waterfall sides: downward-cascading animated UV flow + white-cyan streaks
-      float flowV = vUv.y + uTime * 0.95;
-      float sideWave1 = sin(vUv.x * 12.56637 + flowV * 9.42477);
-      float sideWave2 = cos(vUv.x * 18.84955 - flowV * 12.56637 + (vWorldPos.x + vWorldPos.z) * 4.0);
+      // Vertical flowing faces: clean downward shader water matching the ocean (no cartoon stripes)
+      float flowV = vUv.y + uTime * 0.72;
+      float sideWave1 = sin(vWorldPos.y * 5.2 + (vWorldPos.x + vWorldPos.z) * 3.8 + uTime * 2.4);
+      float sideWave2 = cos(vWorldPos.y * 7.6 - (vWorldPos.x - vWorldPos.z) * 4.6 - uTime * 1.9);
 
       vec3 safeSideN = isTop ? vec3(0.0, 0.0, 1.0) : baseN;
       vec3 tangentX = normalize(cross(vec3(0.0, 1.0, 0.0), safeSideN));
-      N = normalize(baseN + tangentX * (sideWave1 * 0.10 + sideWave2 * 0.06) + vec3(0.0, sideWave2 * 0.08, 0.0));
+      N = normalize(baseN + tangentX * (sideWave1 * 0.045 + sideWave2 * 0.03) + vec3(0.0, sideWave2 * 0.035, 0.0));
 
-      vec2 waterUv = vec2(vUv.x + sideWave1 * 0.025, flowV);
+      vec2 waterUv = vec2(vUv.x + sideWave1 * 0.008, flowV);
       vec3 texSample = texture2D(uWaterTex, waterUv).rgb;
-      float texDetail = clamp(dot(texSample, vec3(0.30, 0.59, 0.11)) * 1.55, 0.65, 1.45);
+      float texDetail = clamp(dot(texSample, vec3(0.30, 0.59, 0.11)) * 1.55, 0.65, 1.40);
 
-      vec3 depthCol = mix(uDeepColor, uShallowColor, 0.84);
-      float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.22, 1.2);
+      vec3 depthCol = mix(uDeepColor, uShallowColor, 0.68);
+      float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.20, 1.2);
       waterBase = mix(depthCol * texDetail, texSample * moodLuma, 0.36);
-
-      float streakBand = 0.5 + 0.5 * sin(vUv.x * 18.84955 + sin(flowV * 6.28318) * 1.2);
-      float streakPulse = 0.5 + 0.5 * sin(flowV * 12.56637 + vUv.x * 6.28318);
-      float cascadeStreak = smoothstep(0.58, 0.96, streakBand * 0.68 + streakPulse * 0.32);
-      vec3 cascadeCol = mix(vec3(0.74, 0.97, 1.0), uSkyHorizon, 0.28);
-      waterBase = mix(waterBase, cascadeCol, cascadeStreak * 0.42);
     }
 
     // Schlick Fresnel sky reflection
@@ -1304,7 +1298,7 @@ const MC_FOUNTAIN_WATER_FRAGMENT = /* glsl */ `
     vec3 reflectDir = reflect(-V, N);
     float skyMix = clamp(reflectDir.y * 0.85 + 0.12, 0.0001, 1.0);
     vec3 skyRefl = mix(uSkyHorizon, uSkyTop, pow(skyMix, 0.65));
-    float reflWeight = clamp((isTop ? 0.14 : 0.10) + fresnel * (isTop ? 0.70 : 0.55), 0.0, 0.84);
+    float reflWeight = clamp((isTop ? 0.14 : 0.12) + fresnel * (isTop ? 0.70 : 0.58), 0.0, 0.84);
     vec3 col = mix(waterBase, skyRefl, reflWeight);
 
     // Sun / Moon specular glints
@@ -1314,7 +1308,7 @@ const MC_FOUNTAIN_WATER_FRAGMENT = /* glsl */ `
     float specSoft = pow(specAlign, 16.0) * 0.20;
     col += uSunColor * (specSharp + specSoft) * (0.35 + 0.65 * fresnel);
 
-    gl_FragColor = vec4(col, 0.86);
+    gl_FragColor = vec4(col, 0.78);
     #include <colorspace_fragment>
   }
 `;
