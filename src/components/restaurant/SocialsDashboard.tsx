@@ -450,37 +450,23 @@ export const SocialsDashboard: React.FC = () => {
                 transition: 'background-color 0.15s ease, border-color 0.15s ease',
               }}
             >
-              {/* Card Top Row */}
-              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flex: 1 }}>
-                  <span
-                    style={{
-                      width: 26,
-                      height: 26,
-                      borderRadius: 8,
-                      background: meta.softBg,
-                      color: meta.accent,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                  >
-                    <Icon size={14} color={meta.accent} />
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 700,
-                      lineHeight: 1.2,
-                      color: 'var(--cal-ink)',
-                      overflowWrap: 'break-word',
-                      minWidth: 0,
-                    }}
-                  >
-                    {meta.title}
-                  </span>
-                </div>
+              {/* Card Top Row: icon left, 1-tap open link right */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: 10,
+                    background: meta.softBg,
+                    color: meta.accent,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Icon size={16} color={meta.accent} />
+                </span>
 
                 {linkUrl && (
                   <a
@@ -491,11 +477,11 @@ export const SocialsDashboard: React.FC = () => {
                     aria-label={`Open ${meta.title}`}
                     title={`Open ${meta.title}`}
                     style={{
-                      width: 44,
-                      height: 44,
-                      minWidth: 44,
-                      minHeight: 44,
-                      borderRadius: 12,
+                      width: 40,
+                      height: 40,
+                      minWidth: 40,
+                      minHeight: 40,
+                      borderRadius: 10,
                       background: 'rgba(94, 160, 255, 0.12)',
                       border: '1px solid rgba(94, 160, 255, 0.28)',
                       color: 'var(--cal-blue)',
@@ -503,11 +489,24 @@ export const SocialsDashboard: React.FC = () => {
                       alignItems: 'center',
                       justifyContent: 'center',
                       flexShrink: 0,
+                      textDecoration: 'none',
                     }}
                   >
-                    <ExternalLink size={16} aria-hidden="true" />
+                    <ExternalLink size={15} aria-hidden="true" />
                   </a>
                 )}
+              </div>
+
+              {/* Platform Title (full width, never breaks mid-word on 390px iPhone) */}
+              <div
+                style={{
+                  fontSize: 14,
+                  fontWeight: 700,
+                  lineHeight: 1.2,
+                  color: 'var(--cal-ink)',
+                }}
+              >
+                {meta.title}
               </div>
 
               {/* Primary Metric */}
