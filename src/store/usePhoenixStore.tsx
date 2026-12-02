@@ -1,8 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { PhoenixState } from '../types/phoenix';
+import type {
+  PhoenixState,
+  ReelScriptItem,
+  SocialChannel,
+  SocialPlatform,
+  SocialSnapshot,
+} from '../types/phoenix';
 import { newId } from '../utils/safety';
 import {
   computePhoenixMetrics,
+  createDefaultSocialChannels,
   createInitialState,
   getTodayKey,
   getTodaySalesReps,
@@ -141,6 +148,149 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [updateState]
   );
 
+  const toggleDojoLesson = useCallback(
+    (lessonId: string) => {
+      const cleanId = lessonId.trim();
+      if (!cleanId) return;
+      const dateKey = getTodayKey();
+      updateState((prev) => {
+        const nextMap = { ...prev.dojoCompletedLessons };
+        if (nextMap[cleanId]) {
+          delete nextMap[cleanId];
+        } else {
+          nextMap[cleanId] = dateKey;
+        }
+        return {
+          ...prev,
+          dojoCompletedLessons: nextMap,
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const updateSocialChannel = useCallback(
+    (id: SocialPlatform, patch: Partial<Omit<SocialChannel, 'id' | 'history'>>) => {
+      updateState((prev) => {
+        const baseList =
+          prev.socialChannels.length > 0 ? prev.socialChannels : createDefaultSocialChannels();
+        const exists = baseList.some((ch) => ch.id === id);
+        const nowIso = new Date().toISOString();
+        const nextChannels = exists
+          ? baseList.map((ch) =>
+              ch.id === id
+                ? {
+                    ...ch,
+                    ...patch,
+                    id,
+                    history: ch.history,
+                    updatedAt: patch.updatedAt ?? nowIso,
+                  }
+                : ch
+            )
+          : [
+              ...baseList,
+              {
+                ...(createDefaultSocialChannels().find((d) => d.id === id) ?? {
+                  id,
+                  name: id,
+                  handle: '',
+                  url: '',
+                  followers: 0,
+                  posts: 0,
+                  views: 0,
+                  history: [],
+                }),
+                ...patch,
+                id,
+                history: [],
+                updatedAt: patch.updatedAt ?? nowIso,
+              },
+            ];
+        return {
+          ...prev,
+          socialChannels: nextChannels,
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const logSocialSnapshot = useCallback(
+    (id: SocialPlatform, snap: Omit<SocialSnapshot, 'date'> & { date?: string }) => {
+      const dateKey = snap.date?.trim() || getTodayKey();
+      const nowIso = new Date().toISOString();
+      updateState((prev) => {
+        const baseList =
+          prev.socialChannels.length > 0 ? prev.socialChannels : createDefaultSocialChannels();
+        const entry: SocialSnapshot = {
+          date: dateKey,
+          followers: snap.followers,
+          posts: snap.posts,
+          ...(snap.views !== undefined ? { views: snap.views } : {}),
+          ...(snap.rating !== undefined ? { rating: snap.rating } : {}),
+          ...(snap.reviews !== undefined ? { reviews: snap.reviews } : {}),
+          ...(snap.note?.trim() ? { note: snap.note.trim() } : {}),
+        };
+        const nextChannels = baseList.map((ch) => {
+          if (ch.id !== id) return ch;
+          const filteredHistory = ch.history.filter((h) => h.date !== dateKey);
+          return {
+            ...ch,
+            followers: snap.followers,
+            posts: snap.posts,
+            views: snap.views !== undefined ? snap.views : ch.views,
+            rating: snap.rating !== undefined ? snap.rating : ch.rating,
+            reviews: snap.reviews !== undefined ? snap.reviews : ch.reviews,
+            updatedAt: nowIso,
+            history: [...filteredHistory, entry].sort((a, b) => a.date.localeCompare(b.date)),
+          };
+        });
+        return {
+          ...prev,
+          socialChannels: nextChannels,
+        };
+      });
+    },
+    [updateState]
+  );
+
+  const saveReelScript = useCallback(
+    (item: Omit<ReelScriptItem, 'id' | 'date'>) => {
+      const dateKey = getTodayKey();
+      const created: ReelScriptItem = {
+        ...item,
+        id: newId('reel'),
+        date: dateKey,
+      };
+      updateState((prev) => ({
+        ...prev,
+        reelScripts: [created, ...prev.reelScripts],
+      }));
+    },
+    [updateState]
+  );
+
+  const updateReelScriptStatus = useCallback(
+    (id: string, status: ReelScriptItem['status']) => {
+      updateState((prev) => ({
+        ...prev,
+        reelScripts: prev.reelScripts.map((r) => (r.id === id ? { ...r, status } : r)),
+      }));
+    },
+    [updateState]
+  );
+
+  const deleteReelScript = useCallback(
+    (id: string) => {
+      updateState((prev) => ({
+        ...prev,
+        reelScripts: prev.reelScripts.filter((r) => r.id !== id),
+      }));
+    },
+    [updateState]
+  );
+
   const updatePromiseText = useCallback(
     (id: string, text: string) => {
       const clean = text.trim();
@@ -199,6 +349,12 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addKickUpMilestone,
         deleteKickUpMilestone,
         toggleKickUpMilestone,
+        toggleDojoLesson,
+        updateSocialChannel,
+        logSocialSnapshot,
+        saveReelScript,
+        updateReelScriptStatus,
+        deleteReelScript,
         updatePromiseText,
         resetAllData,
         importJsonState,

@@ -246,6 +246,48 @@ export interface OutreachContact {
   notes: string;
 }
 
+export type SocialPlatform = 'instagram' | 'tiktok' | 'facebook' | 'google_maps';
+
+export interface SocialSnapshot {
+  date: string;
+  followers: number;
+  posts: number;
+  views?: number;
+  rating?: number;
+  reviews?: number;
+  note?: string;
+}
+
+export interface SocialChannel {
+  id: SocialPlatform;
+  name: string;
+  handle: string;
+  url: string;
+  followers: number;
+  posts: number;
+  views: number;
+  rating?: number;
+  reviews?: number;
+  placeId?: string;
+  updatedAt?: string;
+  history: SocialSnapshot[];
+}
+
+export interface ReelScriptItem {
+  id: string;
+  date: string;
+  platform: 'instagram' | 'tiktok' | 'facebook';
+  idea: string;
+  hookFormula: string;
+  hookText: string;
+  onScreenHook: string;
+  hookScore: number;
+  script: string;
+  durationSec: number;
+  beatsCount: number;
+  status: 'draft' | 'shot' | 'posted';
+}
+
 /* ---- Data Center: Saved AI Reels, Prompts, Skills & Projects ---- */
 
 export interface DataCenterItem {
@@ -414,6 +456,8 @@ export interface PhoenixState {
   outreachContacts: OutreachContact[];
   salesRepsLogged: number;
   salesRepsDate: string;
+  socialChannels: SocialChannel[];
+  reelScripts: ReelScriptItem[];
 
   dataCenterItems: DataCenterItem[];
   aiProjects: AIProjectLink[];
@@ -426,6 +470,7 @@ export interface PhoenixState {
 
   dojoSessions: DojoSession[];
   kickUpMilestones: KickUpMilestone[];
+  dojoCompletedLessons: Record<string, string>; // lessonId -> YYYY-MM-DD
 
   chatHistory: ChatMessage[];
   settings: AppSettings;

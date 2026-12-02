@@ -1,5 +1,12 @@
 import { createContext, useContext } from 'react';
-import type { BuildingId, PhoenixState } from '../types/phoenix';
+import type {
+  BuildingId,
+  PhoenixState,
+  ReelScriptItem,
+  SocialChannel,
+  SocialPlatform,
+  SocialSnapshot,
+} from '../types/phoenix';
 
 export interface PhoenixContextValue {
   state: PhoenixState;
@@ -9,6 +16,18 @@ export interface PhoenixContextValue {
   addKickUpMilestone: (title: string) => void;
   deleteKickUpMilestone: (id: string) => void;
   toggleKickUpMilestone: (id: string) => void;
+  toggleDojoLesson: (lessonId: string) => void;
+  updateSocialChannel: (
+    id: SocialPlatform,
+    patch: Partial<Omit<SocialChannel, 'id' | 'history'>>
+  ) => void;
+  logSocialSnapshot: (
+    id: SocialPlatform,
+    snap: Omit<SocialSnapshot, 'date'> & { date?: string }
+  ) => void;
+  saveReelScript: (item: Omit<ReelScriptItem, 'id' | 'date'>) => void;
+  updateReelScriptStatus: (id: string, status: ReelScriptItem['status']) => void;
+  deleteReelScript: (id: string) => void;
   updatePromiseText: (id: string, text: string) => void;
   resetAllData: () => void;
   importJsonState: (jsonStr: string) => { ok: boolean; error?: string };

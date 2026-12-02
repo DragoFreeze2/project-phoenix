@@ -26,6 +26,7 @@ import { MasjidPanel } from './components/buildings/MasjidPanel';
 import { RestaurantPanel } from './components/buildings/RestaurantPanel';
 import { TownHallPanel } from './components/buildings/TownHallPanel';
 import { PhoenixAIModal } from './components/PhoenixAIModal';
+import { ProgressModal } from './components/ProgressModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareRouterModal } from './components/ShareRouterModal';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
@@ -41,6 +42,8 @@ type ExtendedCityCanvasProps = React.ComponentProps<typeof CityCanvas> & {
 };
 
 const CityCanvasStage = CityCanvas as React.ComponentType<ExtendedCityCanvasProps>;
+const DojoCaliberPanel = DojoPanel as React.ComponentType<{ onClose?: () => void }>;
+const RestaurantCaliberPanel = RestaurantPanel as React.ComponentType<{ onClose?: () => void }>;
 
 function readInitialShareParams(): { hasShare: boolean; url: string; note: string } {
   const params = new URLSearchParams(window.location.search);
@@ -144,6 +147,7 @@ const PhoenixAppShell: React.FC = () => {
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [progressOpen, setProgressOpen] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [resetSignal, setResetSignal] = useState(0);
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
@@ -279,7 +283,14 @@ const PhoenixAppShell: React.FC = () => {
   // Exit full-screen on Backspace (outside text inputs) or Escape; Escape again closes building
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Backspace' && isSheetExpanded && !shareOpen && !aiOpen && !settingsOpen) {
+      if (
+        e.key === 'Backspace' &&
+        isSheetExpanded &&
+        !shareOpen &&
+        !aiOpen &&
+        !settingsOpen &&
+        !progressOpen
+      ) {
         const el = e.target as HTMLElement | null;
         const tag = el?.tagName ?? '';
         const isEditable =
@@ -291,7 +302,8 @@ const PhoenixAppShell: React.FC = () => {
         }
       }
       if (e.key === 'Escape') {
-        if (shareOpen) setShareOpen(false);
+        if (progressOpen) setProgressOpen(false);
+        else if (shareOpen) setShareOpen(false);
         else if (aiOpen) setAiOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
         else if (isSheetExpanded) setIsSheetExpanded(false);
@@ -300,7 +312,16 @@ const PhoenixAppShell: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [shareOpen, aiOpen, settingsOpen, isSheetExpanded, focusedBuilding, openedBuilding, navigateToBuilding]);
+  }, [
+    progressOpen,
+    shareOpen,
+    aiOpen,
+    settingsOpen,
+    isSheetExpanded,
+    focusedBuilding,
+    openedBuilding,
+    navigateToBuilding,
+  ]);
 
   const prayerSchedule = useMemo(
     () => computePrayerSchedule(state.prayerSettings, now),
@@ -377,7 +398,7 @@ const PhoenixAppShell: React.FC = () => {
   const activeMeta = BUILDINGS.find((b) => b.id === focusedBuilding) ?? null;
   const isSheetOpen = Boolean(openedBuilding && focusedBuilding === openedBuilding);
   const isFlyingToBuilding = Boolean(focusedBuilding && !isSheetOpen);
-  const isOverlayOpen = Boolean(focusedBuilding || shareOpen || aiOpen || settingsOpen);
+  const isOverlayOpen = Boolean(focusedBuilding || shareOpen || aiOpen || settingsOpen || progressOpen);
   const desktopDrawerWidth = isSheetOpen && isDesktop ? 476 : 0;
 
   const cycleTimeMode = () => {
@@ -570,7 +591,7 @@ const PhoenixAppShell: React.FC = () => {
     return undefined;
   })();
 
-  const anyModalOpen = shareOpen || aiOpen || settingsOpen;
+  const anyModalOpen = shareOpen || aiOpen || settingsOpen || progressOpen;
 
   return (
     <main className="phoenix-shell">
@@ -596,18 +617,27 @@ const PhoenixAppShell: React.FC = () => {
 
       {/* Slim Single-Row Top HUD (<= 56px tall) */}
       <header className="top-hud">
-        <button
-          type="button"
-          className="hud-brand"
-          onClick={() => navigateToBuilding(focusedBuilding === 'townhall' ? null : 'townhall')}
-          aria-label={`Open Town Hall HQ, vitality ${phoenixScore} percent`}
-        >
-          <span className="hud-brand-crest">
-            <PhoenixCrestSvg />
-          </span>
-          <h1 className="hud-brand-title">Phoenix</h1>
-          <span className="hud-flame-pill">{phoenixScore}%</span>
-        </button>
+        <div className="hud-brand">
+          <button
+            type="button"
+            className="hud-brand-main"
+            onClick={() => navigateToBuilding(focusedBuilding === 'townhall' ? null : 'townhall')}
+            aria-label="Open Town Hall HQ"
+          >
+            <span className="hud-brand-crest">
+              <PhoenixCrestSvg />
+            </span>
+            <h1 className="hud-brand-title">Phoenix</h1>
+          </button>
+          <button
+            type="button"
+            className="hud-flame-pill"
+            onClick={() => setProgressOpen(true)}
+            aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
+          >
+            {phoenixScore}%
+          </button>
+        </div>
 
         <div className="hud-actions" role="toolbar" aria-label="Quick actions">
           <button
@@ -771,7 +801,7 @@ const PhoenixAppShell: React.FC = () => {
       {/* Building Sheet — preloads silently during 3D fly-in, reveals smoothly on arrival */}
       <aside
         data-building={activeMeta?.id}
-        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' || activeMeta?.id === 'townhall' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${activeMeta?.id === 'townhall' ? 'townhall-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
+        className={`building-sheet ${activeMeta?.id === 'gym' || activeMeta?.id === 'masjid' || activeMeta?.id === 'townhall' || activeMeta?.id === 'dojo' || activeMeta?.id === 'restaurant' ? 'caliber-sheet' : ''} ${activeMeta?.id === 'masjid' ? 'masjid-sheet' : ''} ${activeMeta?.id === 'townhall' ? 'townhall-sheet' : ''} ${isSheetOpen ? 'open' : ''} ${isSheetExpanded ? 'expanded' : ''} ${isDraggingSheet || isSwipingBack ? 'dragging' : ''}`}
         style={sheetDragStyle}
         onTouchStart={handleSheetTouchStart}
         onTouchMove={handleSheetTouchMove}
@@ -834,6 +864,32 @@ const PhoenixAppShell: React.FC = () => {
               <div className="cal-drag-pill" aria-hidden="true" />
             </div>
             <TownHallPanel onClose={() => navigateToBuilding(null)} />
+          </>
+        ) : activeMeta?.id === 'dojo' ? (
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <DojoCaliberPanel onClose={() => navigateToBuilding(null)} />
+          </>
+        ) : activeMeta?.id === 'restaurant' ? (
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <RestaurantCaliberPanel onClose={() => navigateToBuilding(null)} />
           </>
         ) : (
           <>
@@ -921,6 +977,15 @@ const PhoenixAppShell: React.FC = () => {
       />
 
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+
+      <ProgressModal
+        open={progressOpen}
+        onClose={() => setProgressOpen(false)}
+        onSelectBuilding={(id) => {
+          setProgressOpen(false);
+          navigateToBuilding(id);
+        }}
+      />
     </main>
   );
 };

@@ -1,4 +1,11 @@
-import type { KickUpMilestone, PhoenixState, SkillItem } from '../types/phoenix';
+import type {
+  KickUpMilestone,
+  PhoenixState,
+  ReelScriptItem,
+  SkillItem,
+  SocialChannel,
+  SocialSnapshot,
+} from '../types/phoenix';
 
 export function getTodayKey(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -133,6 +140,53 @@ export function createDefaultKickUpMilestones(): KickUpMilestone[] {
   ];
 }
 
+export function createDefaultSocialChannels(): SocialChannel[] {
+  return [
+    {
+      id: 'instagram',
+      name: 'Instagram',
+      handle: '',
+      url: '',
+      followers: 0,
+      posts: 0,
+      views: 0,
+      history: [],
+    },
+    {
+      id: 'tiktok',
+      name: 'TikTok',
+      handle: '',
+      url: '',
+      followers: 0,
+      posts: 0,
+      views: 0,
+      history: [],
+    },
+    {
+      id: 'facebook',
+      name: 'Facebook',
+      handle: '',
+      url: '',
+      followers: 0,
+      posts: 0,
+      views: 0,
+      history: [],
+    },
+    {
+      id: 'google_maps',
+      name: 'Google Maps',
+      handle: '',
+      url: '',
+      followers: 0,
+      posts: 0,
+      views: 0,
+      rating: 0,
+      reviews: 0,
+      history: [],
+    },
+  ];
+}
+
 /**
  * Initial state — structural defaults, 10 core skills, and 6 progressive kick-up milestones.
  */
@@ -175,6 +229,8 @@ export function createInitialState(): PhoenixState {
     outreachContacts: [],
     salesRepsLogged: 0,
     salesRepsDate: today,
+    socialChannels: createDefaultSocialChannels(),
+    reelScripts: [],
 
     dataCenterItems: [],
     aiProjects: [],
@@ -211,6 +267,7 @@ export function createInitialState(): PhoenixState {
 
     dojoSessions: [],
     kickUpMilestones: createDefaultKickUpMilestones(),
+    dojoCompletedLessons: {},
 
     chatHistory: [],
     settings: {
@@ -303,6 +360,51 @@ export function mergePhoenixState(
   const salesRepsDate = rawSalesDate === today ? today : today;
   const salesRepsLogged = rawSalesDate === today ? rawSalesCount : 0;
 
+  const incomingChannels = cleanRecords<Partial<SocialChannel>>(parsed.socialChannels, []);
+  const defaultChannels = createDefaultSocialChannels();
+  const finalSocialChannels: SocialChannel[] = defaultChannels.map((def) => {
+    const found = incomingChannels.find((c) => c.id === def.id);
+    if (!found) return def;
+    return {
+      ...def,
+      name: typeof found.name === 'string' && found.name.trim() ? found.name : def.name,
+      handle: typeof found.handle === 'string' ? found.handle : def.handle,
+      url: typeof found.url === 'string' ? found.url : def.url,
+      followers:
+        typeof found.followers === 'number' && Number.isFinite(found.followers) && found.followers >= 0
+          ? found.followers
+          : def.followers,
+      posts:
+        typeof found.posts === 'number' && Number.isFinite(found.posts) && found.posts >= 0
+          ? found.posts
+          : def.posts,
+      views:
+        typeof found.views === 'number' && Number.isFinite(found.views) && found.views >= 0
+          ? found.views
+          : def.views,
+      rating:
+        typeof found.rating === 'number' && Number.isFinite(found.rating)
+          ? found.rating
+          : def.rating,
+      reviews:
+        typeof found.reviews === 'number' && Number.isFinite(found.reviews) && found.reviews >= 0
+          ? found.reviews
+          : def.reviews,
+      placeId: typeof found.placeId === 'string' ? found.placeId : undefined,
+      updatedAt: typeof found.updatedAt === 'string' ? found.updatedAt : undefined,
+      history: cleanRecords<SocialSnapshot>(found.history, []),
+    };
+  });
+
+  const finalDojoLessons: Record<string, string> = {};
+  if (isPlainRecord(parsed.dojoCompletedLessons)) {
+    for (const [k, v] of Object.entries(parsed.dojoCompletedLessons)) {
+      if (typeof v === 'string' && v.trim()) {
+        finalDojoLessons[k] = v;
+      }
+    }
+  }
+
   return {
     promises: cleanRecords(parsed.promises, base.promises),
     habits: cleanRecords(parsed.habits, base.habits),
@@ -344,6 +446,8 @@ export function mergePhoenixState(
     outreachContacts: cleanRecords(parsed.outreachContacts, base.outreachContacts),
     salesRepsLogged,
     salesRepsDate,
+    socialChannels: finalSocialChannels,
+    reelScripts: cleanRecords<ReelScriptItem>(parsed.reelScripts, base.reelScripts),
 
     dataCenterItems: cleanRecords(parsed.dataCenterItems, base.dataCenterItems),
     aiProjects: cleanRecords(parsed.aiProjects, base.aiProjects),
@@ -392,6 +496,7 @@ export function mergePhoenixState(
 
     dojoSessions: cleanRecords(parsed.dojoSessions, base.dojoSessions),
     kickUpMilestones: finalMilestones,
+    dojoCompletedLessons: finalDojoLessons,
 
     chatHistory: cleanRecords(parsed.chatHistory, base.chatHistory),
     settings: {

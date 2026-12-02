@@ -6498,3 +6498,482 @@ button.cal-ex-card:hover {
   font-size: 13.5px;
 }
 
+/* ==========================================================================
+   Top HUD Brand Split-Button & Full-Screen City Progress Modal (.prog-*)
+   ========================================================================== */
+
+.hud-brand-main {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 36px;
+  padding: 0 2px 0 0;
+  color: inherit;
+  border-radius: var(--rad-pill);
+}
+
+button.hud-flame-pill {
+  min-height: 30px;
+  padding: 3px 9px;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+button.hud-flame-pill:hover {
+  border-color: var(--accent-phoenix);
+}
+
+button.hud-flame-pill:active {
+  transform: scale(0.95);
+}
+
+.prog-overlay {
+  --cal-bg: #0b0e16;
+  --cal-surface: #101420;
+  --cal-card: #151a27;
+  --cal-soft: #1d2436;
+  --cal-line: rgba(255, 255, 255, 0.075);
+  --cal-line-strong: rgba(255, 255, 255, 0.14);
+  --cal-ink: #f2f5fc;
+  --cal-ink-soft: #c7d1e6;
+  --cal-muted: #8693b0;
+  --cal-blue: #5ea0ff;
+
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--cal-bg);
+  color: var(--cal-ink);
+  display: flex;
+  justify-content: center;
+  font-family: var(--font-ui);
+}
+
+.prog-shell {
+  width: 100%;
+  max-width: 560px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--cal-bg);
+  padding-top: var(--safe-top);
+  outline: none;
+}
+
+@media (min-width: 640px) {
+  .prog-overlay {
+    background: rgba(5, 8, 14, 0.84);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    padding: 20px;
+    align-items: center;
+  }
+
+  .prog-shell {
+    height: auto;
+    max-height: 90dvh;
+    border-radius: 20px;
+    border: 1px solid var(--cal-line-strong);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    overflow: hidden;
+  }
+}
+
+.prog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--cal-surface);
+  border-bottom: 1px solid var(--cal-line);
+  flex-shrink: 0;
+}
+
+.prog-header-left {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.prog-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--cal-ink);
+}
+
+.prog-date-sub {
+  font-size: 12px;
+  color: var(--cal-muted);
+}
+
+.prog-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 14px calc(24px + var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prog-card {
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prog-hero-card {
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+
+.prog-ring-wrap {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.prog-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+
+.prog-ring-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--cal-ink);
+  line-height: 1.1;
+}
+
+.prog-ring-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cal-muted);
+}
+
+.prog-hero-stats {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.prog-hero-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--cal-line);
+}
+
+.prog-hero-stat:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.prog-hero-stat-lbl {
+  font-size: 12.5px;
+  color: var(--cal-muted);
+}
+
+.prog-hero-stat-val {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--cal-ink);
+}
+
+.prog-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prog-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prog-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--cal-muted);
+}
+
+.prog-section-meta {
+  font-size: 11.5px;
+  color: var(--cal-muted);
+}
+
+/* 7-Day Activity Strip */
+.prog-strip {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.prog-strip-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.prog-strip-count {
+  font-size: 10.5px;
+  color: var(--cal-muted);
+  line-height: 1;
+}
+
+.prog-strip-col.today .prog-strip-count {
+  color: var(--cal-blue);
+  font-weight: 700;
+}
+
+.prog-strip-track {
+  width: 100%;
+  max-width: 24px;
+  height: 54px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 2px;
+}
+
+.prog-strip-bar {
+  width: 100%;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  transition: height 0.25s ease;
+}
+
+.prog-strip-bar.active {
+  background: var(--cal-blue);
+}
+
+.prog-strip-col.today .prog-strip-bar.active {
+  background: #34d399;
+}
+
+.prog-strip-day {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--cal-muted);
+}
+
+.prog-strip-col.today .prog-strip-day {
+  color: var(--cal-ink);
+}
+
+.prog-strip-legend {
+  font-size: 11px;
+  color: var(--cal-muted);
+  text-align: center;
+}
+
+/* Buildings List */
+.prog-buildings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prog-building-card {
+  width: 100%;
+  text-align: left;
+  background: var(--cal-card);
+  border: 1px solid var(--cal-line);
+  border-radius: 13px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--cal-ink);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.prog-building-card:hover {
+  background: #1a2030;
+  border-color: var(--cal-line-strong);
+}
+
+.prog-building-card:active {
+  transform: scale(0.99);
+}
+
+.prog-b-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prog-b-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.prog-b-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--cal-soft);
+  border: 1px solid var(--cal-line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--cal-blue);
+}
+
+.prog-b-icon.townhall {
+  color: var(--accent-townhall);
+}
+
+.prog-b-icon.gym {
+  color: var(--accent-gym);
+}
+
+.prog-b-icon.masjid {
+  color: var(--accent-masjid);
+}
+
+.prog-b-icon.dojo {
+  color: var(--accent-dojo);
+}
+
+.prog-b-icon.restaurant {
+  color: var(--accent-restaurant);
+}
+
+.prog-b-icon.datacenter {
+  color: var(--accent-datacenter);
+}
+
+.prog-b-name {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--cal-ink);
+}
+
+.prog-b-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.prog-b-vital {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--cal-ink-soft);
+}
+
+.prog-b-chev {
+  color: var(--cal-muted);
+}
+
+.prog-bar-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.prog-bar-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--cal-blue);
+  transform-origin: left center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.prog-bar-fill.ok {
+  background: #34d399;
+}
+
+.prog-bar-fill.warn {
+  background: #fbbf24;
+}
+
+.prog-b-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--cal-muted);
+  line-height: 1.35;
+}
+
+.prog-b-metrics strong {
+  color: var(--cal-ink-soft);
+  font-weight: 600;
+}
+
+/* Skills Breakdown */
+.prog-skills-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.prog-skill-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.prog-skill-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.prog-skill-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--cal-ink-soft);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.prog-skill-hrs {
+  font-size: 11.5px;
+  color: var(--cal-muted);
+  flex-shrink: 0;
+}
+
+

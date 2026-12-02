@@ -1,29 +1,53 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  ExternalLink,
   Pause,
   Play,
   Plus,
   RotateCcw,
   Swords,
   Trash2,
+  Video,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
+import {
+  DOJO_CURRICULUM,
+  DOJO_TRACK_LABELS,
+  type DojoLesson,
+  type DojoTrack,
+} from '../../data/dojoCurriculum';
 import { usePhoenix } from '../../store/phoenixContext';
 import { clampNumber, newId } from '../../utils/safety';
 import { playBoxingBell, playWarmChime, playWarningClapper } from '../../utils/sound';
 
-type DojoTab = 'rounds' | 'kickup';
+interface DojoPanelProps {
+  onClose?: () => void;
+}
+
+type DojoTab = 'lessons' | 'timer' | 'kickup';
+type TrackFilter = 'all' | DojoTrack;
 type ComboStyleId = 'boxing' | 'muay-thai' | 'kicks';
 
 const DOJO_TIMER_STORAGE_KEY = 'phoenix_dojo_timer_v1';
 
 const DOJO_TABS: Array<{ id: DojoTab; label: string }> = [
-  { id: 'rounds', label: 'Combat Rounds' },
+  { id: 'lessons', label: 'Lessons' },
+  { id: 'timer', label: 'Timer' },
   { id: 'kickup', label: 'Kick-Up' },
+];
+
+const TRACK_FILTERS: Array<{ id: TrackFilter; label: string }> = [
+  { id: 'all', label: `All (${DOJO_CURRICULUM.length})` },
+  { id: 'boxing', label: 'Boxing' },
+  { id: 'footwork', label: 'Footwork & Rope' },
+  { id: 'kicks', label: 'Kicks' },
+  { id: 'conditioning', label: 'Conditioning' },
 ];
 
 const COMBO_STYLES: Array<{ id: ComboStyleId; label: string; sessionStyle: string }> = [
@@ -70,6 +94,54 @@ const ROUND_PRESETS = [
   { label: '8×2m', rounds: 8, work: 120, rest: 30 },
   { label: '3×2m', rounds: 3, work: 120, rest: 45 },
 ];
+
+/* Caliber Dark Palette */
+const CAL = {
+  bg: '#0b0e16',
+  surface: '#101420',
+  card: '#151a27',
+  cardHover: '#1b2234',
+  soft: '#1d2436',
+  input: '#0d111b',
+  line: 'rgba(255, 255, 255, 0.08)',
+  lineStrong: 'rgba(255, 255, 255, 0.14)',
+  ink: '#f2f5fc',
+  inkSoft: '#c7d1e6',
+  muted: '#8693b0',
+  blue: '#5ea0ff',
+  blueSolid: '#2f6fed',
+  dojo: '#e8646e',
+  dojoSoft: 'rgba(232, 100, 110, 0.14)',
+  dojoBorder: 'rgba(232, 100, 110, 0.36)',
+  dojoText: '#f7989f',
+  ok: '#34d399',
+  okSoft: 'rgba(52, 211, 153, 0.14)',
+  okBorder: 'rgba(52, 211, 153, 0.36)',
+  warn: '#fbbf24',
+  warnSoft: 'rgba(251, 191, 36, 0.12)',
+};
+
+const cardStyle: React.CSSProperties = {
+  background: CAL.card,
+  border: `1px solid ${CAL.line}`,
+  borderRadius: 16,
+  padding: 14,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+};
+
+const inputStyle: React.CSSProperties = {
+  width: '100%',
+  minHeight: 40,
+  padding: '8px 11px',
+  borderRadius: 10,
+  background: CAL.input,
+  border: `1px solid ${CAL.lineStrong}`,
+  color: CAL.ink,
+  fontSize: 13.5,
+  outline: 'none',
+};
 
 interface PersistedDojoTimer {
   totalRounds: number;
@@ -237,7 +309,10 @@ function advanceWallClockState(
   }
 }
 
-function loadInitialDojoTimer(): PersistedDojoTimer & { initialCompleted: boolean; initialBellCrossings: number } {
+function loadInitialDojoTimer(): PersistedDojoTimer & {
+  initialCompleted: boolean;
+  initialBellCrossings: number;
+} {
   const defaults: PersistedDojoTimer = {
     totalRounds: 5,
     workSecs: 180,
@@ -277,9 +352,10 @@ function loadInitialDojoTimer(): PersistedDojoTimer & { initialCompleted: boolea
       currentRound: clampNumber(Number(parsed.currentRound), 1, totalRounds, 1),
       phase: parsed.phase === 'rest' ? 'rest' : 'work',
       running: Boolean(parsed.running),
-      phaseStartedAt: typeof parsed.phaseStartedAt === 'number' && Number.isFinite(parsed.phaseStartedAt)
-        ? parsed.phaseStartedAt
-        : null,
+      phaseStartedAt:
+        typeof parsed.phaseStartedAt === 'number' && Number.isFinite(parsed.phaseStartedAt)
+          ? parsed.phaseStartedAt
+          : null,
       pausedRemainingSecs: clampNumber(
         Number(parsed.pausedRemainingSecs),
         0,
@@ -313,7 +389,7 @@ function loadInitialDojoTimer(): PersistedDojoTimer & { initialCompleted: boolea
   }
 }
 
-export const DojoPanel: React.FC = () => {
+export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   const {
     state,
     todayKey,
@@ -321,8 +397,17 @@ export const DojoPanel: React.FC = () => {
     addKickUpMilestone,
     deleteKickUpMilestone,
     toggleKickUpMilestone,
+    toggleDojoLesson,
   } = usePhoenix();
-  const [tab, setTab] = useState<DojoTab>('rounds');
+
+  const [tab, setTab] = useState<DojoTab>('lessons');
+  const [trackFilter, setTrackFilter] = useState<TrackFilter>('all');
+  const [selectedLessonId, setSelectedLessonId] = useState<string | null>(null);
+  const [showVideoEmbed, setShowVideoEmbed] = useState(false);
+  const [loadedDrillTag, setLoadedDrillTag] = useState<string | null>(null);
+
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+
   const [initialTimer] = useState(loadInitialDojoTimer);
 
   const [totalRounds, setTotalRounds] = useState(initialTimer.totalRounds);
@@ -398,13 +483,16 @@ export const DojoPanel: React.FC = () => {
     }
   }, [initialTimer.initialBellCrossings]);
 
-  const openPrefilledSessionLog = useCallback((roundsCount: number, workDurationSecs: number, activeStyle: ComboStyleId) => {
-    const styleLabel = COMBO_STYLES.find((s) => s.id === activeStyle)?.sessionStyle ?? 'Boxing';
-    const totalWorkMins = Math.max(1, Math.round((roundsCount * workDurationSecs) / 60));
-    setStyle(styleLabel);
-    setFocus(`${roundsCount}×${formatRoundDuration(workDurationSecs)} (${totalWorkMins}m work)`);
-    setShowLogForm(true);
-  }, []);
+  const openPrefilledSessionLog = useCallback(
+    (roundsCount: number, workDurationSecs: number, activeStyle: ComboStyleId) => {
+      const styleLabel = COMBO_STYLES.find((s) => s.id === activeStyle)?.sessionStyle ?? 'Boxing';
+      const totalWorkMins = Math.max(1, Math.round((roundsCount * workDurationSecs) / 60));
+      setStyle(styleLabel);
+      setFocus(`${roundsCount}×${formatRoundDuration(workDurationSecs)} (${totalWorkMins}m work)`);
+      setShowLogForm(true);
+    },
+    []
+  );
 
   const syncFromWallClock = useCallback(() => {
     const cur = timerRef.current;
@@ -441,7 +529,12 @@ export const DojoPanel: React.FC = () => {
 
     // 10-second warning clapper during work
     let warnedRound = resolved.warnedRound;
-    if (resolved.phase === 'work' && resolved.timeLeft <= 10 && resolved.timeLeft > 0 && warnedRound !== resolved.currentRound) {
+    if (
+      resolved.phase === 'work' &&
+      resolved.timeLeft <= 10 &&
+      resolved.timeLeft > 0 &&
+      warnedRound !== resolved.currentRound
+    ) {
       warnedRound = resolved.currentRound;
       playWarningClapper(soundOn);
     }
@@ -503,9 +596,104 @@ export const DojoPanel: React.FC = () => {
   const handleTabKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
     e.preventDefault();
-    setTab((prev) => (prev === 'rounds' ? 'kickup' : 'rounds'));
+    const order: DojoTab[] = ['lessons', 'timer', 'kickup'];
+    const idx = order.indexOf(tab);
+    const nextIdx = e.key === 'ArrowRight' ? (idx + 1) % order.length : (idx - 1 + order.length) % order.length;
+    setTab(order[nextIdx]);
   };
 
+  /* ---- Lesson Helpers ---- */
+  const completedMap = state.dojoCompletedLessons;
+  const completedCount = useMemo(
+    () => DOJO_CURRICULUM.filter((l) => Boolean(completedMap[l.id])).length,
+    [completedMap]
+  );
+
+  const activeLesson: DojoLesson = useMemo(() => {
+    if (selectedLessonId) {
+      const explicit = DOJO_CURRICULUM.find((l) => l.id === selectedLessonId);
+      if (explicit) return explicit;
+    }
+    const firstOpen = DOJO_CURRICULUM.find((l) => !completedMap[l.id]);
+    return firstOpen ?? DOJO_CURRICULUM[DOJO_CURRICULUM.length - 1];
+  }, [completedMap, selectedLessonId]);
+
+  const filteredCurriculum = useMemo(() => {
+    if (trackFilter === 'all') return DOJO_CURRICULUM;
+    return DOJO_CURRICULUM.filter((l) => l.track === trackFilter);
+  }, [trackFilter]);
+
+  const isActiveLessonDone = Boolean(completedMap[activeLesson.id]);
+  const activeLessonDoneDate = completedMap[activeLesson.id];
+
+  const handleSelectLesson = (lesson: DojoLesson) => {
+    setSelectedLessonId(lesson.id);
+    setShowVideoEmbed(false);
+    scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleToggleActiveLessonDone = () => {
+    const wasDone = Boolean(completedMap[activeLesson.id]);
+    toggleDojoLesson(activeLesson.id);
+    if (!wasDone) {
+      playWarmChime(state.settings.soundEnabled);
+      const afterCurrent = DOJO_CURRICULUM.find(
+        (l) => l.day > activeLesson.day && !completedMap[l.id]
+      );
+      const wrapped =
+        afterCurrent ??
+        DOJO_CURRICULUM.find((l) => l.id !== activeLesson.id && !completedMap[l.id]);
+      if (wrapped) {
+        setSelectedLessonId(wrapped.id);
+        setShowVideoEmbed(false);
+        scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  };
+
+  const handlePracticeDrill = (lesson: DojoLesson) => {
+    const { rounds, workSec, restSec, style: presetStyle, focus: presetFocus } = lesson.drillPreset;
+    const mappedStyle: ComboStyleId = presetStyle === 'muaythai' ? 'muay-thai' : presetStyle;
+    const sessionStyleLabel =
+      COMBO_STYLES.find((s) => s.id === mappedStyle)?.sessionStyle ?? 'Boxing';
+
+    setRunning(false);
+    setTotalRounds(rounds);
+    setWorkSecs(workSec);
+    setRestSecs(restSec);
+    setRoundsDraft(String(rounds));
+    setWorkDraft(String(workSec));
+    setRestDraft(String(restSec));
+    setCurrentRound(1);
+    setPhase('work');
+    setTimeLeft(workSec);
+    setComboStyle(mappedStyle);
+    setComboIdx(0);
+    setStyle(sessionStyleLabel);
+    setFocus(presetFocus);
+    setLoadedDrillTag(`Day ${lesson.day} · ${lesson.topic}`);
+
+    persistTimer({
+      ...timerRef.current,
+      totalRounds: rounds,
+      workSecs: workSec,
+      restSecs: restSec,
+      currentRound: 1,
+      phase: 'work',
+      running: false,
+      phaseStartedAt: null,
+      pausedRemainingSecs: workSec,
+      comboStyle: mappedStyle,
+      comboIdx: 0,
+      lastSpokenSlot: -1,
+      warnedRound: -1,
+    });
+
+    setTab('timer');
+    scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  /* ---- Timer Controls ---- */
   const applyPreset = (rounds: number, work: number, rest: number) => {
     setRunning(false);
     setTotalRounds(rounds);
@@ -517,6 +705,7 @@ export const DojoPanel: React.FC = () => {
     setCurrentRound(1);
     setPhase('work');
     setTimeLeft(work);
+    setLoadedDrillTag(null);
     persistTimer({
       ...timerRef.current,
       totalRounds: rounds,
@@ -711,423 +900,1388 @@ export const DojoPanel: React.FC = () => {
   const kuPct = Math.round((kuDone / Math.max(1, state.kickUpMilestones.length)) * 100);
 
   return (
-    <div className="panel-stack">
-      {/* WAI-ARIA Tab Bar */}
-      <div className="tab-bar" role="tablist" aria-label="Dojo sections" onKeyDown={handleTabKeyDown}>
-        {DOJO_TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === item.id}
-            className={`tab-btn ${tab === item.id ? 'active' : ''}`}
-            onClick={() => setTab(item.id)}
+    <div
+      className="caliber-app th-cal-app"
+      style={{
+        background: CAL.bg,
+        color: CAL.ink,
+        flex: 1,
+        minHeight: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        width: '100%',
+        overflow: 'hidden',
+      }}
+    >
+      {/* Header matching TownHallPanel inside .caliber-sheet */}
+      <header
+        className="th-header"
+        style={{
+          background: CAL.bg,
+          borderBottom: `1px solid ${CAL.line}`,
+          padding: '8px 16px 12px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          flexShrink: 0,
+        }}
+      >
+        <div className="th-header-left">
+          <div className="th-eyebrow" style={{ color: CAL.muted }}>
+            25-DAY NO-GEAR CURRICULUM
+          </div>
+          <h2 className="th-date-title" style={{ color: CAL.ink }}>
+            THE DOJO
+          </h2>
+        </div>
+
+        <div className="th-header-right">
+          <div
+            className="th-score-pill"
+            title="Completed Dojo lessons"
+            style={{
+              background: completedCount === DOJO_CURRICULUM.length ? CAL.okSoft : CAL.card,
+              border: `1px solid ${completedCount === DOJO_CURRICULUM.length ? CAL.okBorder : CAL.line}`,
+              color: completedCount === DOJO_CURRICULUM.length ? CAL.ok : CAL.ink,
+            }}
           >
-            {item.id === 'kickup'
-              ? `Kick-Up (${kuDone}/${state.kickUpMilestones.length})`
-              : item.label}
-          </button>
-        ))}
-      </div>
+            <Swords size={13} color={completedCount === DOJO_CURRICULUM.length ? CAL.ok : CAL.dojo} aria-hidden="true" />
+            <span className="mono">
+              {completedCount}/{DOJO_CURRICULUM.length}
+            </span>
+          </div>
 
-      {tab === 'rounds' && (
-        <>
-          {/* Hero Combat Round Stage */}
-          <div className="surface-block field-group" style={{ borderColor: phase === 'work' ? 'var(--b-accent-border)' : 'var(--semantic-ok-border)' }}>
-            <div className="surface-row">
-              <div className="row" style={{ gap: 8 }}>
-                <Swords size={17} color={phase === 'work' ? 'var(--b-accent)' : 'var(--semantic-ok)'} aria-hidden="true" />
-                <span style={{ fontWeight: 600, fontSize: 'var(--text-base)' }}>
-                  Round {currentRound}/{totalRounds}
-                </span>
-                <span className={`tag ${phase === 'work' ? 'tag-accent' : 'tag-ok'}`}>
-                  {phase === 'work' ? 'WORK' : 'REST'}
-                </span>
-              </div>
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  aria-pressed={voiceEnabled}
-                  className={`btn btn-sm ${voiceEnabled ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={toggleVoice}
-                  aria-label={voiceEnabled ? 'Voice callouts on' : 'Voice callouts off'}
-                >
-                  {voiceEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
-                  Voice
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  aria-label="Test boxing bell"
-                  title="Test boxing bell"
-                  onClick={() => playBoxingBell(true)}
-                >
-                  <Volume2 size={16} aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            {/* Glove-friendly tap-to-pause/resume timer stage (>= 64px hit target) */}
+          {onClose && (
             <button
               type="button"
-              onClick={toggleBell}
-              aria-label={running ? 'Tap timer to pause round' : 'Tap timer to start or resume round'}
+              className="cal-circle-btn th-close-btn"
+              aria-label="Close The Dojo"
+              onClick={onClose}
               style={{
-                width: '100%',
-                minHeight: running ? 148 : 108,
-                padding: 'var(--sp-3) var(--sp-2)',
-                borderRadius: 'var(--rad-control)',
-                background: running ? 'var(--bg-canvas)' : 'transparent',
-                border: running
-                  ? `1px solid ${phase === 'work' ? 'var(--b-accent-border)' : 'var(--semantic-ok-border)'}`
-                  : '1px solid transparent',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                transition: 'background-color 0.16s ease, border-color 0.16s ease, min-height 0.16s ease',
+                background: CAL.soft,
+                border: `1px solid ${CAL.line}`,
+                color: CAL.ink,
               }}
             >
-              <div
-                className="mono"
+              <X size={16} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Segmented 3-Tab Strip: Lessons | Timer | Kick-Up */}
+      <div
+        style={{
+          padding: '10px 14px 6px',
+          background: CAL.bg,
+          flexShrink: 0,
+        }}
+      >
+        <div
+          role="tablist"
+          aria-label="Dojo sections"
+          onKeyDown={handleTabKeyDown}
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+            gap: 4,
+            padding: 3,
+            borderRadius: 12,
+            background: CAL.surface,
+            border: `1px solid ${CAL.line}`,
+          }}
+        >
+          {DOJO_TABS.map((item) => {
+            const active = tab === item.id;
+            const label =
+              item.id === 'kickup'
+                ? `Kick-Up (${kuDone}/${state.kickUpMilestones.length})`
+                : item.id === 'timer' && running
+                  ? `Timer · ${mm}:${ss}`
+                  : item.label;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(item.id)}
                 style={{
-                  fontSize: running ? 'clamp(3rem, 12vw, 4.25rem)' : 'var(--text-2xl)',
-                  fontWeight: 700,
-                  lineHeight: 1.0,
-                  letterSpacing: '-0.02em',
-                  color: phase === 'work' ? 'var(--b-accent-text)' : 'var(--semantic-ok-text)',
+                  minHeight: 36,
+                  padding: '6px 8px',
+                  borderRadius: 9,
+                  background: active ? CAL.card : 'transparent',
+                  border: active ? `1px solid ${CAL.lineStrong}` : '1px solid transparent',
+                  color: active ? CAL.ink : CAL.muted,
+                  fontSize: 13,
+                  fontWeight: active ? 700 : 600,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  transition: 'background-color 0.15s ease, color 0.15s ease',
                 }}
               >
-                {mm}:{ss}
-              </div>
-              <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)', fontWeight: 600 }}>
-                {running ? 'Tap anywhere here to pause' : timeLeft === 0 ? 'Session complete — tap to restart' : 'Tap timer or button to ring bell'}
-              </span>
-            </button>
-
-            {/* Style selector chips for combo callouts */}
-            <div className="chip-scroll-strip" role="group" aria-label="Combo callout style">
-              {COMBO_STYLES.map((cs) => (
-                <button
-                  key={cs.id}
-                  type="button"
-                  aria-pressed={comboStyle === cs.id}
-                  className={`btn btn-sm ${comboStyle === cs.id ? 'btn-primary' : 'btn-secondary'}`}
-                  onClick={() => selectComboStyle(cs.id)}
-                >
-                  {cs.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Integrated Live Combo Callout (hairline separated, zero nested card!) */}
-            <div style={{ paddingTop: 'var(--sp-3)', borderTop: '1px solid var(--line-subtle)' }}>
-              <div style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-muted)' }}>
-                {phase === 'work' ? `Live ${COMBO_STYLES.find((s) => s.id === comboStyle)?.label} callout` : 'Recovery breath'}
-              </div>
-              <div style={{ fontSize: 'var(--text-base)', fontWeight: 600, color: 'var(--semantic-warn-text)', marginTop: 2 }}>
-                {phase === 'work' ? currentComboText : 'Hands loose — double inhale nose, long exhale'}
-              </div>
-            </div>
-
-            {/* Single-Row Preset Pills */}
-            <div className="grid-3">
-              {ROUND_PRESETS.map((pr) => {
-                const isSelected = totalRounds === pr.rounds && workSecs === pr.work && restSecs === pr.rest;
-                return (
-                  <button
-                    key={pr.label}
-                    type="button"
-                    aria-pressed={isSelected}
-                    className={`btn btn-sm ${isSelected ? 'btn-primary' : 'btn-secondary'}`}
-                    onClick={() => applyPreset(pr.rounds, pr.work, pr.rest)}
-                  >
-                    {pr.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Non-Snapping Numeric Draft Inputs */}
-            <div className="grid-3">
-              <label className="field-group">
-                <span className="field-label">Rounds</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={roundsDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setRoundsDraft(val);
-                    const parsed = parseInt(val, 10);
-                    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) {
-                      setTotalRounds(parsed);
-                      persistTimer({ ...timerRef.current, totalRounds: parsed });
-                    }
-                  }}
-                  onBlur={() => commitRounds(roundsDraft)}
-                />
-              </label>
-              <label className="field-group">
-                <span className="field-label">Work (s)</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={workDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setWorkDraft(val);
-                    const parsed = parseInt(val, 10);
-                    if (Number.isFinite(parsed) && parsed >= 20 && parsed <= 600) {
-                      setWorkSecs(parsed);
-                      if (!running && phase === 'work') {
-                        setTimeLeft(parsed);
-                        persistTimer({ ...timerRef.current, workSecs: parsed, pausedRemainingSecs: parsed });
-                      } else {
-                        persistTimer({ ...timerRef.current, workSecs: parsed });
-                      }
-                    }
-                  }}
-                  onBlur={() => commitWork(workDraft)}
-                />
-              </label>
-              <label className="field-group">
-                <span className="field-label">Rest (s)</span>
-                <input
-                  type="number"
-                  className="input mono"
-                  value={restDraft}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setRestDraft(val);
-                    const parsed = parseInt(val, 10);
-                    if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 300) {
-                      setRestSecs(parsed);
-                      if (!running && phase === 'rest') {
-                        setTimeLeft(parsed);
-                        persistTimer({ ...timerRef.current, restSecs: parsed, pausedRemainingSecs: parsed });
-                      } else {
-                        persistTimer({ ...timerRef.current, restSecs: parsed });
-                      }
-                    }
-                  }}
-                  onBlur={() => commitRest(restDraft)}
-                />
-              </label>
-            </div>
-
-            <div className="input-row">
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ flex: 1, minHeight: 64, fontSize: 'var(--text-base)' }}
-                onClick={toggleBell}
-              >
-                {running ? <Pause size={20} aria-hidden="true" /> : <Play size={20} aria-hidden="true" />}
-                {running ? 'Pause Bell' : timeLeft === 0 ? 'Restart & Ring Bell' : 'Ring Bell & Start'}
+                {label}
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{ minHeight: 64, minWidth: 64 }}
-                aria-label="Reset round timer"
-                onClick={() => applyPreset(totalRounds, workSecs, restSecs)}
-              >
-                <RotateCcw size={20} aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+            );
+          })}
+        </div>
+      </div>
 
-          {/* Collapsible + Log Session Drawer */}
-          <div className="panel-section">
-            <button
-              type="button"
-              className="disclosure-bar"
-              aria-expanded={showLogForm}
-              onClick={() => setShowLogForm((v) => !v)}
-            >
-              <span className="row">
-                <Plus size={15} color="var(--b-accent-text)" aria-hidden="true" />
-                <span>Log Training Session</span>
-              </span>
-              {showLogForm ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
-            </button>
-
-            {showLogForm && (
-              <form className="disclosure-body" onSubmit={logSession}>
-                <div className="grid-2">
-                  <label className="field-group">
-                    <span className="field-label">Style</span>
-                    <input
-                      className="input"
-                      placeholder="Boxing, Muay Thai"
-                      value={style}
-                      onChange={(e) => setStyle(e.target.value)}
-                    />
-                  </label>
-                  <label className="field-group">
-                    <span className="field-label">Drill Focus</span>
-                    <input
-                      className="input"
-                      placeholder="Footwork, defense"
-                      value={focus}
-                      onChange={(e) => setFocus(e.target.value)}
-                    />
-                  </label>
-                </div>
-                <label className="field-group">
-                  <span className="field-label">Form Cues / Notes</span>
-                  <input
-                    className="input"
-                    placeholder="What felt sharp today?"
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                  />
-                </label>
-                <button type="submit" className="btn btn-primary">
-                  <Plus size={15} aria-hidden="true" /> Log Dojo Session ({totalRounds}×{formatRoundDuration(workSecs)} · {totalMinutesEstimate}m)
-                </button>
-              </form>
-            )}
-          </div>
-
-          {/* Immediate Session History */}
-          {state.dojoSessions.length === 0 ? (
-            <div className="empty-state">
-              <Swords size={22} color="var(--b-accent)" aria-hidden="true" />
-              <div>No dojo rounds logged yet. Ring the bell for 3 crisp shadowboxing rounds.</div>
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowLogForm(true)}>
-                <Plus size={14} aria-hidden="true" /> Log Session
-              </button>
-            </div>
-          ) : (
-            <div className="panel-section">
-              <span className="field-label">Recent Dojo Sessions</span>
-              <div className="hairline-list">
-                {state.dojoSessions.map((s) => (
-                  <div key={s.id} className="hairline-row">
-                    <div className="list-item-main">
-                      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                        <span className="list-item-title">{s.style}</span>
-                        <span className="tag tag-accent mono">
-                          {s.rounds}×{formatRoundDuration(s.roundSeconds)}
-                        </span>
-                      </div>
-                      <div className="meta-row" style={{ marginTop: 4 }}>
-                        <span className="mono" style={{ fontSize: 'var(--text-xs)' }}>{s.date}</span>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--ink-secondary)' }}>{s.focus}</span>
-                      </div>
-                      {s.notes && <div className="list-item-meta">{s.notes}</div>}
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      aria-label={`Delete ${s.style} session`}
-                      onClick={() =>
-                        updateState((prev) => ({
-                          ...prev,
-                          dojoSessions: prev.dojoSessions.filter((x) => x.id !== s.id),
-                        }))
-                      }
-                    >
-                      <Trash2 size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      {tab === 'kickup' && (
-        <>
-          <div className="surface-block field-group">
-            <div className="surface-row">
-              <h3 style={{ fontSize: 'var(--text-md)' }}>Kick-Up Progression</h3>
-              <span className="mono" style={{ fontWeight: 700, color: 'var(--b-accent-text)' }}>
-                {kuPct}%
-              </span>
-            </div>
-            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}>
-              Practice in short 10 to 15 minute mobility and snap sessions spread across weeks rather than one marathon block.
-            </p>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ transform: `scaleX(${kuDone / Math.max(1, state.kickUpMilestones.length)})` }}
-              />
-            </div>
-
-            <form
-              className="input-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                const trimmed = newMilestoneTitle.trim();
-                if (!trimmed) return;
-                addKickUpMilestone(trimmed);
-                setNewMilestoneTitle('');
+      {/* Main Scrollable Content */}
+      <div
+        ref={scrollBodyRef}
+        className="cal-scroll-body th-scroll"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          overflowX: 'hidden',
+          padding: '8px 14px calc(28px + var(--safe-bottom))',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+        }}
+      >
+        {/* ================================================================
+            TAB 1: LESSONS (Active Lesson Hero + 25-Day Curriculum Path)
+           ================================================================ */}
+        {tab === 'lessons' && (
+          <>
+            {/* Active / Today's Lesson Hero Card */}
+            <section
+              aria-label={`Day ${activeLesson.day} Lesson: ${activeLesson.topic}`}
+              style={{
+                ...cardStyle,
+                borderColor: isActiveLessonDone ? CAL.okBorder : CAL.dojoBorder,
               }}
             >
-              <input
-                className="input"
-                aria-label="New kick-up milestone"
-                placeholder="Add milestone (e.g. 20s bridge hold, 3 clean kip-ups)"
-                value={newMilestoneTitle}
-                onChange={(e) => setNewMilestoneTitle(e.target.value)}
-              />
-              <button
-                type="submit"
-                className="btn btn-primary btn-sm"
-                disabled={!newMilestoneTitle.trim()}
-              >
-                <Plus size={14} aria-hidden="true" /> Add
-              </button>
-            </form>
-          </div>
+              {/* Top Badges */}
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.07em',
+                    color: CAL.dojoText,
+                    background: CAL.dojoSoft,
+                    border: `1px solid ${CAL.dojoBorder}`,
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                  }}
+                >
+                  DAY {activeLesson.day} OF {DOJO_CURRICULUM.length} · {DOJO_TRACK_LABELS[activeLesson.track].toUpperCase()} · NO GEAR
+                </span>
 
-          {state.kickUpMilestones.length === 0 ? (
-            <div className="empty-state">
-              <Swords size={22} color="var(--b-accent)" aria-hidden="true" />
-              <div>No kick-up milestones yet. Add your first drill target above (e.g. neck bridge, hip snap, or 3 clean kick-ups).</div>
-            </div>
-          ) : (
-            <div className="panel-section">
-              <div className="hairline-list">
-                {state.kickUpMilestones.map((m) => (
-                  <div key={m.id} className="hairline-row" style={{ alignItems: 'center' }}>
-                    <button
-                      type="button"
-                      className="check-hit"
-                      aria-label={`Toggle milestone ${m.title}`}
-                      onClick={() => {
-                        if (!m.done) playWarmChime(state.settings.soundEnabled);
-                        toggleKickUpMilestone(m.id);
+                {isActiveLessonDone && (
+                  <span
+                    className="mono"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: CAL.ok,
+                      background: CAL.okSoft,
+                      border: `1px solid ${CAL.okBorder}`,
+                      padding: '3px 8px',
+                      borderRadius: 999,
+                    }}
+                  >
+                    <Check size={12} strokeWidth={2.8} aria-hidden="true" />
+                    {activeLessonDoneDate ? `Done · ${activeLessonDoneDate}` : 'Done'}
+                  </span>
+                )}
+              </div>
+
+              {/* Topic & Coach */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                <h3
+                  style={{
+                    margin: 0,
+                    fontSize: 20,
+                    fontWeight: 700,
+                    letterSpacing: '-0.02em',
+                    color: CAL.ink,
+                    lineHeight: 1.2,
+                  }}
+                >
+                  {activeLesson.topic}
+                </h3>
+                <div style={{ fontSize: 12.5, color: CAL.inkSoft, fontWeight: 600 }}>
+                  Coach: {activeLesson.author}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12,
+                    color: CAL.muted,
+                    lineHeight: 1.35,
+                  }}
+                >
+                  {activeLesson.title}
+                </div>
+              </div>
+
+              {/* Thumbnail Preview / Inline Responsive 16:9 YouTube Embed */}
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  aspectRatio: '16 / 9',
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  background: '#080b12',
+                  border: `1px solid ${CAL.line}`,
+                }}
+              >
+                {showVideoEmbed ? (
+                  <iframe
+                    src={`https://www.youtube-nocookie.com/embed/${activeLesson.videoId}?rel=0`}
+                    title={activeLesson.title}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      border: 0,
+                      display: 'block',
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowVideoEmbed(true)}
+                    aria-label={`Watch ${activeLesson.topic} lesson video by ${activeLesson.author}`}
+                    style={{
+                      position: 'relative',
+                      width: '100%',
+                      height: '100%',
+                      padding: 0,
+                      display: 'block',
+                      background: '#080b12',
+                    }}
+                  >
+                    <img
+                      src={`https://i.ytimg.com/vi/${activeLesson.videoId}/hqdefault.jpg`}
+                      alt={`${activeLesson.topic} thumbnail`}
+                      loading="lazy"
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                        display: 'block',
+                        opacity: 0.86,
+                      }}
+                    />
+                    <div
+                      aria-hidden="true"
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        background:
+                          'linear-gradient(180deg, rgba(11,14,22,0.12) 0%, rgba(11,14,22,0.72) 100%)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
-                      <span className={`check-circle ${m.done ? 'checked' : ''}`}>
-                        {m.done && <Check size={13} aria-hidden="true" />}
+                      <span
+                        style={{
+                          width: 54,
+                          height: 54,
+                          borderRadius: '50%',
+                          background: 'rgba(11, 14, 22, 0.86)',
+                          border: `1.5px solid ${CAL.dojoBorder}`,
+                          color: CAL.ink,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          boxShadow: '0 8px 24px rgba(0,0,0,0.55)',
+                        }}
+                      >
+                        <Play size={22} fill={CAL.ink} aria-hidden="true" style={{ marginLeft: 2 }} />
                       </span>
-                    </button>
-                    <div className="list-item-main">
-                      <div className={`list-item-title ${m.done ? 'done' : ''}`}>{m.title}</div>
                     </div>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      aria-label={`Delete milestone ${m.title}`}
-                      onClick={() => deleteKickUpMilestone(m.id)}
+                    <span
+                      style={{
+                        position: 'absolute',
+                        left: 10,
+                        bottom: 10,
+                        padding: '4px 9px',
+                        borderRadius: 999,
+                        background: 'rgba(11, 14, 22, 0.82)',
+                        border: `1px solid ${CAL.line}`,
+                        color: CAL.inkSoft,
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                      }}
                     >
-                      <Trash2 size={15} aria-hidden="true" />
+                      Tap to watch lesson
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Video Controls Row: Watch Lesson + Open on YouTube */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={() => setShowVideoEmbed((v) => !v)}
+                  style={{
+                    flex: 1,
+                    minHeight: 38,
+                    padding: '0 12px',
+                    borderRadius: 10,
+                    background: showVideoEmbed ? CAL.soft : CAL.surface,
+                    border: `1px solid ${CAL.lineStrong}`,
+                    color: CAL.ink,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Video size={14} color={CAL.dojoText} aria-hidden="true" />
+                  {showVideoEmbed ? 'Hide Video' : 'Watch Lesson'}
+                </button>
+
+                <a
+                  href={activeLesson.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    minHeight: 38,
+                    padding: '0 12px',
+                    borderRadius: 10,
+                    background: CAL.surface,
+                    border: `1px solid ${CAL.line}`,
+                    color: CAL.blue,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Open on YouTube
+                  <ExternalLink size={13} aria-hidden="true" />
+                </a>
+              </div>
+
+              {/* Highlighted Long-Term Benefit Callout */}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: 'rgba(94, 160, 255, 0.08)',
+                  border: '1px solid rgba(94, 160, 255, 0.24)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 4,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.07em',
+                    color: CAL.blue,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  What This Builds Long-Term
+                </span>
+                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45, color: CAL.inkSoft }}>
+                  {activeLesson.longTermBenefit}
+                </p>
+              </div>
+
+              {/* Self-Coach Cues */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    letterSpacing: '0.07em',
+                    color: CAL.muted,
+                    textTransform: 'uppercase',
+                  }}
+                >
+                  Self-Coach Cues
+                </span>
+                <ul
+                  style={{
+                    margin: 0,
+                    padding: 0,
+                    listStyle: 'none',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                  }}
+                >
+                  {activeLesson.selfCoachCues.map((cue, idx) => (
+                    <li
+                      key={idx}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                        fontSize: 13,
+                        lineHeight: 1.4,
+                        color: CAL.ink,
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: 999,
+                          background: CAL.soft,
+                          border: `1px solid ${CAL.line}`,
+                          color: CAL.inkSoft,
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          marginTop: 1,
+                        }}
+                      >
+                        {idx + 1}
+                      </span>
+                      <span>{cue}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              {/* Action Row: Practice Drill + Mark Lesson Done */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+                  gap: 8,
+                  paddingTop: 4,
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => handlePracticeDrill(activeLesson)}
+                  style={{
+                    minHeight: 44,
+                    padding: '8px 10px',
+                    borderRadius: 11,
+                    background: CAL.dojo,
+                    color: '#0b0e16',
+                    fontSize: 13,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Swords size={15} aria-hidden="true" />
+                  <span>
+                    Practice Drill ({activeLesson.drillPreset.rounds}×{formatRoundDuration(activeLesson.drillPreset.workSec)})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleToggleActiveLessonDone}
+                  style={{
+                    minHeight: 44,
+                    padding: '8px 10px',
+                    borderRadius: 11,
+                    background: isActiveLessonDone ? CAL.okSoft : CAL.soft,
+                    border: `1px solid ${isActiveLessonDone ? CAL.okBorder : CAL.lineStrong}`,
+                    color: isActiveLessonDone ? CAL.ok : CAL.ink,
+                    fontSize: 13,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <Check size={15} strokeWidth={2.5} aria-hidden="true" />
+                  <span>{isActiveLessonDone ? 'Completed' : 'Mark Lesson Done'}</span>
+                </button>
+              </div>
+            </section>
+
+            {/* Curriculum Path Section */}
+            <section style={cardStyle} aria-label="25-Day Curriculum Path">
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    letterSpacing: '0.08em',
+                    color: CAL.muted,
+                  }}
+                >
+                  CURRICULUM PATH
+                </span>
+                <span className="mono" style={{ fontSize: 11.5, color: CAL.muted }}>
+                  {completedCount}/{DOJO_CURRICULUM.length} complete
+                </span>
+              </div>
+
+              {/* Track Filter Chips */}
+              <div
+                className="chip-scroll-strip"
+                role="group"
+                aria-label="Filter lessons by track"
+                style={{ paddingRight: 8, maskImage: 'none', WebkitMaskImage: 'none' }}
+              >
+                {TRACK_FILTERS.map((f) => {
+                  const selected = trackFilter === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setTrackFilter(f.id)}
+                      style={{
+                        minHeight: 30,
+                        padding: '0 11px',
+                        borderRadius: 999,
+                        background: selected ? 'rgba(94, 160, 255, 0.16)' : CAL.input,
+                        border: `1px solid ${selected ? 'rgba(94, 160, 255, 0.5)' : CAL.line}`,
+                        color: selected ? CAL.blue : CAL.muted,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                        flexShrink: 0,
+                      }}
+                    >
+                      {f.label}
                     </button>
-                  </div>
-                ))}
+                  );
+                })}
+              </div>
+
+              {/* Progression List */}
+              <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {filteredCurriculum.map((lesson, idx) => {
+                  const done = Boolean(completedMap[lesson.id]);
+                  const isSelected = lesson.id === activeLesson.id;
+                  return (
+                    <button
+                      key={lesson.id}
+                      type="button"
+                      onClick={() => handleSelectLesson(lesson)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '11px 6px',
+                        borderTop: idx === 0 ? 'none' : `1px solid ${CAL.line}`,
+                        background: isSelected ? 'rgba(232, 100, 110, 0.08)' : 'transparent',
+                        borderRadius: isSelected ? 10 : 0,
+                        textAlign: 'left',
+                        width: '100%',
+                        transition: 'background-color 0.15s ease',
+                      }}
+                    >
+                      <span
+                        className="mono"
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 9,
+                          background: done ? CAL.okSoft : isSelected ? CAL.dojoSoft : CAL.surface,
+                          border: `1px solid ${done ? CAL.okBorder : isSelected ? CAL.dojoBorder : CAL.line}`,
+                          color: done ? CAL.ok : isSelected ? CAL.dojoText : CAL.inkSoft,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                        }}
+                      >
+                        {String(lesson.day).padStart(2, '0')}
+                      </span>
+
+                      <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <span
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 14,
+                              fontWeight: 600,
+                              color: CAL.ink,
+                            }}
+                          >
+                            {lesson.topic}
+                          </span>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 10.5,
+                              color: CAL.muted,
+                            }}
+                          >
+                            {DOJO_TRACK_LABELS[lesson.track]} · {lesson.drillPreset.rounds}×{formatRoundDuration(lesson.drillPreset.workSec)}
+                          </span>
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: CAL.muted,
+                            lineHeight: 1.35,
+                            overflow: 'hidden',
+                            display: '-webkit-box',
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: 'vertical',
+                          }}
+                        >
+                          {lesson.longTermBenefit}
+                        </span>
+                      </span>
+
+                      {done ? (
+                        <span
+                          aria-label="Lesson completed"
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: '50%',
+                            background: CAL.ok,
+                            color: '#06281c',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          <Check size={13} strokeWidth={2.8} aria-hidden="true" />
+                        </span>
+                      ) : (
+                        <ChevronRight size={16} color={isSelected ? CAL.dojoText : CAL.muted} aria-hidden="true" style={{ flexShrink: 0 }} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* ================================================================
+            TAB 2: TIMER (Lock-Proof Wall-Clock Combat Round Timer)
+           ================================================================ */}
+        {tab === 'timer' && (
+          <>
+            {/* Hero Combat Round Stage */}
+            <div
+              style={{
+                ...cardStyle,
+                borderColor: phase === 'work' ? CAL.dojoBorder : CAL.okBorder,
+              }}
+            >
+              {loadedDrillTag && (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    alignSelf: 'flex-start',
+                    gap: 6,
+                    padding: '3px 9px',
+                    borderRadius: 999,
+                    background: 'rgba(94, 160, 255, 0.12)',
+                    border: '1px solid rgba(94, 160, 255, 0.3)',
+                    color: CAL.blue,
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                  }}
+                >
+                  Drill loaded: {loadedDrillTag}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Swords
+                    size={17}
+                    color={phase === 'work' ? CAL.dojo : CAL.ok}
+                    aria-hidden="true"
+                  />
+                  <span style={{ fontWeight: 700, fontSize: 15, color: CAL.ink }}>
+                    Round {currentRound}/{totalRounds}
+                  </span>
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      background: phase === 'work' ? CAL.dojoSoft : CAL.okSoft,
+                      border: `1px solid ${phase === 'work' ? CAL.dojoBorder : CAL.okBorder}`,
+                      color: phase === 'work' ? CAL.dojoText : CAL.ok,
+                    }}
+                  >
+                    {phase === 'work' ? 'WORK' : 'REST'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <button
+                    type="button"
+                    aria-pressed={voiceEnabled}
+                    onClick={toggleVoice}
+                    aria-label={voiceEnabled ? 'Voice callouts on' : 'Voice callouts off'}
+                    style={{
+                      minHeight: 32,
+                      padding: '0 10px',
+                      borderRadius: 9,
+                      background: voiceEnabled ? CAL.dojo : CAL.soft,
+                      border: `1px solid ${voiceEnabled ? CAL.dojo : CAL.line}`,
+                      color: voiceEnabled ? '#0b0e16' : CAL.inkSoft,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                    }}
+                  >
+                    {voiceEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                    Voice
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Test boxing bell"
+                    title="Test boxing bell"
+                    onClick={() => playBoxingBell(true)}
+                    style={{
+                      width: 32,
+                      height: 32,
+                      borderRadius: 9,
+                      background: CAL.soft,
+                      border: `1px solid ${CAL.line}`,
+                      color: CAL.inkSoft,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Volume2 size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Glove-friendly tap-to-pause/resume timer stage (>= 64px hit target) */}
+              <button
+                type="button"
+                onClick={toggleBell}
+                aria-label={running ? 'Tap timer to pause round' : 'Tap timer to start or resume round'}
+                style={{
+                  width: '100%',
+                  minHeight: running ? 148 : 112,
+                  padding: '12px 8px',
+                  borderRadius: 12,
+                  background: running ? CAL.bg : CAL.surface,
+                  border: `1px solid ${
+                    running
+                      ? phase === 'work'
+                        ? CAL.dojoBorder
+                        : CAL.okBorder
+                      : CAL.line
+                  }`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  transition: 'background-color 0.16s ease, border-color 0.16s ease, min-height 0.16s ease',
+                }}
+              >
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: running ? 'clamp(3rem, 12vw, 4.25rem)' : 36,
+                    fontWeight: 700,
+                    lineHeight: 1.0,
+                    letterSpacing: '-0.02em',
+                    color: phase === 'work' ? CAL.dojoText : CAL.ok,
+                  }}
+                >
+                  {mm}:{ss}
+                </div>
+                <span style={{ fontSize: 12, color: CAL.muted, fontWeight: 600 }}>
+                  {running
+                    ? 'Tap anywhere here to pause'
+                    : timeLeft === 0
+                      ? 'Session complete — tap to restart'
+                      : 'Tap timer or button to ring bell'}
+                </span>
+              </button>
+
+              {/* Style selector chips for combo callouts */}
+              <div
+                className="chip-scroll-strip"
+                role="group"
+                aria-label="Combo callout style"
+                style={{ paddingRight: 8, maskImage: 'none', WebkitMaskImage: 'none' }}
+              >
+                {COMBO_STYLES.map((cs) => {
+                  const selected = comboStyle === cs.id;
+                  return (
+                    <button
+                      key={cs.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => selectComboStyle(cs.id)}
+                      style={{
+                        minHeight: 32,
+                        padding: '0 12px',
+                        borderRadius: 9,
+                        background: selected ? CAL.dojoSoft : CAL.input,
+                        border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
+                        color: selected ? CAL.dojoText : CAL.muted,
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {cs.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Integrated Live Combo Callout */}
+              <div style={{ paddingTop: 10, borderTop: `1px solid ${CAL.line}` }}>
+                <div style={{ fontSize: 11.5, color: CAL.muted }}>
+                  {phase === 'work'
+                    ? `Live ${COMBO_STYLES.find((s) => s.id === comboStyle)?.label} callout`
+                    : 'Recovery breath'}
+                </div>
+                <div style={{ fontSize: 15, fontWeight: 600, color: CAL.warn, marginTop: 2 }}>
+                  {phase === 'work' ? currentComboText : 'Hands loose — double inhale nose, long exhale'}
+                </div>
+              </div>
+
+              {/* Single-Row Preset Pills */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                {ROUND_PRESETS.map((pr) => {
+                  const isSelected = totalRounds === pr.rounds && workSecs === pr.work && restSecs === pr.rest;
+                  return (
+                    <button
+                      key={pr.label}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => applyPreset(pr.rounds, pr.work, pr.rest)}
+                      className="mono"
+                      style={{
+                        minHeight: 34,
+                        borderRadius: 9,
+                        background: isSelected ? 'rgba(94, 160, 255, 0.16)' : CAL.input,
+                        border: `1px solid ${isSelected ? 'rgba(94, 160, 255, 0.5)' : CAL.line}`,
+                        color: isSelected ? CAL.blue : CAL.muted,
+                        fontSize: 12.5,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {pr.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Non-Snapping Numeric Draft Inputs */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Rounds</span>
+                  <input
+                    type="number"
+                    className="mono"
+                    style={inputStyle}
+                    value={roundsDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRoundsDraft(val);
+                      const parsed = parseInt(val, 10);
+                      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 20) {
+                        setTotalRounds(parsed);
+                        persistTimer({ ...timerRef.current, totalRounds: parsed });
+                      }
+                    }}
+                    onBlur={() => commitRounds(roundsDraft)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Work (s)</span>
+                  <input
+                    type="number"
+                    className="mono"
+                    style={inputStyle}
+                    value={workDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setWorkDraft(val);
+                      const parsed = parseInt(val, 10);
+                      if (Number.isFinite(parsed) && parsed >= 20 && parsed <= 600) {
+                        setWorkSecs(parsed);
+                        if (!running && phase === 'work') {
+                          setTimeLeft(parsed);
+                          persistTimer({ ...timerRef.current, workSecs: parsed, pausedRemainingSecs: parsed });
+                        } else {
+                          persistTimer({ ...timerRef.current, workSecs: parsed });
+                        }
+                      }
+                    }}
+                    onBlur={() => commitWork(workDraft)}
+                  />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Rest (s)</span>
+                  <input
+                    type="number"
+                    className="mono"
+                    style={inputStyle}
+                    value={restDraft}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setRestDraft(val);
+                      const parsed = parseInt(val, 10);
+                      if (Number.isFinite(parsed) && parsed >= 10 && parsed <= 300) {
+                        setRestSecs(parsed);
+                        if (!running && phase === 'rest') {
+                          setTimeLeft(parsed);
+                          persistTimer({ ...timerRef.current, restSecs: parsed, pausedRemainingSecs: parsed });
+                        } else {
+                          persistTimer({ ...timerRef.current, restSecs: parsed });
+                        }
+                      }
+                    }}
+                    onBlur={() => commitRest(restDraft)}
+                  />
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  type="button"
+                  onClick={toggleBell}
+                  style={{
+                    flex: 1,
+                    minHeight: 60,
+                    borderRadius: 12,
+                    background: CAL.dojo,
+                    color: '#0b0e16',
+                    fontSize: 15,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  {running ? <Pause size={20} aria-hidden="true" /> : <Play size={20} aria-hidden="true" />}
+                  {running ? 'Pause Bell' : timeLeft === 0 ? 'Restart & Ring Bell' : 'Ring Bell & Start'}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset round timer"
+                  onClick={() => applyPreset(totalRounds, workSecs, restSecs)}
+                  style={{
+                    minHeight: 60,
+                    minWidth: 60,
+                    borderRadius: 12,
+                    background: CAL.soft,
+                    border: `1px solid ${CAL.line}`,
+                    color: CAL.ink,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <RotateCcw size={20} aria-hidden="true" />
+                </button>
               </div>
             </div>
-          )}
-        </>
-      )}
+
+            {/* Collapsible + Log Session Drawer */}
+            <div style={cardStyle}>
+              <button
+                type="button"
+                aria-expanded={showLogForm}
+                onClick={() => setShowLogForm((v) => !v)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  padding: '2px 0',
+                  color: CAL.ink,
+                  fontSize: 14,
+                  fontWeight: 600,
+                }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  <Plus size={15} color={CAL.dojoText} aria-hidden="true" />
+                  <span>Log Training Session</span>
+                </span>
+                {showLogForm ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+              </button>
+
+              {showLogForm && (
+                <form
+                  onSubmit={logSession}
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                    paddingTop: 10,
+                    borderTop: `1px solid ${CAL.line}`,
+                  }}
+                >
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Style</span>
+                      <input
+                        style={inputStyle}
+                        placeholder="Boxing, Muay Thai"
+                        value={style}
+                        onChange={(e) => setStyle(e.target.value)}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Drill Focus</span>
+                      <input
+                        style={inputStyle}
+                        placeholder="Footwork, defense"
+                        value={focus}
+                        onChange={(e) => setFocus(e.target.value)}
+                      />
+                    </label>
+                  </div>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Form Cues / Notes</span>
+                    <input
+                      style={inputStyle}
+                      placeholder="What felt sharp today?"
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    style={{
+                      minHeight: 42,
+                      borderRadius: 10,
+                      background: CAL.blueSolid,
+                      color: '#ffffff',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <Plus size={15} aria-hidden="true" />
+                    Log Dojo Session ({totalRounds}×{formatRoundDuration(workSecs)} · {totalMinutesEstimate}m)
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {/* Session History */}
+            {state.dojoSessions.length === 0 ? (
+              <div
+                style={{
+                  ...cardStyle,
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  padding: '22px 16px',
+                  color: CAL.muted,
+                  fontSize: 13,
+                }}
+              >
+                <Swords size={22} color={CAL.dojo} aria-hidden="true" />
+                <div>No dojo rounds logged yet. Ring the bell for 3 crisp shadowboxing rounds.</div>
+                <button
+                  type="button"
+                  onClick={() => setShowLogForm(true)}
+                  style={{
+                    minHeight: 34,
+                    padding: '0 14px',
+                    borderRadius: 9,
+                    background: CAL.dojo,
+                    color: '#0b0e16',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" /> Log Session
+                </button>
+              </div>
+            ) : (
+              <div style={cardStyle}>
+                <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', color: CAL.muted }}>
+                  RECENT DOJO SESSIONS
+                </span>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {state.dojoSessions.map((s, idx) => (
+                    <div
+                      key={s.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 0',
+                        borderTop: idx === 0 ? 'none' : `1px solid ${CAL.line}`,
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 14, fontWeight: 600, color: CAL.ink }}>{s.style}</span>
+                          <span
+                            className="mono"
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: CAL.dojoSoft,
+                              color: CAL.dojoText,
+                            }}
+                          >
+                            {s.rounds}×{formatRoundDuration(s.roundSeconds)}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3, flexWrap: 'wrap' }}>
+                          <span className="mono" style={{ fontSize: 11.5, color: CAL.muted }}>
+                            {s.date}
+                          </span>
+                          <span style={{ fontSize: 12, color: CAL.inkSoft }}>{s.focus}</span>
+                        </div>
+                        {s.notes && (
+                          <div style={{ fontSize: 12, color: CAL.muted, marginTop: 3 }}>{s.notes}</div>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        className="cal-icon-quiet"
+                        aria-label={`Delete ${s.style} session`}
+                        onClick={() =>
+                          updateState((prev) => ({
+                            ...prev,
+                            dojoSessions: prev.dojoSessions.filter((x) => x.id !== s.id),
+                          }))
+                        }
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ================================================================
+            TAB 3: KICK-UP PROGRESSION
+           ================================================================ */}
+        {tab === 'kickup' && (
+          <>
+            <div style={cardStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: CAL.ink }}>
+                  Kick-Up Progression
+                </h3>
+                <span className="mono" style={{ fontWeight: 700, fontSize: 14, color: CAL.dojoText }}>
+                  {kuPct}%
+                </span>
+              </div>
+
+              <p style={{ margin: 0, fontSize: 13, color: CAL.inkSoft, lineHeight: 1.45 }}>
+                Practice in short 10 to 15 minute mobility and snap sessions spread across weeks rather than one marathon block.
+              </p>
+
+              {/* Progress Track */}
+              <div
+                style={{
+                  width: '100%',
+                  height: 7,
+                  borderRadius: 999,
+                  background: CAL.input,
+                  border: `1px solid ${CAL.line}`,
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${kuPct}%`,
+                    height: '100%',
+                    borderRadius: 999,
+                    background: kuPct === 100 ? CAL.ok : CAL.dojo,
+                    transition: 'width 0.25s ease',
+                  }}
+                />
+              </div>
+
+              <form
+                style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const trimmed = newMilestoneTitle.trim();
+                  if (!trimmed) return;
+                  addKickUpMilestone(trimmed);
+                  setNewMilestoneTitle('');
+                }}
+              >
+                <input
+                  style={{ ...inputStyle, flex: 1 }}
+                  aria-label="New kick-up milestone"
+                  placeholder="Add milestone (e.g. 20s bridge hold, 3 clean kip-ups)"
+                  value={newMilestoneTitle}
+                  onChange={(e) => setNewMilestoneTitle(e.target.value)}
+                />
+                <button
+                  type="submit"
+                  disabled={!newMilestoneTitle.trim()}
+                  style={{
+                    minHeight: 40,
+                    padding: '0 13px',
+                    borderRadius: 10,
+                    background: newMilestoneTitle.trim() ? CAL.blueSolid : CAL.soft,
+                    color: newMilestoneTitle.trim() ? '#ffffff' : CAL.muted,
+                    fontSize: 13,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    flexShrink: 0,
+                  }}
+                >
+                  <Plus size={14} aria-hidden="true" /> Add
+                </button>
+              </form>
+            </div>
+
+            {state.kickUpMilestones.length === 0 ? (
+              <div
+                style={{
+                  ...cardStyle,
+                  alignItems: 'center',
+                  textAlign: 'center',
+                  padding: '22px 16px',
+                  color: CAL.muted,
+                  fontSize: 13,
+                }}
+              >
+                <Swords size={22} color={CAL.dojo} aria-hidden="true" />
+                <div>
+                  No kick-up milestones yet. Add your first drill target above (e.g. neck bridge, hip snap, or 3 clean kick-ups).
+                </div>
+              </div>
+            ) : (
+              <div style={cardStyle}>
+                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                  {state.kickUpMilestones.map((m, idx) => (
+                    <div
+                      key={m.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '10px 0',
+                        borderTop: idx === 0 ? 'none' : `1px solid ${CAL.line}`,
+                        opacity: m.done ? 0.58 : 1,
+                        transition: 'opacity 0.15s ease',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        aria-label={`Toggle milestone ${m.title}`}
+                        onClick={() => {
+                          if (!m.done) playWarmChime(state.settings.soundEnabled);
+                          toggleKickUpMilestone(m.id);
+                        }}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 11,
+                          padding: '2px 0',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 22,
+                            height: 22,
+                            borderRadius: '50%',
+                            background: m.done ? CAL.ok : 'transparent',
+                            border: `1.5px solid ${m.done ? CAL.ok : 'rgba(255, 255, 255, 0.25)'}`,
+                            color: '#06281c',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            flexShrink: 0,
+                          }}
+                        >
+                          {m.done && <Check size={13} strokeWidth={2.8} aria-hidden="true" />}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: 14,
+                            fontWeight: 500,
+                            color: m.done ? CAL.muted : CAL.ink,
+                            textDecoration: m.done ? 'line-through' : 'none',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          {m.title}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="cal-icon-quiet"
+                        aria-label={`Delete milestone ${m.title}`}
+                        onClick={() => deleteKickUpMilestone(m.id)}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 };
