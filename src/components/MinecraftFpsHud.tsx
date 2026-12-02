@@ -1598,7 +1598,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </div>
       )}
 
-      {/* 5. Bottom 9-Slot Block Hotbar */}
+      {/* 5. Bottom 10-Slot Block Hotbar */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
         role="toolbar"
@@ -1636,10 +1636,10 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               aria-pressed={isSelected}
               title={b.label}
               style={{
-                width: isLandscape ? 36 : 38,
-                height: isLandscape ? 36 : 38,
+                width: isLandscape ? 34 : 32,
+                height: isLandscape ? 34 : 32,
                 flexShrink: 0,
-                padding: 4,
+                padding: 3,
                 borderRadius: 7,
                 backgroundColor: isSelected ? '#1c2436' : '#151a27',
                 border: isSelected ? '2px solid #ffffff' : '1px solid rgba(255, 255, 255, 0.12)',

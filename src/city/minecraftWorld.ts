@@ -20,7 +20,8 @@ export type EditableBlockType =
   | 'netherBrick'
   | 'obsidian'
   | 'glass'
-  | 'glowstone';
+  | 'glowstone'
+  | 'water';
 
 export const HOTBAR_BLOCKS: Array<{ type: EditableBlockType; label: string; textureFile: string }> = [
   { type: 'grass', label: 'Grass', textureFile: 'grassSide.png' },
@@ -32,6 +33,7 @@ export const HOTBAR_BLOCKS: Array<{ type: EditableBlockType; label: string; text
   { type: 'netherBrick', label: 'Nether', textureFile: 'netherBrick.png' },
   { type: 'glass', label: 'Glass', textureFile: 'glass.png' },
   { type: 'glowstone', label: 'Glow', textureFile: 'glowstone.png' },
+  { type: 'water', label: 'Water', textureFile: 'water.png' },
 ];
 
 export const VOXEL_SIZE = 0.45; // Voxel unit size (18 * 0.45 = 8.10 world units for outer buildings)
@@ -65,7 +67,7 @@ export interface MinecraftWorldHandle {
   dispose: () => void;
 }
 
-type BlockType = EditableBlockType | 'water';
+type BlockType = EditableBlockType;
 type VoxelOwner = BuildingId | 'island';
 
 const VOXEL_EDITS_STORAGE_KEY = 'phoenix_mc_voxel_edits_v2';
@@ -88,6 +90,7 @@ const EDITABLE_BLOCK_SET = new Set<EditableBlockType>([
   'obsidian',
   'glass',
   'glowstone',
+  'water',
 ]);
 
 function isEditableBlockType(value: unknown): value is EditableBlockType {
@@ -1891,12 +1894,20 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   }
 
   const baseVoxels = new Map<string, WorldVoxel>();
+  const baseWaterSources = new Map<string, CoordEntry>();
   const worldVoxels = new Map<string, WorldVoxel>();
   const ownerTypeBuckets = new Map<string, Map<string, CoordEntry>>();
   const ownerMeshes = new Map<string, THREE.InstancedMesh>();
 
   const setBaseVoxel = (gx: number, gy: number, gz: number, type: BlockType, owner: VoxelOwner) => {
-    baseVoxels.set(`${gx},${gy},${gz}`, { type, owner, gx, gy, gz });
+    const key = `${gx},${gy},${gz}`;
+    if (type === 'water') {
+      baseVoxels.delete(key);
+      baseWaterSources.set(key, { gx, gy, gz });
+      return;
+    }
+    baseWaterSources.delete(key);
+    baseVoxels.set(key, { type, owner, gx, gy, gz });
   };
 
   for (const cell of islandBatch.getCells()) {
@@ -2223,9 +2234,235 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   };
 
-  // Initialize worldVoxels from baseVoxels, then apply saved edits from localStorage
+  // ---- Minecraft Cellular Water Automaton (Single Pre-Allocated InstancedMesh) ----
+  interface WaterCell {
+    gx: number;
+    gy: number;
+    gz: number;
+    level: number;
+    falling: boolean;
+  }
+
+  const MAX_FLOWING_CELLS = 360;
+  const MAX_WATER_INSTANCES = 640;
+  const WATER_TICK_INTERVAL = 0.2;
+  const WATER_MIN_Y = -3;
+  const WATER_MAX_Y = 32;
+  const WATER_MAX_XZ = 38;
+  const WATER_H_DIRS: ReadonlyArray<readonly [number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+  ];
+
+  const waterSources = new Map<string, CoordEntry>();
+  let waterCells = new Map<string, WaterCell>();
+  let waterDirty = false;
+  let waterTickAccum = 0;
+
+  const waterInst = new THREE.InstancedMesh(sharedBoxGeo, fountainWaterMat, MAX_WATER_INSTANCES);
+  waterInst.name = 'MinecraftWater';
+  waterInst.count = 0;
+  waterInst.frustumCulled = false;
+  waterInst.castShadow = false;
+  waterInst.receiveShadow = true;
+  waterInst.raycast = () => {};
+  root.add(waterInst);
+
+  const rebuildWaterMesh = (): void => {
+    let idx = 0;
+    for (const cell of waterCells.values()) {
+      if (idx >= MAX_WATER_INSTANCES) break;
+      const height = cell.falling || cell.level >= 8 ? 1.0 : 0.16 + (cell.level / 8) * 0.84;
+      meshDummy.position.set(cell.gx * S, (cell.gy + height * 0.5) * S, cell.gz * S);
+      meshDummy.rotation.set(0, 0, 0);
+      meshDummy.scale.set(1, height, 1);
+      meshDummy.updateMatrix();
+      waterInst.setMatrixAt(idx, meshDummy.matrix);
+      idx++;
+    }
+    waterInst.count = idx;
+    waterInst.instanceMatrix.needsUpdate = true;
+  };
+
+  const markWaterDirty = (): void => {
+    if (!waterDirty) {
+      waterDirty = true;
+      waterTickAccum = WATER_TICK_INTERVAL * 0.75;
+    }
+  };
+
+  const stepWaterSimulation = (): void => {
+    const prevCells = waterCells;
+    const nextCells = new Map<string, WaterCell>();
+    let changed = false;
+    let nonSourceCount = 0;
+
+    // 1. Sources are guaranteed { level: 8, falling: false } unless plugged by solid block
+    for (const [key, coord] of waterSources.entries()) {
+      if (worldVoxels.has(key)) {
+        waterSources.delete(key);
+        changed = true;
+        continue;
+      }
+      const prev = prevCells.get(key);
+      if (!prev || prev.level !== 8 || prev.falling) {
+        changed = true;
+      }
+      nextCells.set(key, {
+        gx: coord.gx,
+        gy: coord.gy,
+        gz: coord.gz,
+        level: 8,
+        falling: false,
+      });
+    }
+
+    const evaluateNonSourceCell = (
+      key: string,
+      gx: number,
+      gy: number,
+      gz: number,
+      prev: WaterCell | undefined
+    ): WaterCell | null => {
+      if (gy < WATER_MIN_Y || gy > WATER_MAX_Y) return null;
+      if (Math.abs(gx) > WATER_MAX_XZ || Math.abs(gz) > WATER_MAX_XZ) return null;
+      if (worldVoxels.has(key) || waterSources.has(key)) return null;
+
+      // Supported from directly above -> falling waterfall { level: 8, falling: true }
+      const aboveKey = `${gx},${gy + 1},${gz}`;
+      const above = prevCells.get(aboveKey);
+      if (above && !worldVoxels.has(aboveKey)) {
+        if (!prev || prev.level !== 8 || !prev.falling) {
+          changed = true;
+        }
+        return { gx, gy, gz, level: 8, falling: true };
+      }
+
+      // Compute best horizontal neighbor support
+      let maxHorizSupported = 0;
+      for (let i = 0; i < 4; i++) {
+        const nx = gx + WATER_H_DIRS[i][0];
+        const nz = gz + WATER_H_DIRS[i][1];
+        const nKey = `${nx},${gy},${nz}`;
+        const nCell = prevCells.get(nKey);
+        if (!nCell || worldVoxels.has(nKey)) continue;
+        const nCanSpread =
+          gy === WATER_MIN_Y ||
+          worldVoxels.has(`${nx},${gy - 1},${nz}`) ||
+          waterSources.has(nKey);
+        if (!nCanSpread) continue;
+        const contrib = nCell.falling ? 7 : nCell.level - 1;
+        if (contrib > maxHorizSupported) {
+          maxHorizSupported = contrib;
+        }
+      }
+
+      if (!prev) {
+        if (maxHorizSupported >= 1) {
+          changed = true;
+          return { gx, gy, gz, level: maxHorizSupported, falling: false };
+        }
+        return null;
+      }
+
+      if (!prev.falling && prev.level <= maxHorizSupported) {
+        if (maxHorizSupported !== prev.level) {
+          changed = true;
+        }
+        return { gx, gy, gz, level: maxHorizSupported, falling: false };
+      }
+
+      // Drain / recede tick-by-tick when current level exceeds supported level
+      changed = true;
+      const nextLevel = prev.level - 1;
+      if (nextLevel >= 1) {
+        return { gx, gy, gz, level: nextLevel, falling: false };
+      }
+      return null;
+    };
+
+    const newCandidates = new Map<string, CoordEntry>();
+    const enqueueOutflowNeighbors = (gx: number, gy: number, gz: number, cell: WaterCell, isSource: boolean) => {
+      if (gy > WATER_MIN_Y) {
+        const belowKey = `${gx},${gy - 1},${gz}`;
+        if (!worldVoxels.has(belowKey) && !prevCells.has(belowKey) && !waterSources.has(belowKey)) {
+          newCandidates.set(belowKey, { gx, gy: gy - 1, gz });
+        }
+      }
+      const canSpread =
+        gy === WATER_MIN_Y ||
+        worldVoxels.has(`${gx},${gy - 1},${gz}`) ||
+        isSource;
+      if (canSpread && (cell.falling || cell.level > 1)) {
+        for (let i = 0; i < 4; i++) {
+          const nx = gx + WATER_H_DIRS[i][0];
+          const nz = gz + WATER_H_DIRS[i][1];
+          if (Math.abs(nx) > WATER_MAX_XZ || Math.abs(nz) > WATER_MAX_XZ) continue;
+          const nKey = `${nx},${gy},${nz}`;
+          if (!worldVoxels.has(nKey) && !prevCells.has(nKey) && !waterSources.has(nKey)) {
+            newCandidates.set(nKey, { gx: nx, gy, gz: nz });
+          }
+        }
+      }
+    };
+
+    // 2. Evaluate all existing non-source water cells first (update / drain)
+    for (const [key, prev] of prevCells.entries()) {
+      const isSource = waterSources.has(key);
+      enqueueOutflowNeighbors(prev.gx, prev.gy, prev.gz, prev, isSource);
+      if (isSource) continue;
+      if (worldVoxels.has(key)) {
+        changed = true;
+        continue;
+      }
+      const res = evaluateNonSourceCell(key, prev.gx, prev.gy, prev.gz, prev);
+      if (res) {
+        nextCells.set(key, res);
+        nonSourceCount++;
+      }
+    }
+
+    // Also enqueue outflow from any source not yet in prevCells
+    for (const [key, coord] of waterSources.entries()) {
+      if (!prevCells.has(key)) {
+        enqueueOutflowNeighbors(
+          coord.gx,
+          coord.gy,
+          coord.gz,
+          { gx: coord.gx, gy: coord.gy, gz: coord.gz, level: 8, falling: false },
+          true
+        );
+      }
+    }
+
+    // 3. Evaluate newly flooded candidate cells up to the 360 flowing-cell safety cap
+    if (nonSourceCount < MAX_FLOWING_CELLS) {
+      for (const [key, coord] of newCandidates.entries()) {
+        if (nonSourceCount >= MAX_FLOWING_CELLS) break;
+        const res = evaluateNonSourceCell(key, coord.gx, coord.gy, coord.gz, undefined);
+        if (res) {
+          nextCells.set(key, res);
+          nonSourceCount++;
+        }
+      }
+    }
+
+    waterCells = nextCells;
+    if (changed) {
+      rebuildWaterMesh();
+    } else {
+      waterDirty = false;
+    }
+  };
+
+  // Initialize worldVoxels & waterSources from base maps, then apply saved edits from localStorage
   for (const [key, voxel] of baseVoxels.entries()) {
     worldVoxels.set(key, { ...voxel });
+  }
+  for (const [key, coord] of baseWaterSources.entries()) {
+    waterSources.set(key, { ...coord });
   }
 
   const edits = loadVoxelEdits();
@@ -2236,10 +2473,19 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     if (val === null) {
       if (baseVoxels.has(key)) {
         worldVoxels.delete(key);
+      } else if (baseWaterSources.has(key)) {
+        waterSources.delete(key);
       } else {
         delete edits[key];
       }
+    } else if (val === 'water') {
+      worldVoxels.delete(key);
+      waterSources.set(key, { gx, gy, gz });
+      if (baseWaterSources.has(key)) {
+        delete edits[key];
+      }
     } else {
+      waterSources.delete(key);
       const base = baseVoxels.get(key);
       if (base && base.type === val) {
         delete edits[key];
@@ -2261,6 +2507,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const blockType = bucketKey.slice(sep + 1) as BlockType;
     rebuildOwnerMesh(owner, blockType);
   }
+
+  for (const [key, coord] of waterSources.entries()) {
+    waterCells.set(key, { gx: coord.gx, gy: coord.gy, gz: coord.gz, level: 8, falling: false });
+  }
+  waterDirty = true;
+  for (let i = 0; i < 24 && waterDirty; i++) {
+    stepWaterSimulation();
+  }
+  waterDirty = false;
+  waterTickAccum = 0;
+  rebuildWaterMesh();
 
   // ---- Classic Minecraft Black Wireframe Selection Cube ----
   const highlightBoxTemp = new THREE.BoxGeometry(S * 1.012, S * 1.012, S * 1.012);
@@ -2411,7 +2668,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     let prevGy = gy;
     let prevGz = gz;
 
-    if (worldVoxels.has(`${gx},${gy},${gz}`)) {
+    const initKey = `${gx},${gy},${gz}`;
+    if (worldVoxels.has(initKey) || waterSources.has(initKey)) {
       return { hit: [gx, gy, gz], adjacent: [prevGx, prevGy, prevGz] };
     }
 
@@ -2459,7 +2717,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
       if (t > maxGridDist) break;
 
-      if (worldVoxels.has(`${gx},${gy},${gz}`)) {
+      const stepKey = `${gx},${gy},${gz}`;
+      if (worldVoxels.has(stepKey) || waterSources.has(stepKey)) {
         return { hit: [gx, gy, gz], adjacent: [prevGx, prevGy, prevGz] };
       }
     }
@@ -2475,10 +2734,37 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const key = `${x},${y},${z}`;
     if (worldVoxels.has(key)) return false;
 
+    if (type === 'water') {
+      if (y < WATER_MIN_Y || y > WATER_MAX_Y) return false;
+      if (Math.abs(x) > WATER_MAX_XZ || Math.abs(z) > WATER_MAX_XZ) return false;
+      if (waterSources.has(key)) return false;
+
+      waterSources.set(key, { gx: x, gy: y, gz: z });
+      waterCells.set(key, { gx: x, gy: y, gz: z, level: 8, falling: false });
+
+      if (baseWaterSources.has(key)) {
+        delete edits[key];
+      } else {
+        edits[key] = 'water';
+      }
+
+      rebuildWaterMesh();
+      markWaterDirty();
+      saveVoxelEdits(edits);
+      return true;
+    }
+
     const base = baseVoxels.get(key);
     const owner: VoxelOwner = base ? base.owner : 'island';
     worldVoxels.set(key, { type, owner, gx: x, gy: y, gz: z });
     addToBucket(owner, type, key, x, y, z);
+
+    const displacedSource = waterSources.delete(key);
+    const displacedFlow = waterCells.delete(key);
+    if (displacedSource || displacedFlow) {
+      rebuildWaterMesh();
+      markWaterDirty();
+    }
 
     if (base && base.type === type) {
       delete edits[key];
@@ -2498,7 +2784,22 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const z = Math.round(gz);
     const key = `${x},${y},${z}`;
     const existing = worldVoxels.get(key);
-    if (!existing) return false;
+
+    if (!existing) {
+      if (!waterSources.has(key)) return false;
+      waterSources.delete(key);
+      waterCells.delete(key);
+      if (baseWaterSources.has(key) || baseVoxels.has(key)) {
+        edits[key] = null;
+      } else {
+        delete edits[key];
+      }
+      spawnBreakDebris(x, y, z, 'water');
+      rebuildWaterMesh();
+      markWaterDirty();
+      saveVoxelEdits(edits);
+      return true;
+    }
 
     for (let i = 0; i < popPool.length; i++) {
       if (popPool[i].active && popPool[i].key === key) {
@@ -2510,7 +2811,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     worldVoxels.delete(key);
     removeFromBucket(existing.owner, existing.type, key);
 
-    if (baseVoxels.has(key)) {
+    if (baseVoxels.has(key) || baseWaterSources.has(key)) {
       edits[key] = null;
     } else {
       delete edits[key];
@@ -2518,6 +2819,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
     spawnBreakDebris(x, y, z, existing.type);
     rebuildOwnerMesh(existing.owner, existing.type);
+    markWaterDirty();
     saveVoxelEdits(edits);
     return true;
   };
@@ -2573,6 +2875,20 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       const blockType = bucketKey.slice(sep + 1) as BlockType;
       rebuildOwnerMesh(owner, blockType);
     }
+
+    waterSources.clear();
+    waterCells.clear();
+    for (const [key, coord] of baseWaterSources.entries()) {
+      waterSources.set(key, { ...coord });
+      waterCells.set(key, { gx: coord.gx, gy: coord.gy, gz: coord.gz, level: 8, falling: false });
+    }
+    waterDirty = true;
+    for (let i = 0; i < 24 && waterDirty; i++) {
+      stepWaterSimulation();
+    }
+    waterDirty = false;
+    waterTickAccum = 0;
+    rebuildWaterMesh();
 
     saveVoxelEdits(edits);
   };
@@ -2826,6 +3142,16 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       const t = d.age / DUST_DURATION;
       d.mesh.scale.setScalar(Math.max(0.001, 1 - t));
     }
+
+    // Step cellular water simulation at 5Hz (0.20s) only while unsettled
+    if (waterDirty) {
+      waterTickAccum += Math.min(dt, 0.1);
+      if (waterTickAccum >= WATER_TICK_INTERVAL) {
+        waterTickAccum -= WATER_TICK_INTERVAL;
+        if (waterTickAccum > WATER_TICK_INTERVAL) waterTickAccum = 0;
+        stepWaterSimulation();
+      }
+    }
   };
 
   const dispose = (): void => {
@@ -2834,6 +3160,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       inst.dispose();
     }
     ownerMeshes.clear();
+    waterInst.dispose();
     splashInst.dispose();
     cloudInst.dispose();
     smokeInst.dispose();
