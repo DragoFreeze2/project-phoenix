@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { BuildingId } from '../types/phoenix';
 import { BUILDING_LAYOUT, type BuildingPlacement } from './environment';
 import { createMinecraftTextures, type MinecraftTextures } from './minecraftTextures';
+import { createMinecraftBuildingSigns } from './minecraftSigns';
+import { createMinecraftPhoenixMob } from './minecraftPhoenixMob';
 
 export type EditableBlockType =
   | 'grass'
@@ -165,9 +167,17 @@ const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   gym: [-18, 0, -18],
 };
 
+const MC_GRID_STEPS: Record<BuildingId, number> = {
+  townhall: 0,    // faces +Z (South, toward front pier)
+  gym: 1,         // NW corner -> faces +X (East, toward center)
+  dojo: 1,        // SW corner -> faces +X (East, toward center)
+  masjid: 3,      // NE corner -> faces -X (West, toward center)
+  restaurant: 3,  // SE corner -> faces -X (West, toward center)
+};
+
 function getBuildingGridTransform(spec: BuildingPlacement): BuildingGridTransform {
   const [offsetX, offsetY, offsetZ] = MC_GRID_OFFSETS[spec.id];
-  const steps = ((Math.round(spec.rotY / (Math.PI / 2)) % 4) + 4) % 4;
+  const steps = MC_GRID_STEPS[spec.id];
   const cosTable = [1, 0, -1, 0];
   const sinTable = [0, 1, 0, -1];
   return {
@@ -982,7 +992,6 @@ interface MoodPalette {
   waterDeepHex: number;
   waterShallowHex: number;
   cloudTintHex: number;
-  lanternIntensity: number;
   glowIntensity: number;
   glowLightIntensity: number;
   starOpacity: number;
@@ -1010,7 +1019,6 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x0c4a8a,
     waterShallowHex: 0x20b4d6,
     cloudTintHex: 0xf4f8ff,
-    lanternIntensity: 0.55,
     glowIntensity: 1.05,
     glowLightIntensity: 2.6,
     starOpacity: 0.0,
@@ -1036,7 +1044,6 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x162447,
     waterShallowHex: 0x32647d,
     cloudTintHex: 0xffcaa6,
-    lanternIntensity: 2.45,
     glowIntensity: 1.55,
     glowLightIntensity: 4.2,
     starOpacity: 0.28,
@@ -1062,7 +1069,6 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x050d1e,
     waterShallowHex: 0x0f284b,
     cloudTintHex: 0x47597e,
-    lanternIntensity: 3.60,
     glowIntensity: 2.15,
     glowLightIntensity: 5.4,
     starOpacity: 1.0,
@@ -1392,7 +1398,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const oceanDeepColor = new THREE.Color(initPalette.waterDeepHex);
   const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
   const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
-  let currentLanternIntensity = initPalette.lanternIntensity;
   let currentGlowLightIntensity = initPalette.glowLightIntensity;
 
   const oceanUniforms = {
@@ -1510,28 +1515,11 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   fillLight.position.set(-22, 16, -18);
   root.add(fillLight);
 
-  // 4 subtle warm amber PointLights near Town Hall, Masjid, ESF BBQ porch, and front oak pier
-  const lanternCoords: ReadonlyArray<readonly [number, number, number]> = [
-    [0, 1.65, 3.15],
-    [8.1, 1.25, -4.95],
-    [8.1, 1.45, 10.15],
-    [0, 1.05, 16.2],
-  ];
-  const lanternLights: THREE.PointLight[] = [];
-  for (let i = 0; i < lanternCoords.length; i++) {
-    const [lx, ly, lz] = lanternCoords[i];
-    const pt = new THREE.PointLight(0xffa93d, initPalette.lanternIntensity, 14, 2);
-    pt.position.set(lx, ly, lz);
-    pt.castShadow = false;
-    root.add(pt);
-    lanternLights.push(pt);
-  }
-
   // Dynamic reusable PointLight pool for world & player-placed glowstone blocks
-  const GLOW_POOL_SIZE = 12;
+  const GLOW_POOL_SIZE = 28;
   const glowLights: THREE.PointLight[] = [];
   for (let i = 0; i < GLOW_POOL_SIZE; i++) {
-    const pt = new THREE.PointLight(0xffbe55, 0, 7.2, 1.5);
+    const pt = new THREE.PointLight(0xffbe55, 0, 11.5, 1.4);
     pt.castShadow = false;
     pt.visible = true;
     root.add(pt);
@@ -1924,6 +1912,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const ownerMeshes = new Map<string, THREE.InstancedMesh>();
 
   let glowLightsDirty = true;
+  let glowPoolSaturated = false;
   let activeGlowLightCount = 0;
   const lastGlowAssignCamPos = new THREE.Vector3(0, 10, 22);
   const userGlowCandidates: GlowCandidate[] = [];
@@ -2038,9 +2027,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     sortGlowCandidates(worldGlowCandidates, worldCount);
 
     let assigned = 0;
+    glowPoolSaturated = false;
 
     // Pass 1: Player-placed glowstone (minimum separation 1.1 world units -> distSq >= 1.21)
-    for (let i = 0; i < userCount && assigned < GLOW_POOL_SIZE; i++) {
+    for (let i = 0; i < userCount; i++) {
       const cand = userGlowCandidates[i];
       let tooClose = false;
       for (let j = 0; j < assigned; j++) {
@@ -2054,6 +2044,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         }
       }
       if (tooClose) continue;
+      if (assigned >= GLOW_POOL_SIZE) {
+        glowPoolSaturated = true;
+        break;
+      }
       assignedGlowPositions[assigned].wx = cand.wx;
       assignedGlowPositions[assigned].wy = cand.wy;
       assignedGlowPositions[assigned].wz = cand.wz;
@@ -2061,8 +2055,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       assigned++;
     }
 
-    // Pass 2: World glowstone (minimum separation 2.2 world units -> distSq >= 4.84)
-    for (let i = 0; i < worldCount && assigned < GLOW_POOL_SIZE; i++) {
+    // Pass 2: World glowstone (minimum separation 2.4 world units -> distSq >= 5.76)
+    for (let i = 0; i < worldCount; i++) {
       const cand = worldGlowCandidates[i];
       let tooClose = false;
       for (let j = 0; j < assigned; j++) {
@@ -2070,12 +2064,16 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         const ax = cand.wx - a.wx;
         const ay = cand.wy - a.wy;
         const az = cand.wz - a.wz;
-        if (ax * ax + ay * ay + az * az < 4.84) {
+        if (ax * ax + ay * ay + az * az < 5.76) {
           tooClose = true;
           break;
         }
       }
       if (tooClose) continue;
+      if (assigned >= GLOW_POOL_SIZE) {
+        glowPoolSaturated = true;
+        break;
+      }
       assignedGlowPositions[assigned].wx = cand.wx;
       assignedGlowPositions[assigned].wy = cand.wy;
       assignedGlowPositions[assigned].wz = cand.wz;
@@ -2147,6 +2145,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     buildingGroups[spec.id] = group;
     selectionRings[spec.id] = ringMesh;
   }
+
+  const buildingSigns = createMinecraftBuildingSigns(buildingTransforms, S);
+  root.add(buildingSigns.group);
+
+  const phoenixMob = createMinecraftPhoenixMob(S);
+  root.add(phoenixMob.group);
 
   const addToBucket = (owner: VoxelOwner, type: BlockType, key: string, gx: number, gy: number, gz: number) => {
     const bucketKey = `${owner}:${type}`;
@@ -3523,13 +3527,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     starMat.opacity += (p.starOpacity - starMat.opacity) * alpha;
     stars.visible = starMat.opacity > 0.02;
 
-    currentLanternIntensity += (p.lanternIntensity - currentLanternIntensity) * alpha;
-    for (let i = 0; i < lanternLights.length; i++) {
-      const flicker = reducedMotion ? 1.0 : 1.0 + Math.sin(elapsed * 3.4 + i * 1.7) * 0.035;
-      lanternLights[i].intensity = currentLanternIntensity * flicker;
-    }
-
-    if (glowLightsDirty || camPos.distanceToSquared(lastGlowAssignCamPos) > 0.81) {
+    if (glowLightsDirty || (glowPoolSaturated && camPos.distanceToSquared(lastGlowAssignCamPos) > 2.25)) {
       assignGlowstoneLights(camPos);
     }
     currentGlowLightIntensity += (p.glowLightIntensity - currentGlowLightIntensity) * alpha;
@@ -3541,6 +3539,9 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         glowLights[i].intensity = 0;
       }
     }
+
+    buildingSigns.update(mode, dt, reducedMotion);
+    phoenixMob.update(elapsed, dt, reducedMotion);
 
     // Square Sun & Moon positioning + synced shader celestial direction
     targetOrbPos.set(p.orbPos[0], p.orbPos[1], p.orbPos[2]);
@@ -3651,6 +3652,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   const dispose = (): void => {
     scene.remove(root);
+    buildingSigns.dispose();
+    phoenixMob.dispose();
     for (const inst of ownerMeshes.values()) {
       inst.dispose();
     }

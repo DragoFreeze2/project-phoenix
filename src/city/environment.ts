@@ -127,7 +127,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
   {
     id: 'restaurant',
     pos: [5.4, 0, 5.4],
-    rotY: 0.18,
+    rotY: -2.35,
     labelHeight: 3.35,
     focusTargetY: 1.5,
     focusOffset: [1.6, 3.2, 6.2],
@@ -136,7 +136,7 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
   {
     id: 'dojo',
     pos: [-5.4, 0, 5.4],
-    rotY: 0.55,
+    rotY: 2.35,
     labelHeight: 4.35,
     focusTargetY: 1.85,
     focusOffset: [3.6, 3.5, 5.1],
