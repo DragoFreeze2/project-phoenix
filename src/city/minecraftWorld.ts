@@ -1079,12 +1079,20 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     glowstone: glowstoneMat,
     water: trackMat(
       new THREE.MeshLambertMaterial({
-        map: textures.water,
+        map: (() => {
+          const tex = textures.water.clone();
+          tex.wrapS = THREE.RepeatWrapping;
+          tex.wrapT = THREE.RepeatWrapping;
+          tex.repeat.set(1, 1);
+          tex.needsUpdate = true;
+          return tex;
+        })(),
         transparent: true,
         opacity: 0.86,
       })
     ),
   };
+  const fountainWaterTex = (blockMaterials.water as THREE.MeshLambertMaterial).map as THREE.CanvasTexture;
 
   // ---- Lighting Rig ----
   const initPalette = MOOD_PALETTES.day;
@@ -1283,7 +1291,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     islandBatch.set('quartz', dx, 0, 7);
   }
 
-  // ---- Surrounding Pixelated Minecraft Ocean Plane ----
+  // ---- Surrounding Pixelated Minecraft Ocean Plane + Translucent Shimmer Layer ----
   const oceanGeo = trackGeo(new THREE.PlaneGeometry(360, 360));
   oceanGeo.rotateX(-Math.PI / 2);
   textures.water.repeat.set(88, 88);
@@ -1296,6 +1304,82 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   oceanMesh.position.y = -1.30;
   oceanMesh.receiveShadow = true;
   root.add(oceanMesh);
+
+  const oceanShimmerTex = textures.water.clone();
+  oceanShimmerTex.wrapS = THREE.RepeatWrapping;
+  oceanShimmerTex.wrapT = THREE.RepeatWrapping;
+  oceanShimmerTex.repeat.set(88, 88);
+  oceanShimmerTex.needsUpdate = true;
+  const oceanShimmerMat = trackMat(
+    new THREE.MeshLambertMaterial({
+      map: oceanShimmerTex,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    })
+  );
+  const oceanShimmerMesh = new THREE.Mesh(oceanGeo, oceanShimmerMat);
+  oceanShimmerMesh.position.y = -1.28;
+  oceanShimmerMesh.castShadow = false;
+  oceanShimmerMesh.receiveShadow = false;
+  oceanShimmerMesh.raycast = () => {};
+  root.add(oceanShimmerMesh);
+
+  let lastWaterVersion = textures.water.version;
+  let lastWaterSource = textures.water.source;
+
+  // ---- Cardinal Fountain Splash Droplet Pool (16 crisp blue-white cubes, 4 per fountain) ----
+  const FOUNTAIN_CENTERS: ReadonlyArray<readonly [number, number]> = [
+    [0, -14],
+    [0, 14],
+    [-14, 0],
+    [14, 0],
+  ];
+  const SPLASH_COUNT = 16;
+  const splashGeo = trackGeo(new THREE.BoxGeometry(0.07, 0.07, 0.07));
+  const splashMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xdcf4ff,
+      transparent: true,
+      opacity: 0.86,
+      depthWrite: false,
+    })
+  );
+  const splashInst = new THREE.InstancedMesh(splashGeo, splashMat, SPLASH_COUNT);
+  splashInst.frustumCulled = false;
+  splashInst.castShadow = false;
+  splashInst.receiveShadow = false;
+  splashInst.raycast = () => {};
+  root.add(splashInst);
+
+  interface SplashDroplet {
+    baseX: number;
+    baseY: number;
+    baseZ: number;
+    angle: number;
+    phase: number;
+    speed: number;
+    peak: number;
+    rStart: number;
+    rEnd: number;
+  }
+  const splashDroplets: SplashDroplet[] = [];
+  for (let f = 0; f < FOUNTAIN_CENTERS.length; f++) {
+    const [fx, fz] = FOUNTAIN_CENTERS[f];
+    for (let d = 0; d < 4; d++) {
+      splashDroplets.push({
+        baseX: fx * S,
+        baseY: S,
+        baseZ: fz * S,
+        angle: (d / 4) * Math.PI * 2 + f * 0.55 + 0.35,
+        phase: (f * 0.23 + d * 0.27) % 1,
+        speed: 1.05 + ((f + d) % 3) * 0.14,
+        peak: 0.22 + ((f * 2 + d) % 4) * 0.045,
+        rStart: 0.22,
+        rEnd: 0.46 + (d % 2) * 0.08,
+      });
+    }
+  }
 
   // ---- Blocky White Minecraft Clouds (Single InstancedMesh) ----
   interface CloudCluster {
@@ -1810,37 +1894,91 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   targetHighlight.raycast = () => {};
   root.add(targetHighlight);
 
-  // ---- Town Hall Minecraft Beacon Beam (rises from central 3x3 Gold pedestal through hollow dome) ----
+  // ---- Authentic 3-Part Town Hall Minecraft Beacon + Dual-Layer Rotating Sky Beam ----
   const thTransform = buildingTransforms.townhall;
   const beaconGroup = new THREE.Group();
-  beaconGroup.position.set(0, (thTransform.offsetY + 0.9) * S, 0);
+  beaconGroup.position.set(0, (thTransform.offsetY + 1) * S, 0);
+
+  // 1. Obsidian base plate seated at bottom inside the glass casing
+  const beaconObsidian = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(S * 0.78, S * 0.22, S * 0.78)),
+    blockMaterials.obsidian
+  );
+  beaconObsidian.position.y = S * 0.115;
+  beaconObsidian.castShadow = false;
+  beaconObsidian.receiveShadow = false;
+  beaconObsidian.renderOrder = 1;
+  beaconObsidian.userData.buildingId = 'townhall';
+
+  // 2. Bright glowing Nether Star core centered inside
+  const beaconStarMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xc9fbff,
+    })
+  );
+  const beaconStarMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(S * 0.54, S * 0.54, S * 0.54)),
+    beaconStarMat
+  );
+  beaconStarMesh.position.y = S * 0.5;
+  beaconStarMesh.castShadow = false;
+  beaconStarMesh.receiveShadow = false;
+  beaconStarMesh.renderOrder = 1;
+  beaconStarMesh.userData.buildingId = 'townhall';
+
+  // 3. Outer Glass casing
+  const beaconGlassMat = trackMat(
+    new THREE.MeshLambertMaterial({
+      map: textures.glass,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  const beaconGlassMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(S * 0.99, S * 0.99, S * 0.99)),
+    beaconGlassMat
+  );
+  beaconGlassMesh.position.y = S * 0.5;
+  beaconGlassMesh.castShadow = false;
+  beaconGlassMesh.receiveShadow = false;
+  beaconGlassMesh.renderOrder = 2;
+  beaconGlassMesh.userData.buildingId = 'townhall';
+
+  // Dual-layer rotating Beacon Beam rising straight through the skylight into the sky (height = 44)
   const beaconCoreMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: 0xe8ffff,
       transparent: true,
-      opacity: 0.38,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.88,
       depthWrite: false,
       fog: false,
     })
   );
   const beaconAuraMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0x9af6ff,
+      color: 0x67e8f9,
       transparent: true,
-      opacity: 0.38,
-      blending: THREE.AdditiveBlending,
+      opacity: 0.30,
       depthWrite: false,
       fog: false,
     })
   );
-  const beaconCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.18, 19.0, 0.18)), beaconCoreMat);
-  beaconCore.position.y = 9.5;
+  const beaconCore = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.22, 44, 0.22)), beaconCoreMat);
+  beaconCore.position.y = S * 0.5 + 22;
+  beaconCore.castShadow = false;
+  beaconCore.receiveShadow = false;
+  beaconCore.renderOrder = 3;
   beaconCore.userData.buildingId = 'townhall';
-  const beaconAura = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.38, 19.0, 0.38)), beaconAuraMat);
-  beaconAura.position.y = 9.5;
+
+  const beaconAura = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.42, 44, 0.42)), beaconAuraMat);
+  beaconAura.position.y = S * 0.5 + 22;
+  beaconAura.castShadow = false;
+  beaconAura.receiveShadow = false;
+  beaconAura.renderOrder = 4;
   beaconAura.userData.buildingId = 'townhall';
-  beaconGroup.add(beaconCore, beaconAura);
+
+  beaconGroup.add(beaconObsidian, beaconStarMesh, beaconGlassMesh, beaconCore, beaconAura);
   buildingGroups.townhall.add(beaconGroup);
 
   // ---- ESF BBQ Rising Voxel Smoke Cubes (Single InstancedMesh, local to buildingGroups.restaurant) ----
@@ -2108,9 +2246,41 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     smokeInst.instanceMatrix.needsUpdate = true;
   };
 
+  const starColorLow = new THREE.Color(0x7ef3ff);
+  const starColorHigh = new THREE.Color(0xc9fbff);
+
+  const updateFountainSplashes = (elapsed: number) => {
+    const activeWindow = 0.82;
+    for (let i = 0; i < SPLASH_COUNT; i++) {
+      const d = splashDroplets[i];
+      const cycle = (elapsed * d.speed + d.phase) % 1.0;
+      if (cycle >= activeWindow) {
+        tmpDummy.position.set(d.baseX, d.baseY - 0.1, d.baseZ);
+        tmpDummy.rotation.set(0, 0, 0);
+        tmpDummy.scale.setScalar(0.0001);
+      } else {
+        const u = cycle / activeWindow;
+        const arc = 4 * d.peak * u * (1 - u);
+        const radius = d.rStart + (d.rEnd - d.rStart) * u;
+        const sc = Math.sin(u * Math.PI);
+        tmpDummy.position.set(
+          d.baseX + Math.cos(d.angle) * radius,
+          d.baseY + arc,
+          d.baseZ + Math.sin(d.angle) * radius
+        );
+        tmpDummy.rotation.set(u * 3.1, u * 2.2, 0);
+        tmpDummy.scale.setScalar(Math.max(0.001, 0.55 + sc * 0.55));
+      }
+      tmpDummy.updateMatrix();
+      splashInst.setMatrixAt(i, tmpDummy.matrix);
+    }
+    splashInst.instanceMatrix.needsUpdate = true;
+  };
+
   // Initialize dynamic buffers on frame 0
   updateClouds(0, false);
   updateSmoke(0, false);
+  updateFountainSplashes(0);
 
   const update = (
     elapsed: number,
@@ -2120,6 +2290,15 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     _targetPos: THREE.Vector3,
     reducedMotion: boolean
   ): void => {
+    if (textures.water.version !== lastWaterVersion || textures.water.source !== lastWaterSource) {
+      lastWaterVersion = textures.water.version;
+      lastWaterSource = textures.water.source;
+      oceanShimmerTex.source = textures.water.source;
+      oceanShimmerTex.needsUpdate = true;
+      fountainWaterTex.source = textures.water.source;
+      fountainWaterTex.needsUpdate = true;
+    }
+
     const p = MOOD_PALETTES[mode];
     const alpha = reducedMotion ? 1 : 1 - Math.exp(-3.6 * Math.min(dt, 0.1));
 
@@ -2164,15 +2343,24 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     if (!reducedMotion) {
       updateClouds(elapsed, false);
       updateSmoke(elapsed, false);
+      updateFountainSplashes(elapsed);
 
-      textures.water.offset.x = (elapsed * 0.035) % 1;
-      textures.water.offset.y = (elapsed * 0.022) % 1;
+      const tideOffset = Math.sin(elapsed * 1.1) * 0.025;
+      oceanMesh.position.y = -1.30 + tideOffset;
+      oceanShimmerMesh.position.y = -1.28 + tideOffset;
 
-      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.4);
-      beaconGroup.rotation.y = elapsed * 0.7;
-      beaconCoreMat.opacity = 0.33 + pulse * 0.1;
-      beaconAuraMat.opacity = 0.32 + pulse * 0.1;
-      beaconAura.scale.set(1 + pulse * 0.08, 1, 1 + pulse * 0.08);
+      textures.water.offset.x = (elapsed * 0.28) % 1;
+      textures.water.offset.y = (elapsed * 0.16) % 1;
+      oceanShimmerTex.offset.x = -(elapsed * 0.14) % 1;
+      oceanShimmerTex.offset.y = (elapsed * 0.22) % 1;
+      fountainWaterTex.offset.y = -(elapsed * 0.95) % 1;
+
+      const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+      beaconStarMat.color.copy(starColorLow).lerp(starColorHigh, pulse);
+      beaconStarMesh.scale.setScalar(0.95 + pulse * 0.08);
+      beaconCore.rotation.y = elapsed * 1.4;
+      beaconAura.rotation.y = -elapsed * 0.9;
+      beaconAuraMat.opacity = 0.27 + pulse * 0.06;
     }
 
     // Update transient break debris, place pop-in, and place dust pools
@@ -2243,12 +2431,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       inst.dispose();
     }
     ownerMeshes.clear();
+    splashInst.dispose();
+    cloudInst.dispose();
+    smokeInst.dispose();
     for (const g of geometries) {
       g.dispose();
     }
     for (const m of materialsToDispose) {
       m.dispose();
     }
+    oceanShimmerTex.dispose();
+    fountainWaterTex.dispose();
     for (const tex of Object.values(textures) as THREE.CanvasTexture[]) {
       tex.dispose();
     }
