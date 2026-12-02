@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Box,
   Building2,
   Dumbbell,
   Flame,
@@ -370,6 +371,18 @@ const PhoenixAppShell: React.FC = () => {
   const isOverlayOpen = Boolean(focusedBuilding || shareOpen || aiOpen || settingsOpen || progressOpen);
   const desktopDrawerWidth = isSheetOpen && isDesktop ? 476 : 0;
 
+  const isMinecraft = state.settings.visualMode === 'minecraft';
+
+  const toggleVisualMode = () => {
+    updateState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        visualMode: prev.settings.visualMode === 'minecraft' ? 'citadel' : 'minecraft',
+      },
+    }));
+  };
+
   const cycleTimeMode = () => {
     const idx = TIME_CYCLE.indexOf(state.settings.timeOfDay);
     const next = TIME_CYCLE[(idx + 1) % TIME_CYCLE.length];
@@ -537,6 +550,7 @@ const PhoenixAppShell: React.FC = () => {
           buildingVitality={buildingVitality}
           timeOfDay={state.settings.timeOfDay}
           solarPhase={prayerSchedule.solarPhase}
+          visualMode={state.settings.visualMode}
           showLabels={state.settings.show3DLabels}
           autoOrbit={state.settings.autoOrbit}
           resetSignal={0}
@@ -578,12 +592,51 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Corner Sky Lighting Mode Toggle */}
+      {/* Floating Corner Stage Controls (World Mode + Sky Lighting) */}
       <div
         className={`stage-controls ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
         role="group"
-        aria-label="3D stage lighting control"
+        aria-label="3D stage controls"
       >
+        <button
+          id="btn-toggle-minecraft"
+          type="button"
+          className="stage-ctrl-btn"
+          onClick={toggleVisualMode}
+          aria-pressed={isMinecraft}
+          title={
+            isMinecraft
+              ? '3D World: Minecraft Voxel (tap for Citadel)'
+              : '3D World: Erbil Citadel (tap for Minecraft)'
+          }
+          aria-label={
+            isMinecraft
+              ? 'Switch 3D world to Erbil Citadel'
+              : 'Switch 3D world to Minecraft Voxel'
+          }
+          style={{
+            width: 44,
+            height: 44,
+            minWidth: 44,
+            minHeight: 44,
+            padding: 0,
+            ...(isMinecraft
+              ? {
+                  border: '1px solid #22c55e',
+                  backgroundColor: 'rgba(34, 197, 94, 0.16)',
+                  color: '#22c55e',
+                }
+              : {}),
+          }}
+        >
+          <Box size={16} aria-hidden="true" />
+          <span
+            className="stage-mode-tag"
+            style={isMinecraft ? { color: '#22c55e' } : undefined}
+          >
+            Block
+          </span>
+        </button>
         <button
           id="btn-cycle-sky"
           type="button"

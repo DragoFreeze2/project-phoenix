@@ -7,6 +7,8 @@ export type BuildingId =
 
 export type TimeOfDayMode = 'auto' | 'day' | 'dusk' | 'night';
 
+export type VisualMode = 'citadel' | 'minecraft';
+
 /* ---- Town Hall: Daily Promises, Habits & 10-Skill Academy ---- */
 
 export interface DailyPromise {
@@ -424,6 +426,7 @@ export interface AppSettings {
   show3DLabels: boolean;
   soundEnabled: boolean;
   autoOrbit: boolean;
+  visualMode: VisualMode;
 }
 
 /* ---- Root Persisted State ---- */

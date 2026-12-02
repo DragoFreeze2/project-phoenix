@@ -8,7 +8,8 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createAtmosphereSystem, type AtmosphereMood } from '../city/atmosphere';
 import { buildAllCityLandmarks } from '../city/buildings';
 import { BUILDING_LAYOUT, createCitadelEnvironment } from '../city/environment';
-import type { BuildingId, TimeOfDayMode } from '../types/phoenix';
+import { createMinecraftWorld, type MinecraftWorldHandle } from '../city/minecraftWorld';
+import type { BuildingId, TimeOfDayMode, VisualMode } from '../types/phoenix';
 
 export interface BuildingMarkerInfo {
   id: BuildingId;
@@ -31,6 +32,7 @@ export interface CityCanvasProps {
   buildingVitality: Record<BuildingId, number>;
   timeOfDay: TimeOfDayMode;
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
+  visualMode?: VisualMode;
   showLabels: boolean;
   autoOrbit: boolean;
   resetSignal: number;
@@ -146,6 +148,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   buildingVitality,
   timeOfDay,
   solarPhase,
+  visualMode = 'citadel',
   showLabels,
   autoOrbit,
   resetSignal,
@@ -309,8 +312,28 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       TWO: THREE.TOUCH.DOLLY_PAN,
     };
 
-    // ---- 5 Handcrafted Landmarks ----
-    const landmarks = buildAllCityLandmarks(scene);
+    // ---- 3D World Landmarks (Erbil Citadel OR Minecraft Voxel World) ----
+    const isMinecraft = visualMode === 'minecraft';
+    const landmarks = isMinecraft ? null : buildAllCityLandmarks(scene);
+    const mcWorld: MinecraftWorldHandle | null = isMinecraft ? createMinecraftWorld(scene) : null;
+    const buildingGroups: Record<BuildingId, THREE.Group> = mcWorld
+      ? mcWorld.buildingGroups
+      : landmarks!.groups;
+
+    const setSelectionRingOpacity = (id: BuildingId, opacity: number) => {
+      if (mcWorld) {
+        const ringMat = mcWorld.selectionRings[id]?.material;
+        if (Array.isArray(ringMat)) {
+          for (let i = 0; i < ringMat.length; i++) {
+            ringMat[i].opacity = opacity;
+          }
+        } else if (ringMat) {
+          ringMat.opacity = opacity;
+        }
+      } else if (landmarks) {
+        landmarks.selectionRings[id].opacity = opacity;
+      }
+    };
 
     // ---- Per-Building Occlusion & Proximity Fade Metadata (built ONCE at init) ----
     interface BuildingFadeMaterial {
@@ -349,8 +372,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
       for (const spec of BUILDING_LAYOUT) {
         const id = spec.id;
-        const group = landmarks.groups[id];
-        const ringMat = landmarks.selectionRings[id];
+        const group = buildingGroups[id];
+        const ringMesh = mcWorld ? mcWorld.selectionRings[id] : null;
+        const ringMat = landmarks ? landmarks.selectionRings[id] : null;
         const clonedForThisBuilding = new Map<THREE.Material, THREE.Material>();
         const seenInThisBuilding = new Set<THREE.Material>();
         const materials: BuildingFadeMaterial[] = [];
@@ -366,8 +390,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         const localBox = new THREE.Box3();
         group.traverse((obj) => {
           if (!(obj instanceof THREE.Mesh)) return;
+          if (ringMesh && obj === ringMesh) return;
           if (Array.isArray(obj.material)) {
-            if (obj.material.includes(ringMat)) return;
+            if (ringMat && obj.material.includes(ringMat)) return;
             for (let i = 0; i < obj.material.length; i++) {
               const m = obj.material[i];
               let targetMat = m;
@@ -411,11 +436,13 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           localBox.expandByObject(obj);
         });
 
-        for (let wi = 0; wi < landmarks.windowMats[id].length; wi++) {
-          const wm = landmarks.windowMats[id][wi];
-          const cloned = clonedForThisBuilding.get(wm);
-          if (cloned instanceof THREE.MeshStandardMaterial) {
-            landmarks.windowMats[id][wi] = cloned;
+        if (landmarks) {
+          for (let wi = 0; wi < landmarks.windowMats[id].length; wi++) {
+            const wm = landmarks.windowMats[id][wi];
+            const cloned = clonedForThisBuilding.get(wm);
+            if (cloned instanceof THREE.MeshStandardMaterial) {
+              landmarks.windowMats[id][wi] = cloned;
+            }
           }
         }
 
@@ -446,69 +473,79 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
     }
 
-    // ---- Physically-Ordered Atmosphere, Starfield & Procedural Sky PMREM ----
+    // ---- Physically-Ordered Atmosphere, Starfield & Procedural Sky PMREM (Citadel Mode; Minecraft manages its own sky/sun/moon/fog) ----
     const initialMood = resolveMood(timeModeRef.current, solarPhaseRef.current);
-    const atmosphere = createAtmosphereSystem(
-      scene,
-      renderer,
-      landmarks.softGlowTexture,
-      initialMood,
-      isNarrow0 ? 1024 : 2048
-    );
+    const atmosphere = landmarks
+      ? createAtmosphereSystem(
+          scene,
+          renderer,
+          landmarks.softGlowTexture,
+          initialMood,
+          isNarrow0 ? 1024 : 2048
+        )
+      : null;
 
     // ---- 3-Tier Erbil Citadel Oasis World, GLSL Reflective Sea/Canal, Zagros Mountains & Instanced Nature ----
-    const environment = createCitadelEnvironment(scene, atmosphere.current);
+    const environment = atmosphere ? createCitadelEnvironment(scene, atmosphere.current) : null;
 
-    // ---- Warm Architectural Local Accent Lights ----
-    const phoenixLight = new THREE.PointLight(0xf68a3e, 3.8, 20, 1.4);
-    phoenixLight.position.set(0, 6.4, 0);
-    scene.add(phoenixLight);
-
-    const masjidSpec = BUILDING_LAYOUT.find((b) => b.id === 'masjid')!;
-    const masjidUplight = new THREE.PointLight(0xf2c268, 1.9, 10, 1.7);
-    masjidUplight.position.set(masjidSpec.pos[0], 3.1, masjidSpec.pos[2] + 0.4);
-    scene.add(masjidUplight);
-
-    const bbqSpec = BUILDING_LAYOUT.find((b) => b.id === 'restaurant')!;
-    const bbqGlow = new THREE.PointLight(0xff9244, 2.2, 9.5, 1.7);
-    bbqGlow.position.set(bbqSpec.pos[0] + 0.2, 2.0, bbqSpec.pos[2] + 0.8);
-    scene.add(bbqGlow);
-
-    // ---- Soft Circular Rising Phoenix Ember Sprites (ZERO square Minecraft confetti!) ----
-    const emberRand = mulberry32(81921);
+    // ---- Warm Architectural Local Accent Lights & Embers (Citadel Mode) ----
+    let phoenixLight: THREE.PointLight | null = null;
+    let masjidUplight: THREE.PointLight | null = null;
+    let bbqGlow: THREE.PointLight | null = null;
+    let emberGeo: THREE.BufferGeometry | null = null;
+    let emberMat: THREE.PointsMaterial | null = null;
     const emberCount = 54;
-    const emberGeo = new THREE.BufferGeometry();
-    const emberPos = new Float32Array(emberCount * 3);
     const emberSeeds: Array<{ angle: number; radius: number; speed: number; offset: number }> = [];
-    for (let i = 0; i < emberCount; i++) {
-      emberSeeds.push({
-        angle: emberRand() * Math.PI * 2,
-        radius: 0.38 + emberRand() * 2.1,
-        speed: 0.32 + emberRand() * 0.42,
-        offset: emberRand() * 5.5,
+
+    if (!isMinecraft) {
+      phoenixLight = new THREE.PointLight(0xf68a3e, 3.8, 20, 1.4);
+      phoenixLight.position.set(0, 6.4, 0);
+      scene.add(phoenixLight);
+
+      const masjidSpec = BUILDING_LAYOUT.find((b) => b.id === 'masjid')!;
+      masjidUplight = new THREE.PointLight(0xf2c268, 1.9, 10, 1.7);
+      masjidUplight.position.set(masjidSpec.pos[0], 3.1, masjidSpec.pos[2] + 0.4);
+      scene.add(masjidUplight);
+
+      const bbqSpec = BUILDING_LAYOUT.find((b) => b.id === 'restaurant')!;
+      bbqGlow = new THREE.PointLight(0xff9244, 2.2, 9.5, 1.7);
+      bbqGlow.position.set(bbqSpec.pos[0] + 0.2, 2.0, bbqSpec.pos[2] + 0.8);
+      scene.add(bbqGlow);
+
+      // ---- Soft Circular Rising Phoenix Ember Sprites (ZERO square Minecraft confetti!) ----
+      const emberRand = mulberry32(81921);
+      emberGeo = new THREE.BufferGeometry();
+      const emberPos = new Float32Array(emberCount * 3);
+      for (let i = 0; i < emberCount; i++) {
+        emberSeeds.push({
+          angle: emberRand() * Math.PI * 2,
+          radius: 0.38 + emberRand() * 2.1,
+          speed: 0.32 + emberRand() * 0.42,
+          offset: emberRand() * 5.5,
+        });
+      }
+      emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
+      emberMat = new THREE.PointsMaterial({
+        color: 0xffb866,
+        map: landmarks!.softGlowTexture,
+        size: 0.34,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        alphaTest: 0.02,
       });
+      scene.add(new THREE.Points(emberGeo, emberMat));
     }
-    emberGeo.setAttribute('position', new THREE.BufferAttribute(emberPos, 3));
-    const emberMat = new THREE.PointsMaterial({
-      color: 0xffb866,
-      map: landmarks.softGlowTexture,
-      size: 0.34,
-      transparent: true,
-      opacity: 0.85,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      alphaTest: 0.02,
-    });
-    scene.add(new THREE.Points(emberGeo, emberMat));
 
     // ---- Half-Resolution Selective Bloom Post-Processing ----
     const composer = new EffectComposer(renderer);
     composer.addPass(new RenderPass(scene, camera));
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(width0 / 2)), Math.max(1, Math.floor(height0 / 2))),
-      atmosphere.current.bloomStrength,
+      atmosphere ? atmosphere.current.bloomStrength : 0.22,
       0.55,
-      atmosphere.current.bloomThreshold
+      atmosphere ? atmosphere.current.bloomThreshold : 0.9
     );
     composer.addPass(bloomPass);
     composer.addPass(new OutputPass());
@@ -634,9 +671,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(Object.values(landmarks.groups), true);
-      if (hits.length === 0) return null;
-      return (hits[0].object.userData.buildingId as BuildingId | undefined) ?? null;
+      const hits = raycaster.intersectObjects(Object.values(buildingGroups), true);
+      for (let i = 0; i < hits.length; i++) {
+        let cur: THREE.Object3D | null = hits[i].object;
+        while (cur) {
+          const bid = cur.userData?.buildingId as BuildingId | undefined;
+          if (bid) return bid;
+          cur = cur.parent;
+        }
+      }
+      return null;
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -1011,57 +1055,84 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
-      // ---- Smooth 4-Mood Atmosphere & Procedural Environment Update ----
-      atmosphere.update(dt, elapsed, targetMood, reducedMotion);
-      environment.update(elapsed, atmosphere.current, reducedMotion);
-      bloomPass.strength = atmosphere.current.bloomStrength;
-      bloomPass.threshold = atmosphere.current.bloomThreshold;
-
-      // Local architectural accent lights scale subtly with night/dusk ambiance
-      const nightBias = 0.55 + atmosphere.current.lampStrength * 0.45;
-      masjidUplight.intensity = 1.15 * nightBias;
-      bbqGlow.intensity = 1.45 * nightBias;
-
-      // ---- Phoenix Spire Flame, Wings & Astrolabe ----
-      const scoreNorm = Math.max(0.2, scoreRef.current / 100);
-      const anim = landmarks.animated;
-      const t = reducedMotion ? 0 : elapsed;
-
-      anim.phoenixCrystal.rotation.y = t * 1.02;
-      anim.phoenixCrystal.position.y = 5.66 + Math.sin(t * 2.1) * 0.12;
-      anim.phoenixCrystal.scale.setScalar(0.82 + scoreNorm * 0.5);
-      anim.phoenixWings.position.y = 5.48 + Math.sin(t * 1.45) * 0.05;
-      anim.astrolabe1.rotation.x = t * 0.52;
-      anim.astrolabe1.rotation.y = t * 0.34;
-      anim.astrolabe2.rotation.y = -t * 0.68;
-      anim.astrolabe2.rotation.z = t * 0.4;
-      phoenixLight.intensity = 2.2 + scoreNorm * 3.8 + Math.sin(t * 3.0) * 0.25;
-
-      // Rising Soft-Glow Phoenix Embers
-      const posAttr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < emberCount; i++) {
-        const s = emberSeeds[i];
-        const cycle = ((t * s.speed + s.offset) % 5.5) / 5.5;
-        const a = s.angle + t * 0.24;
-        const r = s.radius * (1 - cycle * 0.4);
-        posAttr.setXYZ(i, Math.cos(a) * r, 1.4 + cycle * (5.2 + scoreNorm * 3.2), Math.sin(a) * r);
+      // ---- Smooth 4-Mood Atmosphere & Procedural Environment / Minecraft World Update ----
+      if (atmosphere) {
+        atmosphere.update(dt, elapsed, targetMood, reducedMotion);
+        bloomPass.strength = atmosphere.current.bloomStrength;
+        bloomPass.threshold = atmosphere.current.bloomThreshold;
+      } else {
+        bloomPass.strength = targetMood === 'night' ? 0.32 : targetMood === 'dusk' || targetMood === 'dawn' ? 0.26 : 0.2;
+        bloomPass.threshold = 0.88;
       }
-      posAttr.needsUpdate = true;
-      emberMat.opacity = (0.36 + scoreNorm * 0.52) * (targetMood === 'day' ? 0.6 : 1);
-
-      // Soft Circular Drifting Sakura Petals beside Dojo
-      const sakAttr = anim.sakuraPetals.geometry.getAttribute('position') as THREE.BufferAttribute;
-      for (let i = 0; i < anim.sakuraSeeds.length; i++) {
-        const s = anim.sakuraSeeds[i];
-        const cyc = ((t * s.speed + s.phase) % 2.4) / 2.4;
-        sakAttr.setXYZ(
-          i,
-          s.x + Math.sin(t * 1.25 + s.phase) * 0.32,
-          2.05 - cyc * 1.65,
-          s.z + Math.cos(t * 1.05 + s.phase) * 0.28
-        );
+      if (environment && atmosphere) {
+        environment.update(elapsed, atmosphere.current, reducedMotion);
       }
-      sakAttr.needsUpdate = true;
+      if (mcWorld) {
+        const mcMode: 'day' | 'dusk' | 'night' = targetMood === 'dawn' ? 'dusk' : targetMood;
+        mcWorld.update(elapsed, dt, mcMode, camera.position, controls.target, reducedMotion);
+      }
+
+      if (landmarks && atmosphere && phoenixLight && masjidUplight && bbqGlow && emberGeo && emberMat) {
+        // Local architectural accent lights scale subtly with night/dusk ambiance
+        const nightBias = 0.55 + atmosphere.current.lampStrength * 0.45;
+        masjidUplight.intensity = 1.15 * nightBias;
+        bbqGlow.intensity = 1.45 * nightBias;
+
+        // ---- Phoenix Spire Flame, Wings & Astrolabe ----
+        const scoreNorm = Math.max(0.2, scoreRef.current / 100);
+        const anim = landmarks.animated;
+        const t = reducedMotion ? 0 : elapsed;
+
+        anim.phoenixCrystal.rotation.y = t * 1.02;
+        anim.phoenixCrystal.position.y = 5.66 + Math.sin(t * 2.1) * 0.12;
+        anim.phoenixCrystal.scale.setScalar(0.82 + scoreNorm * 0.5);
+        anim.phoenixWings.position.y = 5.48 + Math.sin(t * 1.45) * 0.05;
+        anim.astrolabe1.rotation.x = t * 0.52;
+        anim.astrolabe1.rotation.y = t * 0.34;
+        anim.astrolabe2.rotation.y = -t * 0.68;
+        anim.astrolabe2.rotation.z = t * 0.4;
+        phoenixLight.intensity = 2.2 + scoreNorm * 3.8 + Math.sin(t * 3.0) * 0.25;
+
+        // Rising Soft-Glow Phoenix Embers
+        const posAttr = emberGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < emberCount; i++) {
+          const s = emberSeeds[i];
+          const cycle = ((t * s.speed + s.offset) % 5.5) / 5.5;
+          const a = s.angle + t * 0.24;
+          const r = s.radius * (1 - cycle * 0.4);
+          posAttr.setXYZ(i, Math.cos(a) * r, 1.4 + cycle * (5.2 + scoreNorm * 3.2), Math.sin(a) * r);
+        }
+        posAttr.needsUpdate = true;
+        emberMat.opacity = (0.36 + scoreNorm * 0.52) * (targetMood === 'day' ? 0.6 : 1);
+
+        // Soft Circular Drifting Sakura Petals beside Dojo
+        const sakAttr = anim.sakuraPetals.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < anim.sakuraSeeds.length; i++) {
+          const s = anim.sakuraSeeds[i];
+          const cyc = ((t * s.speed + s.phase) % 2.4) / 2.4;
+          sakAttr.setXYZ(
+            i,
+            s.x + Math.sin(t * 1.25 + s.phase) * 0.32,
+            2.05 - cyc * 1.65,
+            s.z + Math.cos(t * 1.05 + s.phase) * 0.28
+          );
+        }
+        sakAttr.needsUpdate = true;
+
+        // Soft Wispy Translucent Sprite Smoke Plumes (ESF BBQ woodsmoke)
+        for (const sp of anim.smokeSprites) {
+          const cycle = ((t * sp.speed + sp.phase) % 2.8) / 2.8;
+          sp.sprite.position.set(
+            sp.origin.x + Math.sin(t * 1.15 + sp.phase) * sp.drift * cycle,
+            sp.origin.y + cycle * 2.15,
+            sp.origin.z + Math.cos(t * 0.95 + sp.phase) * sp.drift * 0.72 * cycle
+          );
+          sp.sprite.scale.setScalar(sp.baseScale * (0.72 + cycle * 1.65));
+          const fadeIn = Math.min(1, cycle * 4.5);
+          const fadeOut = 1 - cycle;
+          (sp.sprite.material as THREE.SpriteMaterial).opacity = fadeIn * fadeOut * sp.maxOpacity;
+        }
+      }
 
       // Grounded Architectural Selection Rings & Subtle Window Glow (ZERO building levitation!)
       const uiAlpha = reducedMotion ? 1 : 1 - Math.exp(-8.5 * dt);
@@ -1070,28 +1141,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         const isHov = hoveredBuilding === spec.id;
         const targetRingOp = isSel ? 0.94 : isHov ? 0.52 : 0.0;
         ringOpacities[spec.id] += (targetRingOp - ringOpacities[spec.id]) * uiAlpha;
-        landmarks.selectionRings[spec.id].opacity = ringOpacities[spec.id];
+        setSelectionRingOpacity(spec.id, ringOpacities[spec.id]);
 
-        const vit = vitalityRef.current[spec.id] ?? 0.25;
-        const focusBoost = isSel ? 0.36 : isHov ? 0.2 : 0;
-        const winGlow = atmosphere.current.windowBase + vit * 0.85 + focusBoost;
-        for (const wMat of landmarks.windowMats[spec.id]) {
-          wMat.emissiveIntensity = winGlow;
+        if (landmarks && atmosphere) {
+          const vit = vitalityRef.current[spec.id] ?? 0.25;
+          const focusBoost = isSel ? 0.36 : isHov ? 0.2 : 0;
+          const winGlow = atmosphere.current.windowBase + vit * 0.85 + focusBoost;
+          for (const wMat of landmarks.windowMats[spec.id]) {
+            wMat.emissiveIntensity = winGlow;
+          }
         }
-      }
-
-      // Soft Wispy Translucent Sprite Smoke Plumes (ESF BBQ woodsmoke)
-      for (const sp of anim.smokeSprites) {
-        const cycle = ((t * sp.speed + sp.phase) % 2.8) / 2.8;
-        sp.sprite.position.set(
-          sp.origin.x + Math.sin(t * 1.15 + sp.phase) * sp.drift * cycle,
-          sp.origin.y + cycle * 2.15,
-          sp.origin.z + Math.cos(t * 0.95 + sp.phase) * sp.drift * 0.72 * cycle
-        );
-        sp.sprite.scale.setScalar(sp.baseScale * (0.72 + cycle * 1.65));
-        const fadeIn = Math.min(1, cycle * 4.5);
-        const fadeOut = 1 - cycle;
-        (sp.sprite.material as THREE.SpriteMaterial).opacity = fadeIn * fadeOut * sp.maxOpacity;
       }
 
       controls.enableDamping = !animatingCamera;
@@ -1197,8 +1256,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
               entry.mat.depthWrite = false;
               entry.mat.opacity = entry.origOpacity * nextFade;
             }
-            if (b.id === 'dojo') {
-              (anim.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9 * nextFade;
+            if (b.id === 'dojo' && landmarks) {
+              (landmarks.animated.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9 * nextFade;
             }
           }
         } else if (b.isFaded) {
@@ -1210,19 +1269,20 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
             entry.mat.depthWrite = entry.origDepthWrite;
             entry.mat.opacity = entry.origOpacity;
           }
-          if (b.id === 'dojo') {
-            (anim.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9;
+          if (b.id === 'dojo' && landmarks) {
+            (landmarks.animated.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9;
           }
         }
       }
 
-      if (buildingFadeMap.restaurant < 0.985) {
-        for (let si = 0; si < anim.smokeSprites.length; si++) {
-          (anim.smokeSprites[si].sprite.material as THREE.SpriteMaterial).opacity *= buildingFadeMap.restaurant;
+      if (landmarks && buildingFadeMap.restaurant < 0.985) {
+        for (let si = 0; si < landmarks.animated.smokeSprites.length; si++) {
+          (landmarks.animated.smokeSprites[si].sprite.material as THREE.SpriteMaterial).opacity *=
+            buildingFadeMap.restaurant;
         }
       }
 
-      environment.updateFoliageOcclusion(camera.position, controls.target, dt, reducedMotion);
+      environment?.updateFoliageOcclusion(camera.position, controls.target, dt, reducedMotion);
 
       // Live 60fps HUD Compass needle rotation (zero React re-renders!)
       const compassEl = compassRefRef.current?.current;
@@ -1374,8 +1434,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
 
       // Complete recursive GPU memory disposal (ZERO leaks on unmount / StrictMode!)
+      mcWorld?.dispose();
       disposeSceneResources(scene);
-      atmosphere.dispose();
+      atmosphere?.dispose();
       bloomPass.dispose();
       composer.dispose();
       controls.dispose();
@@ -1385,7 +1446,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         host.removeChild(renderer.domElement);
       }
     };
-  }, []);
+  }, [visualMode]);
 
   const hideLayer = !showLabels || isOverlayOpen;
 
@@ -1408,7 +1469,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           }}
         >
           <div style={{ maxWidth: 360 }}>
-            <strong style={{ display: 'block', marginBottom: 8 }}>Erbil Citadel View Paused</strong>
+            <strong style={{ display: 'block', marginBottom: 8 }}>
+              {visualMode === 'minecraft' ? 'Minecraft Voxel View Paused' : 'Erbil Citadel View Paused'}
+            </strong>
             <p style={{ opacity: 0.78, fontSize: 14, margin: 0 }}>{webglError}</p>
           </div>
         </div>

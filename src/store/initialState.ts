@@ -276,6 +276,7 @@ export function createInitialState(): PhoenixState {
       show3DLabels: true,
       soundEnabled: true,
       autoOrbit: false,
+      visualMode: 'citadel',
     },
   };
 }
@@ -519,6 +520,7 @@ export function mergePhoenixState(
       ...base.settings,
       ...(incomingSettings as Partial<PhoenixState['settings']>),
       geminiApiKey: finalApiKey,
+      visualMode: incomingSettings.visualMode === 'minecraft' ? 'minecraft' : 'citadel',
     },
   };
 }

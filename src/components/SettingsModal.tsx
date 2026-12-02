@@ -143,6 +143,61 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
           <div className="panel-section">
             <div className="field-label">3D City &amp; Goals</div>
+            <div className="field-group">
+              <span className="field-label">3D World Style</span>
+              <div
+                role="group"
+                aria-label="3D World Style"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: 4,
+                  padding: 4,
+                  borderRadius: 12,
+                  background: '#0b0e16',
+                  border: '1px solid var(--line-subtle)',
+                }}
+              >
+                <button
+                  type="button"
+                  aria-pressed={state.settings.visualMode === 'citadel'}
+                  className={`btn btn-sm ${state.settings.visualMode === 'citadel' ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{ minHeight: 40 }}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, visualMode: 'citadel' },
+                    }))
+                  }
+                >
+                  Citadel
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={state.settings.visualMode === 'minecraft'}
+                  className={`btn btn-sm ${state.settings.visualMode === 'minecraft' ? 'btn-primary' : 'btn-ghost'}`}
+                  style={{
+                    minHeight: 40,
+                    ...(state.settings.visualMode === 'minecraft'
+                      ? {
+                          background: '#22c55e',
+                          color: '#0b0e16',
+                          borderColor: '#22c55e',
+                        }
+                      : {}),
+                  }}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, visualMode: 'minecraft' },
+                    }))
+                  }
+                >
+                  Minecraft
+                </button>
+              </div>
+            </div>
+
             <label className="field-group">
               <span className="field-label">City Atmosphere</span>
               <select
