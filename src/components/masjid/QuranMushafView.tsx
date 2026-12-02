@@ -33,17 +33,21 @@ import {
   countArabicLetters,
   fetchAyahTafsir,
   fetchMushafPage,
-  fetchVerseExactPage,
+  fetchVersePageNumber,
+  findAyahAcrossQuran,
   getAyahAudioUrl,
   getQpcDarkPalette,
   getSurahMeta,
   loadQpcPageFont,
+  matchPageRecitation,
   matchSpokenWordsProgress,
+  normalizeArabicForMatch,
   searchQuranArabic,
   toArabicDigits,
   type MushafAyah,
   type MushafPageData,
   type MushafWord,
+  type PageWordItem,
   type QariReciterMeta,
   type QuranSearchHit,
 } from '../../services/masjidApi';
@@ -61,6 +65,8 @@ type SpeechRecInstance = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
+  onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
   onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
   onerror: ((ev: { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -172,16 +178,35 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const [recSeconds, setRecSeconds] = useState(0);
   const [heardText, setHeardText] = useState('');
   const [micStatus, setMicStatus] = useState<string | null>(null);
-  const [micLevel, setMicLevel] = useState(0);
+  const [speechActive, setSpeechActive] = useState(false);
+  const [jumpToast, setJumpToast] = useState<string | null>(null);
   const [showMistakes, setShowMistakes] = useState(false);
 
   const recordingRef = useRef(false);
   const recRef = useRef<SpeechRecInstance | null>(null);
+  const pageNumRef = useRef(pageNum);
   const pageDataRef = useRef<MushafPageData | null>(null);
   const cursorRef = useRef<{ ayahIdx: number; wordIdx: number }>({ ayahIdx: 0, wordIdx: 0 });
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const micStreamRef = useRef<MediaStream | null>(null);
-  const meterRafRef = useRef<number | null>(null);
+  const flatWordsRef = useRef<PageWordItem[]>([]);
+  const flatCoordsRef = useRef<Array<{ ayahIdx: number; wordIdx: number; verseKey: string }>>([]);
+  const mushafScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastScrolledKeyRef = useRef<string>('');
+  const lastMatchedWordCountRef = useRef(0);
+  const heardTextRef = useRef('');
+  const micStatusRef = useRef<string | null>(null);
+  const speechActiveRef = useRef(false);
+  const speechDecayTimerRef = useRef<number | null>(null);
+  const recRestartTimerRef = useRef<number | null>(null);
+  const jumpToastTimerRef = useRef<number | null>(null);
+  const pendingJumpVerseKeyRef = useRef<string | null>(null);
+  const pendingJumpSpokenRef = useRef<string>('');
+  const lastGlobalSearchAtRef = useRef(0);
+  const lastGlobalQueryRef = useRef('');
+  const globalSearchInFlightRef = useRef(false);
+
+  useEffect(() => {
+    pageNumRef.current = pageNum;
+  }, [pageNum]);
 
   useEffect(() => {
     pageDataRef.current = pageData;
@@ -190,6 +215,43 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   useEffect(() => {
     cursorRef.current = recCursor;
   }, [recCursor]);
+
+  const flatPageWords = useMemo<PageWordItem[]>(() => {
+    if (!pageData) return [];
+    const out: PageWordItem[] = [];
+    for (const ayah of pageData.ayahs) {
+      let wIdx = 0;
+      for (const w of ayah.words) {
+        if (w.isEnd) continue;
+        out.push({
+          verseKey: ayah.verseKey,
+          wordIndex: wIdx,
+          text: w.textUthmani,
+        });
+        wIdx += 1;
+      }
+    }
+    return out;
+  }, [pageData]);
+
+  const flatPageCoords = useMemo(() => {
+    if (!pageData) return [];
+    const coords: Array<{ ayahIdx: number; wordIdx: number; verseKey: string }> = [];
+    pageData.ayahs.forEach((ayah, ayahIdx) => {
+      let wIdx = 0;
+      for (const w of ayah.words) {
+        if (w.isEnd) continue;
+        coords.push({ ayahIdx, wordIdx: wIdx, verseKey: ayah.verseKey });
+        wIdx += 1;
+      }
+    });
+    return coords;
+  }, [pageData]);
+
+  useEffect(() => {
+    flatWordsRef.current = flatPageWords;
+    flatCoordsRef.current = flatPageCoords;
+  }, [flatPageWords, flatPageCoords]);
 
   // Fetch verified Quran.com v4 Medina Mushaf page
   useEffect(() => {
@@ -200,7 +262,29 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
         setPageData(data);
         setPageStatus('ready');
         setPageError(null);
-        setRecCursor({ ayahIdx: 0, wordIdx: 0 });
+        const pendingKey = pendingJumpVerseKeyRef.current;
+        const pendingSpoken = pendingJumpSpokenRef.current;
+        if (pendingKey) {
+          pendingJumpVerseKeyRef.current = null;
+          pendingJumpSpokenRef.current = '';
+          const targetIdx = data.ayahs.findIndex((a) => a.verseKey === pendingKey);
+          if (targetIdx >= 0) {
+            let nextCur = { ayahIdx: targetIdx, wordIdx: 0 };
+            if (pendingSpoken) {
+              const matched = matchSpokenWordsProgress(pendingSpoken, [data.ayahs[targetIdx]], 0, 0);
+              if (matched.ayahIdx > 0 && targetIdx + 1 < data.ayahs.length) {
+                nextCur = { ayahIdx: targetIdx + 1, wordIdx: 0 };
+              } else if (matched.ayahIdx === 0 && matched.wordIdx > 0) {
+                nextCur = { ayahIdx: targetIdx, wordIdx: matched.wordIdx };
+              }
+            }
+            setRecCursor(nextCur);
+          } else {
+            setRecCursor({ ayahIdx: 0, wordIdx: 0 });
+          }
+        } else {
+          setRecCursor({ ayahIdx: 0, wordIdx: 0 });
+        }
         const first = data.ayahs[0];
         if (first) {
           onUpdateProgress((prev) => {
@@ -247,6 +331,18 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
   const activeQpcFamily = loadedQpcFont?.page === pageNum ? loadedQpcFont.family : null;
   const pageFontReady = Boolean(activeQpcFamily) || qpcFontFailed;
+
+  // Smoothly scroll the matched line into center view when jumping to a new ayah
+  useEffect(() => {
+    if (!recording || pageStatus !== 'ready' || !pageFontReady) return;
+    const scrollKey = `${pageNum}:${recCursor.ayahIdx}`;
+    if (lastScrolledKeyRef.current === scrollKey) return;
+    const el = mushafScrollRef.current?.querySelector<HTMLElement>('[data-active-recite-line="1"]');
+    if (el) {
+      lastScrolledKeyRef.current = scrollKey;
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, [pageNum, recCursor.ayahIdx, recording, pageStatus, pageFontReady]);
 
   // Group all words on this page into exact 15-line King Fahd Medina Mushaf rows
   const pageLines = useMemo<MushafRenderedLine[]>(() => {
@@ -303,32 +399,74 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     setPlayingVerseKey(null);
   };
 
+  const updateHeardText = (next: string) => {
+    if (heardTextRef.current !== next) {
+      heardTextRef.current = next;
+      setHeardText(next);
+    }
+  };
+
+  const updateMicStatus = (next: string | null) => {
+    if (micStatusRef.current !== next) {
+      micStatusRef.current = next;
+      setMicStatus(next);
+    }
+  };
+
+  const pulseSpeechActivity = () => {
+    if (!speechActiveRef.current) {
+      speechActiveRef.current = true;
+      setSpeechActive(true);
+    }
+    if (speechDecayTimerRef.current !== null) {
+      window.clearTimeout(speechDecayTimerRef.current);
+    }
+    speechDecayTimerRef.current = window.setTimeout(() => {
+      speechDecayTimerRef.current = null;
+      speechActiveRef.current = false;
+      setSpeechActive(false);
+    }, 650);
+  };
+
+  const showJumpToast = (msg: string) => {
+    setJumpToast(msg);
+    if (jumpToastTimerRef.current !== null) {
+      window.clearTimeout(jumpToastTimerRef.current);
+    }
+    jumpToastTimerRef.current = window.setTimeout(() => {
+      jumpToastTimerRef.current = null;
+      setJumpToast(null);
+    }, 2500);
+  };
+
   const cleanupMicResources = () => {
     recordingRef.current = false;
+    if (recRestartTimerRef.current !== null) {
+      window.clearTimeout(recRestartTimerRef.current);
+      recRestartTimerRef.current = null;
+    }
+    if (speechDecayTimerRef.current !== null) {
+      window.clearTimeout(speechDecayTimerRef.current);
+      speechDecayTimerRef.current = null;
+    }
+    speechActiveRef.current = false;
+    setSpeechActive(false);
+    lastMatchedWordCountRef.current = 0;
     try {
       recRef.current?.stop();
     } catch {
       // ignore
     }
     recRef.current = null;
-    if (meterRafRef.current !== null) {
-      cancelAnimationFrame(meterRafRef.current);
-      meterRafRef.current = null;
-    }
-    if (micStreamRef.current) {
-      micStreamRef.current.getTracks().forEach((t) => t.stop());
-      micStreamRef.current = null;
-    }
-    if (audioCtxRef.current) {
-      void audioCtxRef.current.close().catch(() => {});
-      audioCtxRef.current = null;
-    }
-    setMicLevel(0);
   };
 
   useEffect(() => {
     return () => {
       cleanupMicResources();
+      if (jumpToastTimerRef.current !== null) {
+        window.clearTimeout(jumpToastTimerRef.current);
+        jumpToastTimerRef.current = null;
+      }
       stopAudioPlayback();
     };
   }, []);
@@ -385,45 +523,22 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     }
     setRecording(false);
     setRecSeconds(0);
-    setHeardText('');
-    setMicStatus(null);
+    updateHeardText('');
+    updateMicStatus(null);
+    pendingJumpVerseKeyRef.current = null;
+    pendingJumpSpokenRef.current = '';
   };
 
-  const startVoiceLevelMeter = async () => {
-    if (!navigator.mediaDevices?.getUserMedia) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!recordingRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      micStreamRef.current = stream;
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      audioCtxRef.current = ctx;
-      const src = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      src.connect(analyser);
-      const dataArr = new Uint8Array(analyser.frequencyBinCount);
-
-      const pump = () => {
-        if (!recordingRef.current) return;
-        analyser.getByteTimeDomainData(dataArr);
-        let sum = 0;
-        for (let i = 0; i < dataArr.length; i += 1) {
-          const v = (dataArr[i] - 128) / 128;
-          sum += v * v;
-        }
-        const rms = Math.sqrt(sum / dataArr.length);
-        setMicLevel(Math.min(1, rms * 5.5));
-        meterRafRef.current = requestAnimationFrame(pump);
-      };
-      meterRafRef.current = requestAnimationFrame(pump);
-    } catch {
-      // Mic meter optional — speech recognition still attempts to run
-    }
+  const goToPage = (nextPage: number) => {
+    const clamped = Math.max(1, Math.min(604, nextPage));
+    stopAudioPlayback();
+    setShowDrawer(false);
+    setShowSearch(false);
+    setSelectedAyah(null);
+    if (clamped === pageNumRef.current) return;
+    lastScrolledKeyRef.current = '';
+    setPageStatus('loading');
+    setPageNum(clamped);
   };
 
   const spawnSpeechRecognizer = () => {
@@ -433,7 +548,9 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     };
     const SpeechCtor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!SpeechCtor) {
-      setMicStatus('Live speech recognition is blocked by this browser — tap hidden lines or < to reveal as you recite, or tap 📄 to play Qari audio.');
+      updateMicStatus(
+        'Live speech recognition is blocked by this browser — tap hidden lines or < to reveal as you recite, or tap 📄 to play Qari audio.'
+      );
       return;
     }
 
@@ -442,60 +559,198 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       rec.lang = 'ar-SA';
       rec.continuous = true;
       rec.interimResults = true;
-      rec.onresult = (ev) => {
-        let combined = '';
-        for (let i = Math.max(0, ev.results.length - 3); i < ev.results.length; i += 1) {
-          const piece = ev.results[i]?.[0]?.transcript ?? '';
-          if (piece) combined += `${piece} `;
-        }
-        const clean = combined.trim();
-        if (!clean) return;
-        setHeardText(clean.slice(-46));
-        setMicStatus(null);
+      lastMatchedWordCountRef.current = 0;
 
-        const ayahs = pageDataRef.current?.ayahs ?? [];
+      rec.onspeechstart = () => {
+        if (!recordingRef.current) return;
+        pulseSpeechActivity();
+      };
+      rec.onspeechend = () => {
+        // Decay timer naturally clears speechActive
+      };
+      rec.onresult = (ev) => {
+        if (!recordingRef.current) return;
+        pulseSpeechActivity();
+
+        let fullTranscript = '';
+        let displayRaw = '';
+        const displayStart = Math.max(0, ev.results.length - 3);
+        for (let i = 0; i < ev.results.length; i += 1) {
+          const piece = ev.results[i]?.[0]?.transcript ?? '';
+          if (piece) {
+            fullTranscript += `${piece} `;
+            if (i >= displayStart) displayRaw += `${piece} `;
+          }
+        }
+        const cleanDisplay = displayRaw.trim();
+        if (!cleanDisplay) return;
+        updateHeardText(cleanDisplay.slice(-46));
+        updateMicStatus(null);
+
+        const allSpokenWords = normalizeArabicForMatch(fullTranscript)
+          .split(' ')
+          .filter((tok) => tok.length >= 1);
+        if (allSpokenWords.length === 0) return;
+
+        if (allSpokenWords.length < lastMatchedWordCountRef.current) {
+          lastMatchedWordCountRef.current = Math.max(0, allSpokenWords.length - 1);
+        }
+
+        const unconsumedWords = allSpokenWords.slice(lastMatchedWordCountRef.current);
+        if (unconsumedWords.length === 0) return;
+
+        const page = pageDataRef.current;
+        const flatWords = flatWordsRef.current;
+        const coords = flatCoordsRef.current;
+        if (!page || flatWords.length === 0) return;
+
         const cur = cursorRef.current;
-        const matched = matchSpokenWordsProgress(clean, ayahs, cur.ayahIdx, cur.wordIdx);
-        if (matched.advancedWords > 0) {
-          setRecCursor({ ayahIdx: matched.ayahIdx, wordIdx: matched.wordIdx });
-          for (const doneAyah of matched.completedAyahs) {
-            recordRecitedAyah(doneAyah);
+        let curFlatIdx = coords.length;
+        for (let i = 0; i < coords.length; i += 1) {
+          const c = coords[i];
+          if (c.ayahIdx > cur.ayahIdx || (c.ayahIdx === cur.ayahIdx && c.wordIdx >= cur.wordIdx)) {
+            curFlatIdx = i;
+            break;
+          }
+        }
+
+        const matched = matchPageRecitation(flatWords, curFlatIdx, unconsumedWords.join(' '));
+        if (matched.advanced) {
+          lastMatchedWordCountRef.current += matched.consumedSpokenCount;
+
+          if (matched.completedVerseKeys.length > 0) {
+            const ayahByKey = new Map(page.ayahs.map((a) => [a.verseKey, a]));
+            for (const vk of matched.completedVerseKeys) {
+              const doneAyah = ayahByKey.get(vk);
+              if (doneAyah) recordRecitedAyah(doneAyah);
+            }
+          }
+
+          const nextCur =
+            matched.cursor >= coords.length
+              ? { ayahIdx: page.ayahs.length, wordIdx: 0 }
+              : { ayahIdx: coords[matched.cursor].ayahIdx, wordIdx: coords[matched.cursor].wordIdx };
+
+          if (cur.ayahIdx !== nextCur.ayahIdx || cur.wordIdx !== nextCur.wordIdx) {
+            setRecCursor(nextCur);
+          }
+
+          if (matched.cursor >= coords.length && page.page < 604) {
+            goToPage(page.page + 1);
+          }
+          return;
+        }
+
+        // Prevent stale unmatched buffer from growing endlessly
+        if (unconsumedWords.length > 12) {
+          lastMatchedWordCountRef.current = allSpokenWords.length - 6;
+        }
+
+        // Whole-Quran Ayah Auto-Jump when >=3 new words don't match the current page
+        if (unconsumedWords.length >= 3) {
+          const recentSlice = unconsumedWords.slice(-5);
+          const phrase = recentSlice.join(' ');
+          const now = Date.now();
+          if (
+            phrase.length >= 10 &&
+            !globalSearchInFlightRef.current &&
+            phrase !== lastGlobalQueryRef.current &&
+            now - lastGlobalSearchAtRef.current >= 1400
+          ) {
+            lastGlobalSearchAtRef.current = now;
+            lastGlobalQueryRef.current = phrase;
+            globalSearchInFlightRef.current = true;
+            const snapshotLen = allSpokenWords.length;
+
+            void findAyahAcrossQuran(phrase)
+              .then((hit) => {
+                if (!hit || !recordingRef.current) return;
+                const surahMeta = getSurahMeta(hit.surah);
+                const curPage = pageNumRef.current;
+
+                if (hit.pageNumber === curPage) {
+                  const ayahs = pageDataRef.current?.ayahs ?? [];
+                  const targetIdx = ayahs.findIndex((a) => a.verseKey === hit.verseKey);
+                  if (targetIdx >= 0) {
+                    const partial = matchSpokenWordsProgress(phrase, [ayahs[targetIdx]], 0, 0);
+                    let nextCur = { ayahIdx: targetIdx, wordIdx: 0 };
+                    if (partial.ayahIdx > 0 && targetIdx + 1 < ayahs.length) {
+                      nextCur = { ayahIdx: targetIdx + 1, wordIdx: 0 };
+                    } else if (partial.ayahIdx === 0 && partial.wordIdx > 0) {
+                      nextCur = { ayahIdx: targetIdx, wordIdx: partial.wordIdx };
+                    }
+                    if (
+                      cursorRef.current.ayahIdx !== nextCur.ayahIdx ||
+                      cursorRef.current.wordIdx !== nextCur.wordIdx
+                    ) {
+                      setRecCursor(nextCur);
+                    }
+                    lastMatchedWordCountRef.current = Math.max(
+                      lastMatchedWordCountRef.current,
+                      snapshotLen
+                    );
+                  }
+                  return;
+                }
+
+                showJumpToast(`Jumping to ${surahMeta.nameEn} ${hit.verseKey} · p.${hit.pageNumber}…`);
+                pendingJumpVerseKeyRef.current = hit.verseKey;
+                pendingJumpSpokenRef.current = phrase;
+                lastMatchedWordCountRef.current = Math.max(
+                  lastMatchedWordCountRef.current,
+                  snapshotLen
+                );
+                goToPage(hit.pageNumber);
+              })
+              .finally(() => {
+                globalSearchInFlightRef.current = false;
+              });
           }
         }
       };
       rec.onerror = (ev) => {
         const err = ev?.error ?? '';
         if (err === 'not-allowed' || err === 'service-not-allowed') {
-          setMicStatus('Microphone/Speech permission denied in Safari Settings — tap hidden lines or < to step through verses.');
+          updateMicStatus(
+            'Microphone/Speech permission denied in Safari Settings — tap hidden lines or < to step through verses.'
+          );
         } else if (err !== 'no-speech' && err !== 'aborted') {
-          setMicStatus('Listening… speak clearly in Arabic, or tap < to reveal next ayah.');
+          updateMicStatus('Listening… speak clearly in Arabic, or tap < to reveal next ayah.');
         }
       };
       rec.onend = () => {
-        // Auto-restart seamlessly on iOS Safari so continuous recitation never dies after a pause!
+        // Fast 80ms restart on iOS Safari so continuous recitation recovers immediately after pauses
         if (recordingRef.current) {
-          window.setTimeout(() => {
+          if (recRestartTimerRef.current !== null) {
+            window.clearTimeout(recRestartTimerRef.current);
+          }
+          recRestartTimerRef.current = window.setTimeout(() => {
+            recRestartTimerRef.current = null;
             if (recordingRef.current) {
               spawnSpeechRecognizer();
             }
-          }, 220);
+          }, 80);
         }
       };
       recRef.current = rec;
       rec.start();
     } catch {
-      setMicStatus('Speech engine unavailable on this iOS mode — timer is active; tap < or hidden lines to reveal.');
+      updateMicStatus(
+        'Speech engine unavailable on this iOS mode — timer is active; tap < or hidden lines to reveal.'
+      );
     }
   };
 
   const startRecitationSession = () => {
     stopAudioPlayback();
-    setMicStatus('Listening in Arabic (ar-SA)…');
-    setHeardText('');
+    updateMicStatus('Listening in Arabic (ar-SA)…');
+    updateHeardText('');
     setRecSeconds(0);
     setRecording(true);
     recordingRef.current = true;
-    void startVoiceLevelMeter();
+    lastScrolledKeyRef.current = '';
+    lastGlobalQueryRef.current = '';
+    lastMatchedWordCountRef.current = 0;
     spawnSpeechRecognizer();
   };
 
@@ -539,17 +794,6 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       .finally(() => setTafsirLoading(false));
   };
 
-  const goToPage = (nextPage: number) => {
-    const clamped = Math.max(1, Math.min(604, nextPage));
-    stopAudioPlayback();
-    setShowDrawer(false);
-    setShowSearch(false);
-    setSelectedAyah(null);
-    if (clamped === pageNum) return;
-    setPageStatus('loading');
-    setPageNum(clamped);
-  };
-
   const handleRunSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (searchInput.trim().length < 2) return;
@@ -563,7 +807,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   };
 
   const handleJumpSearchHit = async (hit: QuranSearchHit) => {
-    const exactPage = await fetchVerseExactPage(hit.verseKey);
+    const exactPage = await fetchVersePageNumber(hit.verseKey);
     goToPage(exactPage ?? hit.page);
   };
 
@@ -961,8 +1205,42 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
         </button>
       </header>
 
+      {/* Sleek OLED Jump Toast */}
+      {jumpToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            top: 64,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 25,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '7px 14px',
+            borderRadius: 999,
+            background: 'rgba(11, 14, 22, 0.94)',
+            border: '1px solid rgba(74, 222, 128, 0.45)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.65)',
+            color: '#dcfce7',
+            fontSize: 12.5,
+            fontWeight: 600,
+            whiteSpace: 'nowrap',
+            maxWidth: 'calc(100% - 28px)',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            pointerEvents: 'none',
+          }}
+        >
+          <span className="tr-live-dot" aria-hidden="true" />
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{jumpToast}</span>
+        </div>
+      )}
+
       {/* Authentic King Fahd Complex Medina Mushaf Scroll Area */}
-      <div className="tr-mushaf-scroll">
+      <div className="tr-mushaf-scroll" ref={mushafScrollRef}>
         {pageStatus === 'loading' || (pageStatus === 'ready' && !pageFontReady) ? (
           <div className="tr-loading-box">
             <span>Loading King Fahd Medina Mushaf (Page {pageNum})…</span>
@@ -1000,6 +1278,14 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                   (!nextLine || Boolean(nextLine.surahHeader));
                 const isActiveReciteLine =
                   recording && line.tokens.some((t) => t.ayahIdx === recCursor.ayahIdx);
+                const isCurrentWordLine =
+                  recording &&
+                  line.tokens.some(
+                    (t) =>
+                      t.ayahIdx === recCursor.ayahIdx &&
+                      !t.word.isEnd &&
+                      t.wordInAyahIdx === recCursor.wordIdx
+                  );
                 const firstHiddenToken = hideMode
                   ? line.tokens.find(
                       (t) =>
@@ -1020,6 +1306,9 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                       </>
                     )}
                     <div
+                      data-active-recite-line={
+                        isCurrentWordLine || (isActiveReciteLine && recCursor.wordIdx === 0) ? '1' : undefined
+                      }
                       className={`tr-mushaf-line ${pageData.page <= 2 || isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
                       style={
                         activeQpcFamily
@@ -1209,14 +1498,18 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
             </div>
           </div>
 
-          {/* Glowing Mint-Emerald Tarteel Mic / Stop FAB with Live Voice Level Pulse */}
+          {/* Glowing Mint-Emerald Tarteel Mic / Stop FAB driven by STT speech activity (zero getUserMedia contention) */}
           <button
             type="button"
             className={`tr-mic-fab ${recording ? 'recording' : ''}`}
             style={
               recording
                 ? {
-                    boxShadow: `0 0 ${22 + Math.round(micLevel * 28)}px rgba(74, 222, 128, ${0.55 + micLevel * 0.4})`,
+                    boxShadow: speechActive
+                      ? '0 0 38px rgba(74, 222, 128, 0.92), 0 0 0 8px rgba(74, 222, 128, 0.2)'
+                      : '0 0 24px rgba(74, 222, 128, 0.56), 0 0 0 3px rgba(74, 222, 128, 0.12)',
+                    transform: speechActive ? 'scale(1.06)' : 'scale(1)',
+                    transition: 'box-shadow 180ms ease, transform 180ms ease',
                   }
                 : undefined
             }

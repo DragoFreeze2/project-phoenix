@@ -370,13 +370,15 @@ export function parseQuranComTajweedHtml(rawHtml: string): TajweedSegment[] {
   return segments;
 }
 
-/** Normalizes Arabic text (removes diacritics/tatweel, unifies alef/ya/ta-marbuta) for speech matching. */
+/** Normalizes Arabic text (removes diacritics/tatweel/dagger-alif/waqf, unifies alef/ya/ta-marbuta/hamza) for speech matching. */
 export function normalizeArabicForMatch(text: string): string {
   return text
     .replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, '')
     .replace(/[أإآٱ]/g, 'ا')
     .replace(/[ىي]/g, 'ي')
     .replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
     .replace(/[^\u0621-\u064A\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -387,16 +389,267 @@ export function countArabicLetters(text: string): number {
   return matches ? matches.length : 0;
 }
 
-function arabicWordMatches(spoken: string, target: string): boolean {
+function phoneticSkeleton(word: string): string {
+  return word
+    .replace(/^ال/, '')
+    .replace(/[ضظذز]/g, 'ز')
+    .replace(/[صسث]/g, 'س')
+    .replace(/[طت]/g, 'ت')
+    .replace(/[قك]/g, 'ك')
+    .replace(/[حه]/g, 'ه')
+    .replace(/ا/g, '');
+}
+
+export function levenshtein(a: string, b: string): number {
+  if (a === b) return 0;
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j += 1) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
+export function arabicWordMatches(spoken: string, target: string): boolean {
   if (!spoken || !target) return false;
   if (spoken === target) return true;
-  if (target.length >= 3 && (spoken.includes(target) || target.includes(spoken))) return true;
-  // Handle common Arabic prefix/alif differences in Uthmani vs spoken ASR (e.g. الرحمن / الرحمان, الصلوة / الصلاة)
-  const stripAl = (w: string) => w.replace(/^ال/, '').replace(/ا/g, '');
-  const s = stripAl(spoken);
-  const t = stripAl(target);
-  if (s.length >= 2 && t.length >= 2 && (s === t || s.includes(t) || t.includes(s))) return true;
+
+  const minLen = Math.min(spoken.length, target.length);
+  const maxLen = Math.max(spoken.length, target.length);
+
+  // Guard against short 1-2 char words or large length mismatches matching via substring
+  if (minLen >= 3 && maxLen - minLen <= 2 && (spoken.includes(target) || target.includes(spoken))) {
+    return true;
+  }
+
+  // Phonetic + Uthmani-to-Imlaei skeleton match
+  const ps = phoneticSkeleton(spoken);
+  const pt = phoneticSkeleton(target);
+  if (ps.length >= 2 && pt.length >= 2 && ps === pt) {
+    return true;
+  }
+
+  // Fuzzy Levenshtein match (never fuzzy-match 1-2 char words loosely)
+  if (minLen >= 3) {
+    const allowedDist = maxLen >= 7 ? 2 : maxLen >= 4 ? 1 : 0;
+    if (allowedDist > 0 && levenshtein(spoken, target) <= allowedDist) {
+      return true;
+    }
+    const pMin = Math.min(ps.length, pt.length);
+    const pMax = Math.max(ps.length, pt.length);
+    const pAllowed = pMax >= 7 ? 2 : pMax >= 4 ? 1 : 0;
+    if (pMin >= 3 && pAllowed > 0 && levenshtein(ps, pt) <= pAllowed) {
+      return true;
+    }
+  }
+
   return false;
+}
+
+export interface PageWordItem {
+  verseKey: string;
+  wordIndex: number;
+  text: string;
+}
+
+export interface PageRecitationMatch {
+  cursor: number;
+  advanced: boolean;
+  jumped: boolean;
+  completedVerseKeys: string[];
+  consumedSpokenCount: number;
+}
+
+/**
+ * Matches live spoken Arabic transcript against the current page's flattened word list:
+ * 1) Advances smoothly from `currentCursor` (up to 5-word lookahead across ayah boundaries + merged/split words).
+ * 2) If no match near `currentCursor`, scans the entire page for a 2+ consecutive word match and jumps directly.
+ */
+export function matchPageRecitation(
+  flatWords: PageWordItem[],
+  currentCursor: number,
+  spokenTranscript: string
+): PageRecitationMatch {
+  const spokenWords = normalizeArabicForMatch(spokenTranscript)
+    .split(' ')
+    .filter((w) => w.length >= 1);
+  if (spokenWords.length === 0 || flatWords.length === 0) {
+    return {
+      cursor: currentCursor,
+      advanced: false,
+      jumped: false,
+      completedVerseKeys: [],
+      consumedSpokenCount: 0,
+    };
+  }
+
+  const targetNorms = flatWords.map((w) => normalizeArabicForMatch(w.text));
+  const recentStart = Math.max(0, spokenWords.length - 14);
+  const recentSpoken = spokenWords.slice(recentStart);
+  const startCursor = Math.max(0, Math.min(flatWords.length, currentCursor));
+  let cursor = startCursor;
+  let lastMatchedRecentIdx = -1;
+  let phase1MatchedWords = 0;
+
+  for (let s = 0; s < recentSpoken.length; s += 1) {
+    if (cursor >= flatWords.length) break;
+    const sw = recentSpoken[s];
+    const swNext = s + 1 < recentSpoken.length ? recentSpoken[s + 1] : '';
+
+    let matchedSpokenConsume = 0;
+    let matchedTargetAdvance = 0;
+
+    for (let look = 0; look <= 5 && cursor + look < flatWords.length; look += 1) {
+      const tIdx = cursor + look;
+      const tw = targetNorms[tIdx];
+      const twNext = tIdx + 1 < flatWords.length ? targetNorms[tIdx + 1] : '';
+
+      const hasFollowupConfirm =
+        look < 2 ||
+        sw.length >= 4 ||
+        (swNext.length > 0 && twNext.length > 0 && arabicWordMatches(swNext, twNext));
+
+      if (hasFollowupConfirm && arabicWordMatches(sw, tw)) {
+        matchedSpokenConsume = 1;
+        matchedTargetAdvance = look + 1;
+        break;
+      }
+
+      // Merged spoken word: spoken[s] matches target[t] + target[t+1]
+      if (
+        twNext &&
+        sw.length >= Math.max(tw.length, twNext.length) + 1 &&
+        arabicWordMatches(sw, `${tw}${twNext}`)
+      ) {
+        matchedSpokenConsume = 1;
+        matchedTargetAdvance = look + 2;
+        break;
+      }
+
+      // Split spoken words: spoken[s] + spoken[s+1] matches target[t]
+      if (
+        swNext &&
+        tw.length >= Math.max(sw.length, swNext.length) + 1 &&
+        arabicWordMatches(`${sw}${swNext}`, tw)
+      ) {
+        matchedSpokenConsume = 2;
+        matchedTargetAdvance = look + 1;
+        break;
+      }
+    }
+
+    if (matchedTargetAdvance > 0) {
+      cursor += matchedTargetAdvance;
+      phase1MatchedWords += matchedSpokenConsume;
+      lastMatchedRecentIdx = s + matchedSpokenConsume - 1;
+      if (matchedSpokenConsume === 2) {
+        s += 1;
+      }
+    }
+  }
+
+  const weakOneWordCollision =
+    phase1MatchedWords <= 1 &&
+    recentSpoken.length >= 3 &&
+    lastMatchedRecentIdx <= recentSpoken.length - 3;
+
+  if (cursor > startCursor && !weakOneWordCollision) {
+    const completedVerseKeys: string[] = [];
+    for (let i = startCursor; i < cursor; i += 1) {
+      const vk = flatWords[i].verseKey;
+      const isLastWordOfVerse = i + 1 >= flatWords.length || flatWords[i + 1].verseKey !== vk;
+      if (isLastWordOfVerse) {
+        completedVerseKeys.push(vk);
+      }
+    }
+    return {
+      cursor,
+      advanced: true,
+      jumped: false,
+      completedVerseKeys,
+      consumedSpokenCount: recentStart + lastMatchedRecentIdx + 1,
+    };
+  }
+
+  // Phase 2: Scan entire current page for a 2-consecutive-word (or 3-word) match against last 4 spoken words
+  const tail = spokenWords.slice(-4);
+  if (tail.length >= 2 && flatWords.length >= 2) {
+    let bestScore = 0;
+    let bestEndCursor = -1;
+
+    for (let idx = 0; idx < flatWords.length - 1; idx += 1) {
+      for (let tStart = 0; tStart <= tail.length - 2; tStart += 1) {
+        let consec = 0;
+        let targetChars = 0;
+        while (
+          tStart + consec < tail.length &&
+          idx + consec < flatWords.length &&
+          arabicWordMatches(tail[tStart + consec], targetNorms[idx + consec])
+        ) {
+          targetChars += targetNorms[idx + consec].length;
+          consec += 1;
+        }
+
+        if (consec >= 3 || (consec === 2 && targetChars >= 5)) {
+          const endsAtTailEnd = tStart + consec === tail.length ? 1 : 0;
+          const score = consec * 1000 + endsAtTailEnd * 100 + targetChars;
+          if (score > bestScore) {
+            bestScore = score;
+            bestEndCursor = Math.min(flatWords.length, idx + consec);
+          }
+        }
+      }
+    }
+
+    if (bestEndCursor >= 0 && bestEndCursor !== startCursor) {
+      return {
+        cursor: bestEndCursor,
+        advanced: true,
+        jumped: true,
+        completedVerseKeys: [],
+        consumedSpokenCount: spokenWords.length,
+      };
+    }
+  }
+
+  if (cursor > startCursor) {
+    const completedVerseKeys: string[] = [];
+    for (let i = startCursor; i < cursor; i += 1) {
+      const vk = flatWords[i].verseKey;
+      const isLastWordOfVerse = i + 1 >= flatWords.length || flatWords[i + 1].verseKey !== vk;
+      if (isLastWordOfVerse) {
+        completedVerseKeys.push(vk);
+      }
+    }
+    return {
+      cursor,
+      advanced: true,
+      jumped: false,
+      completedVerseKeys,
+      consumedSpokenCount: recentStart + lastMatchedRecentIdx + 1,
+    };
+  }
+
+  return {
+    cursor: startCursor,
+    advanced: false,
+    jumped: false,
+    completedVerseKeys: [],
+    consumedSpokenCount: 0,
+  };
 }
 
 /**
@@ -423,7 +676,7 @@ export function matchSpokenWordsProgress(
   let advancedWords = 0;
   const completedAyahs: MushafAyah[] = [];
 
-  for (const sw of recentSpoken) {
+  for (let s = 0; s < recentSpoken.length; s += 1) {
     if (aIdx >= ayahs.length) break;
     const ayah = ayahs[aIdx];
     const textWords = ayah.words.filter((w) => !w.isEnd);
@@ -434,20 +687,53 @@ export function matchSpokenWordsProgress(
       continue;
     }
 
+    const sw = recentSpoken[s];
+    const swNext = s + 1 < recentSpoken.length ? recentSpoken[s + 1] : '';
+
     // Look ahead up to 2 words in current ayah so a single missed syllable doesn't stall recitation
     let matchedOffset = -1;
+    let targetStep = 0;
+    let consumeTwoSpoken = false;
+
     for (let look = 0; look <= 2 && wIdx + look < textWords.length; look += 1) {
       const targetNorm = normalizeArabicForMatch(textWords[wIdx + look].textUthmani);
+      const nextTargetNorm =
+        wIdx + look + 1 < textWords.length
+          ? normalizeArabicForMatch(textWords[wIdx + look + 1].textUthmani)
+          : '';
+
       if (arabicWordMatches(sw, targetNorm)) {
         matchedOffset = look;
+        targetStep = look + 1;
+        break;
+      }
+      if (
+        nextTargetNorm &&
+        sw.length >= Math.max(targetNorm.length, nextTargetNorm.length) + 1 &&
+        arabicWordMatches(sw, `${targetNorm}${nextTargetNorm}`)
+      ) {
+        matchedOffset = look;
+        targetStep = look + 2;
+        break;
+      }
+      if (
+        swNext &&
+        targetNorm.length >= Math.max(sw.length, swNext.length) + 1 &&
+        arabicWordMatches(`${sw}${swNext}`, targetNorm)
+      ) {
+        matchedOffset = look;
+        targetStep = look + 1;
+        consumeTwoSpoken = true;
         break;
       }
     }
 
     if (matchedOffset >= 0) {
-      const step = matchedOffset + 1;
-      wIdx += step;
-      advancedWords += step;
+      wIdx += targetStep;
+      advancedWords += targetStep;
+      if (consumeTwoSpoken) {
+        s += 1;
+      }
       if (wIdx >= textWords.length) {
         completedAyahs.push(ayah);
         aIdx += 1;
@@ -684,16 +970,118 @@ export async function searchQuranArabic(query: string): Promise<QuranSearchHit[]
   return hits;
 }
 
-/** Resolves exact Medina Mushaf page number for any verseKey (e.g. "2:255" -> 42). */
-export async function fetchVerseExactPage(verseKey: string): Promise<number | null> {
+const versePageCache = new Map<string, number>();
+
+/** Resolves exact Medina Mushaf page number for any verseKey (e.g. "2:255" -> 42), cached in memory. */
+export async function fetchVersePageNumber(verseKey: string): Promise<number | null> {
+  const cached = versePageCache.get(verseKey);
+  if (cached !== undefined) return cached;
   try {
     const res = await fetch(`https://api.quran.com/api/v4/verses/by_key/${encodeURIComponent(verseKey)}`);
     if (!res.ok) return null;
     const json = (await res.json()) as { verse?: { page_number?: number } };
-    return json.verse?.page_number ?? null;
+    const pageNumber = json.verse?.page_number ?? null;
+    if (typeof pageNumber === 'number' && pageNumber >= 1 && pageNumber <= 604) {
+      versePageCache.set(verseKey, pageNumber);
+    }
+    return pageNumber;
   } catch {
     return null;
   }
+}
+
+/** Backwards-compatible alias for fetchVersePageNumber. */
+export async function fetchVerseExactPage(verseKey: string): Promise<number | null> {
+  return fetchVersePageNumber(verseKey);
+}
+
+/**
+ * Searches across the entire Quran for a spoken Arabic phrase (last 3–5 words, >=3 words & >=10 chars)
+ * and resolves the exact Medina Mushaf page & ayah to jump to.
+ */
+export async function findAyahAcrossQuran(
+  spokenText: string
+): Promise<{ verseKey: string; surah: number; ayah: number; pageNumber: number } | null> {
+  const words = normalizeArabicForMatch(spokenText)
+    .split(' ')
+    .filter((w) => w.length >= 1);
+  if (words.length < 3) return null;
+
+  const tailWindow = words.slice(-5);
+  if (tailWindow.join(' ').length < 10) return null;
+
+  const q4 = words.slice(-4).join(' ');
+  const q3 = words.slice(-3).join(' ');
+
+  let hits: QuranSearchHit[] = [];
+  try {
+    hits = await searchQuranArabic(q4);
+    if (hits.length === 0 && q3 !== q4) {
+      hits = await searchQuranArabic(q3);
+    }
+  } catch {
+    return null;
+  }
+
+  if (hits.length === 0) return null;
+
+  let bestHit: QuranSearchHit | null = null;
+  let bestMatchedCount = 0;
+  let bestScore = -1;
+
+  for (const hit of hits) {
+    const hitWords = normalizeArabicForMatch(hit.textAr)
+      .split(' ')
+      .filter((w) => w.length >= 1);
+    if (hitWords.length === 0) continue;
+
+    let hitPtr = 0;
+    let matchedInOrder = 0;
+    for (const sw of tailWindow) {
+      for (let j = hitPtr; j < hitWords.length; j += 1) {
+        if (arabicWordMatches(sw, hitWords[j])) {
+          matchedInOrder += 1;
+          hitPtr = j + 1;
+          break;
+        }
+      }
+    }
+
+    let bestRun = 0;
+    for (let hStart = 0; hStart < hitWords.length; hStart += 1) {
+      for (let sStart = 0; sStart < tailWindow.length; sStart += 1) {
+        let run = 0;
+        while (
+          hStart + run < hitWords.length &&
+          sStart + run < tailWindow.length &&
+          arabicWordMatches(tailWindow[sStart + run], hitWords[hStart + run])
+        ) {
+          run += 1;
+        }
+        if (run > bestRun) bestRun = run;
+      }
+    }
+
+    const score = matchedInOrder * 100 + bestRun * 20 - Math.abs(hitWords.length - tailWindow.length);
+    if (matchedInOrder > bestMatchedCount || (matchedInOrder === bestMatchedCount && score > bestScore)) {
+      bestMatchedCount = matchedInOrder;
+      bestScore = score;
+      bestHit = hit;
+    }
+  }
+
+  if (!bestHit || bestMatchedCount < 2) return null;
+
+  const exactPage = await fetchVersePageNumber(bestHit.verseKey);
+  const pageNumber = exactPage ?? bestHit.page;
+  if (!pageNumber || pageNumber < 1 || pageNumber > 604) return null;
+
+  return {
+    verseKey: bestHit.verseKey,
+    surah: bestHit.surahNumber,
+    ayah: bestHit.ayahNumber,
+    pageNumber,
+  };
 }
 
 export const QARI_RECITERS: QariReciterMeta[] = [
