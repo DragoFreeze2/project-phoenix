@@ -1617,6 +1617,38 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       islandBatch.set('cobblestone', gx, -1, gz);
     }
   }
+  // Extend North central avenue cleanly to gz = -19 so the North E-W walkways join seamlessly
+  for (let gz = -19; gz <= -17; gz++) {
+    for (let gx = -1; gx <= 1; gx++) {
+      islandBatch.set('cobblestone', gx, -1, gz);
+    }
+  }
+  // Symmetrical 3-block-wide East-West Doorway Walkways (gz = -19..-17 & +17..+19, gx = -12..+12)
+  // Connects central N-S avenue directly to Gym (-12,-18), Masjid (+12,-18), Dojo (-12,+18), and ESF (+12,+18)
+  for (const pathCenterZ of [-18, 18]) {
+    for (let gx = -12; gx <= 12; gx++) {
+      const centerMat: BlockType = Math.abs(gx) % 4 === 2 ? 'cobblestone' : 'stoneBrick';
+      islandBatch.set('cobblestone', gx, -1, pathCenterZ - 1);
+      islandBatch.set(centerMat, gx, -1, pathCenterZ);
+      islandBatch.set('cobblestone', gx, -1, pathCenterZ + 1);
+    }
+  }
+  // Subtle border oak-log/glowstone lantern posts flanking the North junction & 4 building path entrances
+  for (const [lx, lz] of [
+    [-2, -20],
+    [2, -20],
+    [-9, -20],
+    [-9, -16],
+    [9, -20],
+    [9, -16],
+    [-9, 16],
+    [-9, 20],
+    [9, 16],
+    [9, 20],
+  ]) {
+    islandBatch.set('oakLog', lx, 0, lz);
+    islandBatch.set('glowstone', lx, 1, lz);
+  }
   // Avenue lantern posts along front promenade
   for (const lx of [-2, 2]) {
     for (const lz of [23, 32]) {
@@ -1684,9 +1716,13 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       }
     }
   }
-  // Grand quartz front landing on the dais (gz = 7, gx = -2..2)
+  // Grand quartz front landing on the dais (gz = 7, gx = -2..2) + stepped threshold onto South avenue (gz = 8..10)
   for (let dx = -2; dx <= 2; dx++) {
     islandBatch.set('quartz', dx, 0, 7);
+    islandBatch.set(Math.abs(dx) <= 1 ? 'quartz' : 'stoneBrick', dx, -1, 8);
+  }
+  for (let gz = 9; gz <= 10; gz++) {
+    islandBatch.set('stoneBrick', 0, -1, gz);
   }
 
   // ---- BSL / Complementary Shader Ocean (Subdivided PlaneGeometry + Custom ShaderMaterial) ----

@@ -32,8 +32,9 @@ interface SignSpec {
 
 const SIGN_HEIGHT_VOXELS = 1.35;
 const SIGN_DEPTH_VOXELS = 0.28;
-const CANVAS_WIDTH = 512;
-const CANVAS_HEIGHT = 128;
+const GRID_HEIGHT = 40;
+const GLYPH_HEIGHT = 7;
+const SHADOW_COLOR = '#0b0c10';
 
 const MOOD_EMISSIVE: Record<'day' | 'dusk' | 'night', number> = {
   day: 0.35,
@@ -109,6 +110,64 @@ const SIGN_SPECS: readonly SignSpec[] = [
   },
 ];
 
+// Authentic 5x7 (3x7 for narrow I/1) Mojangles-inspired pixel bitmap glyphs.
+const PIXEL_FONT: Record<string, readonly string[]> = {
+  A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  B: ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
+  C: ['.###.', '#...#', '#....', '#....', '#....', '#...#', '.###.'],
+  D: ['####.', '#...#', '#...#', '#...#', '#...#', '#...#', '####.'],
+  E: ['#####', '#....', '#....', '####.', '#....', '#....', '#####'],
+  F: ['#####', '#....', '#....', '####.', '#....', '#....', '#....'],
+  G: ['.###.', '#...#', '#....', '#..##', '#...#', '#...#', '.####'],
+  H: ['#...#', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+  I: ['###', '.#.', '.#.', '.#.', '.#.', '.#.', '###'],
+  J: ['..###', '...#.', '...#.', '...#.', '#..#.', '#..#.', '.##..'],
+  K: ['#...#', '#..#.', '#.#..', '##...', '#.#..', '#..#.', '#...#'],
+  L: ['#....', '#....', '#....', '#....', '#....', '#....', '#####'],
+  M: ['#...#', '##.##', '#.#.#', '#.#.#', '#...#', '#...#', '#...#'],
+  N: ['#...#', '##..#', '#.#.#', '#..##', '#...#', '#...#', '#...#'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  P: ['####.', '#...#', '#...#', '####.', '#....', '#....', '#....'],
+  Q: ['.###.', '#...#', '#...#', '#...#', '#.#.#', '#..#.', '.##.#'],
+  R: ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#'],
+  S: ['.###.', '#...#', '#....', '.###.', '....#', '#...#', '.###.'],
+  T: ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+  U: ['#...#', '#...#', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  V: ['#...#', '#...#', '#...#', '#...#', '#...#', '.#.#.', '..#..'],
+  W: ['#...#', '#...#', '#...#', '#.#.#', '#.#.#', '##.##', '#...#'],
+  X: ['#...#', '#...#', '.#.#.', '..#..', '.#.#.', '#...#', '#...#'],
+  Y: ['#...#', '#...#', '.#.#.', '..#..', '..#..', '..#..', '..#..'],
+  Z: ['#####', '....#', '...#.', '..#..', '.#...', '#....', '#####'],
+  '0': ['.###.', '#..##', '#.#.#', '#.#.#', '##..#', '#...#', '.###.'],
+  '1': ['.#.', '##.', '.#.', '.#.', '.#.', '.#.', '###'],
+  '2': ['.###.', '#...#', '....#', '..##.', '.#...', '#....', '#####'],
+  '3': ['.###.', '#...#', '....#', '..##.', '....#', '#...#', '.###.'],
+  '4': ['...#.', '..##.', '.#.#.', '#..#.', '#####', '...#.', '...#.'],
+  '5': ['#####', '#....', '####.', '....#', '....#', '#...#', '.###.'],
+  '6': ['..##.', '.#...', '#....', '####.', '#...#', '#...#', '.###.'],
+  '7': ['#####', '....#', '...#.', '..#..', '.#...', '.#...', '.#...'],
+  '8': ['.###.', '#...#', '#...#', '.###.', '#...#', '#...#', '.###.'],
+  '9': ['.###.', '#...#', '#...#', '.####', '....#', '...#.', '.##..'],
+  ' ': ['...', '...', '...', '...', '...', '...', '...'],
+  '!': ['#', '#', '#', '#', '#', '.', '#'],
+  '?': ['.###.', '#...#', '....#', '..##.', '..#..', '.....', '..#..'],
+  '.': ['.', '.', '.', '.', '.', '.', '#'],
+  ',': ['..', '..', '..', '..', '..', '.#', '#.'],
+  ':': ['.', '.', '#', '.', '#', '.', '.'],
+  ';': ['..', '..', '.#', '..', '.#', '.#', '#.'],
+  '-': ['....', '....', '....', '####', '....', '....', '....'],
+  _: ['....', '....', '....', '....', '....', '....', '####'],
+  "'": ['#', '#', '.', '.', '.', '.', '.'],
+  '"': ['#.#', '#.#', '...', '...', '...', '...', '...'],
+  '/': ['....#', '...#.', '...#.', '..#..', '.#...', '.#...', '#....'],
+  '&': ['.##..', '#..#.', '#.#..', '.#...', '#.#.#', '#..#.', '.##.#'],
+  '+': ['.....', '..#..', '..#..', '#####', '..#..', '..#..', '.....'],
+  '(': ['.#', '#.', '#.', '#.', '#.', '#.', '.#'],
+  ')': ['#.', '.#', '.#', '.#', '.#', '.#', '#.'],
+};
+
+const FALLBACK_GLYPH: readonly string[] = PIXEL_FONT['?'];
+
 function mulberry32(seed: number): () => number {
   let t = seed >>> 0;
   return () => {
@@ -119,6 +178,46 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+function getGlyph(ch: string): readonly string[] {
+  return PIXEL_FONT[ch.toUpperCase()] ?? FALLBACK_GLYPH;
+}
+
+function measurePixelTextWidth(text: string): number {
+  if (text.length === 0) return 0;
+  let total = 0;
+  for (let i = 0; i < text.length; i++) {
+    const glyph = getGlyph(text[i]);
+    total += glyph[0].length;
+    if (i < text.length - 1) total += 1;
+  }
+  return total;
+}
+
+function drawPixelTextPass(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  startX: number,
+  startY: number,
+  scale: number,
+  color: string
+): void {
+  ctx.fillStyle = color;
+  let cursorX = startX;
+  for (let i = 0; i < text.length; i++) {
+    const glyph = getGlyph(text[i]);
+    const glyphW = glyph[0].length;
+    for (let row = 0; row < GLYPH_HEIGHT; row++) {
+      const line = glyph[row];
+      for (let col = 0; col < glyphW; col++) {
+        if (line[col] === '#') {
+          ctx.fillRect(cursorX + col * scale, startY + row * scale, scale, scale);
+        }
+      }
+    }
+    cursorX += (glyphW + 1) * scale;
+  }
+}
+
 function createFrameTexture(): THREE.CanvasTexture {
   const size = 16;
   const canvas = document.createElement('canvas');
@@ -126,6 +225,7 @@ function createFrameTexture(): THREE.CanvasTexture {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    ctx.imageSmoothingEnabled = false;
     const rng = mulberry32(88421);
     ctx.fillStyle = '#d4d4d8';
     ctx.fillRect(0, 0, size, size);
@@ -157,156 +257,116 @@ function createFrameTexture(): THREE.CanvasTexture {
 }
 
 function createSignFaceTexture(spec: SignSpec): THREE.CanvasTexture {
+  const boardAspect = spec.widthVoxels / SIGN_HEIGHT_VOXELS;
+  const gridWidth = Math.round(GRID_HEIGHT * boardAspect);
+  const gridHeight = GRID_HEIGHT;
+
   const canvas = document.createElement('canvas');
-  canvas.width = CANVAS_WIDTH;
-  canvas.height = CANVAS_HEIGHT;
+  canvas.width = gridWidth;
+  canvas.height = gridHeight;
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
+    ctx.imageSmoothingEnabled = false;
     const rng = mulberry32(spec.seed);
-    const boardAspect = spec.widthVoxels / SIGN_HEIGHT_VOXELS;
-    const texAspect = CANVAS_WIDTH / CANVAS_HEIGHT;
-    const xScale = texAspect / boardAspect;
 
-    // Base dark obsidian/wood plaque fill
+    // Base dark oak/obsidian plaque fill
     ctx.fillStyle = spec.boardColor;
-    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+    ctx.fillRect(0, 0, gridWidth, gridHeight);
 
-    // Subtle pixel-block wood/stone grain
-    const cellSize = 8;
-    for (let y = 0; y < CANVAS_HEIGHT; y += cellSize) {
-      if (y % 32 === 0) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
-        ctx.fillRect(0, y, CANVAS_WIDTH, 2);
-      } else if (y % 16 === 0) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
-        ctx.fillRect(0, y, CANVAS_WIDTH, 2);
+    // Classic Minecraft horizontal plank bands (8px rows) + pixel wood/stone grain
+    const plankHeight = 8;
+    for (let y = 0; y < gridHeight; y++) {
+      if (y % plankHeight === 0) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
+        ctx.fillRect(0, y, gridWidth, 1);
+      } else if (y % plankHeight === 1) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.fillRect(0, y, gridWidth, 1);
       }
-      for (let x = 0; x < CANVAS_WIDTH; x += cellSize) {
+      for (let x = 0; x < gridWidth; x++) {
         const r = rng();
-        if (r < 0.24) {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-          ctx.fillRect(x, y, cellSize, cellSize);
-        } else if (r > 0.82) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.045)';
-          ctx.fillRect(x, y, cellSize, cellSize);
+        if (r < 0.14) {
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.20)';
+          ctx.fillRect(x, y, 1, 1);
+        } else if (r > 0.91) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+          ctx.fillRect(x, y, 1, 1);
         }
       }
     }
 
-    // Subtle top/bottom bevel shading
-    const bevelGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-    bevelGrad.addColorStop(0, 'rgba(255, 255, 255, 0.09)');
-    bevelGrad.addColorStop(0.25, 'rgba(255, 255, 255, 0.0)');
-    bevelGrad.addColorStop(0.75, 'rgba(0, 0, 0, 0.0)');
-    bevelGrad.addColorStop(1, 'rgba(0, 0, 0, 0.26)');
-    ctx.fillStyle = bevelGrad;
-    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-
-    // Pixel-style double border (compensated horizontally for mesh aspect ratio)
-    const outerPadY = 6;
-    const outerThickY = 5;
-    const outerPadX = Math.round(outerPadY * xScale);
-    const outerThickX = Math.round(outerThickY * xScale);
-
-    ctx.fillStyle = spec.borderColor;
-    // Outer border: top, bottom, left, right
-    ctx.fillRect(outerPadX, outerPadY, CANVAS_WIDTH - outerPadX * 2, outerThickY);
-    ctx.fillRect(
-      outerPadX,
-      CANVAS_HEIGHT - outerPadY - outerThickY,
-      CANVAS_WIDTH - outerPadX * 2,
-      outerThickY
-    );
-    ctx.fillRect(outerPadX, outerPadY, outerThickX, CANVAS_HEIGHT - outerPadY * 2);
-    ctx.fillRect(
-      CANVAS_WIDTH - outerPadX - outerThickX,
-      outerPadY,
-      outerThickX,
-      CANVAS_HEIGHT - outerPadY * 2
-    );
-
-    // Inner hairline pixel border
-    const innerPadY = 16;
-    const innerThickY = 2;
-    const innerPadX = Math.round(innerPadY * xScale);
-    const innerThickX = Math.max(2, Math.round(innerThickY * xScale));
-
-    ctx.save();
-    ctx.globalAlpha = 0.72;
-    ctx.fillStyle = spec.borderColor;
-    ctx.fillRect(innerPadX, innerPadY, CANVAS_WIDTH - innerPadX * 2, innerThickY);
-    ctx.fillRect(
-      innerPadX,
-      CANVAS_HEIGHT - innerPadY - innerThickY,
-      CANVAS_WIDTH - innerPadX * 2,
-      innerThickY
-    );
-    ctx.fillRect(innerPadX, innerPadY, innerThickX, CANVAS_HEIGHT - innerPadY * 2);
-    ctx.fillRect(
-      CANVAS_WIDTH - innerPadX - innerThickX,
-      innerPadY,
-      innerThickX,
-      CANVAS_HEIGHT - innerPadY * 2
-    );
-
-    // 4 pixel corner rivets inside inner border
-    const rivetW = Math.round(5 * xScale);
-    const rivetH = 5;
-    const rivetOffY = innerPadY + innerThickY + 3;
-    const rivetOffX = innerPadX + innerThickX + Math.round(3 * xScale);
-    ctx.globalAlpha = 0.92;
-    ctx.fillRect(rivetOffX, rivetOffY, rivetW, rivetH);
-    ctx.fillRect(CANVAS_WIDTH - rivetOffX - rivetW, rivetOffY, rivetW, rivetH);
-    ctx.fillRect(rivetOffX, CANVAS_HEIGHT - rivetOffY - rivetH, rivetW, rivetH);
-    ctx.fillRect(
-      CANVAS_WIDTH - rivetOffX - rivetW,
-      CANVAS_HEIGHT - rivetOffY - rivetH,
-      rivetW,
-      rivetH
-    );
-    ctx.restore();
-
-    // Bold crisp monospace/blocky uppercase title with high-contrast drop shadow
-    ctx.save();
-    ctx.translate(CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 2);
-    ctx.scale(xScale, 1);
-
-    const fontStack =
-      '"Courier New", "Lucida Console", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-    let fontSize = 56;
-    ctx.font = `900 ${fontSize}px ${fontStack}`;
-    const maxTextWidth = (CANVAS_WIDTH - (innerPadX + innerThickX + 18 * xScale) * 2) / xScale;
-    const measured = ctx.measureText(spec.label).width;
-    if (measured > maxTextWidth && measured > 0) {
-      fontSize = Math.floor(fontSize * (maxTextWidth / measured));
-      ctx.font = `900 ${fontSize}px ${fontStack}`;
+    // Staggered vertical plank joints
+    const numPlanks = Math.ceil(gridHeight / plankHeight);
+    for (let row = 0; row < numPlanks; row++) {
+      const jointX = Math.floor(((row * 37 + spec.seed) % (gridWidth - 24)) + 12);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
+      ctx.fillRect(jointX, row * plankHeight, 1, plankHeight);
     }
 
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    // Crisp 1px pixel bevel on the outer edge
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.fillRect(0, 0, gridWidth, 1);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fillRect(0, gridHeight - 1, gridWidth, 1);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
+    ctx.fillRect(0, 0, 1, gridHeight);
+    ctx.fillRect(gridWidth - 1, 0, 1, gridHeight);
 
-    // Deep pixel drop shadow + dark outline for crisp legibility at any distance
-    ctx.fillStyle = '#04060a';
-    ctx.fillText(spec.label, 3.5, 4);
+    // Crisp 1px pixel border at inset 1 + 1px dark inner recessed edge at inset 2
+    ctx.fillStyle = spec.borderColor;
+    ctx.fillRect(1, 1, gridWidth - 2, 1);
+    ctx.fillRect(1, gridHeight - 2, gridWidth - 2, 1);
+    ctx.fillRect(1, 1, 1, gridHeight - 2);
+    ctx.fillRect(gridWidth - 2, 1, 1, gridHeight - 2);
 
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = '#04060a';
-    ctx.lineJoin = 'round';
-    ctx.strokeText(spec.label, 0, 0);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.fillRect(2, 2, gridWidth - 4, 1);
+    ctx.fillRect(2, gridHeight - 3, gridWidth - 4, 1);
+    ctx.fillRect(2, 2, 1, gridHeight - 4);
+    ctx.fillRect(gridWidth - 3, 2, 1, gridHeight - 4);
 
-    // Main bright foreground text
-    ctx.fillStyle = spec.textColor;
-    ctx.fillText(spec.label, 0, 0);
-    ctx.restore();
+    // 4 crisp 2x2 pixel corner rivets with highlight dot
+    const rivetCoords: readonly [number, number][] = [
+      [4, 4],
+      [gridWidth - 6, 4],
+      [4, gridHeight - 6],
+      [gridWidth - 6, gridHeight - 6],
+    ];
+    for (const [rx, ry] of rivetCoords) {
+      ctx.fillStyle = SHADOW_COLOR;
+      ctx.fillRect(rx + 1, ry + 1, 2, 2);
+      ctx.fillStyle = spec.borderColor;
+      ctx.fillRect(rx, ry, 2, 2);
+      ctx.fillStyle = spec.textColor;
+      ctx.fillRect(rx, ry, 1, 1);
+    }
+
+    // Choose largest integer pixel scale with generous margin inside the border + rivets
+    const rawTextWidth = measurePixelTextWidth(spec.label);
+    const maxW = gridWidth - 14;
+    const maxH = gridHeight - 12;
+    let scale = 1;
+    for (let s = 3; s >= 1; s--) {
+      if (rawTextWidth * s + s <= maxW && GLYPH_HEIGHT * s + s <= maxH) {
+        scale = s;
+        break;
+      }
+    }
+
+    const textX = Math.floor((gridWidth - (rawTextWidth * scale + scale)) / 2);
+    const textY = Math.floor((gridHeight - (GLYPH_HEIGHT * scale + scale)) / 2);
+
+    // Classic Minecraft 1px-grid dark drop shadow (x + scale, y + scale) then crisp foreground
+    drawPixelTextPass(ctx, spec.label, textX + scale, textY + scale, scale, SHADOW_COLOR);
+    drawPixelTextPass(ctx, spec.label, textX, textY, scale, spec.textColor);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 4;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
