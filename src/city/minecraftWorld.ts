@@ -1201,6 +1201,121 @@ const MC_OCEAN_FRAGMENT = /* glsl */ `
   }
 `;
 
+const MC_FOUNTAIN_WATER_VERTEX = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    vec4 mvPosition = vec4(position, 1.0);
+    vec3 worldNormal = normal;
+    #ifdef USE_INSTANCING
+      mvPosition = instanceMatrix * mvPosition;
+      worldNormal = mat3(instanceMatrix) * worldNormal;
+    #endif
+    vec4 worldPos = modelMatrix * mvPosition;
+    vWorldPos = worldPos.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * worldNormal);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const MC_FOUNTAIN_WATER_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform sampler2D uWaterTex;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uDeepColor;
+  uniform vec3 uShallowColor;
+
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  varying vec2 vUv;
+
+  void main() {
+    vec3 viewVec = cameraPosition - vWorldPos;
+    float camDist = length(viewVec);
+    vec3 V = viewVec / max(camDist, 0.0001);
+
+    vec3 baseN = normalize(vWorldNormal);
+    bool isTop = abs(baseN.y) > 0.5;
+
+    vec3 N;
+    vec3 waterBase;
+
+    if (isTop) {
+      float ySign = baseN.y >= 0.0 ? 1.0 : -1.0;
+      vec2 p = vWorldPos.xz;
+
+      // Gentle animated rippling wave normal matching the ocean shader
+      float p1 = p.x * 5.2 + p.y * 3.6 - uTime * 2.35;
+      float p2 = -p.x * 4.4 + p.y * 6.1 + uTime * 1.95;
+      float p3 = p.x * 2.8 - p.y * 7.2 - uTime * 2.80;
+
+      float c1 = cos(p1) * 0.048;
+      float c2 = cos(p2) * 0.038;
+      float c3 = cos(p3) * 0.026;
+
+      float dHdx = (5.2 * c1 - 4.4 * c2 + 2.8 * c3) * 0.35;
+      float dHdz = (3.6 * c1 + 6.1 * c2 - 7.2 * c3) * 0.35;
+      N = normalize(vec3(-dHdx, ySign, -dHdz));
+
+      vec2 waterUv = vUv + vec2(uTime * 0.08, uTime * 0.05) + N.xz * 0.14;
+      vec3 texSample = texture2D(uWaterTex, waterUv).rgb;
+      float texDetail = clamp(dot(texSample, vec3(0.30, 0.59, 0.11)) * 1.55, 0.62, 1.42);
+
+      vec3 depthCol = mix(uDeepColor, uShallowColor, 0.74);
+      float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.20, 1.2);
+      waterBase = mix(depthCol * texDetail, texSample * moodLuma, 0.34);
+    } else {
+      // Vertical waterfall sides: downward-cascading animated UV flow + white-cyan streaks
+      float flowV = vUv.y + uTime * 0.95;
+      float sideWave1 = sin(vUv.x * 12.56637 + flowV * 9.42477);
+      float sideWave2 = cos(vUv.x * 18.84955 - flowV * 12.56637 + (vWorldPos.x + vWorldPos.z) * 4.0);
+
+      vec3 safeSideN = isTop ? vec3(0.0, 0.0, 1.0) : baseN;
+      vec3 tangentX = normalize(cross(vec3(0.0, 1.0, 0.0), safeSideN));
+      N = normalize(baseN + tangentX * (sideWave1 * 0.10 + sideWave2 * 0.06) + vec3(0.0, sideWave2 * 0.08, 0.0));
+
+      vec2 waterUv = vec2(vUv.x + sideWave1 * 0.025, flowV);
+      vec3 texSample = texture2D(uWaterTex, waterUv).rgb;
+      float texDetail = clamp(dot(texSample, vec3(0.30, 0.59, 0.11)) * 1.55, 0.65, 1.45);
+
+      vec3 depthCol = mix(uDeepColor, uShallowColor, 0.84);
+      float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.22, 1.2);
+      waterBase = mix(depthCol * texDetail, texSample * moodLuma, 0.36);
+
+      float streakBand = 0.5 + 0.5 * sin(vUv.x * 18.84955 + sin(flowV * 6.28318) * 1.2);
+      float streakPulse = 0.5 + 0.5 * sin(flowV * 12.56637 + vUv.x * 6.28318);
+      float cascadeStreak = smoothstep(0.58, 0.96, streakBand * 0.68 + streakPulse * 0.32);
+      vec3 cascadeCol = mix(vec3(0.74, 0.97, 1.0), uSkyHorizon, 0.28);
+      waterBase = mix(waterBase, cascadeCol, cascadeStreak * 0.42);
+    }
+
+    // Schlick Fresnel sky reflection
+    float NdotV = clamp(dot(N, V), 0.0, 1.0);
+    float fresnel = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 5.0);
+    vec3 reflectDir = reflect(-V, N);
+    float skyMix = clamp(reflectDir.y * 0.85 + 0.12, 0.0001, 1.0);
+    vec3 skyRefl = mix(uSkyHorizon, uSkyTop, pow(skyMix, 0.65));
+    float reflWeight = clamp((isTop ? 0.14 : 0.10) + fresnel * (isTop ? 0.70 : 0.55), 0.0, 0.84);
+    vec3 col = mix(waterBase, skyRefl, reflWeight);
+
+    // Sun / Moon specular glints
+    vec3 sunDir = normalize(uSunDir);
+    float specAlign = max(dot(reflectDir, sunDir), 0.0001);
+    float specSharp = pow(specAlign, 64.0) * 1.45;
+    float specSoft = pow(specAlign, 16.0) * 0.20;
+    col += uSunColor * (specSharp + specSoft) * (0.35 + 0.65 * fresnel);
+
+    gl_FragColor = vec4(col, 0.86);
+    #include <colorspace_fragment>
+  }
+`;
+
 function attachLeafWindSway(
   mat: THREE.MeshLambertMaterial,
   windTimeUniform: { value: number }
@@ -1266,6 +1381,51 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   attachLeafWindSway(oakLeavesMat, uWindTime);
   attachLeafWindSway(cherryLeavesMat, uWindTime);
 
+  // ---- BSL / Complementary Shader Lighting Rig Palette + Shared Water Uniforms ----
+  const initPalette = MOOD_PALETTES.day;
+  const skyColor = new THREE.Color(initPalette.skyHex);
+  const skyZenith = new THREE.Color(initPalette.skyZenithHex);
+  const skyHorizon = new THREE.Color(initPalette.skyHorizonHex);
+  const fogColor = new THREE.Color(initPalette.fogHex);
+  const sunGlowColor = new THREE.Color(initPalette.sunGlowHex);
+  const oceanSunColor = new THREE.Color(initPalette.sunColorHex);
+  const oceanDeepColor = new THREE.Color(initPalette.waterDeepHex);
+  const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
+  const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
+  let currentLanternIntensity = initPalette.lanternIntensity;
+
+  const oceanUniforms = {
+    uTime: { value: 0 },
+    uWaterTex: { value: textures.water },
+    uSunDir: { value: currentOrbDir.clone() },
+    uSunColor: { value: oceanSunColor },
+    uSkyTop: { value: skyZenith },
+    uSkyHorizon: { value: skyHorizon },
+    uDeepColor: { value: oceanDeepColor },
+    uShallowColor: { value: oceanShallowColor },
+    uIslandRadius: { value: 15.6 },
+  };
+
+  const fountainWaterMat = trackMat(
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: oceanUniforms.uTime,
+        uWaterTex: oceanUniforms.uWaterTex,
+        uSunDir: oceanUniforms.uSunDir,
+        uSunColor: oceanUniforms.uSunColor,
+        uSkyTop: oceanUniforms.uSkyTop,
+        uSkyHorizon: oceanUniforms.uSkyHorizon,
+        uDeepColor: oceanUniforms.uDeepColor,
+        uShallowColor: oceanUniforms.uShallowColor,
+      },
+      vertexShader: MC_FOUNTAIN_WATER_VERTEX,
+      fragmentShader: MC_FOUNTAIN_WATER_FRAGMENT,
+      transparent: true,
+      depthWrite: true,
+      fog: false,
+    })
+  );
+
   const blockMaterials: Record<BlockType, THREE.Material | THREE.Material[]> = {
     grass: [grassSideMat, grassSideMat, grassTopMat, dirtMat, grassSideMat, grassSideMat],
     dirt: dirtMat,
@@ -1291,37 +1451,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       })
     ),
     glowstone: glowstoneMat,
-    water: trackMat(
-      new THREE.MeshLambertMaterial({
-        map: (() => {
-          const tex = textures.water.clone();
-          tex.wrapS = THREE.RepeatWrapping;
-          tex.wrapT = THREE.RepeatWrapping;
-          tex.repeat.set(1, 1);
-          tex.needsUpdate = true;
-          return tex;
-        })(),
-        emissive: new THREE.Color(0x1b6ca8),
-        emissiveIntensity: 0.22,
-        transparent: true,
-        opacity: 0.86,
-      })
-    ),
+    water: fountainWaterMat,
   };
-  const fountainWaterTex = (blockMaterials.water as THREE.MeshLambertMaterial).map as THREE.CanvasTexture;
-
-  // ---- BSL / Complementary Shader Lighting Rig + Atmospheric Sky Dome ----
-  const initPalette = MOOD_PALETTES.day;
-  const skyColor = new THREE.Color(initPalette.skyHex);
-  const skyZenith = new THREE.Color(initPalette.skyZenithHex);
-  const skyHorizon = new THREE.Color(initPalette.skyHorizonHex);
-  const fogColor = new THREE.Color(initPalette.fogHex);
-  const sunGlowColor = new THREE.Color(initPalette.sunGlowHex);
-  const oceanSunColor = new THREE.Color(initPalette.sunColorHex);
-  const oceanDeepColor = new THREE.Color(initPalette.waterDeepHex);
-  const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
-  const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
-  let currentLanternIntensity = initPalette.lanternIntensity;
 
   scene.background = skyColor;
   const fog = new THREE.Fog(fogColor.getHex(), 85, 220);
@@ -1561,17 +1692,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   // ---- BSL / Complementary Shader Ocean (Subdivided PlaneGeometry + Custom ShaderMaterial) ----
   const oceanGeo = trackGeo(new THREE.PlaneGeometry(240, 240, 72, 72));
   oceanGeo.rotateX(-Math.PI / 2);
-  const oceanUniforms = {
-    uTime: { value: 0 },
-    uWaterTex: { value: textures.water },
-    uSunDir: { value: currentOrbDir.clone() },
-    uSunColor: { value: oceanSunColor },
-    uSkyTop: { value: skyZenith },
-    uSkyHorizon: { value: skyHorizon },
-    uDeepColor: { value: oceanDeepColor },
-    uShallowColor: { value: oceanShallowColor },
-    uIslandRadius: { value: 15.6 },
-  };
   const oceanMat = trackMat(
     new THREE.ShaderMaterial({
       uniforms: oceanUniforms,
@@ -1587,9 +1707,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   oceanMesh.receiveShadow = false;
   oceanMesh.raycast = () => {};
   root.add(oceanMesh);
-
-  let lastWaterVersion = textures.water.version;
-  let lastWaterSource = textures.water.source;
 
   // ---- Cardinal Fountain Splash Droplet Pool (16 crisp blue-white cubes, 4 per fountain) ----
   const FOUNTAIN_CENTERS: ReadonlyArray<readonly [number, number]> = [
@@ -2561,13 +2678,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     _targetPos: THREE.Vector3,
     reducedMotion: boolean
   ): void => {
-    if (textures.water.version !== lastWaterVersion || textures.water.source !== lastWaterSource) {
-      lastWaterVersion = textures.water.version;
-      lastWaterSource = textures.water.source;
-      fountainWaterTex.source = textures.water.source;
-      fountainWaterTex.needsUpdate = true;
-    }
-
     const p = MOOD_PALETTES[mode];
     const alpha = reducedMotion ? 1 : 1 - Math.exp(-3.6 * Math.min(dt, 0.1));
 
@@ -2647,7 +2757,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
       oceanUniforms.uTime.value = elapsed;
       uWindTime.value = elapsed;
-      fountainWaterTex.offset.y = -(elapsed * 0.95) % 1;
 
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
       beaconStarMat.color.copy(starColorLow).lerp(starColorHigh, pulse);
@@ -2734,7 +2843,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     for (const m of materialsToDispose) {
       m.dispose();
     }
-    fountainWaterTex.dispose();
     for (const tex of Object.values(textures) as THREE.CanvasTexture[]) {
       tex.dispose();
     }
