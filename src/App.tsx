@@ -117,10 +117,16 @@ const TIME_LABELS: Record<TimeOfDayMode, string> = {
 
 const PhoenixCrestSvg: React.FC = () => (
   <img
-    src={`${import.meta.env.BASE_URL}icons/icon-192.png?v=2`}
+    src={`${import.meta.env.BASE_URL}icons/icon-512.png?v=2`}
     alt=""
     aria-hidden="true"
-    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+    style={{
+      width: '100%',
+      height: '100%',
+      objectFit: 'cover',
+      transform: 'scale(1.18)',
+      display: 'block',
+    }}
   />
 );
 

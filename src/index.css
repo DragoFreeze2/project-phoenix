@@ -461,11 +461,11 @@ button {
   min-height: 44px;
   padding: 4px 10px 4px 6px;
   border-radius: var(--rad-pill);
-  background: rgba(11, 14, 22, 0.94);
+  background: #0d111a;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
   color: var(--ink-primary);
   transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
 }
@@ -480,11 +480,11 @@ button {
 }
 
 .hud-brand-crest {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--rad-pill);
-  background: var(--bg-elevated);
-  border: 1px solid var(--accent-phoenix-border);
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #171612;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: inline-flex;
   align-items: center;
   justify-content: center;
