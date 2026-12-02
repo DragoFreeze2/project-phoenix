@@ -91,7 +91,11 @@ function getCameraFov(width: number, height: number): number {
   return aspect < 0.85 ? 48 : 42;
 }
 
-function getOverviewFrame(width: number, height: number): { pos: THREE.Vector3; dist: number; fov: number } {
+function getOverviewFrame(
+  width: number,
+  height: number,
+  isMinecraft = false
+): { pos: THREE.Vector3; dist: number; fov: number } {
   const aspect = width / Math.max(1, height);
   const isPortrait = aspect < 0.85;
   const fov = getCameraFov(width, height);
@@ -99,8 +103,8 @@ function getOverviewFrame(width: number, height: number): { pos: THREE.Vector3; 
   const tanHalfV = Math.tan(vFovRad * 0.5);
   const tanHalfH = tanHalfV * aspect;
 
-  const horizHalf = isPortrait ? 12.1 : 13.8;
-  const vertHalf = isPortrait ? 9.4 : 8.4;
+  const horizHalf = isMinecraft ? (isPortrait ? 15.2 : 16.8) : isPortrait ? 12.1 : 13.8;
+  const vertHalf = isMinecraft ? (isPortrait ? 11.4 : 10.2) : isPortrait ? 9.4 : 8.4;
   const distH = horizHalf / Math.max(0.12, tanHalfH);
   const distV = vertHalf / Math.max(0.12, tanHalfV);
   const dist = Math.max(distH, distV);
@@ -442,7 +446,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     const scene = new THREE.Scene();
 
-    const frame0 = getOverviewFrame(width0, height0);
+    const frame0 = getOverviewFrame(width0, height0, isMinecraft);
     const camera = new THREE.PerspectiveCamera(frame0.fov, width0 / height0, 0.5, 280);
     camera.position.copy(frame0.pos);
 
@@ -453,7 +457,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     controls.zoomToCursor = true;
     controls.target.copy(OVERVIEW_TARGET);
     controls.minDistance = 5.4;
-    controls.maxDistance = Math.max(85, frame0.dist * 1.45);
+    controls.maxDistance = Math.max(isMinecraft ? 110 : 85, frame0.dist * 1.45);
     controls.maxPolarAngle = Math.PI / 2.15;
     controls.minPolarAngle = 0.14; // Allows crisp bird's-eye top-down inspection
     controls.rotateSpeed = isNarrow0 ? 0.65 : 0.78;
@@ -705,8 +709,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const runOverviewReset = (nowMs: number) => {
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
-      const ov = getOverviewFrame(w, h);
-      controls.maxDistance = Math.max(85, ov.dist * 1.45);
+      const ov = getOverviewFrame(w, h, isMinecraft);
+      controls.maxDistance = Math.max(isMinecraft ? 110 : 85, ov.dist * 1.45);
       startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.72, null, nowMs, true);
     };
 
@@ -740,7 +744,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let fpsVelY = 0;
     let fpsYaw = 0;
     let fpsPitch = -0.05;
-    const fpsPos = new THREE.Vector3(0, 0.0, 8.6);
+    const fpsPos = new THREE.Vector3(0, 0.0, 12.2);
     const fpsAimDir = new THREE.Vector3();
     let fpsMoveFwd = 0;
     let fpsMoveRight = 0;
@@ -1139,7 +1143,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
       const narrow = w < 900;
-      const nextFrame = getOverviewFrame(w, h);
+      const nextFrame = getOverviewFrame(w, h, isMinecraft);
 
       camera.fov = nextFrame.fov;
       camera.aspect = w / h;
@@ -1151,7 +1155,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       camera.updateProjectionMatrix();
 
       controls.rotateSpeed = narrow ? 0.65 : 0.78;
-      controls.maxDistance = Math.max(85, nextFrame.dist * 1.45);
+      controls.maxDistance = Math.max(isMinecraft ? 110 : 85, nextFrame.dist * 1.45);
       renderer.setPixelRatio(dprCap(narrow));
       renderer.setSize(w, h);
       if (composer && bloomPass) {
@@ -1230,7 +1234,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           camera.near = 0.08;
           camera.updateProjectionMatrix();
           domeEnabledUniform.value = 0.0;
-          fpsPos.set(0, 0.0, 8.6);
+          fpsPos.set(0, 0.0, 12.2);
           fpsVelY = 0;
           fpsGrounded = true;
           fpsFlyMode = false;
@@ -1418,17 +1422,20 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           if (sel) {
             const spec = BUILDING_LAYOUT.find((b) => b.id === sel);
             if (spec) {
-              const targetVec = new THREE.Vector3(spec.pos[0], spec.pos[1] + spec.focusTargetY, spec.pos[2]);
+              const bx = mcWorld ? buildingGroups[spec.id].position.x : spec.pos[0];
+              const bz = mcWorld ? buildingGroups[spec.id].position.z : spec.pos[2];
+              const fScale = mcWorld ? 1.25 : 1;
+              const targetVec = new THREE.Vector3(bx, spec.pos[1] + spec.focusTargetY, bz);
               const camVec = new THREE.Vector3(
-                spec.pos[0] + spec.focusOffset[0],
-                spec.pos[1] + spec.focusOffset[1],
-                spec.pos[2] + spec.focusOffset[2]
+                bx + spec.focusOffset[0] * fScale,
+                spec.pos[1] + spec.focusOffset[1] * fScale,
+                bz + spec.focusOffset[2] * fScale
               );
               startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
             }
           } else {
-            const ov = getOverviewFrame(width, height);
-            controls.maxDistance = Math.max(85, ov.dist * 1.45);
+            const ov = getOverviewFrame(width, height, isMinecraft);
+            controls.maxDistance = Math.max(isMinecraft ? 110 : 85, ov.dist * 1.45);
             startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now, true);
           }
         }
@@ -1686,7 +1693,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           continue;
         }
 
-        tempVec.set(spec.pos[0], spec.pos[1] + spec.labelHeight, spec.pos[2]);
+        const bx = mcWorld ? buildingGroups[spec.id].position.x : spec.pos[0];
+        const bz = mcWorld ? buildingGroups[spec.id].position.z : spec.pos[2];
+        tempVec.set(bx, spec.pos[1] + spec.labelHeight + (mcWorld ? 1.4 : 0), bz);
         const camDist = camera.position.distanceTo(tempVec);
         tempVec.project(camera);
 
