@@ -129,18 +129,22 @@ function disposeSceneResources(scene: THREE.Scene): void {
   });
 }
 
+const patchedDomeMaterials = new WeakSet<THREE.Material>();
+
 /**
- * Attaches a 4x4 Bayer screen-door dither fade to opaque building materials without
- * mutating `transparent` or `depthWrite` (eliminates multi-mesh / InstancedMesh x-ray flicker).
- * Returns false for additive/particle materials so they can continue using simple opacity fade.
+ * Attaches a GPU per-pixel 4x4 Bayer screen-door dither fade inside an invisible
+ * camera-centered dome (`smoothstep(1.35, 4.4, length(mvPosition.xyz))`).
+ * Works identically for regular Mesh and InstancedMesh on WebGL1/WebGL2 with zero
+ * CPU cost and without mutating `transparent` or `depthWrite` (zero z-sorting glitches).
  */
-function attachDitherFade(mat: THREE.Material, uFade: { value: number }): boolean {
+function attachCameraDomeFade(mat: THREE.Material): void {
+  if (patchedDomeMaterials.has(mat)) return;
   if (
     mat.blending === THREE.AdditiveBlending ||
     mat instanceof THREE.PointsMaterial ||
     mat instanceof THREE.SpriteMaterial
   ) {
-    return false;
+    return;
   }
   if (
     !(
@@ -150,8 +154,12 @@ function attachDitherFade(mat: THREE.Material, uFade: { value: number }): boolea
       mat instanceof THREE.MeshBasicMaterial
     )
   ) {
-    return false;
+    return;
   }
+  if (mat.fog === false) {
+    return;
+  }
+  patchedDomeMaterials.add(mat);
 
   const prevCacheKey =
     mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
@@ -159,7 +167,7 @@ function attachDitherFade(mat: THREE.Material, uFade: { value: number }): boolea
       : null;
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return base ? `${base}|phoenix-dither-fade-v1` : 'phoenix-dither-fade-v1';
+    return base ? `${base}|phoenix-cam-dome-v1` : 'phoenix-cam-dome-v1';
   };
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
@@ -167,12 +175,33 @@ function attachDitherFade(mat: THREE.Material, uFade: { value: number }): boolea
     if (prevOnBeforeCompile) {
       prevOnBeforeCompile.call(mat, shader, renderer);
     }
-    shader.uniforms.uPhoenixFade = uFade;
+    if (!shader.vertexShader.includes('#include <project_vertex>')) {
+      return;
+    }
+    const vMainRe = /void\s+main\s*\(\s*\)\s*\{/;
+    const fMainRe = /void\s+main\s*\(\s*\)\s*\{/;
+    if (!vMainRe.test(shader.vertexShader) || !fMainRe.test(shader.fragmentShader)) {
+      return;
+    }
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        vMainRe,
+        `varying float vPhoenixCamDist;
+void main() {`
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+vPhoenixCamDist = length(mvPosition.xyz);`
+      );
+
     shader.fragmentShader = shader.fragmentShader.replace(
-      /void\s+main\s*\(\s*\)\s*\{/,
-      `uniform float uPhoenixFade;
+      fMainRe,
+      `varying float vPhoenixCamDist;
 void main() {
-  if (uPhoenixFade < 0.995) {
+  float phoenixFade = smoothstep(1.35, 4.4, vPhoenixCamDist);
+  if (phoenixFade < 0.995) {
     vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
     int idx = int(p.x) + int(p.y) * 4;
     float thresh = 0.0;
@@ -180,12 +209,10 @@ void main() {
     else if (idx == 4) thresh = 0.8125; else if (idx == 5) thresh = 0.3125; else if (idx == 6) thresh = 0.9375; else if (idx == 7) thresh = 0.4375;
     else if (idx == 8) thresh = 0.25; else if (idx == 9) thresh = 0.75; else if (idx == 10) thresh = 0.125; else if (idx == 11) thresh = 0.625;
     else if (idx == 12) thresh = 1.0; else if (idx == 13) thresh = 0.5; else if (idx == 14) thresh = 0.875; else thresh = 0.375;
-    if (uPhoenixFade < thresh) discard;
+    if (phoenixFade < thresh) discard;
   }`
     );
   };
-
-  return true;
 }
 
 /** Deterministic PRNG for Phoenix ember seeds */
@@ -394,162 +421,6 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
     };
 
-    // ---- Per-Building Occlusion & Proximity Fade Metadata (built ONCE at init) ----
-    interface BuildingFadeMaterial {
-      mat: THREE.Material;
-      origOpacity: number;
-      usesDither: boolean;
-    }
-
-    interface BuildingFadeEntry {
-      id: BuildingId;
-      localBox: THREE.Box3;
-      outerLocalBox: THREE.Box3;
-      invMatrixWorld: THREE.Matrix4;
-      worldCenter: THREE.Vector3;
-      worldRadius: number;
-      uFade: { value: number };
-      materials: BuildingFadeMaterial[];
-      currentFade: number;
-      appliedFade: number;
-      isFaded: boolean;
-    }
-
-    const buildingFadeEntries: BuildingFadeEntry[] = [];
-    const buildingFadeMap: Record<BuildingId, number> = {
-      townhall: 1,
-      masjid: 1,
-      gym: 1,
-      restaurant: 1,
-      dojo: 1,
-    };
-
-    {
-      const claimedByOtherBuilding = new Set<THREE.Material>();
-      const buildingGroupSet = new Set<THREE.Object3D>(Object.values(buildingGroups));
-      const isInsideAnyBuilding = (obj: THREE.Object3D): boolean => {
-        let cur: THREE.Object3D | null = obj;
-        while (cur) {
-          if (buildingGroupSet.has(cur)) return true;
-          cur = cur.parent;
-        }
-        return false;
-      };
-      // Protect shared terrain/island/prop materials from being mutated by any building's fade shader
-      scene.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh) || isInsideAnyBuilding(obj)) return;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) {
-          if (m) claimedByOtherBuilding.add(m);
-        }
-      });
-
-      const tmpWorldBox = new THREE.Box3();
-      const tmpSphere = new THREE.Sphere();
-
-      for (const spec of BUILDING_LAYOUT) {
-        const id = spec.id;
-        const group = buildingGroups[id];
-        const ringMesh = mcWorld ? mcWorld.selectionRings[id] : null;
-        const ringMat = landmarks ? landmarks.selectionRings[id] : null;
-        const clonedForThisBuilding = new Map<THREE.Material, THREE.Material>();
-        const seenInThisBuilding = new Set<THREE.Material>();
-        const uFade = { value: 1.0 };
-        const materials: BuildingFadeMaterial[] = [];
-
-        const savedPosX = group.position.x;
-        const savedPosY = group.position.y;
-        const savedPosZ = group.position.z;
-        const savedRotY = group.rotation.y;
-        group.position.set(0, 0, 0);
-        group.rotation.y = 0;
-        group.updateMatrixWorld(true);
-
-        const localBox = new THREE.Box3();
-        group.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          if (ringMesh && obj === ringMesh) return;
-          if (Array.isArray(obj.material)) {
-            if (ringMat && obj.material.includes(ringMat)) return;
-            for (let i = 0; i < obj.material.length; i++) {
-              const m = obj.material[i];
-              let targetMat = m;
-              if (claimedByOtherBuilding.has(m)) {
-                const cloned = clonedForThisBuilding.get(m) ?? m.clone();
-                clonedForThisBuilding.set(m, cloned);
-                obj.material[i] = cloned;
-                targetMat = cloned;
-              }
-              if (!seenInThisBuilding.has(targetMat)) {
-                seenInThisBuilding.add(targetMat);
-                materials.push({
-                  mat: targetMat,
-                  origOpacity: targetMat.opacity,
-                  usesDither: attachDitherFade(targetMat, uFade),
-                });
-              }
-            }
-          } else if (obj.material && obj.material !== ringMat) {
-            const m = obj.material;
-            let targetMat = m;
-            if (claimedByOtherBuilding.has(m)) {
-              const cloned = clonedForThisBuilding.get(m) ?? m.clone();
-              clonedForThisBuilding.set(m, cloned);
-              obj.material = cloned;
-              targetMat = cloned;
-            }
-            if (!seenInThisBuilding.has(targetMat)) {
-              seenInThisBuilding.add(targetMat);
-              materials.push({
-                mat: targetMat,
-                origOpacity: targetMat.opacity,
-                usesDither: attachDitherFade(targetMat, uFade),
-              });
-            }
-          } else {
-            return;
-          }
-          localBox.expandByObject(obj);
-        });
-
-        if (landmarks) {
-          for (let wi = 0; wi < landmarks.windowMats[id].length; wi++) {
-            const wm = landmarks.windowMats[id][wi];
-            const cloned = clonedForThisBuilding.get(wm);
-            if (cloned instanceof THREE.MeshStandardMaterial) {
-              landmarks.windowMats[id][wi] = cloned;
-            }
-          }
-        }
-
-        for (const m of seenInThisBuilding) {
-          claimedByOtherBuilding.add(m);
-        }
-
-        group.position.set(savedPosX, savedPosY, savedPosZ);
-        group.rotation.y = savedRotY;
-        group.updateMatrixWorld(true);
-
-        const invMatrixWorld = group.matrixWorld.clone().invert();
-        tmpWorldBox.copy(localBox).applyMatrix4(group.matrixWorld);
-        tmpWorldBox.getBoundingSphere(tmpSphere);
-
-        buildingFadeEntries.push({
-          id,
-          localBox,
-          outerLocalBox: localBox.clone().expandByScalar(0.85),
-          invMatrixWorld,
-          worldCenter: tmpSphere.center.clone(),
-          worldRadius: tmpSphere.radius,
-          uFade,
-          materials,
-          currentFade: 1,
-          appliedFade: 1,
-          isFaded: false,
-        });
-      }
-    }
-
     // ---- Physically-Ordered Atmosphere, Starfield & Procedural Sky PMREM (Citadel Mode; Minecraft manages its own sky/sun/moon/fog) ----
     const initialMood = resolveMood(timeModeRef.current, solarPhaseRef.current);
     const atmosphere = landmarks
@@ -564,6 +435,58 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     // ---- 3-Tier Erbil Citadel Oasis World, GLSL Reflective Sea/Canal, Zagros Mountains & Instanced Nature ----
     const environment = atmosphere ? createCitadelEnvironment(scene, atmosphere.current) : null;
+
+    // ---- Universal Camera-Dome Per-Pixel Bayer Dither Fade (applied once to entire scene) ----
+    {
+      const skipMeshes = new Set<THREE.Object3D>();
+      const skipMaterials = new Set<THREE.Material>();
+      for (const spec of BUILDING_LAYOUT) {
+        if (mcWorld) {
+          const ring = mcWorld.selectionRings[spec.id];
+          if (ring) {
+            skipMeshes.add(ring);
+            const rm = ring.material;
+            if (Array.isArray(rm)) {
+              for (let i = 0; i < rm.length; i++) skipMaterials.add(rm[i]);
+            } else if (rm) {
+              skipMaterials.add(rm);
+            }
+          }
+        }
+        if (landmarks) {
+          skipMaterials.add(landmarks.selectionRings[spec.id]);
+        }
+      }
+
+      const SKIP_NAME_RE = /(sky|water|ocean|cloud|sun|moon|star|ring)/i;
+      const isSkippedObject = (obj: THREE.Object3D): boolean => {
+        if (skipMeshes.has(obj)) return true;
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (cur.name && SKIP_NAME_RE.test(cur.name)) return true;
+          cur = cur.parent;
+        }
+        return false;
+      };
+
+      scene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        if (isSkippedObject(obj)) return;
+        const isFlatPlazaDisk =
+          obj.geometry instanceof THREE.CylinderGeometry &&
+          (obj.geometry.parameters?.radiusTop ?? 0) >= 11 &&
+          (obj.geometry.parameters?.height ?? 1) <= 0.35;
+        if (obj.geometry instanceof THREE.PlaneGeometry || isFlatPlazaDisk) return;
+
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          const mat = mats[i];
+          if (mat && !skipMaterials.has(mat)) {
+            attachCameraDomeFade(mat);
+          }
+        }
+      });
+    }
 
     // ---- Warm Architectural Local Accent Lights & Embers (Citadel Mode) ----
     let phoenixLight: THREE.PointLight | null = null;
@@ -943,6 +866,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       h: number;
       visible: boolean;
       depth: number;
+      camDist: number;
     }> = [];
 
     const ringOpacities: Record<BuildingId, number> = {
@@ -952,20 +876,6 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       restaurant: 0,
       dojo: 0,
     };
-
-    // Pre-allocated scratch math objects for 60fps zero-GC occlusion & proximity checks
-    const _occSeg = new THREE.Vector3();
-    const _occToObj = new THREE.Vector3();
-    const _occClosest = new THREE.Vector3();
-    const _occLocalCam = new THREE.Vector3();
-    const _occLocalStart = new THREE.Vector3();
-    const _occLocalEnd = new THREE.Vector3();
-    const _occHitIn = new THREE.Vector3();
-    const _occHitOut = new THREE.Vector3();
-    const _occMid = new THREE.Vector3();
-    const _occRayFwd = new THREE.Ray();
-    const _occRayBack = new THREE.Ray();
-    let anyBuildingFading = false;
 
     const tick = (now: number) => {
       if (!isRunning) return;
@@ -991,8 +901,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         targetMood !== prevMood ||
         resetSigRef.current !== prevResetSig ||
         hasNewCmd ||
-        pressedKeys.size > 0 ||
-        anyBuildingFading;
+        pressedKeys.size > 0;
       const throttleMs = isNarrow ? 280 : 65;
       if (overlayOpen && !stateChanged && now - lastRenderNow < throttleMs) {
         return;
@@ -1264,118 +1173,6 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         camera.position.y = MIN_CAM_Y;
       }
 
-      // ---- Camera-Occlusion & Close-Proximity Building + Foliage Fading (Zero-Allocation 60fps) ----
-      _occSeg.copy(controls.target).sub(camera.position);
-      const occSegLenSq = _occSeg.lengthSq();
-      const occSegLen = occSegLenSq > 1e-6 ? Math.sqrt(occSegLenSq) : 0;
-      const fadeLerp = reducedMotion ? 1 : Math.min(1, dt * 10);
-      anyBuildingFading = false;
-
-      for (let bi = 0; bi < buildingFadeEntries.length; bi++) {
-        const b = buildingFadeEntries[bi];
-        let targetFade = 1.0;
-
-        // Condition A — Blocking line of sight only when zoomed in (camera.position -> controls.target)
-        if (b.id !== sel && occSegLen > 0.85 && occSegLen < 17) {
-          _occToObj.copy(b.worldCenter).sub(camera.position);
-          const distCamToObj = _occToObj.length();
-          const tProj = _occToObj.dot(_occSeg) / occSegLenSq;
-          if (tProj > 0 && tProj < 0.88 && distCamToObj < occSegLen - 0.8) {
-            _occClosest.copy(camera.position).addScaledVector(_occSeg, tProj);
-            const perpDist = _occClosest.distanceTo(b.worldCenter);
-            if (perpDist < b.worldRadius * 1.15 + 0.9) {
-              _occLocalStart.copy(camera.position).applyMatrix4(b.invMatrixWorld);
-              _occLocalEnd.copy(controls.target).applyMatrix4(b.invMatrixWorld);
-              _occRayFwd.origin.copy(_occLocalStart);
-              _occRayFwd.direction.copy(_occLocalEnd).sub(_occLocalStart).divideScalar(occSegLen);
-
-              if (_occRayFwd.intersectBox(b.outerLocalBox, _occHitIn)) {
-                const tIn = _occLocalStart.distanceTo(_occHitIn);
-                if (tIn < occSegLen * 0.9) {
-                  _occRayBack.origin.copy(_occLocalEnd);
-                  _occRayBack.direction.copy(_occRayFwd.direction).negate();
-                  const hasOut = _occRayBack.intersectBox(b.outerLocalBox, _occHitOut);
-                  const tOutFromStart = hasOut
-                    ? Math.max(tIn, occSegLen - _occLocalEnd.distanceTo(_occHitOut))
-                    : occSegLen * 0.9;
-                  const tMid = Math.min(occSegLen * 0.9, 0.5 * (tIn + Math.min(occSegLen, tOutFromStart)));
-                  _occMid.copy(_occLocalStart).addScaledVector(_occRayFwd.direction, tMid);
-                  const distSegToBox = b.localBox.distanceToPoint(_occMid);
-                  if (distSegToBox < 0.85) {
-                    const u = Math.max(0, Math.min(1, (distSegToBox - 0.25) / (0.85 - 0.25)));
-                    const smoothU = u * u * (3 - 2 * u);
-                    const fadeA = 0.22 + smoothU * (1.0 - 0.22);
-                    if (fadeA < targetFade) targetFade = fadeA;
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        // Condition B — Camera too close / clipping into building bounding box
-        _occLocalCam.copy(camera.position).applyMatrix4(b.invMatrixWorld);
-        const distToBox = b.localBox.distanceToPoint(_occLocalCam);
-        if (distToBox < 2.2) {
-          let fadeB: number;
-          if (distToBox < 0.25) {
-            fadeB = 0.0;
-          } else {
-            const u = Math.max(0, Math.min(1, (distToBox - 0.25) / (2.2 - 0.25)));
-            const smoothU = u * u * (3 - 2 * u);
-            fadeB = 0.22 + smoothU * (1.0 - 0.22);
-          }
-          if (fadeB < targetFade) targetFade = fadeB;
-        }
-
-        let nextFade = b.currentFade + (targetFade - b.currentFade) * fadeLerp;
-        if (Math.abs(targetFade - nextFade) < 0.002) nextFade = targetFade;
-        if (Math.abs(nextFade - targetFade) > 0.002) {
-          anyBuildingFading = true;
-        }
-        b.currentFade = nextFade;
-        buildingFadeMap[b.id] = nextFade;
-
-        if (nextFade < 0.995) {
-          if (!b.isFaded || Math.abs(nextFade - b.appliedFade) > 0.001) {
-            b.isFaded = true;
-            b.appliedFade = nextFade;
-            b.uFade.value = nextFade;
-            for (let mi = 0; mi < b.materials.length; mi++) {
-              const entry = b.materials[mi];
-              if (!entry.usesDither) {
-                entry.mat.opacity = entry.origOpacity * nextFade;
-              }
-            }
-            if (b.id === 'dojo' && landmarks) {
-              (landmarks.animated.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9 * nextFade;
-            }
-          }
-        } else if (b.isFaded) {
-          b.isFaded = false;
-          b.appliedFade = 1.0;
-          b.uFade.value = 1.0;
-          for (let mi = 0; mi < b.materials.length; mi++) {
-            const entry = b.materials[mi];
-            if (!entry.usesDither) {
-              entry.mat.opacity = entry.origOpacity;
-            }
-          }
-          if (b.id === 'dojo' && landmarks) {
-            (landmarks.animated.sakuraPetals.material as THREE.PointsMaterial).opacity = 0.9;
-          }
-        }
-      }
-
-      if (landmarks && buildingFadeMap.restaurant < 0.995) {
-        for (let si = 0; si < landmarks.animated.smokeSprites.length; si++) {
-          (landmarks.animated.smokeSprites[si].sprite.material as THREE.SpriteMaterial).opacity *=
-            buildingFadeMap.restaurant;
-        }
-      }
-
-      environment?.updateFoliageOcclusion(camera.position, controls.target, dt, reducedMotion);
-
       // Live 60fps HUD Compass needle rotation (zero React re-renders!)
       const compassEl = compassRefRef.current?.current;
       if (compassEl) {
@@ -1417,6 +1214,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
 
         tempVec.set(spec.pos[0], spec.pos[1] + spec.labelHeight, spec.pos[2]);
+        const camDist = camera.position.distanceTo(tempVec);
         tempVec.project(camera);
 
         if (tempVec.z > 1 || tempVec.z < -1) {
@@ -1442,6 +1240,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           h: sz.h,
           visible: true,
           depth: tempVec.z,
+          camDist,
         });
       }
 
@@ -1480,9 +1279,10 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       for (const pm of projectedMarkers) {
         const dimmed = sel !== null && sel !== pm.id;
         let op = dimmed ? 0.38 : 1;
-        const bFade = buildingFadeMap[pm.id];
-        if (bFade < 0.6) {
-          op *= 0.25 + (bFade / 0.6) * 0.75;
+        if (pm.camDist < 4.0) {
+          const t = Math.max(0, Math.min(1, (pm.camDist - 1.35) / (4.0 - 1.35)));
+          const smoothT = t * t * (3 - 2 * t);
+          op *= 0.15 + smoothT * 0.85;
         }
         pm.el.style.opacity = op === 1 ? '1' : op.toFixed(2);
         pm.el.style.pointerEvents = 'auto';
