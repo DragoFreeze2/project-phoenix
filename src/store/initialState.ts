@@ -145,8 +145,8 @@ export function createDefaultSocialChannels(): SocialChannel[] {
     {
       id: 'instagram',
       name: 'Instagram',
-      handle: '',
-      url: '',
+      handle: '@esf.erbil',
+      url: 'https://www.instagram.com/esf.erbil',
       followers: 0,
       posts: 0,
       views: 0,
@@ -155,8 +155,8 @@ export function createDefaultSocialChannels(): SocialChannel[] {
     {
       id: 'tiktok',
       name: 'TikTok',
-      handle: '',
-      url: '',
+      handle: '@ember.smoke.flavor',
+      url: 'https://www.tiktok.com/@ember.smoke.flavor',
       followers: 0,
       posts: 0,
       views: 0,
@@ -165,8 +165,8 @@ export function createDefaultSocialChannels(): SocialChannel[] {
     {
       id: 'facebook',
       name: 'Facebook',
-      handle: '',
-      url: '',
+      handle: 'Ember Smoke & Flavor',
+      url: 'https://www.facebook.com/share/1AB97WTkPc/?mibextid=wwXIfr',
       followers: 0,
       posts: 0,
       views: 0,
@@ -175,8 +175,8 @@ export function createDefaultSocialChannels(): SocialChannel[] {
     {
       id: 'google_maps',
       name: 'Google Maps',
-      handle: '',
-      url: '',
+      handle: 'ESF · 32 Park, Erbil',
+      url: 'https://maps.app.goo.gl/BAbDKDu5uQqgdJ25A?g_st=ic',
       followers: 0,
       posts: 0,
       views: 0,
@@ -368,8 +368,8 @@ export function mergePhoenixState(
     return {
       ...def,
       name: typeof found.name === 'string' && found.name.trim() ? found.name : def.name,
-      handle: typeof found.handle === 'string' ? found.handle : def.handle,
-      url: typeof found.url === 'string' ? found.url : def.url,
+      handle: typeof found.handle === 'string' && found.handle.trim() ? found.handle : def.handle,
+      url: typeof found.url === 'string' && found.url.trim() ? found.url : def.url,
       followers:
         typeof found.followers === 'number' && Number.isFinite(found.followers) && found.followers >= 0
           ? found.followers
