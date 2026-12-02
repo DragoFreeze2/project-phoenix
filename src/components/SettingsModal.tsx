@@ -192,10 +192,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   }))
                 }
               >
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Recommended)</option>
-                <option value="gemini-3.5-flash">Gemini 3.5 Flash</option>
-                <option value="gemini-3-flash-preview">Gemini 3 Flash Preview</option>
-                <option value="gemini-3-pro-preview">Gemini 3 Pro Preview</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest &amp; Cheapest)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Stable)</option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
               </select>
             </label>
           </div>
