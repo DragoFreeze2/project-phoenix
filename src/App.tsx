@@ -116,16 +116,12 @@ const TIME_LABELS: Record<TimeOfDayMode, string> = {
 };
 
 const PhoenixCrestSvg: React.FC = () => (
-  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path
-      d="M12 2.5C13.6 5.2 14.5 7.4 13.7 9.9C15.8 8.7 17.5 6.8 18.6 4.4C19.3 8.2 18.2 12.1 15.6 14.6C14.8 15.4 13.8 16 12.8 16.4L12 21.5L11.2 16.4C10.2 16 9.2 15.4 8.4 14.6C5.8 12.1 4.7 8.2 5.4 4.4C6.5 6.8 8.2 8.7 10.3 9.9C9.5 7.4 10.4 5.2 12 2.5Z"
-      fill="var(--accent-phoenix)"
-    />
-    <path
-      d="M12 7.2L13.5 11.4L12 14.2L10.5 11.4L12 7.2Z"
-      fill="var(--semantic-warn)"
-    />
-  </svg>
+  <img
+    src={`${import.meta.env.BASE_URL}icons/icon-192.png?v=2`}
+    alt=""
+    aria-hidden="true"
+    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+  />
 );
 
 const PhoenixAppShell: React.FC = () => {
