@@ -1,5 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Box, Feather, Pickaxe, RotateCcw, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Box,
+  Check,
+  Eye,
+  EyeOff,
+  Feather,
+  Pickaxe,
+  RotateCcw,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { HOTBAR_BLOCKS, type EditableBlockType } from '../city/minecraftWorld';
 
 export interface MinecraftFpsHudProps {
@@ -19,6 +31,123 @@ export interface MinecraftFpsHudProps {
   editCount: number;
   hasTarget: boolean;
 }
+
+type HudControlId = 'move' | 'look' | 'actions';
+
+interface ControlPlacement {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+interface LookPlacement extends ControlPlacement {
+  visible: boolean;
+}
+
+interface HudLayout {
+  move: ControlPlacement;
+  look: LookPlacement;
+  actions: ControlPlacement;
+}
+
+interface SavedHudLayouts {
+  portrait: HudLayout;
+  landscape: HudLayout;
+}
+
+const HUD_LAYOUT_STORAGE_KEY = 'phoenix_mc_hud_layout_v1';
+const MIN_X_PCT = 8;
+const MAX_X_PCT = 92;
+const MIN_Y_PCT = 14;
+const MAX_Y_PCT = 88;
+const MIN_SCALE = 0.75;
+const MAX_SCALE = 1.35;
+const SCALE_STEP = 0.1;
+
+const DEFAULT_PORTRAIT_LAYOUT: HudLayout = {
+  move: { x: 20, y: 80, scale: 1 },
+  look: { x: 82, y: 62, scale: 1, visible: true },
+  actions: { x: 82, y: 80, scale: 1 },
+};
+
+const DEFAULT_LANDSCAPE_LAYOUT: HudLayout = {
+  move: { x: 15, y: 74, scale: 1 },
+  look: { x: 74, y: 72, scale: 1, visible: true },
+  actions: { x: 89, y: 74, scale: 1 },
+};
+
+const clampNumber = (val: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, val));
+
+const roundTwo = (val: number): number => Math.round(val * 100) / 100;
+
+const sanitizeControlPlacement = (
+  raw: unknown,
+  fallback: ControlPlacement
+): ControlPlacement => {
+  if (!raw || typeof raw !== 'object') return { ...fallback };
+  const rec = raw as Record<string, unknown>;
+  const x = typeof rec.x === 'number' && Number.isFinite(rec.x)
+    ? roundTwo(clampNumber(rec.x, MIN_X_PCT, MAX_X_PCT))
+    : fallback.x;
+  const y = typeof rec.y === 'number' && Number.isFinite(rec.y)
+    ? roundTwo(clampNumber(rec.y, MIN_Y_PCT, MAX_Y_PCT))
+    : fallback.y;
+  const scale = typeof rec.scale === 'number' && Number.isFinite(rec.scale)
+    ? roundTwo(clampNumber(rec.scale, MIN_SCALE, MAX_SCALE))
+    : fallback.scale;
+  return { x, y, scale };
+};
+
+const sanitizeHudLayout = (raw: unknown, fallback: HudLayout): HudLayout => {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      move: { ...fallback.move },
+      look: { ...fallback.look },
+      actions: { ...fallback.actions },
+    };
+  }
+  const rec = raw as Record<string, unknown>;
+  const rawLook = rec.look && typeof rec.look === 'object' ? (rec.look as Record<string, unknown>) : null;
+  const lookBase = sanitizeControlPlacement(rawLook, fallback.look);
+  const visible = rawLook && typeof rawLook.visible === 'boolean' ? rawLook.visible : fallback.look.visible;
+  return {
+    move: sanitizeControlPlacement(rec.move, fallback.move),
+    look: { ...lookBase, visible },
+    actions: sanitizeControlPlacement(rec.actions, fallback.actions),
+  };
+};
+
+const createDefaultLayouts = (): SavedHudLayouts => ({
+  portrait: sanitizeHudLayout(null, DEFAULT_PORTRAIT_LAYOUT),
+  landscape: sanitizeHudLayout(null, DEFAULT_LANDSCAPE_LAYOUT),
+});
+
+const loadHudLayouts = (): SavedHudLayouts => {
+  const defaults = createDefaultLayouts();
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(HUD_LAYOUT_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      portrait: sanitizeHudLayout(parsed.portrait, DEFAULT_PORTRAIT_LAYOUT),
+      landscape: sanitizeHudLayout(parsed.landscape, DEFAULT_LANDSCAPE_LAYOUT),
+    };
+  } catch {
+    return defaults;
+  }
+};
+
+const saveHudLayouts = (layouts: SavedHudLayouts): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(HUD_LAYOUT_STORAGE_KEY, JSON.stringify(layouts));
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+};
 
 const JOYSTICK_SIZE = 120;
 const KNOB_SIZE = 52;
@@ -63,7 +192,22 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
       ? window.matchMedia('(orientation: landscape)').matches || window.innerWidth > window.innerHeight
       : false
   );
+  const [layouts, setLayouts] = useState<SavedHudLayouts>(() => loadHudLayouts());
+  const [editHud, setEditHud] = useState(false);
+  const [selectedControl, setSelectedControl] = useState<HudControlId | null>(null);
 
+  const hudRootRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    id: HudControlId;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
+  const layoutsRef = useRef(layouts);
   const activePointerIdRef = useRef<number | null>(null);
   const knobElRef = useRef<HTMLDivElement | null>(null);
   const lookPointerIdRef = useRef<number | null>(null);
@@ -77,6 +221,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   const onAscendChangeRef = useRef(onAscendChange);
   const onDescendChangeRef = useRef(onDescendChange);
 
+  useEffect(() => {
+    layoutsRef.current = layouts;
+  }, [layouts]);
   useEffect(() => {
     onMoveInputRef.current = onMoveInput;
   }, [onMoveInput]);
@@ -132,6 +279,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   // Reset held inputs on unmount or window blur
   useEffect(() => {
     const onBlur = () => {
+      dragStateRef.current = null;
       if (activePointerIdRef.current !== null) {
         resetJoystickVisualAndInput();
         setJoystickActive(false);
@@ -154,6 +302,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('blur', onBlur);
+      dragStateRef.current = null;
       if (activePointerIdRef.current !== null) {
         resetJoystickVisualAndInput();
       }
@@ -171,12 +320,16 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     };
   }, [resetJoystickVisualAndInput, resetLookJoystickVisualAndInput]);
 
+  const orientationKey: keyof SavedHudLayouts = isLandscape ? 'landscape' : 'portrait';
+  const activeLayout = layouts[orientationKey];
+
   const updateJoystickFromClient = (baseEl: HTMLDivElement, clientX: number, clientY: number) => {
     const rect = baseEl.getBoundingClientRect();
     const cx = rect.left + rect.width * 0.5;
     const cy = rect.top + rect.height * 0.5;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
+    const scale = activeLayout.move.scale || 1;
+    const dx = (clientX - cx) / scale;
+    const dy = (clientY - cy) / scale;
     const dist = Math.hypot(dx, dy);
 
     let kx = dx;
@@ -239,8 +392,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     const rect = baseEl.getBoundingClientRect();
     const cx = rect.left + rect.width * 0.5;
     const cy = rect.top + rect.height * 0.5;
-    const dx = clientX - cx;
-    const dy = clientY - cy;
+    const scale = activeLayout.look.scale || 1;
+    const dx = (clientX - cx) / scale;
+    const dy = (clientY - cy) / scale;
     const dist = Math.hypot(dx, dy);
 
     let kx = dx;
@@ -368,6 +522,218 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   };
 
 
+  const handleEnterEditHud = () => {
+    resetJoystickVisualAndInput();
+    setJoystickActive(false);
+    resetLookJoystickVisualAndInput();
+    setLookActive(false);
+    if (ascendPointerRef.current !== null) {
+      ascendPointerRef.current = null;
+      setIsAscending(false);
+      onAscendChangeRef.current(false);
+    }
+    if (descendPointerRef.current !== null) {
+      descendPointerRef.current = null;
+      setIsDescending(false);
+      onDescendChangeRef.current(false);
+    }
+    setConfirmReset(false);
+    setSelectedControl(null);
+    setEditHud(true);
+  };
+
+  const handleExitEditHud = () => {
+    dragStateRef.current = null;
+    saveHudLayouts(layoutsRef.current);
+    setSelectedControl(null);
+    setEditHud(false);
+  };
+
+  const handleResetHudLayout = () => {
+    dragStateRef.current = null;
+    const fallback = orientationKey === 'landscape' ? DEFAULT_LANDSCAPE_LAYOUT : DEFAULT_PORTRAIT_LAYOUT;
+    const resetCopy = sanitizeHudLayout(null, fallback);
+    const nextLayouts: SavedHudLayouts = {
+      ...layoutsRef.current,
+      [orientationKey]: resetCopy,
+    };
+    layoutsRef.current = nextLayouts;
+    setLayouts(nextLayouts);
+    saveHudLayouts(nextLayouts);
+  };
+
+  const handleControlScaleDelta = (delta: number | 'reset') => {
+    if (!selectedControl) return;
+    const currentLayout = layoutsRef.current[orientationKey];
+    const currentScale = currentLayout[selectedControl].scale;
+    const nextScale =
+      delta === 'reset'
+        ? 1
+        : roundTwo(clampNumber(currentScale + delta, MIN_SCALE, MAX_SCALE));
+    const nextLayouts: SavedHudLayouts = {
+      ...layoutsRef.current,
+      [orientationKey]: {
+        ...currentLayout,
+        [selectedControl]: {
+          ...currentLayout[selectedControl],
+          scale: nextScale,
+        },
+      },
+    };
+    layoutsRef.current = nextLayouts;
+    setLayouts(nextLayouts);
+    saveHudLayouts(nextLayouts);
+  };
+
+  const handleToggleLookVisible = () => {
+    const currentLayout = layoutsRef.current[orientationKey];
+    const nextLayouts: SavedHudLayouts = {
+      ...layoutsRef.current,
+      [orientationKey]: {
+        ...currentLayout,
+        look: {
+          ...currentLayout.look,
+          visible: !currentLayout.look.visible,
+        },
+      },
+    };
+    layoutsRef.current = nextLayouts;
+    setLayouts(nextLayouts);
+    saveHudLayouts(nextLayouts);
+  };
+
+  const handleEditControlDown = (e: React.PointerEvent<HTMLDivElement>, id: HudControlId) => {
+    if (!editHud) return;
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedControl(id);
+
+    const rootRect = hudRootRef.current?.getBoundingClientRect();
+    const containerWidth = rootRect && rootRect.width > 0 ? rootRect.width : window.innerWidth || 390;
+    const containerHeight = rootRect && rootRect.height > 0 ? rootRect.height : window.innerHeight || 844;
+    const currentPlacement = layoutsRef.current[orientationKey][id];
+
+    dragStateRef.current = {
+      id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: currentPlacement.x,
+      startY: currentPlacement.y,
+      containerWidth,
+      containerHeight,
+    };
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unsupported
+    }
+  };
+
+  const handleEditControlMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!editHud) return;
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+
+    const dxPct = ((e.clientX - drag.startClientX) / drag.containerWidth) * 100;
+    const dyPct = ((e.clientY - drag.startClientY) / drag.containerHeight) * 100;
+    const nextX = roundTwo(clampNumber(drag.startX + dxPct, MIN_X_PCT, MAX_X_PCT));
+    const nextY = roundTwo(clampNumber(drag.startY + dyPct, MIN_Y_PCT, MAX_Y_PCT));
+
+    setLayouts((prev) => {
+      const orientLayout = prev[orientationKey];
+      const nextLayouts: SavedHudLayouts = {
+        ...prev,
+        [orientationKey]: {
+          ...orientLayout,
+          [drag.id]: {
+            ...orientLayout[drag.id],
+            x: nextX,
+            y: nextY,
+          },
+        },
+      };
+      layoutsRef.current = nextLayouts;
+      return nextLayouts;
+    });
+  };
+
+  const handleEditControlUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!editHud) return;
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    dragStateRef.current = null;
+    saveHudLayouts(layoutsRef.current);
+  };
+
+  const getEditWrapperStyle = (
+    id: HudControlId,
+    placement: ControlPlacement,
+    borderRadius: number | string,
+    extraOpacity = 1
+  ): React.CSSProperties => {
+    const isSelected = selectedControl === id;
+    return {
+      position: 'absolute',
+      left: `${placement.x}%`,
+      top: `${placement.y}%`,
+      transform: `translate(-50%, -50%) scale(${placement.scale})`,
+      transformOrigin: 'center center',
+      padding: editHud ? 6 : 0,
+      borderRadius: editHud ? borderRadius : undefined,
+      border: editHud ? '2px dashed #38bdf8' : 'none',
+      backgroundColor: editHud
+        ? isSelected
+          ? 'rgba(56, 189, 248, 0.12)'
+          : 'rgba(11, 14, 22, 0.25)'
+        : 'transparent',
+      boxShadow: editHud
+        ? isSelected
+          ? '0 0 0 2px rgba(56, 189, 248, 0.28), 0 0 20px rgba(56, 189, 248, 0.36)'
+          : '0 0 12px rgba(56, 189, 248, 0.2)'
+        : 'none',
+      opacity: editHud ? extraOpacity : 1,
+      pointerEvents: editHud ? 'auto' : 'none',
+      touchAction: 'none',
+      cursor: editHud ? 'grab' : 'default',
+      zIndex: editHud && isSelected ? 24 : 20,
+    };
+  };
+
+  const renderEditPillLabel = (id: HudControlId, label: string, suffix?: string) => {
+    if (!editHud) return null;
+    const isSelected = selectedControl === id;
+    return (
+      <div
+        aria-hidden="true"
+        style={{
+          position: 'absolute',
+          top: -12,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          padding: '2px 8px',
+          borderRadius: 999,
+          backgroundColor: isSelected ? '#38bdf8' : '#0b0e16',
+          border: '1px solid #38bdf8',
+          color: isSelected ? '#0b0e16' : '#7dd3fc',
+          fontSize: 10.5,
+          fontWeight: 700,
+          letterSpacing: '0.02em',
+          lineHeight: 1.2,
+          whiteSpace: 'nowrap',
+          pointerEvents: 'none',
+          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.65)',
+        }}
+      >
+        {label}
+        {suffix ? ` · ${suffix}` : ''}
+      </div>
+    );
+  };
+
   const actionBtnBase: React.CSSProperties = {
     width: 52,
     height: 52,
@@ -383,18 +749,32 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     WebkitUserSelect: 'none',
   };
 
+  const selectedPlacement = selectedControl ? activeLayout[selectedControl] : null;
+  const selectedLabel =
+    selectedControl === 'move' ? 'Move' : selectedControl === 'look' ? 'Look' : 'Actions';
+
   return (
     <div
+      ref={hudRootRef}
       role="region"
       aria-label="First-person Minecraft controls"
+      onPointerDown={(e) => {
+        if (!editHud) return;
+        e.stopPropagation();
+        if (e.target === e.currentTarget) {
+          setSelectedControl(null);
+        }
+      }}
       style={{
         position: 'absolute',
         inset: 0,
         zIndex: 20,
-        pointerEvents: 'none',
+        pointerEvents: editHud ? 'auto' : 'none',
+        backgroundColor: editHud ? 'rgba(6, 9, 15, 0.3)' : 'transparent',
         userSelect: 'none',
         WebkitUserSelect: 'none',
         overflow: 'hidden',
+        transition: 'background-color 140ms ease',
       }}
     >
       {/* 1. Center Crosshair (16x16 crisp white +) */}
@@ -435,58 +815,148 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         />
       </div>
 
-      {/* 2. Top-Right Pill (Fly + optional Reset + Exit) */}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        style={{
-          position: 'absolute',
-          top: isLandscape
-            ? 'calc(14px + env(safe-area-inset-top, 0px))'
-            : 'calc(18px + env(safe-area-inset-top, 0px))',
-          right: isLandscape
-            ? 'calc(16px + env(safe-area-inset-right, 0px))'
-            : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          padding: 4,
-          borderRadius: 999,
-          backgroundColor: OBSIDIAN_BG,
-          border: HAIRLINE_BORDER,
-          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
-          pointerEvents: 'auto',
-          touchAction: 'manipulation',
-        }}
-      >
-        <button
-          type="button"
-          onClick={onToggleFly}
-          aria-pressed={flyMode}
-          aria-label={flyMode ? 'Disable Creative Fly' : 'Enable Creative Fly'}
+      {/* 2. Top Bar: Edit Layout Banner OR Live Top-Right Pill */}
+      {editHud ? (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
           style={{
-            height: 36,
-            padding: '0 12px',
-            borderRadius: 999,
-            display: 'inline-flex',
+            position: 'absolute',
+            top: isLandscape
+              ? 'calc(10px + env(safe-area-inset-top, 0px))'
+              : 'calc(14px + env(safe-area-inset-top, 0px))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            maxWidth: 'calc(100vw - 20px)',
+            display: 'flex',
+            flexWrap: 'wrap',
             alignItems: 'center',
-            gap: 5,
-            fontSize: 12,
-            fontWeight: 700,
-            letterSpacing: '0.01em',
-            backgroundColor: flyMode ? 'rgba(34, 211, 238, 0.18)' : '#151a27',
-            border: flyMode ? '1px solid rgba(34, 211, 238, 0.6)' : HAIRLINE_BORDER,
-            color: flyMode ? '#22d3ee' : '#e2e8f0',
+            justifyContent: 'center',
+            gap: 8,
+            padding: '6px 8px 6px 12px',
+            borderRadius: isLandscape ? 999 : 18,
+            backgroundColor: OBSIDIAN_BG,
+            border: '1px solid rgba(56, 189, 248, 0.42)',
+            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+            pointerEvents: 'auto',
+            touchAction: 'manipulation',
+            zIndex: 30,
           }}
         >
-          <Feather size={14} aria-hidden="true" />
-          <span>Fly</span>
-        </button>
+          <span
+            style={{
+              fontSize: 11.5,
+              fontWeight: 600,
+              color: '#e2e8f0',
+              letterSpacing: '0.01em',
+              textAlign: 'center',
+              lineHeight: 1.25,
+            }}
+          >
+            Drag controls to position · Tap a control to resize
+          </span>
 
-        {editCount > 0 && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              onClick={handleResetHudLayout}
+              aria-label="Reset HUD layout for current orientation"
+              style={{
+                height: 36,
+                padding: '0 12px',
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 12,
+                fontWeight: 700,
+                backgroundColor: '#151a27',
+                border: HAIRLINE_BORDER,
+                color: '#cbd5e1',
+              }}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExitEditHud}
+              aria-label="Done editing HUD layout"
+              style={{
+                height: 44,
+                minHeight: 44,
+                minWidth: 44,
+                padding: '0 16px',
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                fontSize: 12.5,
+                fontWeight: 700,
+                backgroundColor: 'rgba(16, 185, 129, 0.24)',
+                border: '1px solid rgba(16, 185, 129, 0.65)',
+                color: '#6ee7b7',
+              }}
+            >
+              <Check size={15} aria-hidden="true" />
+              <span>Done</span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            top: isLandscape
+              ? 'calc(14px + env(safe-area-inset-top, 0px))'
+              : 'calc(18px + env(safe-area-inset-top, 0px))',
+            right: isLandscape
+              ? 'calc(16px + env(safe-area-inset-right, 0px))'
+              : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: 4,
+            borderRadius: 999,
+            backgroundColor: OBSIDIAN_BG,
+            border: HAIRLINE_BORDER,
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+            pointerEvents: 'auto',
+            touchAction: 'manipulation',
+            zIndex: 30,
+          }}
+        >
           <button
             type="button"
-            onClick={handleResetTap}
-            aria-label={confirmReset ? 'Confirm reset all placed or broken blocks' : 'Reset block edits'}
+            onClick={onToggleFly}
+            aria-pressed={flyMode}
+            aria-label={flyMode ? 'Disable Creative Fly' : 'Enable Creative Fly'}
+            style={{
+              height: 36,
+              padding: '0 12px',
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 12,
+              fontWeight: 700,
+              letterSpacing: '0.01em',
+              backgroundColor: flyMode ? 'rgba(34, 211, 238, 0.18)' : '#151a27',
+              border: flyMode ? '1px solid rgba(34, 211, 238, 0.6)' : HAIRLINE_BORDER,
+              color: flyMode ? '#22d3ee' : '#e2e8f0',
+            }}
+          >
+            <Feather size={14} aria-hidden="true" />
+            <span>Fly</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleEnterEditHud}
+            aria-label="Customize HUD layout"
+            aria-pressed={editHud}
             style={{
               height: 36,
               padding: '0 11px',
@@ -496,77 +966,107 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               gap: 5,
               fontSize: 12,
               fontWeight: 700,
-              backgroundColor: confirmReset ? 'rgba(244, 63, 94, 0.22)' : '#151a27',
-              border: confirmReset ? '1px solid rgba(244, 63, 94, 0.6)' : HAIRLINE_BORDER,
-              color: confirmReset ? '#fda4af' : '#e2e8f0',
+              letterSpacing: '0.01em',
+              backgroundColor: '#151a27',
+              border: HAIRLINE_BORDER,
+              color: '#e2e8f0',
             }}
           >
-            <RotateCcw size={13} aria-hidden="true" />
-            <span>{confirmReset ? 'Sure?' : 'Reset'}</span>
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            <span>HUD</span>
           </button>
-        )}
 
-        <button
-          type="button"
-          onClick={onExit}
-          aria-label="Exit first-person mode"
+          {editCount > 0 && (
+            <button
+              type="button"
+              onClick={handleResetTap}
+              aria-label={confirmReset ? 'Confirm reset all placed or broken blocks' : 'Reset block edits'}
+              style={{
+                height: 36,
+                padding: '0 11px',
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                fontSize: 12,
+                fontWeight: 700,
+                backgroundColor: confirmReset ? 'rgba(244, 63, 94, 0.22)' : '#151a27',
+                border: confirmReset ? '1px solid rgba(244, 63, 94, 0.6)' : HAIRLINE_BORDER,
+                color: confirmReset ? '#fda4af' : '#e2e8f0',
+              }}
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>{confirmReset ? 'Sure?' : 'Reset'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onExit}
+            aria-label="Exit first-person mode"
+            style={{
+              height: 44,
+              minWidth: 44,
+              padding: '0 13px',
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 12,
+              fontWeight: 700,
+              backgroundColor: '#151a27',
+              border: HAIRLINE_BORDER,
+              color: '#f8fafc',
+            }}
+          >
+            <X size={14} aria-hidden="true" />
+            <span>Exit</span>
+          </button>
+        </div>
+      )}
+
+      {/* 3. 360° Analog Virtual Move Joystick */}
+      <div
+        role={editHud ? 'group' : undefined}
+        aria-label={editHud ? 'Move control layout' : undefined}
+        onPointerDown={editHud ? (e) => handleEditControlDown(e, 'move') : undefined}
+        onPointerMove={editHud ? handleEditControlMove : undefined}
+        onPointerUp={editHud ? handleEditControlUp : undefined}
+        onPointerCancel={editHud ? handleEditControlUp : undefined}
+        onLostPointerCapture={editHud ? handleEditControlUp : undefined}
+        style={getEditWrapperStyle('move', activeLayout.move, '50%')}
+      >
+        {renderEditPillLabel('move', 'Move')}
+        <div
+          role="slider"
+          aria-label="Move analog joystick"
+          aria-valuetext={joystickActive ? 'Moving' : 'Centered'}
+          onPointerDown={editHud ? undefined : handleJoystickDown}
+          onPointerMove={editHud ? undefined : handleJoystickMove}
+          onPointerUp={editHud ? undefined : handleJoystickRelease}
+          onPointerCancel={editHud ? undefined : handleJoystickRelease}
+          onLostPointerCapture={editHud ? undefined : handleJoystickRelease}
           style={{
-            height: 44,
-            minWidth: 44,
-            padding: '0 13px',
-            borderRadius: 999,
-            display: 'inline-flex',
+            position: 'relative',
+            width: JOYSTICK_SIZE,
+            height: JOYSTICK_SIZE,
+            borderRadius: '50%',
+            background:
+              'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
+            border: joystickActive ? '1px solid rgba(255, 255, 255, 0.3)' : HAIRLINE_BORDER,
+            boxShadow: joystickActive
+              ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
+              : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
+            display: 'flex',
             alignItems: 'center',
-            gap: 5,
-            fontSize: 12,
-            fontWeight: 700,
-            backgroundColor: '#151a27',
-            border: HAIRLINE_BORDER,
-            color: '#f8fafc',
+            justifyContent: 'center',
+            pointerEvents: editHud ? 'none' : 'auto',
+            touchAction: 'none',
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+            transition: 'border-color 120ms ease, box-shadow 120ms ease',
           }}
         >
-          <X size={14} aria-hidden="true" />
-          <span>Exit</span>
-        </button>
-      </div>
-
-      {/* 3. Bottom-Left 360° Analog Virtual Move Joystick */}
-      <div
-        role="slider"
-        aria-label="Move analog joystick"
-        aria-valuetext={joystickActive ? 'Moving' : 'Centered'}
-        onPointerDown={handleJoystickDown}
-        onPointerMove={handleJoystickMove}
-        onPointerUp={handleJoystickRelease}
-        onPointerCancel={handleJoystickRelease}
-        onLostPointerCapture={handleJoystickRelease}
-        style={{
-          position: 'absolute',
-          left: isLandscape
-            ? 'calc(56px + env(safe-area-inset-left, 0px))'
-            : 'max(20px, calc(12px + env(safe-area-inset-left, 0px)))',
-          bottom: isLandscape
-            ? 'calc(56px + env(safe-area-inset-bottom, 0px))'
-            : 'calc(68px + env(safe-area-inset-bottom, 0px))',
-          width: JOYSTICK_SIZE,
-          height: JOYSTICK_SIZE,
-          borderRadius: '50%',
-          background:
-            'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
-          border: joystickActive ? '1px solid rgba(255, 255, 255, 0.3)' : HAIRLINE_BORDER,
-          boxShadow: joystickActive
-            ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
-            : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          pointerEvents: 'auto',
-          touchAction: 'none',
-          userSelect: 'none',
-          WebkitUserSelect: 'none',
-          transition: 'border-color 120ms ease, box-shadow 120ms ease',
-        }}
-      >
         {/* Subtle inner travel guide ring */}
         <div
           aria-hidden="true"
@@ -672,45 +1172,57 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             }}
           />
         </div>
+        </div>
       </div>
 
-      {/* 3b. Right 360° Analog Look Joystick (112x112 ring + 48x48 knob, pointerId-isolated) */}
-      <div
-        role="slider"
-        aria-label="Look analog joystick"
-        aria-valuetext={lookActive ? 'Looking' : 'Centered'}
-        onPointerDown={handleLookDown}
-        onPointerMove={handleLookMove}
-        onPointerUp={handleLookRelease}
-        onPointerCancel={handleLookRelease}
-        onLostPointerCapture={handleLookRelease}
-        style={{
-          position: 'absolute',
-          right: isLandscape
-            ? 'calc(140px + env(safe-area-inset-right, 0px))'
-            : 'max(18px, calc(12px + env(safe-area-inset-right, 0px)))',
-          bottom: isLandscape
-            ? 'calc(56px + env(safe-area-inset-bottom, 0px))'
-            : 'calc(192px + env(safe-area-inset-bottom, 0px))',
-          width: LOOK_JOYSTICK_SIZE,
-          height: LOOK_JOYSTICK_SIZE,
-          borderRadius: '50%',
-          background:
-            'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
-          border: lookActive ? '1px solid rgba(56, 189, 248, 0.42)' : HAIRLINE_BORDER,
-          boxShadow: lookActive
-            ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
-            : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          pointerEvents: 'auto',
-          touchAction: 'none',
-          userSelect: 'none',
-          WebkitUserSelect: 'none',
-          transition: 'border-color 120ms ease, box-shadow 120ms ease',
-        }}
-      >
+      {/* 3b. 360° Analog Look Joystick (112x112 ring + 48x48 knob, pointerId-isolated) */}
+      {(editHud || activeLayout.look.visible) && (
+        <div
+          role={editHud ? 'group' : undefined}
+          aria-label={editHud ? 'Look control layout' : undefined}
+          onPointerDown={editHud ? (e) => handleEditControlDown(e, 'look') : undefined}
+          onPointerMove={editHud ? handleEditControlMove : undefined}
+          onPointerUp={editHud ? handleEditControlUp : undefined}
+          onPointerCancel={editHud ? handleEditControlUp : undefined}
+          onLostPointerCapture={editHud ? handleEditControlUp : undefined}
+          style={getEditWrapperStyle(
+            'look',
+            activeLayout.look,
+            '50%',
+            activeLayout.look.visible ? 1 : 0.42
+          )}
+        >
+          {renderEditPillLabel('look', 'Look', activeLayout.look.visible ? undefined : 'Hidden')}
+          <div
+            role="slider"
+            aria-label="Look analog joystick"
+            aria-valuetext={lookActive ? 'Looking' : 'Centered'}
+            onPointerDown={editHud ? undefined : handleLookDown}
+            onPointerMove={editHud ? undefined : handleLookMove}
+            onPointerUp={editHud ? undefined : handleLookRelease}
+            onPointerCancel={editHud ? undefined : handleLookRelease}
+            onLostPointerCapture={editHud ? undefined : handleLookRelease}
+            style={{
+              position: 'relative',
+              width: LOOK_JOYSTICK_SIZE,
+              height: LOOK_JOYSTICK_SIZE,
+              borderRadius: '50%',
+              background:
+                'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
+              border: lookActive ? '1px solid rgba(56, 189, 248, 0.42)' : HAIRLINE_BORDER,
+              boxShadow: lookActive
+                ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
+                : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: editHud ? 'none' : 'auto',
+              touchAction: 'none',
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              transition: 'border-color 120ms ease, box-shadow 120ms ease',
+            }}
+          >
         <div
           aria-hidden="true"
           style={{
@@ -813,26 +1325,32 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             }}
           />
         </div>
-      </div>
+          </div>
+        </div>
+      )}
 
-      {/* 4. Bottom-Right Action Cluster (Break, Place, Jump/Up + Fly Down) */}
+      {/* 4. Action Cluster (Break, Place, Jump/Up + Fly Down) */}
       <div
-        onPointerDown={(e) => e.stopPropagation()}
-        style={{
-          position: 'absolute',
-          right: isLandscape
-            ? 'calc(16px + env(safe-area-inset-right, 0px))'
-            : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
-          bottom: isLandscape
-            ? 'calc(56px + env(safe-area-inset-bottom, 0px))'
-            : 'calc(68px + env(safe-area-inset-bottom, 0px))',
-          display: 'flex',
-          alignItems: 'flex-end',
-          gap: 8,
-          pointerEvents: 'auto',
-          touchAction: 'none',
-        }}
+        role={editHud ? 'group' : undefined}
+        aria-label={editHud ? 'Actions control layout' : undefined}
+        onPointerDown={editHud ? (e) => handleEditControlDown(e, 'actions') : undefined}
+        onPointerMove={editHud ? handleEditControlMove : undefined}
+        onPointerUp={editHud ? handleEditControlUp : undefined}
+        onPointerCancel={editHud ? handleEditControlUp : undefined}
+        onLostPointerCapture={editHud ? handleEditControlUp : undefined}
+        style={getEditWrapperStyle('actions', activeLayout.actions, 18)}
       >
+        {renderEditPillLabel('actions', 'Actions')}
+        <div
+          onPointerDown={editHud ? undefined : (e) => e.stopPropagation()}
+          style={{
+            display: 'flex',
+            alignItems: 'flex-end',
+            gap: 8,
+            pointerEvents: editHud ? 'none' : 'auto',
+            touchAction: 'none',
+          }}
+        >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <button
             type="button"
@@ -931,7 +1449,154 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             </button>
           )}
         </div>
+        </div>
       </div>
+
+      {/* 4b. Edit Mode Bottom Floating Resize / Visibility Pill */}
+      {editHud && selectedControl && selectedPlacement && (
+        <div
+          role="toolbar"
+          aria-label={`${selectedLabel} size and visibility controls`}
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: isLandscape
+              ? 'calc(58px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(66px + env(safe-area-inset-bottom, 0px))',
+            transform: 'translateX(-50%)',
+            maxWidth: 'calc(100vw - 16px)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+            padding: 4,
+            borderRadius: 999,
+            backgroundColor: OBSIDIAN_BG,
+            border: '1px solid rgba(56, 189, 248, 0.45)',
+            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.65)',
+            pointerEvents: 'auto',
+            touchAction: 'manipulation',
+            zIndex: 30,
+          }}
+        >
+          <span
+            style={{
+              padding: '0 8px',
+              fontSize: 11.5,
+              fontWeight: 700,
+              color: '#7dd3fc',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {selectedLabel}
+          </span>
+
+          <button
+            type="button"
+            onClick={() => handleControlScaleDelta(-SCALE_STEP)}
+            disabled={selectedPlacement.scale <= MIN_SCALE}
+            aria-label={`Decrease ${selectedLabel} size`}
+            style={{
+              height: 36,
+              padding: '0 10px',
+              borderRadius: 999,
+              fontSize: 12,
+              fontWeight: 700,
+              backgroundColor: '#151a27',
+              border: HAIRLINE_BORDER,
+              color: selectedPlacement.scale <= MIN_SCALE ? '#475569' : '#f8fafc',
+              opacity: selectedPlacement.scale <= MIN_SCALE ? 0.55 : 1,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Size −
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleControlScaleDelta('reset')}
+            aria-label={`Reset ${selectedLabel} size to 100%`}
+            style={{
+              height: 36,
+              minWidth: 46,
+              padding: '0 8px',
+              borderRadius: 999,
+              fontSize: 11.5,
+              fontWeight: 700,
+              backgroundColor:
+                selectedPlacement.scale === 1 ? 'rgba(56, 189, 248, 0.16)' : '#151a27',
+              border:
+                selectedPlacement.scale === 1
+                  ? '1px solid rgba(56, 189, 248, 0.5)'
+                  : HAIRLINE_BORDER,
+              color: selectedPlacement.scale === 1 ? '#7dd3fc' : '#e2e8f0',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {Math.round(selectedPlacement.scale * 100)}%
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleControlScaleDelta(SCALE_STEP)}
+            disabled={selectedPlacement.scale >= MAX_SCALE}
+            aria-label={`Increase ${selectedLabel} size`}
+            style={{
+              height: 36,
+              padding: '0 10px',
+              borderRadius: 999,
+              fontSize: 12,
+              fontWeight: 700,
+              backgroundColor: '#151a27',
+              border: HAIRLINE_BORDER,
+              color: selectedPlacement.scale >= MAX_SCALE ? '#475569' : '#f8fafc',
+              opacity: selectedPlacement.scale >= MAX_SCALE ? 0.55 : 1,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Size +
+          </button>
+
+          {selectedControl === 'look' && (
+            <button
+              type="button"
+              onClick={handleToggleLookVisible}
+              aria-pressed={activeLayout.look.visible}
+              aria-label={activeLayout.look.visible ? 'Hide Look joystick' : 'Show Look joystick'}
+              style={{
+                height: 36,
+                padding: '0 10px',
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: 12,
+                fontWeight: 700,
+                backgroundColor: activeLayout.look.visible
+                  ? 'rgba(56, 189, 248, 0.16)'
+                  : 'rgba(244, 63, 94, 0.18)',
+                border: activeLayout.look.visible
+                  ? '1px solid rgba(56, 189, 248, 0.5)'
+                  : '1px solid rgba(244, 63, 94, 0.5)',
+                color: activeLayout.look.visible ? '#7dd3fc' : '#fda4af',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {activeLayout.look.visible ? (
+                <>
+                  <Eye size={13} aria-hidden="true" />
+                  <span>Show</span>
+                </>
+              ) : (
+                <>
+                  <EyeOff size={13} aria-hidden="true" />
+                  <span>Hide</span>
+                </>
+              )}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 5. Bottom 9-Slot Block Hotbar */}
       <div
