@@ -1,26 +1,9 @@
 import * as THREE from 'three';
 import type { BuildingId } from '../types/phoenix';
-import { BUILDING_LAYOUT } from './environment';
+import { BUILDING_LAYOUT, type BuildingPlacement } from './environment';
 import { createMinecraftTextures, type MinecraftTextures } from './minecraftTextures';
 
-export interface MinecraftWorldHandle {
-  root: THREE.Group;
-  buildingGroups: Record<BuildingId, THREE.Group>;
-  selectionRings: Record<BuildingId, THREE.Mesh>;
-  update: (
-    elapsed: number,
-    dt: number,
-    mode: 'day' | 'dusk' | 'night',
-    camPos: THREE.Vector3,
-    targetPos: THREE.Vector3,
-    reducedMotion: boolean
-  ) => void;
-  dispose: () => void;
-}
-
-const S = 0.45; // Voxel unit size (12 * 0.45 = 5.40, aligning cleanly to BUILDING_LAYOUT)
-
-type BlockType =
+export type EditableBlockType =
   | 'grass'
   | 'dirt'
   | 'stoneBrick'
@@ -37,8 +20,155 @@ type BlockType =
   | 'netherBrick'
   | 'obsidian'
   | 'glass'
-  | 'glowstone'
-  | 'water';
+  | 'glowstone';
+
+export const HOTBAR_BLOCKS: Array<{ type: EditableBlockType; label: string; textureFile: string }> = [
+  { type: 'grass', label: 'Grass', textureFile: 'grassSide.png' },
+  { type: 'stoneBrick', label: 'Stone', textureFile: 'stoneBrick.png' },
+  { type: 'sandstone', label: 'Sand', textureFile: 'sandstone.png' },
+  { type: 'oakPlanks', label: 'Oak', textureFile: 'oakPlanks.png' },
+  { type: 'darkOakPlanks', label: 'Dark', textureFile: 'darkOakPlanks.png' },
+  { type: 'goldBlock', label: 'Gold', textureFile: 'goldBlock.png' },
+  { type: 'netherBrick', label: 'Nether', textureFile: 'netherBrick.png' },
+  { type: 'glass', label: 'Glass', textureFile: 'glass.png' },
+  { type: 'glowstone', label: 'Glow', textureFile: 'glowstone.png' },
+];
+
+export const VOXEL_SIZE = 0.45; // Voxel unit size (12 * 0.45 = 5.40, aligning cleanly to BUILDING_LAYOUT)
+const S = VOXEL_SIZE;
+
+export interface VoxelHit {
+  hit: [number, number, number]; // integer grid coords of hit block
+  adjacent: [number, number, number]; // integer grid coords of empty neighbor cell on hit face
+}
+
+export interface MinecraftWorldHandle {
+  root: THREE.Group;
+  buildingGroups: Record<BuildingId, THREE.Group>;
+  selectionRings: Record<BuildingId, THREE.Mesh>;
+  raycastVoxel: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist?: number) => VoxelHit | null;
+  placeBlock: (gx: number, gy: number, gz: number, type: EditableBlockType) => boolean;
+  breakBlock: (gx: number, gy: number, gz: number) => boolean;
+  hasSolidBlock: (gx: number, gy: number, gz: number) => boolean;
+  setTargetHighlight: (cell: [number, number, number] | null) => void;
+  resetCustomEdits: () => void;
+  getEditCount: () => number;
+  update: (
+    elapsed: number,
+    dt: number,
+    mode: 'day' | 'dusk' | 'night',
+    camPos: THREE.Vector3,
+    targetPos: THREE.Vector3,
+    reducedMotion: boolean
+  ) => void;
+  dispose: () => void;
+}
+
+type BlockType = EditableBlockType | 'water';
+type VoxelOwner = BuildingId | 'island';
+
+const VOXEL_EDITS_STORAGE_KEY = 'phoenix_mc_voxel_edits_v1';
+
+const EDITABLE_BLOCK_SET = new Set<EditableBlockType>([
+  'grass',
+  'dirt',
+  'stoneBrick',
+  'cobblestone',
+  'sandstone',
+  'quartz',
+  'oakPlanks',
+  'darkOakPlanks',
+  'oakLog',
+  'oakLeaves',
+  'cherryLeaves',
+  'goldBlock',
+  'ironBlock',
+  'netherBrick',
+  'obsidian',
+  'glass',
+  'glowstone',
+]);
+
+function isEditableBlockType(value: unknown): value is EditableBlockType {
+  return typeof value === 'string' && EDITABLE_BLOCK_SET.has(value as EditableBlockType);
+}
+
+function parseCoordKey(key: string): [number, number, number] | null {
+  const parts = key.split(',');
+  if (parts.length !== 3) return null;
+  const gx = Number(parts[0]);
+  const gy = Number(parts[1]);
+  const gz = Number(parts[2]);
+  if (!Number.isInteger(gx) || !Number.isInteger(gy) || !Number.isInteger(gz)) {
+    return null;
+  }
+  return [gx, gy, gz];
+}
+
+function loadVoxelEdits(): Record<string, EditableBlockType | null> {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(VOXEL_EDITS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const clean: Record<string, EditableBlockType | null> = {};
+    for (const [key, val] of Object.entries(parsed as Record<string, unknown>)) {
+      const coords = parseCoordKey(key);
+      if (!coords) continue;
+      const normalizedKey = `${coords[0]},${coords[1]},${coords[2]}`;
+      if (val === null || isEditableBlockType(val)) {
+        clean[normalizedKey] = val;
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function saveVoxelEdits(edits: Record<string, EditableBlockType | null>): void {
+  if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
+    return;
+  }
+  try {
+    if (Object.keys(edits).length === 0) {
+      window.localStorage.removeItem(VOXEL_EDITS_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(VOXEL_EDITS_STORAGE_KEY, JSON.stringify(edits));
+    }
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+}
+
+interface BuildingGridTransform {
+  offsetX: number;
+  offsetY: number;
+  offsetZ: number;
+  steps: number;
+  cos: number;
+  sin: number;
+}
+
+function getBuildingGridTransform(spec: BuildingPlacement): BuildingGridTransform {
+  const offsetX = Math.round(spec.pos[0] / S);
+  const offsetY = Math.round(spec.pos[1] / S);
+  const offsetZ = Math.round(spec.pos[2] / S);
+  const steps = ((Math.round(spec.rotY / (Math.PI / 2)) % 4) + 4) % 4;
+  const cosTable = [1, 0, -1, 0];
+  const sinTable = [0, 1, 0, -1];
+  return {
+    offsetX,
+    offsetY,
+    offsetZ,
+    steps,
+    cos: cosTable[steps],
+    sin: sinTable[steps],
+  };
+}
 
 interface VoxelCell {
   type: BlockType;
@@ -62,6 +192,10 @@ class VoxelBatch {
     const y = Math.round(gy);
     const z = Math.round(gz);
     this.cells.delete(`${x},${y},${z}`);
+  }
+
+  getCells(): IterableIterator<VoxelCell> {
+    return this.cells.values();
   }
 
   fill(
@@ -112,59 +246,6 @@ class VoxelBatch {
         }
       }
     }
-  }
-
-  flush(
-    parent: THREE.Group,
-    boxGeo: THREE.BoxGeometry,
-    materials: Record<BlockType, THREE.Material | THREE.Material[]>,
-    options?: {
-      buildingId?: BuildingId;
-      originY?: number;
-      castShadow?: boolean;
-      receiveShadow?: boolean;
-    }
-  ): THREE.InstancedMesh[] {
-    const buckets = new Map<BlockType, VoxelCell[]>();
-    for (const cell of this.cells.values()) {
-      let arr = buckets.get(cell.type);
-      if (!arr) {
-        arr = [];
-        buckets.set(cell.type, arr);
-      }
-      arr.push(cell);
-    }
-
-    const originY = options?.originY ?? 0;
-    const dummy = new THREE.Object3D();
-    const created: THREE.InstancedMesh[] = [];
-
-    for (const [blockType, list] of buckets.entries()) {
-      const mat = materials[blockType];
-      const inst = new THREE.InstancedMesh(boxGeo, mat, list.length);
-      for (let i = 0; i < list.length; i++) {
-        const c = list[i];
-        dummy.position.set(c.gx * S, originY + (c.gy + 0.5) * S, c.gz * S);
-        dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        inst.setMatrixAt(i, dummy.matrix);
-      }
-      inst.instanceMatrix.needsUpdate = true;
-      inst.computeBoundingBox();
-      inst.computeBoundingSphere();
-
-      const isTranslucent = blockType === 'glass' || blockType === 'water';
-      inst.castShadow = (options?.castShadow ?? true) && !isTranslucent;
-      inst.receiveShadow = options?.receiveShadow ?? true;
-      if (options?.buildingId) {
-        inst.userData.buildingId = options.buildingId;
-      }
-      parent.add(inst);
-      created.push(inst);
-    }
-
-    return created;
   }
 }
 
@@ -919,28 +1000,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   addCherryTree(islandBatch, -10, 19);
   addCherryTree(islandBatch, -18, 15);
 
-  islandBatch.flush(islandGroup, sharedBoxGeo, blockMaterials, {
-    castShadow: true,
-    receiveShadow: true,
-  });
-
-  // Raised Central Dais under Town Hall (flush with Town Hall's y = 0.52 elevation)
-  const daisBatch = new VoxelBatch();
+  // Raised Central Dais under Town Hall (gy = 0, directly beneath Town Hall's gy = 1 plinth)
   for (let dz = -5; dz <= 5; dz++) {
     for (let dx = -5; dx <= 5; dx++) {
       if (Math.abs(dx) === 5 && Math.abs(dz) === 5) continue;
       if (Math.abs(dx) === 5 || Math.abs(dz) === 5) {
-        daisBatch.set('stoneBrick', dx, 0, dz);
+        islandBatch.set('stoneBrick', dx, 0, dz);
       } else {
-        daisBatch.set('sandstone', dx, 0, dz);
+        islandBatch.set('sandstone', dx, 0, dz);
       }
     }
   }
-  daisBatch.flush(islandGroup, sharedBoxGeo, blockMaterials, {
-    originY: 0.52 - S,
-    castShadow: true,
-    receiveShadow: true,
-  });
 
   // ---- Surrounding Pixelated Minecraft Ocean Plane ----
   const oceanGeo = trackGeo(new THREE.PlaneGeometry(360, 360));
@@ -1058,9 +1128,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const stars = new THREE.Points(starGeo, starMat);
   root.add(stars);
 
-  // ---- Build All 5 Landmarks ----
+  // ---- Build All 5 Landmarks & Unified Integer Voxel Grid ----
   const buildingGroups = {} as Record<BuildingId, THREE.Group>;
   const selectionRings = {} as Record<BuildingId, THREE.Mesh>;
+  const buildingTransforms = {} as Record<BuildingId, BuildingGridTransform>;
 
   const builders: Record<BuildingId, (b: VoxelBatch) => void> = {
     townhall: buildTownHallVoxels,
@@ -1070,20 +1141,48 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     gym: buildGymVoxels,
   };
 
+  interface WorldVoxel {
+    type: BlockType;
+    owner: VoxelOwner;
+    gx: number;
+    gy: number;
+    gz: number;
+  }
+
+  interface CoordEntry {
+    gx: number;
+    gy: number;
+    gz: number;
+  }
+
+  const baseVoxels = new Map<string, WorldVoxel>();
+  const worldVoxels = new Map<string, WorldVoxel>();
+  const ownerTypeBuckets = new Map<string, Map<string, CoordEntry>>();
+  const ownerMeshes = new Map<string, THREE.InstancedMesh>();
+
+  const setBaseVoxel = (gx: number, gy: number, gz: number, type: BlockType, owner: VoxelOwner) => {
+    baseVoxels.set(`${gx},${gy},${gz}`, { type, owner, gx, gy, gz });
+  };
+
+  for (const cell of islandBatch.getCells()) {
+    setBaseVoxel(cell.gx, cell.gy, cell.gz, cell.type, 'island');
+  }
+
   for (const spec of BUILDING_LAYOUT) {
     const group = new THREE.Group();
     group.name = `MinecraftBuilding_${spec.id}`;
-    group.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
-    group.rotation.y = spec.rotY;
     group.userData.buildingId = spec.id;
+
+    const t = getBuildingGridTransform(spec);
+    buildingTransforms[spec.id] = t;
 
     const batch = new VoxelBatch();
     builders[spec.id](batch);
-    batch.flush(group, sharedBoxGeo, blockMaterials, {
-      buildingId: spec.id,
-      castShadow: true,
-      receiveShadow: true,
-    });
+    for (const cell of batch.getCells()) {
+      const rx = cell.gx * t.cos + cell.gz * t.sin;
+      const rz = -cell.gx * t.sin + cell.gz * t.cos;
+      setBaseVoxel(t.offsetX + rx, t.offsetY + cell.gy, t.offsetZ + rz, cell.type, spec.id);
+    }
 
     // Square Minecraft selection frame at ground level
     const ringOuter = spec.ringRadius * 1.24;
@@ -1101,7 +1200,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       })
     );
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-    ringMesh.position.y = 0.04;
+    ringMesh.position.set(t.offsetX * S, t.offsetY * S + 0.04, t.offsetZ * S);
+    ringMesh.rotation.y = t.steps * (Math.PI / 2);
     group.add(ringMesh);
 
     root.add(group);
@@ -1109,9 +1209,122 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     selectionRings[spec.id] = ringMesh;
   }
 
+  const addToBucket = (owner: VoxelOwner, type: BlockType, key: string, gx: number, gy: number, gz: number) => {
+    const bucketKey = `${owner}:${type}`;
+    let bucket = ownerTypeBuckets.get(bucketKey);
+    if (!bucket) {
+      bucket = new Map<string, CoordEntry>();
+      ownerTypeBuckets.set(bucketKey, bucket);
+    }
+    bucket.set(key, { gx, gy, gz });
+  };
+
+  const removeFromBucket = (owner: VoxelOwner, type: BlockType, key: string) => {
+    const bucketKey = `${owner}:${type}`;
+    const bucket = ownerTypeBuckets.get(bucketKey);
+    if (!bucket) return;
+    bucket.delete(key);
+    if (bucket.size === 0) {
+      ownerTypeBuckets.delete(bucketKey);
+    }
+  };
+
+  const meshDummy = new THREE.Object3D();
+  const getOwnerGroup = (owner: VoxelOwner): THREE.Group =>
+    owner === 'island' ? islandGroup : buildingGroups[owner];
+
+  const rebuildOwnerMesh = (owner: VoxelOwner, blockType: BlockType): void => {
+    const bucketKey = `${owner}:${blockType}`;
+    const parent = getOwnerGroup(owner);
+    const existing = ownerMeshes.get(bucketKey);
+    if (existing) {
+      parent.remove(existing);
+      existing.dispose();
+      ownerMeshes.delete(bucketKey);
+    }
+
+    const bucket = ownerTypeBuckets.get(bucketKey);
+    if (!bucket || bucket.size === 0) return;
+
+    const inst = new THREE.InstancedMesh(sharedBoxGeo, blockMaterials[blockType], bucket.size);
+    let idx = 0;
+    for (const c of bucket.values()) {
+      meshDummy.position.set(c.gx * S, (c.gy + 0.5) * S, c.gz * S);
+      meshDummy.rotation.set(0, 0, 0);
+      meshDummy.scale.set(1, 1, 1);
+      meshDummy.updateMatrix();
+      inst.setMatrixAt(idx, meshDummy.matrix);
+      idx++;
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingBox();
+    inst.computeBoundingSphere();
+
+    const isTranslucent = blockType === 'glass' || blockType === 'water';
+    inst.castShadow = !isTranslucent;
+    inst.receiveShadow = true;
+    if (owner !== 'island') {
+      inst.userData.buildingId = owner;
+    }
+    parent.add(inst);
+    ownerMeshes.set(bucketKey, inst);
+  };
+
+  // Initialize worldVoxels from baseVoxels, then apply saved edits from localStorage
+  for (const [key, voxel] of baseVoxels.entries()) {
+    worldVoxels.set(key, { ...voxel });
+  }
+
+  const edits = loadVoxelEdits();
+  for (const [key, val] of Object.entries(edits)) {
+    const coords = parseCoordKey(key);
+    if (!coords) continue;
+    const [gx, gy, gz] = coords;
+    if (val === null) {
+      if (baseVoxels.has(key)) {
+        worldVoxels.delete(key);
+      } else {
+        delete edits[key];
+      }
+    } else {
+      const base = baseVoxels.get(key);
+      if (base && base.type === val) {
+        delete edits[key];
+      } else {
+        const owner: VoxelOwner = base ? base.owner : 'island';
+        worldVoxels.set(key, { type: val, owner, gx, gy, gz });
+      }
+    }
+  }
+
+  for (const [key, voxel] of worldVoxels.entries()) {
+    addToBucket(voxel.owner, voxel.type, key, voxel.gx, voxel.gy, voxel.gz);
+  }
+
+  for (const bucketKey of ownerTypeBuckets.keys()) {
+    const sep = bucketKey.indexOf(':');
+    if (sep <= 0) continue;
+    const owner = bucketKey.slice(0, sep) as VoxelOwner;
+    const blockType = bucketKey.slice(sep + 1) as BlockType;
+    rebuildOwnerMesh(owner, blockType);
+  }
+
+  // ---- Classic Minecraft Black Wireframe Selection Cube ----
+  const highlightBoxTemp = new THREE.BoxGeometry(S * 1.012, S * 1.012, S * 1.012);
+  const highlightEdgesGeo = trackGeo(new THREE.EdgesGeometry(highlightBoxTemp));
+  highlightBoxTemp.dispose();
+  const highlightMat = trackMat(
+    new THREE.LineBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.78 })
+  );
+  const targetHighlight = new THREE.LineSegments(highlightEdgesGeo, highlightMat);
+  targetHighlight.visible = false;
+  targetHighlight.raycast = () => {};
+  root.add(targetHighlight);
+
   // ---- Town Hall Minecraft Beacon Beam ----
+  const thTransform = buildingTransforms.townhall;
   const beaconGroup = new THREE.Group();
-  beaconGroup.position.set(0, 13.4 * S, 0);
+  beaconGroup.position.set(thTransform.offsetX * S, (thTransform.offsetY + 13.4) * S, thTransform.offsetZ * S);
   const beaconCoreMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -1142,6 +1355,15 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   buildingGroups.townhall.add(beaconGroup);
 
   // ---- ESF BBQ Rising Voxel Smoke Cubes (Single InstancedMesh) ----
+  const restTransform = buildingTransforms.restaurant;
+  const smokeLocalX = 3;
+  const smokeLocalZ = -2;
+  const smokeWorldBaseX =
+    (restTransform.offsetX + smokeLocalX * restTransform.cos + smokeLocalZ * restTransform.sin) * S;
+  const smokeWorldBaseY = (restTransform.offsetY + 9.7) * S;
+  const smokeWorldBaseZ =
+    (restTransform.offsetZ - smokeLocalX * restTransform.sin + smokeLocalZ * restTransform.cos) * S;
+
   const smokeCount = 8;
   const smokeGeo = trackGeo(new THREE.BoxGeometry(0.22, 0.22, 0.22));
   const smokeMat = trackMat(
@@ -1155,6 +1377,180 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const smokeInst = new THREE.InstancedMesh(smokeGeo, smokeMat, smokeCount);
   smokeInst.userData.buildingId = 'restaurant';
   buildingGroups.restaurant.add(smokeInst);
+
+  // ---- Voxel Raycast (Amanatides-Woo 3D DDA), Editing & Collision Helpers ----
+  const raycastVoxel = (
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 4.5
+  ): VoxelHit | null => {
+    const len = Math.hypot(dir.x, dir.y, dir.z);
+    if (len < 1e-8 || maxDist <= 0) return null;
+    const invLen = 1 / len;
+    const dx = dir.x * invLen;
+    const dy = dir.y * invLen;
+    const dz = dir.z * invLen;
+
+    const maxGridDist = maxDist / S;
+
+    // Voxel (gx, gy, gz) spans [gx - 0.5, gx + 0.5]*S in X/Z and [gy, gy + 1]*S in Y
+    const ox = origin.x / S + 0.5;
+    const oy = origin.y / S;
+    const oz = origin.z / S + 0.5;
+
+    let gx = Math.floor(ox);
+    let gy = Math.floor(oy);
+    let gz = Math.floor(oz);
+
+    let prevGx = gx;
+    let prevGy = gy;
+    let prevGz = gz;
+
+    if (worldVoxels.has(`${gx},${gy},${gz}`)) {
+      return { hit: [gx, gy, gz], adjacent: [prevGx, prevGy, prevGz] };
+    }
+
+    const EPS = 1e-10;
+    const stepX = dx > EPS ? 1 : dx < -EPS ? -1 : 0;
+    const stepY = dy > EPS ? 1 : dy < -EPS ? -1 : 0;
+    const stepZ = dz > EPS ? 1 : dz < -EPS ? -1 : 0;
+
+    const tDeltaX = stepX !== 0 ? Math.abs(1 / dx) : Infinity;
+    const tDeltaY = stepY !== 0 ? Math.abs(1 / dy) : Infinity;
+    const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
+
+    let tMaxX = stepX > 0 ? (gx + 1 - ox) / dx : stepX < 0 ? (gx - ox) / dx : Infinity;
+    let tMaxY = stepY > 0 ? (gy + 1 - oy) / dy : stepY < 0 ? (gy - oy) / dy : Infinity;
+    let tMaxZ = stepZ > 0 ? (gz + 1 - oz) / dz : stepZ < 0 ? (gz - oz) / dz : Infinity;
+
+    const maxSteps = Math.ceil(maxGridDist * 3) + 8;
+    for (let i = 0; i < maxSteps; i++) {
+      prevGx = gx;
+      prevGy = gy;
+      prevGz = gz;
+
+      let t: number;
+      if (tMaxX < tMaxY) {
+        if (tMaxX < tMaxZ) {
+          t = tMaxX;
+          gx += stepX;
+          tMaxX += tDeltaX;
+        } else {
+          t = tMaxZ;
+          gz += stepZ;
+          tMaxZ += tDeltaZ;
+        }
+      } else {
+        if (tMaxY < tMaxZ) {
+          t = tMaxY;
+          gy += stepY;
+          tMaxY += tDeltaY;
+        } else {
+          t = tMaxZ;
+          gz += stepZ;
+          tMaxZ += tDeltaZ;
+        }
+      }
+
+      if (t > maxGridDist) break;
+
+      if (worldVoxels.has(`${gx},${gy},${gz}`)) {
+        return { hit: [gx, gy, gz], adjacent: [prevGx, prevGy, prevGz] };
+      }
+    }
+
+    return null;
+  };
+
+  const placeBlock = (gx: number, gy: number, gz: number, type: EditableBlockType): boolean => {
+    if (!isEditableBlockType(type)) return false;
+    const x = Math.round(gx);
+    const y = Math.round(gy);
+    const z = Math.round(gz);
+    const key = `${x},${y},${z}`;
+    if (worldVoxels.has(key)) return false;
+
+    const base = baseVoxels.get(key);
+    const owner: VoxelOwner = base ? base.owner : 'island';
+    worldVoxels.set(key, { type, owner, gx: x, gy: y, gz: z });
+    addToBucket(owner, type, key, x, y, z);
+
+    if (base && base.type === type) {
+      delete edits[key];
+    } else {
+      edits[key] = type;
+    }
+
+    rebuildOwnerMesh(owner, type);
+    saveVoxelEdits(edits);
+    return true;
+  };
+
+  const breakBlock = (gx: number, gy: number, gz: number): boolean => {
+    const x = Math.round(gx);
+    const y = Math.round(gy);
+    const z = Math.round(gz);
+    const key = `${x},${y},${z}`;
+    const existing = worldVoxels.get(key);
+    if (!existing) return false;
+
+    worldVoxels.delete(key);
+    removeFromBucket(existing.owner, existing.type, key);
+
+    if (baseVoxels.has(key)) {
+      edits[key] = null;
+    } else {
+      delete edits[key];
+    }
+
+    rebuildOwnerMesh(existing.owner, existing.type);
+    saveVoxelEdits(edits);
+    return true;
+  };
+
+  const hasSolidBlock = (gx: number, gy: number, gz: number): boolean => {
+    const x = Math.round(gx);
+    const y = Math.round(gy);
+    const z = Math.round(gz);
+    if (y < -4) return true;
+    return worldVoxels.has(`${x},${y},${z}`);
+  };
+
+  const setTargetHighlight = (cell: [number, number, number] | null): void => {
+    if (!cell) {
+      targetHighlight.visible = false;
+      return;
+    }
+    targetHighlight.position.set(cell[0] * S, (cell[1] + 0.5) * S, cell[2] * S);
+    targetHighlight.visible = true;
+  };
+
+  const resetCustomEdits = (): void => {
+    const dirtyBuckets = new Set<string>(ownerMeshes.keys());
+    for (const k of Object.keys(edits)) {
+      delete edits[k];
+    }
+    worldVoxels.clear();
+    ownerTypeBuckets.clear();
+
+    for (const [key, voxel] of baseVoxels.entries()) {
+      worldVoxels.set(key, { ...voxel });
+      addToBucket(voxel.owner, voxel.type, key, voxel.gx, voxel.gy, voxel.gz);
+      dirtyBuckets.add(`${voxel.owner}:${voxel.type}`);
+    }
+
+    for (const bucketKey of dirtyBuckets) {
+      const sep = bucketKey.indexOf(':');
+      if (sep <= 0) continue;
+      const owner = bucketKey.slice(0, sep) as VoxelOwner;
+      const blockType = bucketKey.slice(sep + 1) as BlockType;
+      rebuildOwnerMesh(owner, blockType);
+    }
+
+    saveVoxelEdits(edits);
+  };
+
+  const getEditCount = (): number => Object.keys(edits).length;
 
   // Pre-allocated helpers for zero-allocation 60fps update()
   const tmpDummy = new THREE.Object3D();
@@ -1183,9 +1579,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   const updateSmoke = (elapsed: number, reducedMotion: boolean) => {
     const t = reducedMotion ? 0.5 : elapsed;
-    const baseX = 3 * S;
-    const baseY = 9.7 * S;
-    const baseZ = -2 * S;
     for (let i = 0; i < smokeCount; i++) {
       const phase = i / smokeCount;
       const cycle = (t * 0.34 + phase) % 1.0;
@@ -1194,7 +1587,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       const driftZ = Math.cos(t * 1.1 + i * 0.9) * 0.14 * cycle;
       const puffScale = Math.sin(cycle * Math.PI) * (0.65 + cycle * 0.65);
 
-      tmpDummy.position.set(baseX + driftX, baseY + rise, baseZ + driftZ);
+      tmpDummy.position.set(smokeWorldBaseX + driftX, smokeWorldBaseY + rise, smokeWorldBaseZ + driftZ);
       tmpDummy.rotation.set(cycle * 0.8, cycle * 1.2, 0);
       tmpDummy.scale.setScalar(Math.max(0.001, puffScale));
       tmpDummy.updateMatrix();
@@ -1265,14 +1658,18 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.4);
       beaconGroup.rotation.y = elapsed * 0.7;
-      beaconCoreMat.opacity = 0.33 + pulse * 0.10;
-      beaconAuraMat.opacity = 0.32 + pulse * 0.10;
+      beaconCoreMat.opacity = 0.33 + pulse * 0.1;
+      beaconAuraMat.opacity = 0.32 + pulse * 0.1;
       beaconAura.scale.set(1 + pulse * 0.08, 1, 1 + pulse * 0.08);
     }
   };
 
   const dispose = (): void => {
     scene.remove(root);
+    for (const inst of ownerMeshes.values()) {
+      inst.dispose();
+    }
+    ownerMeshes.clear();
     for (const g of geometries) {
       g.dispose();
     }
@@ -1288,6 +1685,13 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     root,
     buildingGroups,
     selectionRings,
+    raycastVoxel,
+    placeBlock,
+    breakBlock,
+    hasSolidBlock,
+    setTargetHighlight,
+    resetCustomEdits,
+    getEditCount,
     update,
     dispose,
   };

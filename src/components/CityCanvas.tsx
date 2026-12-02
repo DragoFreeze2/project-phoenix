@@ -8,7 +8,13 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createAtmosphereSystem, type AtmosphereMood } from '../city/atmosphere';
 import { buildAllCityLandmarks } from '../city/buildings';
 import { BUILDING_LAYOUT, createCitadelEnvironment } from '../city/environment';
-import { createMinecraftWorld, type MinecraftWorldHandle } from '../city/minecraftWorld';
+import {
+  createMinecraftWorld,
+  HOTBAR_BLOCKS,
+  VOXEL_SIZE,
+  type EditableBlockType,
+  type MinecraftWorldHandle,
+} from '../city/minecraftWorld';
 import type { BuildingId, TimeOfDayMode, VisualMode } from '../types/phoenix';
 
 export interface BuildingMarkerInfo {
@@ -21,6 +27,22 @@ export interface BuildingMarkerInfo {
 export interface CameraCommand {
   id: number;
   type: 'reset' | 'zoomIn' | 'zoomOut' | 'toggleTilt';
+}
+
+export interface FpsControllerHandle {
+  breakTargeted: () => void;
+  placeTargeted: (blockType: EditableBlockType) => void;
+  toggleFly: () => void;
+  jump: () => void;
+  setMove: (forward: number, right: number) => void;
+  setVertical: (up: boolean, down: boolean) => void;
+  resetEdits: () => void;
+}
+
+export interface FpsStateSnapshot {
+  flyMode: boolean;
+  hasTarget: boolean;
+  editCount: number;
 }
 
 export interface CityCanvasProps {
@@ -48,6 +70,12 @@ export interface CityCanvasProps {
   isOverlayOpen?: boolean;
   /** Width in px of open right-hand desktop drawer (0 when closed or on mobile) so 3D camera centers selected landmark in left visible stage */
   desktopDrawerWidth?: number;
+  /** First-Person Walk/Fly mode (Minecraft visualMode only) */
+  fpsMode?: boolean;
+  selectedBlock?: EditableBlockType;
+  fpsActionRef?: React.MutableRefObject<FpsControllerHandle | null>;
+  onFpsStateChange?: (s: FpsStateSnapshot) => void;
+  onSelectHotbarBlock?: (b: EditableBlockType) => void;
 }
 
 const OVERVIEW_TARGET = new THREE.Vector3(0, 1.35, 0.1);
@@ -138,7 +166,10 @@ const patchedDomeMaterials = new WeakSet<THREE.Material>();
  * Works identically for regular Mesh and InstancedMesh on WebGL1/WebGL2 with zero
  * CPU cost and without mutating `transparent` or `depthWrite` (zero z-sorting glitches).
  */
-function attachCameraDomeFade(mat: THREE.Material): void {
+function attachCameraDomeFade(
+  mat: THREE.Material,
+  domeEnabledUniform: { value: number }
+): void {
   if (patchedDomeMaterials.has(mat)) return;
   if (
     mat.blending === THREE.AdditiveBlending ||
@@ -168,7 +199,7 @@ function attachCameraDomeFade(mat: THREE.Material): void {
       : null;
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return base ? `${base}|phoenix-cam-dome-v1` : 'phoenix-cam-dome-v1';
+    return base ? `${base}|phoenix-cam-dome-v2` : 'phoenix-cam-dome-v2';
   };
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
@@ -185,6 +216,8 @@ function attachCameraDomeFade(mat: THREE.Material): void {
       return;
     }
 
+    shader.uniforms.uPhoenixDomeEnabled = domeEnabledUniform;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         vMainRe,
@@ -199,9 +232,12 @@ vPhoenixCamDist = length(mvPosition.xyz);`
 
     shader.fragmentShader = shader.fragmentShader.replace(
       fMainRe,
-      `varying float vPhoenixCamDist;
+      `uniform float uPhoenixDomeEnabled;
+varying float vPhoenixCamDist;
 void main() {
-  float phoenixFade = smoothstep(1.35, 4.4, vPhoenixCamDist);
+  float domeOuter = mix(0.25, 4.4, uPhoenixDomeEnabled);
+  float domeInner = mix(0.05, 1.35, uPhoenixDomeEnabled);
+  float phoenixFade = smoothstep(domeInner, domeOuter, vPhoenixCamDist);
   if (phoenixFade < 0.995) {
     vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
     int idx = int(p.x) + int(p.y) * 4;
@@ -246,6 +282,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   markers,
   isOverlayOpen = false,
   desktopDrawerWidth = 0,
+  fpsMode = false,
+  selectedBlock = 'stoneBrick',
+  fpsActionRef,
+  onFpsStateChange,
+  onSelectHotbarBlock,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const markerElsRef = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -267,6 +308,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const drawerWidthRef = useRef<number>(desktopDrawerWidth);
   const onSelectRef = useRef(onSelectBuilding);
   const onArrivedRef = useRef(onCameraArrived);
+  const fpsModeRef = useRef<boolean>(Boolean(fpsMode && visualMode === 'minecraft'));
+  const selectedBlockRef = useRef<EditableBlockType>(selectedBlock);
+  const fpsActionPropRef = useRef(fpsActionRef);
+  const onFpsStateChangeRef = useRef(onFpsStateChange);
+  const onSelectHotbarBlockRef = useRef(onSelectHotbarBlock);
 
   useEffect(() => {
     selectedRef.current = selectedBuilding;
@@ -316,6 +362,21 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   useEffect(() => {
     onArrivedRef.current = onCameraArrived;
   }, [onCameraArrived]);
+  useEffect(() => {
+    fpsModeRef.current = Boolean(fpsMode && visualMode === 'minecraft');
+  }, [fpsMode, visualMode]);
+  useEffect(() => {
+    selectedBlockRef.current = selectedBlock;
+  }, [selectedBlock]);
+  useEffect(() => {
+    fpsActionPropRef.current = fpsActionRef;
+  }, [fpsActionRef]);
+  useEffect(() => {
+    onFpsStateChangeRef.current = onFpsStateChange;
+  }, [onFpsStateChange]);
+  useEffect(() => {
+    onSelectHotbarBlockRef.current = onSelectHotbarBlock;
+  }, [onSelectHotbarBlock]);
 
   // Measure marker pill sizes outside the animation loop whenever marker content changes
   useEffect(() => {
@@ -441,6 +502,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     const environment = atmosphere ? createCitadelEnvironment(scene, atmosphere.current) : null;
 
     // ---- Universal Camera-Dome Per-Pixel Bayer Dither Fade (applied once to entire scene) ----
+    const domeEnabledUniform = { value: fpsModeRef.current ? 0.0 : 1.0 };
     {
       const skipMeshes = new Set<THREE.Object3D>();
       const skipMaterials = new Set<THREE.Material>();
@@ -486,7 +548,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         for (let i = 0; i < mats.length; i++) {
           const mat = mats[i];
           if (mat && !skipMaterials.has(mat)) {
-            attachCameraDomeFade(mat);
+            attachCameraDomeFade(mat, domeEnabledUniform);
           }
         }
       });
@@ -662,6 +724,156 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       lastUserInteractNow = performance.now();
     });
 
+    // ---- First-Person Minecraft Walk/Fly Controller ----
+    const PLAYER_HALF_W = 0.15;
+    const PLAYER_HEIGHT = 0.85;
+    const EYE_HEIGHT = 0.82;
+    const WALK_SPEED = 3.8;
+    const FLY_SPEED = 5.2;
+    const GRAVITY = -14;
+    const JUMP_VEL = 5.4;
+
+    let wasFps = false;
+    let fpsFlyMode = false;
+    let fpsGrounded = true;
+    let fpsVelY = 0;
+    let fpsYaw = 0;
+    let fpsPitch = -0.05;
+    const fpsPos = new THREE.Vector3(0, 0.0, 8.6);
+    const fpsAimDir = new THREE.Vector3();
+    let fpsMoveFwd = 0;
+    let fpsMoveRight = 0;
+    let fpsAscend = false;
+    let fpsDescend = false;
+    let fpsAimHit: { hit: [number, number, number]; adjacent: [number, number, number] } | null = null;
+    let fpsLastSpaceTap = 0;
+    let lastReportedFly: boolean | null = null;
+    let lastReportedHasTarget: boolean | null = null;
+    let lastReportedEditCount: number | null = null;
+
+    let fpsLookPointerId: number | null = null;
+    let fpsLookLastX = 0;
+    let fpsLookLastY = 0;
+    let fpsLookDownX = 0;
+    let fpsLookDownY = 0;
+    let fpsLookDownTime = 0;
+    let fpsLookDidDrag = false;
+
+    const emitFpsState = () => {
+      if (!mcWorld) return;
+      const hasTarget = fpsAimHit !== null;
+      const editCount = mcWorld.getEditCount();
+      if (
+        fpsFlyMode !== lastReportedFly ||
+        hasTarget !== lastReportedHasTarget ||
+        editCount !== lastReportedEditCount
+      ) {
+        lastReportedFly = fpsFlyMode;
+        lastReportedHasTarget = hasTarget;
+        lastReportedEditCount = editCount;
+        onFpsStateChangeRef.current?.({
+          flyMode: fpsFlyMode,
+          hasTarget,
+          editCount,
+        });
+      }
+    };
+
+    const collidesAt = (px: number, py: number, pz: number): boolean => {
+      if (!mcWorld) return false;
+      const eps = 1e-4;
+      const minGx = Math.floor((px - PLAYER_HALF_W + eps) / VOXEL_SIZE + 0.5);
+      const maxGx = Math.floor((px + PLAYER_HALF_W - eps) / VOXEL_SIZE + 0.5);
+      const minGy = Math.floor((py + eps) / VOXEL_SIZE);
+      const maxGy = Math.floor((py + PLAYER_HEIGHT - eps) / VOXEL_SIZE);
+      const minGz = Math.floor((pz - PLAYER_HALF_W + eps) / VOXEL_SIZE + 0.5);
+      const maxGz = Math.floor((pz + PLAYER_HALF_W - eps) / VOXEL_SIZE + 0.5);
+      for (let gy = minGy; gy <= maxGy; gy++) {
+        for (let gz = minGz; gz <= maxGz; gz++) {
+          for (let gx = minGx; gx <= maxGx; gx++) {
+            if (mcWorld.hasSolidBlock(gx, gy, gz)) return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const refreshFpsAim = () => {
+      if (!mcWorld || !fpsModeRef.current) {
+        fpsAimHit = null;
+        return;
+      }
+      camera.getWorldDirection(fpsAimDir);
+      fpsAimHit = mcWorld.raycastVoxel(camera.position, fpsAimDir, 4.8);
+      mcWorld.setTargetHighlight(fpsAimHit ? fpsAimHit.hit : null);
+      emitFpsState();
+    };
+
+    const fpsController: FpsControllerHandle = {
+      breakTargeted: () => {
+        if (!mcWorld || !fpsModeRef.current || !fpsAimHit) return;
+        const [gx, gy, gz] = fpsAimHit.hit;
+        if (mcWorld.breakBlock(gx, gy, gz)) {
+          refreshFpsAim();
+        }
+      },
+      placeTargeted: (blockType: EditableBlockType) => {
+        if (!mcWorld || !fpsModeRef.current || !fpsAimHit) return;
+        const [ax, ay, az] = fpsAimHit.adjacent;
+        const vMinX = (ax - 0.5) * VOXEL_SIZE;
+        const vMaxX = (ax + 0.5) * VOXEL_SIZE;
+        const vMinY = ay * VOXEL_SIZE;
+        const vMaxY = (ay + 1) * VOXEL_SIZE;
+        const vMinZ = (az - 0.5) * VOXEL_SIZE;
+        const vMaxZ = (az + 0.5) * VOXEL_SIZE;
+        const overlapsPlayer =
+          fpsPos.x + PLAYER_HALF_W > vMinX + 1e-4 &&
+          fpsPos.x - PLAYER_HALF_W < vMaxX - 1e-4 &&
+          fpsPos.y + PLAYER_HEIGHT > vMinY + 1e-4 &&
+          fpsPos.y < vMaxY - 1e-4 &&
+          fpsPos.z + PLAYER_HALF_W > vMinZ + 1e-4 &&
+          fpsPos.z - PLAYER_HALF_W < vMaxZ - 1e-4;
+        if (overlapsPlayer) return;
+        if (mcWorld.placeBlock(ax, ay, az, blockType)) {
+          refreshFpsAim();
+        }
+      },
+      toggleFly: () => {
+        if (!fpsModeRef.current) return;
+        fpsFlyMode = !fpsFlyMode;
+        if (fpsFlyMode) {
+          fpsVelY = 0;
+          fpsGrounded = false;
+        }
+        emitFpsState();
+      },
+      jump: () => {
+        if (!fpsModeRef.current || fpsFlyMode) return;
+        if (fpsGrounded) {
+          fpsVelY = JUMP_VEL;
+          fpsGrounded = false;
+        }
+      },
+      setMove: (forward: number, right: number) => {
+        fpsMoveFwd = Math.max(-1, Math.min(1, forward));
+        fpsMoveRight = Math.max(-1, Math.min(1, right));
+      },
+      setVertical: (up: boolean, down: boolean) => {
+        fpsAscend = up;
+        fpsDescend = down;
+      },
+      resetEdits: () => {
+        if (!mcWorld) return;
+        mcWorld.resetCustomEdits();
+        refreshFpsAim();
+      },
+    };
+
+    const actionTarget = fpsActionPropRef.current;
+    if (actionTarget) {
+      actionTarget.current = mcWorld ? fpsController : null;
+    }
+
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     const activePointers = new Set<number>();
@@ -692,6 +904,19 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (fpsModeRef.current) {
+        if (fpsLookPointerId === null) {
+          fpsLookPointerId = e.pointerId;
+          fpsLookLastX = e.clientX;
+          fpsLookLastY = e.clientY;
+          fpsLookDownX = e.clientX;
+          fpsLookDownY = e.clientY;
+          fpsLookDownTime = performance.now();
+          fpsLookDidDrag = false;
+        }
+        return;
+      }
+
       activePointers.add(e.pointerId);
       if (activePointers.size > 1) {
         wasMultiTouch = true;
@@ -707,6 +932,22 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (fpsModeRef.current) {
+        if (e.pointerId === fpsLookPointerId) {
+          const dx = e.clientX - fpsLookLastX;
+          const dy = e.clientY - fpsLookLastY;
+          fpsLookLastX = e.clientX;
+          fpsLookLastY = e.clientY;
+          if (Math.hypot(e.clientX - fpsLookDownX, e.clientY - fpsLookDownY) > 5) {
+            fpsLookDidDrag = true;
+          }
+          const sens = e.pointerType === 'touch' ? 0.0046 : 0.0028;
+          fpsYaw -= dx * sens;
+          fpsPitch = Math.max(-1.42, Math.min(1.42, fpsPitch - dy * sens));
+        }
+        return;
+      }
+
       if (activePointers.size >= 1 && Math.hypot(e.clientX - downX, e.clientY - downY) > 6) {
         isPointerDragging = true;
       }
@@ -718,6 +959,25 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if (fpsModeRef.current) {
+        if (e.pointerId === fpsLookPointerId) {
+          if (
+            e.type === 'pointerup' &&
+            e.pointerType === 'mouse' &&
+            !fpsLookDidDrag &&
+            performance.now() - fpsLookDownTime < 350
+          ) {
+            if (e.button === 0) {
+              fpsController.breakTargeted();
+            } else if (e.button === 2) {
+              fpsController.placeTargeted(selectedBlockRef.current);
+            }
+          }
+          fpsLookPointerId = null;
+        }
+        return;
+      }
+
       activePointers.delete(e.pointerId);
       if (e.pointerType === 'mouse' && activePointers.size === 0) {
         renderer.domElement.style.cursor = hoveredBuilding ? 'pointer' : 'grab';
@@ -759,12 +1019,19 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
     };
 
+    const onContextMenu = (e: MouseEvent) => {
+      if (fpsModeRef.current) {
+        e.preventDefault();
+      }
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointercancel', onPointerUp);
+    renderer.domElement.addEventListener('contextmenu', onContextMenu);
 
-    // Desktop keyboard navigation (WASD / Arrows pan, Q/E orbit, +/- zoom, R reset, T tilt)
+    // Desktop keyboard navigation (WASD / Arrows pan, Q/E orbit, +/- zoom, R reset, T tilt; FPS walk/fly & edit)
     const pressedKeys = new Set<string>();
     const isTypingTarget = (target: EventTarget | null): boolean => {
       const el = target as HTMLElement | null;
@@ -777,6 +1044,39 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         return;
       }
       const key = e.key.toLowerCase();
+
+      if (fpsModeRef.current) {
+        if (
+          ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)
+        ) {
+          pressedKeys.add(key);
+          if (key.startsWith('arrow')) e.preventDefault();
+        } else if (e.code === 'Space' || key === ' ') {
+          e.preventDefault();
+          pressedKeys.add(' ');
+          if (!e.repeat) {
+            const nowTap = performance.now();
+            if (nowTap - fpsLastSpaceTap < 300) {
+              fpsLastSpaceTap = 0;
+              fpsController.toggleFly();
+            } else {
+              fpsLastSpaceTap = nowTap;
+              fpsController.jump();
+            }
+          }
+        } else if ((key === 'b' || key === 'q') && !e.repeat) {
+          e.preventDefault();
+          fpsController.breakTargeted();
+        } else if ((key === 'p' || key === 'e') && !e.repeat) {
+          e.preventDefault();
+          fpsController.placeTargeted(selectedBlockRef.current);
+        } else if (e.key >= '1' && e.key <= '9') {
+          const slot = HOTBAR_BLOCKS[Number(e.key) - 1];
+          if (slot) onSelectHotbarBlockRef.current?.(slot.type);
+        }
+        return;
+      }
+
       if (['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
         pressedKeys.add(key);
         animatingCamera = false;
@@ -798,7 +1098,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      pressedKeys.delete(e.key.toLowerCase());
+      const key = e.key.toLowerCase();
+      pressedKeys.delete(key);
+      if (e.code === 'Space') pressedKeys.delete(' ');
     };
 
     const onWindowBlur = () => {
@@ -806,6 +1108,11 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       activePointers.clear();
       wasMultiTouch = false;
       isPointerDragging = false;
+      fpsLookPointerId = null;
+      fpsMoveFwd = 0;
+      fpsMoveRight = 0;
+      fpsAscend = false;
+      fpsDescend = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -898,8 +1205,54 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const activeCmd = cameraCmdRef.current;
       const hasNewCmd = activeCmd !== null && activeCmd.id !== prevCameraCmdId;
 
+      const isFps = Boolean(fpsModeRef.current && mcWorld);
+      if (isFps !== wasFps) {
+        wasFps = isFps;
+        if (isFps && mcWorld) {
+          controls.enabled = false;
+          animatingCamera = false;
+          flightTargetBuilding = null;
+          camera.near = 0.08;
+          camera.updateProjectionMatrix();
+          domeEnabledUniform.value = 0.0;
+          fpsPos.set(0, 0.0, 8.6);
+          fpsVelY = 0;
+          fpsGrounded = true;
+          fpsFlyMode = false;
+          fpsYaw = 0;
+          fpsPitch = -0.05;
+          fpsMoveFwd = 0;
+          fpsMoveRight = 0;
+          fpsAscend = false;
+          fpsDescend = false;
+          fpsLookPointerId = null;
+          lastReportedFly = null;
+          lastReportedHasTarget = null;
+          lastReportedEditCount = null;
+          camera.rotation.order = 'YXZ';
+          camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
+          camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
+          refreshFpsAim();
+        } else {
+          controls.enabled = true;
+          camera.rotation.order = 'XYZ';
+          camera.near = 0.5;
+          camera.updateProjectionMatrix();
+          domeEnabledUniform.value = 1.0;
+          fpsAimHit = null;
+          fpsLookPointerId = null;
+          fpsMoveFwd = 0;
+          fpsMoveRight = 0;
+          fpsAscend = false;
+          fpsDescend = false;
+          mcWorld?.setTargetHighlight(null);
+          runOverviewReset(now);
+        }
+      }
+
       // GPU Saver: throttle background 3D redraws while an overlay/drawer is open & camera is settled
       const stateChanged =
+        isFps ||
         animatingCamera ||
         sel !== prevSelected ||
         targetMood !== prevMood ||
@@ -917,113 +1270,193 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         elapsed += dt;
       }
 
-      const idleEnoughForAutoOrbit = now - lastUserInteractNow > AUTO_ORBIT_IDLE_MS;
-      controls.autoRotate =
-        autoOrbitRef.current &&
-        !sel &&
-        !reducedMotion &&
-        !overlayOpen &&
-        !userInteracting &&
-        !animatingCamera &&
-        pressedKeys.size === 0 &&
-        idleEnoughForAutoOrbit;
+      if (isFps && mcWorld) {
+        controls.autoRotate = false;
+        const physDt = Math.min(0.05, dt);
+        let moveF = fpsMoveFwd;
+        let moveR = fpsMoveRight;
+        if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveF += 1;
+        if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) moveF -= 1;
+        if (pressedKeys.has('d') || pressedKeys.has('arrowright')) moveR += 1;
+        if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) moveR -= 1;
+        const moveLen = Math.hypot(moveF, moveR);
+        if (moveLen > 1) {
+          moveF /= moveLen;
+          moveR /= moveLen;
+        }
 
-      if (resetSigRef.current !== prevResetSig) {
-        prevResetSig = resetSigRef.current;
-        runOverviewReset(now);
-      }
+        const speed = fpsFlyMode ? FLY_SPEED : WALK_SPEED;
+        const fwdX = -Math.sin(fpsYaw);
+        const fwdZ = -Math.cos(fpsYaw);
+        const rightX = Math.cos(fpsYaw);
+        const rightZ = -Math.sin(fpsYaw);
+        const dx = (fwdX * moveF + rightX * moveR) * speed * physDt;
+        const dz = (fwdZ * moveF + rightZ * moveR) * speed * physDt;
 
-      if (hasNewCmd && activeCmd) {
-        prevCameraCmdId = activeCmd.id;
-        lastUserInteractNow = now;
-        if (activeCmd.type === 'reset') {
+        // X-axis movement + 1-block auto-step
+        if (dx !== 0) {
+          if (!collidesAt(fpsPos.x + dx, fpsPos.y, fpsPos.z)) {
+            fpsPos.x += dx;
+          } else if (!fpsFlyMode && (fpsGrounded || fpsVelY >= -1.5)) {
+            const stepY = (Math.floor((fpsPos.y + 0.02) / VOXEL_SIZE) + 1) * VOXEL_SIZE;
+            if (
+              stepY - fpsPos.y <= VOXEL_SIZE + 0.04 &&
+              !collidesAt(fpsPos.x, stepY, fpsPos.z) &&
+              !collidesAt(fpsPos.x + dx, stepY, fpsPos.z)
+            ) {
+              fpsPos.x += dx;
+              fpsPos.y = stepY;
+            }
+          }
+        }
+
+        // Z-axis movement + 1-block auto-step
+        if (dz !== 0) {
+          if (!collidesAt(fpsPos.x, fpsPos.y, fpsPos.z + dz)) {
+            fpsPos.z += dz;
+          } else if (!fpsFlyMode && (fpsGrounded || fpsVelY >= -1.5)) {
+            const stepY = (Math.floor((fpsPos.y + 0.02) / VOXEL_SIZE) + 1) * VOXEL_SIZE;
+            if (
+              stepY - fpsPos.y <= VOXEL_SIZE + 0.04 &&
+              !collidesAt(fpsPos.x, stepY, fpsPos.z) &&
+              !collidesAt(fpsPos.x, stepY, fpsPos.z + dz)
+            ) {
+              fpsPos.z += dz;
+              fpsPos.y = stepY;
+            }
+          }
+        }
+
+        fpsPos.x = Math.max(-40, Math.min(40, fpsPos.x));
+        fpsPos.z = Math.max(-40, Math.min(40, fpsPos.z));
+
+        if (fpsFlyMode) {
+          const vert =
+            (fpsAscend || pressedKeys.has(' ') ? 1 : 0) -
+            (fpsDescend || pressedKeys.has('shift') ? 1 : 0);
+          const dy = vert * FLY_SPEED * physDt;
+          if (dy !== 0 && !collidesAt(fpsPos.x, fpsPos.y + dy, fpsPos.z)) {
+            fpsPos.y += dy;
+          }
+          fpsPos.y = Math.max(-0.95, Math.min(32, fpsPos.y));
+          fpsVelY = 0;
+          fpsGrounded = false;
+        } else {
+          fpsVelY = Math.max(-22, fpsVelY + GRAVITY * physDt);
+          const dy = fpsVelY * physDt;
+          if (!collidesAt(fpsPos.x, fpsPos.y + dy, fpsPos.z)) {
+            fpsPos.y += dy;
+            fpsGrounded = false;
+          } else if (dy < 0) {
+            const snapY = Math.floor((fpsPos.y + 1e-3) / VOXEL_SIZE) * VOXEL_SIZE;
+            if (!collidesAt(fpsPos.x, snapY, fpsPos.z)) {
+              fpsPos.y = snapY;
+            }
+            fpsVelY = 0;
+            fpsGrounded = true;
+          } else {
+            fpsVelY = 0;
+          }
+          if (fpsPos.y < -0.95) {
+            fpsPos.y = -0.95;
+            if (fpsVelY < 0) fpsVelY = 0;
+            fpsGrounded = true;
+          }
+        }
+
+        camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
+        camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
+        refreshFpsAim();
+      } else {
+        const idleEnoughForAutoOrbit = now - lastUserInteractNow > AUTO_ORBIT_IDLE_MS;
+        controls.autoRotate =
+          autoOrbitRef.current &&
+          !sel &&
+          !reducedMotion &&
+          !overlayOpen &&
+          !userInteracting &&
+          !animatingCamera &&
+          pressedKeys.size === 0 &&
+          idleEnoughForAutoOrbit;
+
+        if (resetSigRef.current !== prevResetSig) {
+          prevResetSig = resetSigRef.current;
           runOverviewReset(now);
-        } else if (activeCmd.type === 'zoomIn') {
-          runZoomStep(0.74, now);
-        } else if (activeCmd.type === 'zoomOut') {
-          runZoomStep(1.34, now);
-        } else if (activeCmd.type === 'toggleTilt') {
-          runToggleTilt(now, isNarrow);
         }
-      }
 
-      if (sel !== prevSelected) {
-        prevSelected = sel;
-        if (sel) {
-          const spec = BUILDING_LAYOUT.find((b) => b.id === sel);
-          if (spec) {
-            const targetVec = new THREE.Vector3(spec.pos[0], spec.pos[1] + spec.focusTargetY, spec.pos[2]);
-            const camVec = new THREE.Vector3(
-              spec.pos[0] + spec.focusOffset[0],
-              spec.pos[1] + spec.focusOffset[1],
-              spec.pos[2] + spec.focusOffset[2]
-            );
-            startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+        if (hasNewCmd && activeCmd) {
+          prevCameraCmdId = activeCmd.id;
+          lastUserInteractNow = now;
+          if (activeCmd.type === 'reset') {
+            runOverviewReset(now);
+          } else if (activeCmd.type === 'zoomIn') {
+            runZoomStep(0.74, now);
+          } else if (activeCmd.type === 'zoomOut') {
+            runZoomStep(1.34, now);
+          } else if (activeCmd.type === 'toggleTilt') {
+            runToggleTilt(now, isNarrow);
           }
-        } else {
-          const ov = getOverviewFrame(width, height);
-          controls.maxDistance = Math.max(85, ov.dist * 1.45);
-          startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now, true);
         }
-      }
 
-      // Smooth keyboard pan (WASD / Arrows) & orbit (Q / E) on desktop
-      if (pressedKeys.size > 0 && !overlayOpen) {
-        const panDist = Math.max(6, camera.position.distanceTo(controls.target) * 0.52) * dt;
-        camera.getWorldDirection(tmpForward);
-        tmpForward.y = 0;
-        if (tmpForward.lengthSq() > 1e-5) {
-          tmpForward.normalize();
-          tmpRight.crossVectors(tmpForward, upAxis).normalize();
-          let moveF = 0;
-          let moveR = 0;
-          if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveF += 1;
-          if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) moveF -= 1;
-          if (pressedKeys.has('d') || pressedKeys.has('arrowright')) moveR += 1;
-          if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) moveR -= 1;
-          if (moveF !== 0 || moveR !== 0) {
-            const len = Math.hypot(moveF, moveR);
-            const dx = (tmpForward.x * (moveF / len) + tmpRight.x * (moveR / len)) * panDist;
-            const dz = (tmpForward.z * (moveF / len) + tmpRight.z * (moveR / len)) * panDist;
-            controls.target.x += dx;
-            controls.target.z += dz;
-            camera.position.x += dx;
-            camera.position.z += dz;
+        if (sel !== prevSelected) {
+          prevSelected = sel;
+          if (sel) {
+            const spec = BUILDING_LAYOUT.find((b) => b.id === sel);
+            if (spec) {
+              const targetVec = new THREE.Vector3(spec.pos[0], spec.pos[1] + spec.focusTargetY, spec.pos[2]);
+              const camVec = new THREE.Vector3(
+                spec.pos[0] + spec.focusOffset[0],
+                spec.pos[1] + spec.focusOffset[1],
+                spec.pos[2] + spec.focusOffset[2]
+              );
+              startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+            }
+          } else {
+            const ov = getOverviewFrame(width, height);
+            controls.maxDistance = Math.max(85, ov.dist * 1.45);
+            startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now, true);
           }
         }
-        let orbitDir = 0;
-        if (pressedKeys.has('q')) orbitDir -= 1;
-        if (pressedKeys.has('e')) orbitDir += 1;
-        if (orbitDir !== 0) {
-          tmpOffset.copy(camera.position).sub(controls.target);
-          tmpSpherical.setFromVector3(tmpOffset);
-          tmpSpherical.theta += orbitDir * dt * 1.35;
-          tmpOffset.setFromSpherical(tmpSpherical);
-          camera.position.copy(controls.target).add(tmpOffset);
-        }
-      }
 
-      // Smooth eased curved drone-arc flight to the front of the selected building (wall-clock synced)
-      if (animatingCamera) {
-        if (reducedMotion) {
-          camera.position.copy(desiredCamPos);
-          controls.target.copy(desiredTarget);
-          animatingCamera = false;
-          if (flightTargetBuilding) {
-            const arrived = flightTargetBuilding;
-            flightTargetBuilding = null;
-            onArrivedRef.current?.(arrived);
+        // Smooth keyboard pan (WASD / Arrows) & orbit (Q / E) on desktop
+        if (pressedKeys.size > 0 && !overlayOpen) {
+          const panDist = Math.max(6, camera.position.distanceTo(controls.target) * 0.52) * dt;
+          camera.getWorldDirection(tmpForward);
+          tmpForward.y = 0;
+          if (tmpForward.lengthSq() > 1e-5) {
+            tmpForward.normalize();
+            tmpRight.crossVectors(tmpForward, upAxis).normalize();
+            let moveF = 0;
+            let moveR = 0;
+            if (pressedKeys.has('w') || pressedKeys.has('arrowup')) moveF += 1;
+            if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) moveF -= 1;
+            if (pressedKeys.has('d') || pressedKeys.has('arrowright')) moveR += 1;
+            if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) moveR -= 1;
+            if (moveF !== 0 || moveR !== 0) {
+              const len = Math.hypot(moveF, moveR);
+              const dx = (tmpForward.x * (moveF / len) + tmpRight.x * (moveR / len)) * panDist;
+              const dz = (tmpForward.z * (moveF / len) + tmpRight.z * (moveR / len)) * panDist;
+              controls.target.x += dx;
+              controls.target.z += dz;
+              camera.position.x += dx;
+              camera.position.z += dz;
+            }
           }
-        } else {
-          const rawT = Math.min(1, Math.max(0, (now - flightStartNow) / flightDurationMs));
-          // Smooth cubic ease-in-out
-          const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-          camera.position.lerpVectors(flightStartPos, desiredCamPos, eased);
-          if (flightArcLift > 0) {
-            camera.position.y += Math.sin(Math.PI * eased) * flightArcLift;
+          let orbitDir = 0;
+          if (pressedKeys.has('q')) orbitDir -= 1;
+          if (pressedKeys.has('e')) orbitDir += 1;
+          if (orbitDir !== 0) {
+            tmpOffset.copy(camera.position).sub(controls.target);
+            tmpSpherical.setFromVector3(tmpOffset);
+            tmpSpherical.theta += orbitDir * dt * 1.35;
+            tmpOffset.setFromSpherical(tmpSpherical);
+            camera.position.copy(controls.target).add(tmpOffset);
           }
-          controls.target.lerpVectors(flightStartTarget, desiredTarget, eased);
-          if (rawT >= 1) {
+        }
+
+        // Smooth eased curved drone-arc flight to the front of the selected building (wall-clock synced)
+        if (animatingCamera) {
+          if (reducedMotion) {
             camera.position.copy(desiredCamPos);
             controls.target.copy(desiredTarget);
             animatingCamera = false;
@@ -1031,6 +1464,25 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
               const arrived = flightTargetBuilding;
               flightTargetBuilding = null;
               onArrivedRef.current?.(arrived);
+            }
+          } else {
+            const rawT = Math.min(1, Math.max(0, (now - flightStartNow) / flightDurationMs));
+            // Smooth cubic ease-in-out
+            const eased = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+            camera.position.lerpVectors(flightStartPos, desiredCamPos, eased);
+            if (flightArcLift > 0) {
+              camera.position.y += Math.sin(Math.PI * eased) * flightArcLift;
+            }
+            controls.target.lerpVectors(flightStartTarget, desiredTarget, eased);
+            if (rawT >= 1) {
+              camera.position.copy(desiredCamPos);
+              controls.target.copy(desiredTarget);
+              animatingCamera = false;
+              if (flightTargetBuilding) {
+                const arrived = flightTargetBuilding;
+                flightTargetBuilding = null;
+                onArrivedRef.current?.(arrived);
+              }
             }
           }
         }
@@ -1151,46 +1603,48 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
-      controls.enableDamping = !animatingCamera;
-      controls.update();
+      if (!isFps) {
+        controls.enableDamping = !animatingCamera;
+        controls.update();
 
-      // Softly keep camera target grounded over the Erbil Citadel island (never lost in empty sea/sky)
-      const prevTx = controls.target.x;
-      const prevTy = controls.target.y;
-      const prevTz = controls.target.z;
-      const targetRad = Math.hypot(prevTx, prevTz);
-      if (targetRad > MAX_PAN_RADIUS) {
-        const s = MAX_PAN_RADIUS / targetRad;
-        controls.target.x = prevTx * s;
-        controls.target.z = prevTz * s;
-      }
-      controls.target.y = Math.max(MIN_TARGET_Y, Math.min(MAX_TARGET_Y, prevTy));
-      const dTx = controls.target.x - prevTx;
-      const dTy = controls.target.y - prevTy;
-      const dTz = controls.target.z - prevTz;
-      if (dTx !== 0 || dTy !== 0 || dTz !== 0) {
-        camera.position.x += dTx;
-        camera.position.y += dTy;
-        camera.position.z += dTz;
-      }
-      if (camera.position.y < MIN_CAM_Y) {
-        camera.position.y = MIN_CAM_Y;
-      }
-
-      // Live 60fps HUD Compass needle rotation (zero React re-renders!)
-      const compassEl = compassRefRef.current?.current;
-      if (compassEl) {
-        const deg = ((controls.getAzimuthalAngle() - OVERVIEW_AZIMUTH) * 180) / Math.PI;
-        if (Number.isNaN(lastCompassDeg) || Math.abs(deg - lastCompassDeg) > 0.35) {
-          lastCompassDeg = deg;
-          compassEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        // Softly keep camera target grounded over the Erbil Citadel island (never lost in empty sea/sky)
+        const prevTx = controls.target.x;
+        const prevTy = controls.target.y;
+        const prevTz = controls.target.z;
+        const targetRad = Math.hypot(prevTx, prevTz);
+        if (targetRad > MAX_PAN_RADIUS) {
+          const s = MAX_PAN_RADIUS / targetRad;
+          controls.target.x = prevTx * s;
+          controls.target.z = prevTz * s;
         }
-      }
+        controls.target.y = Math.max(MIN_TARGET_Y, Math.min(MAX_TARGET_Y, prevTy));
+        const dTx = controls.target.x - prevTx;
+        const dTy = controls.target.y - prevTy;
+        const dTz = controls.target.z - prevTz;
+        if (dTx !== 0 || dTy !== 0 || dTz !== 0) {
+          camera.position.x += dTx;
+          camera.position.y += dTy;
+          camera.position.z += dTz;
+        }
+        if (camera.position.y < MIN_CAM_Y) {
+          camera.position.y = MIN_CAM_Y;
+        }
 
-      const isTopDownNow = controls.getPolarAngle() < 0.72;
-      if (isTopDownNow !== prevIsTopDown) {
-        prevIsTopDown = isTopDownNow;
-        onTopDownRef.current?.(isTopDownNow);
+        // Live 60fps HUD Compass needle rotation (zero React re-renders!)
+        const compassEl = compassRefRef.current?.current;
+        if (compassEl) {
+          const deg = ((controls.getAzimuthalAngle() - OVERVIEW_AZIMUTH) * 180) / Math.PI;
+          if (Number.isNaN(lastCompassDeg) || Math.abs(deg - lastCompassDeg) > 0.35) {
+            lastCompassDeg = deg;
+            compassEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+          }
+        }
+
+        const isTopDownNow = controls.getPolarAngle() < 0.72;
+        if (isTopDownNow !== prevIsTopDown) {
+          prevIsTopDown = isTopDownNow;
+          onTopDownRef.current?.(isTopDownNow);
+        }
       }
 
       if (composer) {
@@ -1200,7 +1654,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
 
       // ---- Clamped, Collision-Free GPU translate3d 2D Markers ----
-      const hideMarkers = overlayOpen || !showLabelsRef.current;
+      const hideMarkers = overlayOpen || isFps || !showLabelsRef.current;
       projectedMarkers.length = 0;
 
       const visibleRight = isNarrow ? width : Math.max(320, width - activeDrawerW);
@@ -1327,11 +1781,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointercancel', onPointerUp);
+      renderer.domElement.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+
+      if (actionTarget) {
+        actionTarget.current = null;
+      }
 
       // Complete recursive GPU memory disposal (ZERO leaks on unmount / StrictMode!)
       mcWorld?.dispose();
@@ -1348,7 +1807,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
   }, [visualMode, mcRebuildKey]);
 
-  const hideLayer = !showLabels || isOverlayOpen;
+  const hideLayer = !showLabels || isOverlayOpen || Boolean(fpsMode && visualMode === 'minecraft');
 
   return (
     <div className="city-canvas-host" ref={hostRef} aria-label="Interactive 3D Project Phoenix City">

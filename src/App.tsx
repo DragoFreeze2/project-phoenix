@@ -4,6 +4,7 @@ import {
   Building2,
   Dumbbell,
   Flame,
+  Footprints,
   Landmark,
   Moon,
   Sun,
@@ -12,7 +13,14 @@ import {
   Swords,
   X,
 } from 'lucide-react';
-import { CityCanvas, type BuildingMarkerInfo } from './components/CityCanvas';
+import {
+  CityCanvas,
+  type BuildingMarkerInfo,
+  type FpsControllerHandle,
+  type FpsStateSnapshot,
+} from './components/CityCanvas';
+import { MinecraftFpsHud } from './components/MinecraftFpsHud';
+import { HOTBAR_BLOCKS, type EditableBlockType } from './city/minecraftWorld';
 import { DojoPanel } from './components/buildings/DojoPanel';
 import { GymPanel } from './components/buildings/GymPanel';
 import { MasjidPanel } from './components/buildings/MasjidPanel';
@@ -134,6 +142,15 @@ const PhoenixAppShell: React.FC = () => {
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mcPackRevision, setMcPackRevision] = useState(0);
+  const [fpsMode, setFpsMode] = useState(false);
+  const [selectedBlock, setSelectedBlock] = useState<EditableBlockType>(HOTBAR_BLOCKS[0].type);
+  const [fpsState, setFpsState] = useState<FpsStateSnapshot>({
+    flyMode: false,
+    hasTarget: false,
+    editCount: 0,
+  });
+  const fpsActionRef = useRef<FpsControllerHandle | null>(null);
+  const fpsVerticalRef = useRef<{ up: boolean; down: boolean }>({ up: false, down: false });
   const [progressOpen, setProgressOpen] = useState(false);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
@@ -288,6 +305,7 @@ const PhoenixAppShell: React.FC = () => {
         else if (settingsOpen) setSettingsOpen(false);
         else if (isSheetExpanded) setIsSheetExpanded(false);
         else if (focusedBuilding || openedBuilding) navigateToBuilding(null);
+        else if (fpsMode) setFpsMode(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -300,6 +318,7 @@ const PhoenixAppShell: React.FC = () => {
     isSheetExpanded,
     focusedBuilding,
     openedBuilding,
+    fpsMode,
     navigateToBuilding,
   ]);
 
@@ -373,8 +392,44 @@ const PhoenixAppShell: React.FC = () => {
   const desktopDrawerWidth = isSheetOpen && isDesktop ? 476 : 0;
 
   const isMinecraft = state.settings.visualMode === 'minecraft';
+  const activeFpsMode = isMinecraft && fpsMode;
+
+  useEffect(() => {
+    if (!isMinecraft && fpsMode) {
+      queueMicrotask(() => setFpsMode(false));
+    }
+  }, [isMinecraft, fpsMode]);
+
+  const enterFpsMode = useCallback(() => {
+    if (!isMinecraft) return;
+    navigateToBuilding(null);
+    fpsVerticalRef.current = { up: false, down: false };
+    setFpsMode(true);
+  }, [isMinecraft, navigateToBuilding]);
+
+  const exitFpsMode = useCallback(() => {
+    fpsVerticalRef.current = { up: false, down: false };
+    setFpsMode(false);
+  }, []);
+
+  const handleFpsMove = useCallback((forward: number, right: number) => {
+    fpsActionRef.current?.setMove(forward, right);
+  }, []);
+
+  const handleFpsAscendChange = useCallback((up: boolean) => {
+    fpsVerticalRef.current.up = up;
+    fpsActionRef.current?.setVertical(up, fpsVerticalRef.current.down);
+  }, []);
+
+  const handleFpsDescendChange = useCallback((down: boolean) => {
+    fpsVerticalRef.current.down = down;
+    fpsActionRef.current?.setVertical(fpsVerticalRef.current.up, down);
+  }, []);
 
   const toggleVisualMode = () => {
+    if (isMinecraft) {
+      setFpsMode(false);
+    }
     updateState((prev) => ({
       ...prev,
       settings: {
@@ -559,23 +614,30 @@ const PhoenixAppShell: React.FC = () => {
           markers={markers}
           isOverlayOpen={isOverlayOpen}
           desktopDrawerWidth={desktopDrawerWidth}
+          fpsMode={activeFpsMode}
+          selectedBlock={selectedBlock}
+          fpsActionRef={fpsActionRef}
+          onFpsStateChange={setFpsState}
+          onSelectHotbarBlock={setSelectedBlock}
         />
 
       {/* Slim Single-Row Top HUD (<= 56px tall) */}
-      <header className="top-hud">
-        <button
-          type="button"
-          className="hud-brand"
-          onClick={() => setProgressOpen(true)}
-          aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
-        >
-          <span className="hud-brand-crest">
-            <PhoenixCrestSvg />
-          </span>
-          <h1 className="hud-brand-title">Phoenix</h1>
-          <span className="hud-flame-pill">{phoenixScore}%</span>
-        </button>
-      </header>
+      {!activeFpsMode && (
+        <header className="top-hud">
+          <button
+            type="button"
+            className="hud-brand"
+            onClick={() => setProgressOpen(true)}
+            aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
+          >
+            <span className="hud-brand-crest">
+              <PhoenixCrestSvg />
+            </span>
+            <h1 className="hud-brand-title">Phoenix</h1>
+            <span className="hud-flame-pill">{phoenixScore}%</span>
+          </button>
+        </header>
+      )}
 
       {/* Subtle Toast for Apple Health Sync or Fly-In Arrival */}
       {syncToast && (
@@ -594,91 +656,135 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Floating Corner Stage Controls (World Mode + Sky Lighting) */}
-      <div
-        className={`stage-controls ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
-        role="group"
-        aria-label="3D stage controls"
-      >
-        <button
-          id="btn-toggle-minecraft"
-          type="button"
-          className="stage-ctrl-btn"
-          onClick={toggleVisualMode}
-          aria-pressed={isMinecraft}
-          title={
-            isMinecraft
-              ? '3D World: Minecraft Voxel (tap for Citadel)'
-              : '3D World: Erbil Citadel (tap for Minecraft)'
-          }
-          aria-label={
-            isMinecraft
-              ? 'Switch 3D world to Erbil Citadel'
-              : 'Switch 3D world to Minecraft Voxel'
-          }
-          style={{
-            width: 44,
-            height: 44,
-            minWidth: 44,
-            minHeight: 44,
-            padding: 0,
-            ...(isMinecraft
-              ? {
-                  border: '1px solid #22c55e',
-                  backgroundColor: 'rgba(34, 197, 94, 0.16)',
-                  color: '#22c55e',
-                }
-              : {}),
-          }}
+      {/* Floating Corner Stage Controls (Walk + World Mode + Sky Lighting) */}
+      {!activeFpsMode && (
+        <div
+          className={`stage-controls ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
+          role="group"
+          aria-label="3D stage controls"
         >
-          <Box size={16} aria-hidden="true" />
-          <span
-            className="stage-mode-tag"
-            style={isMinecraft ? { color: '#22c55e' } : undefined}
+          {isMinecraft && (
+            <button
+              id="btn-walk-minecraft"
+              type="button"
+              className="stage-ctrl-btn"
+              onClick={enterFpsMode}
+              title="Enter First-Person Walk & Build mode"
+              aria-label="Enter First-Person Walk and Build mode"
+              style={{
+                width: 44,
+                height: 44,
+                minWidth: 44,
+                minHeight: 44,
+                padding: 0,
+              }}
+            >
+              <Footprints size={16} aria-hidden="true" />
+              <span className="stage-mode-tag">Walk</span>
+            </button>
+          )}
+          <button
+            id="btn-toggle-minecraft"
+            type="button"
+            className="stage-ctrl-btn"
+            onClick={toggleVisualMode}
+            aria-pressed={isMinecraft}
+            title={
+              isMinecraft
+                ? '3D World: Minecraft Voxel (tap for Citadel)'
+                : '3D World: Erbil Citadel (tap for Minecraft)'
+            }
+            aria-label={
+              isMinecraft
+                ? 'Switch 3D world to Erbil Citadel'
+                : 'Switch 3D world to Minecraft Voxel'
+            }
+            style={{
+              width: 44,
+              height: 44,
+              minWidth: 44,
+              minHeight: 44,
+              padding: 0,
+              ...(isMinecraft
+                ? {
+                    border: '1px solid #22c55e',
+                    backgroundColor: 'rgba(34, 197, 94, 0.16)',
+                    color: '#22c55e',
+                  }
+                : {}),
+            }}
           >
-            Block
-          </span>
-        </button>
-        <button
-          id="btn-cycle-sky"
-          type="button"
-          className="stage-ctrl-btn"
-          onClick={cycleTimeMode}
-          title={`Atmosphere: ${TIME_LABELS[state.settings.timeOfDay]} (tap to cycle)`}
-          aria-label={`Switch 3D city lighting mode, currently ${TIME_LABELS[state.settings.timeOfDay]}`}
-        >
-          {renderTimeIcon()}
-          <span className="stage-mode-tag">{TIME_LABELS[state.settings.timeOfDay]}</span>
-        </button>
-      </div>
+            <Box size={16} aria-hidden="true" />
+            <span
+              className="stage-mode-tag"
+              style={isMinecraft ? { color: '#22c55e' } : undefined}
+            >
+              Block
+            </span>
+          </button>
+          <button
+            id="btn-cycle-sky"
+            type="button"
+            className="stage-ctrl-btn"
+            onClick={cycleTimeMode}
+            title={`Atmosphere: ${TIME_LABELS[state.settings.timeOfDay]} (tap to cycle)`}
+            aria-label={`Switch 3D city lighting mode, currently ${TIME_LABELS[state.settings.timeOfDay]}`}
+          >
+            {renderTimeIcon()}
+            <span className="stage-mode-tag">{TIME_LABELS[state.settings.timeOfDay]}</span>
+          </button>
+        </div>
+      )}
 
       {/* Zero-Overflow 5-Column Bottom City Dock */}
-      <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
-        <div
-          className="bottom-dock"
-          style={{ gridTemplateColumns: `repeat(${BUILDINGS.length}, minmax(0, 1fr))` }}
-        >
-          {BUILDINGS.map((b) => {
-            const Icon = b.icon;
-            const isSelected = focusedBuilding === b.id;
-            return (
-              <button
-                key={b.id}
-                id={`dock-${b.id}`}
-                type="button"
-                data-building={b.id}
-                className={`dock-item ${isSelected ? 'active' : ''}`}
-                aria-pressed={isSelected}
-                aria-label={b.fullName}
-                onClick={() => navigateToBuilding(isSelected ? null : b.id)}
-              >
-                <Icon size={18} />
-                <span className="dock-item-label">{b.shortName}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {!activeFpsMode && (
+        <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
+          <div
+            className="bottom-dock"
+            style={{ gridTemplateColumns: `repeat(${BUILDINGS.length}, minmax(0, 1fr))` }}
+          >
+            {BUILDINGS.map((b) => {
+              const Icon = b.icon;
+              const isSelected = focusedBuilding === b.id;
+              return (
+                <button
+                  key={b.id}
+                  id={`dock-${b.id}`}
+                  type="button"
+                  data-building={b.id}
+                  className={`dock-item ${isSelected ? 'active' : ''}`}
+                  aria-pressed={isSelected}
+                  aria-label={b.fullName}
+                  onClick={() => navigateToBuilding(isSelected ? null : b.id)}
+                >
+                  <Icon size={18} />
+                  <span className="dock-item-label">{b.shortName}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
+
+      {/* First-Person Minecraft Pocket Edition HUD */}
+      {activeFpsMode && (
+        <MinecraftFpsHud
+          selectedBlock={selectedBlock}
+          onSelectBlock={setSelectedBlock}
+          flyMode={fpsState.flyMode}
+          onToggleFly={() => fpsActionRef.current?.toggleFly()}
+          onMoveInput={handleFpsMove}
+          onJumpPress={() => fpsActionRef.current?.jump()}
+          onDescendChange={handleFpsDescendChange}
+          onAscendChange={handleFpsAscendChange}
+          onBreak={() => fpsActionRef.current?.breakTargeted()}
+          onPlace={() => fpsActionRef.current?.placeTargeted(selectedBlock)}
+          onExit={exitFpsMode}
+          onResetEdits={() => fpsActionRef.current?.resetEdits()}
+          editCount={fpsState.editCount}
+          hasTarget={fpsState.hasTarget}
+        />
+      )}
 
       {/* Mobile Sheet Backdrop */}
       <div
