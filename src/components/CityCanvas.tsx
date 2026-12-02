@@ -1591,16 +1591,46 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           if (sel) {
             const spec = BUILDING_LAYOUT.find((b) => b.id === sel);
             if (spec) {
-              const bx = mcWorld ? buildingGroups[spec.id].position.x : spec.pos[0];
-              const bz = mcWorld ? buildingGroups[spec.id].position.z : spec.pos[2];
-              const fScale = mcWorld ? 1.25 : 1;
-              const targetVec = new THREE.Vector3(bx, spec.pos[1] + spec.focusTargetY, bz);
-              const camVec = new THREE.Vector3(
-                bx + spec.focusOffset[0] * fScale,
-                spec.pos[1] + spec.focusOffset[1] * fScale,
-                bz + spec.focusOffset[2] * fScale
-              );
-              startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+              if (mcWorld) {
+                const bx = buildingGroups[spec.id].position.x;
+                const bz = buildingGroups[spec.id].position.z;
+                // Position camera directly along each building's front/45-deg entrance axis,
+                // cleanly outside Town Hall HQ's footprint ([-3.15..3.15]) and facing the doorway & sign.
+                const mcFocusMap: Record<
+                  BuildingId,
+                  { camOffset: [number, number, number]; targetOffset: [number, number, number] }
+                > = {
+                  townhall: { camOffset: [0, 5.2, 11.2], targetOffset: [0, 2.8, 0] },
+                  gym: { camOffset: [5.1, 3.6, 5.1], targetOffset: [0.4, 2.1, 0.4] },
+                  masjid: { camOffset: [-5.1, 4.0, 5.1], targetOffset: [-0.4, 2.5, 0.4] },
+                  dojo: { camOffset: [5.1, 3.6, -5.1], targetOffset: [0.4, 2.2, -0.4] },
+                  restaurant: { camOffset: [-5.1, 3.4, -5.1], targetOffset: [-0.4, 2.0, -0.4] },
+                };
+                const mf = mcFocusMap[spec.id];
+                const targetVec = new THREE.Vector3(
+                  bx + mf.targetOffset[0],
+                  mf.targetOffset[1],
+                  bz + mf.targetOffset[2]
+                );
+                const camVec = new THREE.Vector3(
+                  bx + mf.camOffset[0],
+                  mf.camOffset[1],
+                  bz + mf.camOffset[2]
+                );
+                startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+              } else {
+                const targetVec = new THREE.Vector3(
+                  spec.pos[0],
+                  spec.pos[1] + spec.focusTargetY,
+                  spec.pos[2]
+                );
+                const camVec = new THREE.Vector3(
+                  spec.pos[0] + spec.focusOffset[0],
+                  spec.pos[1] + spec.focusOffset[1],
+                  spec.pos[2] + spec.focusOffset[2]
+                );
+                startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+              }
             }
           } else {
             const ov = getOverviewFrame(width, height, isMinecraft);
