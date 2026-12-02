@@ -962,13 +962,24 @@ function buildGymVoxels(batch: VoxelBatch): void {
 
 interface MoodPalette {
   skyHex: number;
+  skyZenithHex: number;
+  skyHorizonHex: number;
   fogHex: number;
   sunColorHex: number;
+  sunGlowHex: number;
+  sunGlowStrength: number;
   sunIntensity: number;
   sunPos: [number, number, number];
+  orbPos: [number, number, number];
+  fillColorHex: number;
+  fillIntensity: number;
   hemiSkyHex: number;
   hemiGroundHex: number;
   hemiIntensity: number;
+  waterDeepHex: number;
+  waterShallowHex: number;
+  cloudTintHex: number;
+  lanternIntensity: number;
   glowIntensity: number;
   starOpacity: number;
   showSun: boolean;
@@ -977,48 +988,245 @@ interface MoodPalette {
 
 const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
   day: {
-    skyHex: 0x78a7ff,
-    fogHex: 0x78a7ff,
-    sunColorHex: 0xfff8e2,
-    sunIntensity: 1.45,
+    skyHex: 0xbce3ff,
+    skyZenithHex: 0x2b6fe8,
+    skyHorizonHex: 0xbce3ff,
+    fogHex: 0xbce3ff,
+    sunColorHex: 0xffe6ad,
+    sunGlowHex: 0xffe49e,
+    sunGlowStrength: 0.78,
+    sunIntensity: 1.55,
     sunPos: [26, 38, 20],
-    hemiSkyHex: 0xcbe4ff,
-    hemiGroundHex: 0x5c7848,
-    hemiIntensity: 0.95,
-    glowIntensity: 0.72,
+    orbPos: [40, 44, -42],
+    fillColorHex: 0x84b8ff,
+    fillIntensity: 0.40,
+    hemiSkyHex: 0xd4ebff,
+    hemiGroundHex: 0x557544,
+    hemiIntensity: 0.92,
+    waterDeepHex: 0x0c4a8a,
+    waterShallowHex: 0x20b4d6,
+    cloudTintHex: 0xf4f8ff,
+    lanternIntensity: 0.55,
+    glowIntensity: 0.78,
     starOpacity: 0.0,
     showSun: true,
     showMoon: false,
   },
   dusk: {
-    skyHex: 0xe8884f,
-    fogHex: 0xe8884f,
-    sunColorHex: 0xffb25e,
-    sunIntensity: 1.3,
+    skyHex: 0xf08749,
+    skyZenithHex: 0x31245b,
+    skyHorizonHex: 0xf08749,
+    fogHex: 0xf08749,
+    sunColorHex: 0xffa652,
+    sunGlowHex: 0xff9b3d,
+    sunGlowStrength: 1.25,
+    sunIntensity: 1.42,
     sunPos: [34, 14, 18],
-    hemiSkyHex: 0xffc08c,
-    hemiGroundHex: 0x4d353a,
+    orbPos: [46, 15, -42],
+    fillColorHex: 0x7c74c8,
+    fillIntensity: 0.36,
+    hemiSkyHex: 0xffb984,
+    hemiGroundHex: 0x442f3a,
     hemiIntensity: 0.78,
-    glowIntensity: 1.25,
+    waterDeepHex: 0x162447,
+    waterShallowHex: 0x32647d,
+    cloudTintHex: 0xffcaa6,
+    lanternIntensity: 2.45,
+    glowIntensity: 1.35,
     starOpacity: 0.28,
     showSun: true,
     showMoon: false,
   },
   night: {
-    skyHex: 0x060918,
-    fogHex: 0x060918,
-    sunColorHex: 0x99b8ff,
-    sunIntensity: 0.85,
+    skyHex: 0x121e3e,
+    skyZenithHex: 0x040714,
+    skyHorizonHex: 0x121e3e,
+    fogHex: 0x121e3e,
+    sunColorHex: 0x90b4ff,
+    sunGlowHex: 0x8fb5ff,
+    sunGlowStrength: 0.56,
+    sunIntensity: 0.88,
     sunPos: [-24, 32, 18],
-    hemiSkyHex: 0x3b548a,
-    hemiGroundHex: 0x161d2e,
-    hemiIntensity: 0.68,
-    glowIntensity: 1.7,
+    orbPos: [-34, 38, -40],
+    fillColorHex: 0x385898,
+    fillIntensity: 0.28,
+    hemiSkyHex: 0x38528a,
+    hemiGroundHex: 0x141b2b,
+    hemiIntensity: 0.62,
+    waterDeepHex: 0x050d1e,
+    waterShallowHex: 0x0f284b,
+    cloudTintHex: 0x47597e,
+    lanternIntensity: 3.60,
+    glowIntensity: 1.85,
     starOpacity: 1.0,
     showSun: false,
     showMoon: true,
   },
 };
+
+const MC_SKY_VERTEX = /* glsl */ `
+  varying vec3 vWorldDir;
+  void main() {
+    vWorldDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const MC_SKY_FRAGMENT = /* glsl */ `
+  uniform vec3 uZenith;
+  uniform vec3 uHorizon;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunGlowColor;
+  uniform float uSunGlowStrength;
+
+  varying vec3 vWorldDir;
+
+  void main() {
+    vec3 dir = normalize(vWorldDir);
+    float y = dir.y;
+
+    float upT = pow(clamp(y, 0.0001, 1.0), 0.56);
+    vec3 skyCol = mix(uHorizon, uZenith, upT);
+
+    float horizonBand = exp(-abs(y) * 9.0);
+    skyCol = mix(skyCol, uHorizon, horizonBand * 0.38);
+
+    vec3 belowCol = mix(uHorizon, uZenith * 0.55, smoothstep(0.0, -0.35, y));
+    vec3 col = mix(belowCol, skyCol, smoothstep(-0.04, 0.02, y));
+
+    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0001);
+    float haloWide = pow(sunDot, 5.0) * 0.36;
+    float haloTight = pow(sunDot, 28.0) * 0.52;
+    float aboveMask = smoothstep(-0.12, 0.08, y);
+    col += uSunGlowColor * (haloWide + haloTight) * uSunGlowStrength * aboveMask;
+
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+const MC_OCEAN_VERTEX = /* glsl */ `
+  uniform float uTime;
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    float wx = wp.x;
+    float wz = wp.z;
+    wp.y += sin(wx * 0.9 + uTime * 1.8) * 0.05 + cos(wz * 1.1 - uTime * 1.4) * 0.04;
+    vWorldPos = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const MC_OCEAN_FRAGMENT = /* glsl */ `
+  uniform float uTime;
+  uniform sampler2D uWaterTex;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyTop;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uDeepColor;
+  uniform vec3 uShallowColor;
+  uniform float uIslandRadius;
+
+  varying vec3 vWorldPos;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 p = vWorldPos.xz;
+    float distFromCenter = length(p);
+    vec3 viewVec = cameraPosition - vWorldPos;
+    float camDist = length(viewVec);
+    vec3 V = viewVec / max(camDist, 0.0001);
+
+    float rippleAtten = smoothstep(88.0, 14.0, camDist);
+
+    // 3 overlapping directional ripple waves + analytical derivatives
+    float p1 = p.x * 1.45 + p.y * 0.95 - uTime * 2.15;
+    float p2 = -p.x * 1.15 + p.y * 1.65 + uTime * 1.75;
+    float p3 = p.x * 0.60 - p.y * 2.05 - uTime * 2.60;
+
+    float c1 = cos(p1) * 0.042;
+    float c2 = cos(p2) * 0.034;
+    float c3 = cos(p3) * 0.024;
+    float waveHeight = sin(p1) * 0.042 + sin(p2) * 0.034 + sin(p3) * 0.024;
+
+    float dHdx = (1.45 * c1 - 1.15 * c2 + 0.60 * c3) * rippleAtten;
+    float dHdz = (0.95 * c1 + 1.65 * c2 - 2.05 * c3) * rippleAtten;
+    vec3 N = normalize(vec3(-dHdx, 1.0, -dHdz));
+
+    // Real Minecraft water texture (.mcpack compatible) with wave-distorted UVs
+    vec2 waterUv = vUv * 120.0 + vec2(uTime * 0.055, uTime * 0.032) + N.xz * 0.32;
+    vec3 texSample = texture2D(uWaterTex, waterUv).rgb;
+    float texDetail = clamp(dot(texSample, vec3(0.30, 0.59, 0.11)) * 1.55, 0.58, 1.42);
+
+    float shallowMask = 1.0 - smoothstep(uIslandRadius - 0.6, uIslandRadius + 14.5, distFromCenter);
+    vec3 depthCol = mix(uDeepColor, uShallowColor, shallowMask);
+    float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.18, 1.2);
+    vec3 waterBase = mix(depthCol * texDetail, texSample * moodLuma, 0.34);
+
+    // Schlick Fresnel sky reflection
+    float NdotV = clamp(dot(N, V), 0.0, 1.0);
+    float fresnel = 0.04 + 0.96 * pow(max(1.0 - NdotV, 0.0001), 5.0);
+    vec3 reflectDir = reflect(-V, N);
+    float skyMix = clamp(reflectDir.y * 0.85 + 0.12, 0.0001, 1.0);
+    vec3 skyRefl = mix(uSkyHorizon, uSkyTop, pow(skyMix, 0.65));
+    vec3 col = mix(waterBase, skyRefl, clamp(0.12 + fresnel * 0.72, 0.0, 0.84));
+
+    // Sun / Moon specular sparkles across the waves
+    vec3 sunDir = normalize(uSunDir);
+    float specAlign = max(dot(reflectDir, sunDir), 0.0001);
+    float specSharp = pow(specAlign, 96.0) * 1.65;
+    float specSoft = pow(specAlign, 18.0) * 0.18;
+    col += uSunColor * (specSharp + specSoft) * (0.35 + 0.65 * fresnel);
+
+    // Soft cyan-white shoreline foam shimmer around uIslandRadius (15.2..16.8)
+    float shoreBand = smoothstep(15.05, 15.65, distFromCenter) * (1.0 - smoothstep(15.85, 16.85, distFromCenter));
+    float foamWave = 0.5 + 0.5 * sin(distFromCenter * 8.5 - uTime * 2.4 + waveHeight * 24.0);
+    float foamMask = shoreBand * smoothstep(0.26, 0.84, foamWave);
+    vec3 foamCol = mix(vec3(0.76, 0.97, 1.0), uSkyHorizon, 0.35);
+    col = mix(col, foamCol, foamMask * 0.54);
+
+    // Smooth distance fog blend into uSkyHorizon
+    float radialFog = smoothstep(58.0, 114.0, distFromCenter);
+    float distFog = smoothstep(68.0, 128.0, camDist);
+    float fogAmt = clamp(max(radialFog, distFog), 0.0, 1.0);
+    col = mix(col, uSkyHorizon, fogAmt);
+
+    gl_FragColor = vec4(col, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+function attachLeafWindSway(
+  mat: THREE.MeshLambertMaterial,
+  windTimeUniform: { value: number }
+): void {
+  mat.customProgramCacheKey = () => 'phoenix-mc-leaf-wind-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWindTime;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vec4 mcLeafWPos = vec4(transformed, 1.0);
+#ifdef USE_INSTANCING
+  mcLeafWPos = instanceMatrix * mcLeafWPos;
+#endif
+mcLeafWPos = modelMatrix * mcLeafWPos;
+transformed.x += sin(uWindTime * 2.1 + mcLeafWPos.x * 0.9 + mcLeafWPos.z * 0.7) * 0.032;
+transformed.z += cos(uWindTime * 1.7 + mcLeafWPos.z * 0.8) * 0.025;`
+      );
+  };
+}
 
 export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const root = new THREE.Group();
@@ -1052,6 +1260,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     })
   );
 
+  const uWindTime = { value: 0 };
+  const oakLeavesMat = trackMat(new THREE.MeshLambertMaterial({ map: textures.oakLeaves }));
+  const cherryLeavesMat = trackMat(new THREE.MeshLambertMaterial({ map: textures.cherryLeaves }));
+  attachLeafWindSway(oakLeavesMat, uWindTime);
+  attachLeafWindSway(cherryLeavesMat, uWindTime);
+
   const blockMaterials: Record<BlockType, THREE.Material | THREE.Material[]> = {
     grass: [grassSideMat, grassSideMat, grassTopMat, dirtMat, grassSideMat, grassSideMat],
     dirt: dirtMat,
@@ -1062,8 +1276,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     oakPlanks: trackMat(new THREE.MeshLambertMaterial({ map: textures.oakPlanks })),
     darkOakPlanks: trackMat(new THREE.MeshLambertMaterial({ map: textures.darkOakPlanks })),
     oakLog: trackMat(new THREE.MeshLambertMaterial({ map: textures.oakLog })),
-    oakLeaves: trackMat(new THREE.MeshLambertMaterial({ map: textures.oakLeaves })),
-    cherryLeaves: trackMat(new THREE.MeshLambertMaterial({ map: textures.cherryLeaves })),
+    oakLeaves: oakLeavesMat,
+    cherryLeaves: cherryLeavesMat,
     goldBlock: trackMat(new THREE.MeshLambertMaterial({ map: textures.goldBlock })),
     ironBlock: trackMat(new THREE.MeshLambertMaterial({ map: textures.ironBlock })),
     netherBrick: trackMat(new THREE.MeshLambertMaterial({ map: textures.netherBrick })),
@@ -1087,6 +1301,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
           tex.needsUpdate = true;
           return tex;
         })(),
+        emissive: new THREE.Color(0x1b6ca8),
+        emissiveIntensity: 0.22,
         transparent: true,
         opacity: 0.86,
       })
@@ -1094,13 +1310,47 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   };
   const fountainWaterTex = (blockMaterials.water as THREE.MeshLambertMaterial).map as THREE.CanvasTexture;
 
-  // ---- Lighting Rig ----
+  // ---- BSL / Complementary Shader Lighting Rig + Atmospheric Sky Dome ----
   const initPalette = MOOD_PALETTES.day;
   const skyColor = new THREE.Color(initPalette.skyHex);
+  const skyZenith = new THREE.Color(initPalette.skyZenithHex);
+  const skyHorizon = new THREE.Color(initPalette.skyHorizonHex);
   const fogColor = new THREE.Color(initPalette.fogHex);
+  const sunGlowColor = new THREE.Color(initPalette.sunGlowHex);
+  const oceanSunColor = new THREE.Color(initPalette.sunColorHex);
+  const oceanDeepColor = new THREE.Color(initPalette.waterDeepHex);
+  const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
+  const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
+  let currentLanternIntensity = initPalette.lanternIntensity;
+
   scene.background = skyColor;
   const fog = new THREE.Fog(fogColor.getHex(), 85, 220);
   scene.fog = fog;
+
+  const skyDomeUniforms = {
+    uZenith: { value: skyZenith },
+    uHorizon: { value: skyHorizon },
+    uSunDir: { value: currentOrbDir.clone() },
+    uSunGlowColor: { value: sunGlowColor },
+    uSunGlowStrength: { value: initPalette.sunGlowStrength },
+  };
+  const skyDomeGeo = trackGeo(new THREE.SphereGeometry(145, 24, 16));
+  const skyDomeMat = trackMat(
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: skyDomeUniforms,
+      vertexShader: MC_SKY_VERTEX,
+      fragmentShader: MC_SKY_FRAGMENT,
+    })
+  );
+  const skyDome = new THREE.Mesh(skyDomeGeo, skyDomeMat);
+  skyDome.name = 'MinecraftSkyDome';
+  skyDome.frustumCulled = false;
+  skyDome.renderOrder = -10;
+  skyDome.raycast = () => {};
+  root.add(skyDome);
 
   const hemiLight = new THREE.HemisphereLight(
     initPalette.hemiSkyHex,
@@ -1124,9 +1374,26 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   sunLight.shadow.normalBias = 0.03;
   root.add(sunLight);
 
-  const fillLight = new THREE.DirectionalLight(0xc8e0ff, 0.28);
+  const fillLight = new THREE.DirectionalLight(initPalette.fillColorHex, initPalette.fillIntensity);
   fillLight.position.set(-22, 16, -18);
   root.add(fillLight);
+
+  // 4 subtle warm amber PointLights near Town Hall, Masjid, ESF BBQ porch, and front oak pier
+  const lanternCoords: ReadonlyArray<readonly [number, number, number]> = [
+    [0, 1.65, 3.15],
+    [8.1, 1.25, -4.95],
+    [8.1, 1.45, 10.15],
+    [0, 1.05, 16.2],
+  ];
+  const lanternLights: THREE.PointLight[] = [];
+  for (let i = 0; i < lanternCoords.length; i++) {
+    const [lx, ly, lz] = lanternCoords[i];
+    const pt = new THREE.PointLight(0xffa93d, initPalette.lanternIntensity, 14, 2);
+    pt.position.set(lx, ly, lz);
+    pt.castShadow = false;
+    root.add(pt);
+    lanternLights.push(pt);
+  }
 
   // ---- 3-Block Tall Tiered Voxel Island (radius ~34), Pier, Avenues, Fountains & Trees ----
   const islandGroup = new THREE.Group();
@@ -1291,39 +1558,35 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     islandBatch.set('quartz', dx, 0, 7);
   }
 
-  // ---- Surrounding Pixelated Minecraft Ocean Plane + Translucent Shimmer Layer ----
-  const oceanGeo = trackGeo(new THREE.PlaneGeometry(360, 360));
+  // ---- BSL / Complementary Shader Ocean (Subdivided PlaneGeometry + Custom ShaderMaterial) ----
+  const oceanGeo = trackGeo(new THREE.PlaneGeometry(240, 240, 72, 72));
   oceanGeo.rotateX(-Math.PI / 2);
-  textures.water.repeat.set(88, 88);
+  const oceanUniforms = {
+    uTime: { value: 0 },
+    uWaterTex: { value: textures.water },
+    uSunDir: { value: currentOrbDir.clone() },
+    uSunColor: { value: oceanSunColor },
+    uSkyTop: { value: skyZenith },
+    uSkyHorizon: { value: skyHorizon },
+    uDeepColor: { value: oceanDeepColor },
+    uShallowColor: { value: oceanShallowColor },
+    uIslandRadius: { value: 15.6 },
+  };
   const oceanMat = trackMat(
-    new THREE.MeshLambertMaterial({
-      map: textures.water,
+    new THREE.ShaderMaterial({
+      uniforms: oceanUniforms,
+      vertexShader: MC_OCEAN_VERTEX,
+      fragmentShader: MC_OCEAN_FRAGMENT,
+      fog: false,
     })
   );
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
+  oceanMesh.name = 'MinecraftOcean';
   oceanMesh.position.y = -1.30;
-  oceanMesh.receiveShadow = true;
+  oceanMesh.castShadow = false;
+  oceanMesh.receiveShadow = false;
+  oceanMesh.raycast = () => {};
   root.add(oceanMesh);
-
-  const oceanShimmerTex = textures.water.clone();
-  oceanShimmerTex.wrapS = THREE.RepeatWrapping;
-  oceanShimmerTex.wrapT = THREE.RepeatWrapping;
-  oceanShimmerTex.repeat.set(88, 88);
-  oceanShimmerTex.needsUpdate = true;
-  const oceanShimmerMat = trackMat(
-    new THREE.MeshLambertMaterial({
-      map: oceanShimmerTex,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    })
-  );
-  const oceanShimmerMesh = new THREE.Mesh(oceanGeo, oceanShimmerMat);
-  oceanShimmerMesh.position.y = -1.28;
-  oceanShimmerMesh.castShadow = false;
-  oceanShimmerMesh.receiveShadow = false;
-  oceanShimmerMesh.raycast = () => {};
-  root.add(oceanShimmerMesh);
 
   let lastWaterVersion = textures.water.version;
   let lastWaterSource = textures.water.source;
@@ -1430,7 +1693,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const sunInner = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.2, 5.2)), sunInnerMat);
   sunInner.position.z = 0.05;
   sunGroup.add(sunOuter, sunInner);
-  sunGroup.position.set(42, 46, -32);
+  sunGroup.position.set(...initPalette.orbPos);
   sunGroup.lookAt(0, 0, 0);
   root.add(sunGroup);
 
@@ -1447,7 +1710,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const moonCrater2 = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.2, 1.2)), moonCraterMat);
   moonCrater2.position.set(1.2, -1.0, 0.05);
   moonGroup.add(moonOuter, moonCrater1, moonCrater2);
-  moonGroup.position.set(-38, 42, -32);
+  moonGroup.position.set(...MOOD_PALETTES.night.orbPos);
   moonGroup.lookAt(0, 0, 0);
   moonGroup.visible = false;
   root.add(moonGroup);
@@ -2205,12 +2468,20 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   // Pre-allocated helpers for zero-allocation 60fps update()
   const tmpDummy = new THREE.Object3D();
   const targetSky = new THREE.Color();
+  const targetSkyZenith = new THREE.Color();
+  const targetSkyHorizon = new THREE.Color();
   const targetFog = new THREE.Color();
   const targetSunColor = new THREE.Color();
+  const targetSunGlow = new THREE.Color();
+  const targetFillColor = new THREE.Color();
   const targetHemiSky = new THREE.Color();
   const targetHemiGround = new THREE.Color();
+  const targetDeepColor = new THREE.Color();
+  const targetShallowColor = new THREE.Color();
+  const targetCloudTint = new THREE.Color();
   const targetSunPos = new THREE.Vector3();
   const targetOrbPos = new THREE.Vector3();
+  const targetOrbDir = new THREE.Vector3();
 
   const updateClouds = (elapsed: number, reducedMotion: boolean) => {
     const t = reducedMotion ? 0 : elapsed;
@@ -2293,8 +2564,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     if (textures.water.version !== lastWaterVersion || textures.water.source !== lastWaterSource) {
       lastWaterVersion = textures.water.version;
       lastWaterSource = textures.water.source;
-      oceanShimmerTex.source = textures.water.source;
-      oceanShimmerTex.needsUpdate = true;
       fountainWaterTex.source = textures.water.source;
       fountainWaterTex.needsUpdate = true;
     }
@@ -2302,18 +2571,31 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const p = MOOD_PALETTES[mode];
     const alpha = reducedMotion ? 1 : 1 - Math.exp(-3.6 * Math.min(dt, 0.1));
 
-    // Sky, Fog & Lighting transitions
+    // Sky Dome, Ocean Palette, Fog & Lighting transitions
     targetSky.setHex(p.skyHex);
+    targetSkyZenith.setHex(p.skyZenithHex);
+    targetSkyHorizon.setHex(p.skyHorizonHex);
     targetFog.setHex(p.fogHex);
     skyColor.lerp(targetSky, alpha);
+    skyZenith.lerp(targetSkyZenith, alpha);
+    skyHorizon.lerp(targetSkyHorizon, alpha);
     fogColor.lerp(targetFog, alpha);
     fog.color.copy(fogColor);
 
     targetSunColor.setHex(p.sunColorHex);
+    targetSunGlow.setHex(p.sunGlowHex);
     sunLight.color.lerp(targetSunColor, alpha);
+    oceanSunColor.lerp(targetSunColor, alpha);
+    sunGlowColor.lerp(targetSunGlow, alpha);
+    skyDomeUniforms.uSunGlowStrength.value +=
+      (p.sunGlowStrength - skyDomeUniforms.uSunGlowStrength.value) * alpha;
     sunLight.intensity += (p.sunIntensity - sunLight.intensity) * alpha;
     targetSunPos.set(p.sunPos[0], p.sunPos[1], p.sunPos[2]);
     sunLight.position.lerp(targetSunPos, alpha);
+
+    targetFillColor.setHex(p.fillColorHex);
+    fillLight.color.lerp(targetFillColor, alpha);
+    fillLight.intensity += (p.fillIntensity - fillLight.intensity) * alpha;
 
     targetHemiSky.setHex(p.hemiSkyHex);
     targetHemiGround.setHex(p.hemiGroundHex);
@@ -2321,20 +2603,38 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     hemiLight.groundColor.lerp(targetHemiGround, alpha);
     hemiLight.intensity += (p.hemiIntensity - hemiLight.intensity) * alpha;
 
+    targetDeepColor.setHex(p.waterDeepHex);
+    targetShallowColor.setHex(p.waterShallowHex);
+    oceanDeepColor.lerp(targetDeepColor, alpha);
+    oceanShallowColor.lerp(targetShallowColor, alpha);
+
+    targetCloudTint.setHex(p.cloudTintHex);
+    cloudMat.color.lerp(targetCloudTint, alpha);
+
     glowstoneMat.emissiveIntensity += (p.glowIntensity - glowstoneMat.emissiveIntensity) * alpha;
     starMat.opacity += (p.starOpacity - starMat.opacity) * alpha;
     stars.visible = starMat.opacity > 0.02;
 
-    // Square Sun & Moon positioning
+    currentLanternIntensity += (p.lanternIntensity - currentLanternIntensity) * alpha;
+    for (let i = 0; i < lanternLights.length; i++) {
+      const flicker = reducedMotion ? 1.0 : 1.0 + Math.sin(elapsed * 3.4 + i * 1.7) * 0.035;
+      lanternLights[i].intensity = currentLanternIntensity * flicker;
+    }
+
+    // Square Sun & Moon positioning + synced shader celestial direction
+    targetOrbPos.set(p.orbPos[0], p.orbPos[1], p.orbPos[2]);
+    targetOrbDir.copy(targetOrbPos).normalize();
+    currentOrbDir.lerp(targetOrbDir, alpha).normalize();
+    skyDomeUniforms.uSunDir.value.copy(currentOrbDir);
+    oceanUniforms.uSunDir.value.copy(currentOrbDir);
+
     sunGroup.visible = p.showSun;
     if (p.showSun) {
-      targetOrbPos.set(p.sunPos[0] * 1.7, p.sunPos[1] * 1.35, p.sunPos[2] * 1.7);
       sunGroup.position.lerp(targetOrbPos, alpha);
       sunGroup.lookAt(0, 0, 0);
     }
     moonGroup.visible = p.showMoon;
     if (p.showMoon) {
-      targetOrbPos.set(p.sunPos[0] * 1.7, p.sunPos[1] * 1.35, p.sunPos[2] * 1.7);
       moonGroup.position.lerp(targetOrbPos, alpha);
       moonGroup.lookAt(0, 0, 0);
     }
@@ -2345,14 +2645,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       updateSmoke(elapsed, false);
       updateFountainSplashes(elapsed);
 
-      const tideOffset = Math.sin(elapsed * 1.1) * 0.025;
-      oceanMesh.position.y = -1.30 + tideOffset;
-      oceanShimmerMesh.position.y = -1.28 + tideOffset;
-
-      textures.water.offset.x = (elapsed * 0.28) % 1;
-      textures.water.offset.y = (elapsed * 0.16) % 1;
-      oceanShimmerTex.offset.x = -(elapsed * 0.14) % 1;
-      oceanShimmerTex.offset.y = (elapsed * 0.22) % 1;
+      oceanUniforms.uTime.value = elapsed;
+      uWindTime.value = elapsed;
       fountainWaterTex.offset.y = -(elapsed * 0.95) % 1;
 
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
@@ -2440,7 +2734,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     for (const m of materialsToDispose) {
       m.dispose();
     }
-    oceanShimmerTex.dispose();
     fountainWaterTex.dispose();
     for (const tex of Object.values(textures) as THREE.CanvasTexture[]) {
       tex.dispose();
