@@ -179,8 +179,8 @@ function clearDiagonalPortal(
   y1: number
 ): void {
   for (let y = y0; y <= y1; y++) {
-    for (let z = 0; z <= maxDiagSum; z++) {
-      for (let x = 0; x <= maxDiagSum; x++) {
+    for (let z = -2; z <= maxDiagSum; z++) {
+      for (let x = -2; x <= maxDiagSum; x++) {
         const sum = x + z;
         if (sum >= minDiagSum && sum <= maxDiagSum && Math.abs(x - z) <= maxTransverseDiff) {
           batch.clear(x, y, z);
@@ -191,927 +191,1186 @@ function clearDiagonalPortal(
 }
 
 // =============================================================================
-// 1. TOWN HALL HQ — Erbil Citadel Royal Keep (faces +Z, skylight open at 0,0)
+// 1. TOWN HALL HQ — Medieval Erbil Citadel Fortress Keep (faces +Z, skylight open at 0,0)
 // =============================================================================
 function buildTownHallVoxels(batch: VoxelBatch): void {
-  // Terraced stone & quartz floor (local gy = -1, seated on central dais)
-  for (let z = -7; z <= 7; z++) {
-    for (let x = -7; x <= 7; x++) {
-      if (Math.abs(x) === 7 && Math.abs(z) === 7) continue;
-      if (Math.abs(x) === 7 || Math.abs(z) === 7) {
+  // Fortress plinth foundation & vaulted dark stone/timber floor ([-10..10], gy = -2..-1)
+  for (let z = -10; z <= 10; z++) {
+    for (let x = -10; x <= 10; x++) {
+      const inTurret = Math.abs(x) >= 7 && Math.abs(z) >= 7;
+      if (Math.abs(x) === 10 || Math.abs(z) === 10) {
+        if (!inTurret) continue;
+      }
+      batch.set('obsidian', x, -2, z);
+      if (inTurret || Math.abs(x) === 9 || Math.abs(z) === 9) {
         batch.set('stoneBrick', x, -1, z);
-      } else if (Math.abs(x) <= 1 && z >= -4 && z <= 6) {
-        batch.set(x === 0 ? 'netherBrick' : 'goldBlock', x, -1, z);
-      } else if (Math.abs(x) === 6 || Math.abs(z) === 6) {
-        batch.set('quartz', x, -1, z);
+      } else if (Math.abs(x) <= 2 && z >= -6 && z <= 9) {
+        batch.set(Math.abs(x) <= 1 ? 'netherBrick' : 'goldBlock', x, -1, z);
+      } else if (Math.abs(x) <= 3 && Math.abs(z) <= 3) {
+        batch.set((x + z) % 2 === 0 ? 'obsidian' : 'stoneBrick', x, -1, z);
       } else {
-        batch.set((x + z) % 2 === 0 ? 'quartz' : 'sandstone', x, -1, z);
+        batch.set((x + z) % 2 === 0 ? 'stoneBrick' : 'darkOakPlanks', x, -1, z);
       }
     }
   }
 
-  // Sweeping +Z South entrance landing & stepped threshold
-  for (let x = -3; x <= 3; x++) {
-    batch.set(Math.abs(x) <= 2 ? 'quartz' : 'stoneBrick', x, -1, 7);
+  // Sweeping +Z South Stepped Stone-Brick Staircase & Gatehouse Landing (gz = 10..12)
+  for (let x = -5; x <= 5; x++) {
+    batch.set(Math.abs(x) <= 2 ? 'netherBrick' : 'stoneBrick', x, -1, 10);
+    batch.set('obsidian', x, -2, 10);
+    batch.set(Math.abs(x) <= 3 ? 'stoneBrick' : 'obsidian', x, -2, 11);
   }
-  for (let x = -2; x <= 2; x++) {
-    batch.set(Math.abs(x) <= 1 ? 'quartz' : 'stoneBrick', x, -2, 8);
+  for (let x = -4; x <= 4; x++) {
+    batch.set(Math.abs(x) <= 2 ? 'stoneBrick' : 'obsidian', x, -2, 12);
   }
-  // Flanking South stair plinths & braziers
-  for (const sx of [-4, 4]) {
-    batch.set('stoneBrick', sx, -1, 7);
-    batch.set('quartz', sx, 0, 7);
-    batch.set('glowstone', sx, 1, 7);
+  // Flanking South stair bastions & blazing braziers
+  for (const sx of [-5, 5]) {
+    batch.set('obsidian', sx, -1, 11);
+    batch.set('stoneBrick', sx, 0, 11);
+    batch.set('goldBlock', sx, 1, 11);
+    batch.set('glowstone', sx, 2, 11);
   }
 
-  // Recessed main citadel walls ([-6..6], gy = 0..6)
-  fillHollowBox(batch, 'stoneBrick', -6, 0, -6, 6, 0, 6);
-  fillHollowBox(batch, 'sandstone', -6, 1, -6, 6, 5, 6);
-  fillHollowBox(batch, 'quartz', -6, 6, -6, 6, 6, 6);
+  // Main Fortress Keep Perimeter Walls ([-9..9], gy = 0..9)
+  for (let y = 0; y <= 9; y++) {
+    for (let z = -9; z <= 9; z++) {
+      for (let x = -9; x <= 9; x++) {
+        if (Math.abs(x) !== 9 && Math.abs(z) !== 9) continue;
+        let mat: BuildingBlockType = 'stoneBrick';
+        if (y === 0 || y === 4 || y === 8) {
+          mat = 'obsidian';
+        } else if (y === 9) {
+          mat = (x + z) % 2 === 0 ? 'stoneBrick' : 'obsidian';
+        }
+        batch.set(mat, x, y, z);
+      }
+    }
+  }
 
-  // Outer projecting quartz pilasters (1-block layered facade depth)
-  for (const p of [-3, 0, 3]) {
-    for (let y = 0; y <= 6; y++) {
-      const mat: BuildingBlockType = y === 6 ? 'goldBlock' : 'quartz';
-      batch.set(mat, -7, y, p);
-      batch.set(mat, 7, y, p);
+  // Crenellated Castle Battlements along Keep Curtain Walls (gy = 10)
+  for (let i = -6; i <= 6; i += 2) {
+    batch.set('stoneBrick', i, 10, -9);
+    batch.set('stoneBrick', -9, 10, i);
+    batch.set('stoneBrick', 9, 10, i);
+    if (Math.abs(i) >= 4) {
+      batch.set('stoneBrick', i, 10, 9);
+    }
+  }
+
+  // Projecting Fortress Buttresses & Crimson Royal Banners (at ±10, gy = 0..9)
+  for (const p of [-4, 0, 4]) {
+    for (let y = 0; y <= 9; y++) {
+      const mat: BuildingBlockType = y === 0 || y === 4 || y === 8 ? 'obsidian' : y === 9 ? 'goldBlock' : 'stoneBrick';
+      batch.set(mat, -10, y, p);
+      batch.set(mat, 10, y, p);
       if (p !== 0) {
-        batch.set(mat, p, y, -7);
+        batch.set(mat, p, y, -10);
       }
     }
   }
-  for (let y = 0; y <= 6; y++) {
-    batch.set(y === 6 ? 'goldBlock' : 'quartz', 0, y, -7);
+  for (let y = 0; y <= 9; y++) {
+    batch.set(y === 0 || y === 4 || y === 8 ? 'obsidian' : y === 9 ? 'goldBlock' : 'stoneBrick', 0, y, -10);
   }
-
-  // Grand recessed +Z Entrance Arch & Portico (gz = 6..7)
-  for (const px of [-3, -2, 2, 3]) {
-    for (let y = 0; y <= 5; y++) {
-      if (Math.abs(px) === 3 && y === 5) continue;
-      batch.set(y === 0 ? 'stoneBrick' : 'quartz', px, y, 7);
+  // Recessed crimson netherBrick royal banners on outer curtain walls
+  for (const b of [-2, 2]) {
+    for (let y = 3; y <= 7; y++) {
+      const mat: BuildingBlockType = y === 7 ? 'goldBlock' : 'netherBrick';
+      batch.set(mat, -10, y, b);
+      batch.set(mat, 10, y, b);
+      batch.set(mat, b, y, -10);
     }
   }
-  // Architrave & golden keystone header (gy = 4..5 at gz = 7)
-  for (let x = -2; x <= 2; x++) {
-    batch.set('goldBlock', x, 4, 7);
-    batch.set(Math.abs(x) === 2 ? 'quartz' : 'goldBlock', x, 5, 7);
-  }
-  batch.set('quartz', 0, 6, 7);
-  batch.set('goldBlock', -1, 6, 7);
-  batch.set('goldBlock', 1, 6, 7);
-  // Flanking glowing portal lanterns
-  batch.set('glowstone', -3, 2, 7);
-  batch.set('glowstone', 3, 2, 7);
-  batch.set('glowstone', -3, 4, 7);
-  batch.set('glowstone', 3, 4, 7);
 
-  // Clear wide 3x4 walk-in portal on +Z (gx = -1..1, gy = 0..3)
-  for (let y = 0; y <= 3; y++) {
-    for (let x = -1; x <= 1; x++) {
-      batch.clear(x, y, 6);
-      batch.clear(x, y, 7);
-    }
-  }
-  batch.set('goldBlock', -1, 3, 6);
-  batch.set('goldBlock', 1, 3, 6);
-  batch.clear(0, 3, 6);
-  batch.clear(-1, 3, 6);
-  batch.clear(1, 3, 6);
-
-  // Recessed tall stained-glass windows with stoneBrick sills & glowstone headers
+  // Tall Stained-Glass Lancet Windows with Obsidian Framing & Glowstone Sconces
   for (const s of [-1, 1]) {
-    for (const gz of [-2, -1, 1, 2]) {
-      batch.set('stoneBrick', s * 7, 1, gz);
-      for (let y = 1; y <= 4; y++) {
-        batch.set('glass', s * 6, y, gz);
+    for (const gz of [-5, -3, -1, 1, 3, 5]) {
+      if (Math.abs(gz) === 4) continue;
+      for (let y = 2; y <= 6; y++) {
+        batch.set('glass', s * 9, y, gz);
+      }
+      batch.set('goldBlock', s * 9, 7, gz);
+    }
+    batch.set('glowstone', s * 9, 7, -5);
+    batch.set('glowstone', s * 9, 7, 5);
+  }
+  for (const gx of [-5, -3, -1, 1, 3, 5]) {
+    if (Math.abs(gx) === 4) continue;
+    for (let y = 2; y <= 6; y++) {
+      batch.set('glass', gx, y, -9);
+    }
+    batch.set('goldBlock', gx, 7, -9);
+  }
+
+  // Grand Recessed +Z Fortress Gatehouse Arch (gz = 9..10, gx = -4..4)
+  for (const bx of [-4, 4]) {
+    for (let y = 0; y <= 9; y++) {
+      batch.set(y === 0 || y === 4 || y === 8 ? 'obsidian' : 'stoneBrick', bx, y, 10);
+    }
+    batch.set('goldBlock', bx, 10, 10);
+    batch.set('glowstone', bx, 3, 10);
+  }
+  for (const px of [-3, 3]) {
+    for (let y = 0; y <= 5; y++) {
+      batch.set(y === 0 || y === 5 ? 'goldBlock' : 'obsidian', px, y, 10);
+    }
+  }
+  // Gatehouse Architrave & Gold/Obsidian Lintel Header (gy = 5..8 at gz = 9..10)
+  for (let x = -3; x <= 3; x++) {
+    batch.set(Math.abs(x) === 3 ? 'obsidian' : 'goldBlock', x, 5, 10);
+    batch.set(Math.abs(x) <= 1 ? 'goldBlock' : 'obsidian', x, 6, 10);
+    batch.set('stoneBrick', x, 7, 10);
+    batch.set('obsidian', x, 8, 10);
+    batch.set(x % 2 === 0 ? 'stoneBrick' : 'obsidian', x, 9, 10);
+  }
+  batch.set('netherBrick', -3, 7, 10);
+  batch.set('netherBrick', 3, 7, 10);
+  batch.set('goldBlock', 0, 8, 10);
+  batch.set('glowstone', -3, 8, 10);
+  batch.set('glowstone', 3, 8, 10);
+
+  // Clear spacious 5x5 walk-in fortress gatehouse portal (gx = -2..2, gy = 0..4, gz = 8..10)
+  for (let z = 8; z <= 10; z++) {
+    for (let y = 0; y <= 4; y++) {
+      for (let x = -2; x <= 2; x++) {
+        batch.clear(x, y, z);
       }
     }
-    batch.set('glowstone', s * 6, 5, -2);
-    batch.set('glowstone', s * 6, 5, 2);
   }
-  for (const gx of [-2, -1, 1, 2]) {
-    batch.set('stoneBrick', gx, 1, -7);
-    for (let y = 1; y <= 4; y++) {
-      batch.set('glass', gx, y, -6);
-    }
-  }
-  batch.set('glowstone', -2, 5, -6);
-  batch.set('glowstone', 2, 5, -6);
+  // Stepped arch corbels inside gz = 9..10 top corners only (leaves 5-wide floor & 3-wide crown at y=4, wait keep full 5x5 clear!)
+  batch.set('goldBlock', -2, 5, 9);
+  batch.set('goldBlock', 2, 5, 9);
+  batch.set('obsidian', -1, 5, 9);
+  batch.set('goldBlock', 0, 5, 9);
+  batch.set('obsidian', 1, 5, 9);
 
-  // 4 Corner Watch-Turrets with golden crenellations & glowstone braziers (gy = 0..10)
+  // 4 Towering Corner Castle Watch-Turrets ([±7..±10], gy = 0..16)
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      const cx = sx * 6;
-      const cz = sz * 6;
-      // Anchor corner block down to dais rim
-      batch.set('stoneBrick', sx * 7, -2, sz * 7);
-      batch.set('stoneBrick', sx * 7, -1, sz * 7);
+      const xMin = sx < 0 ? -10 : 7;
+      const xMax = sx < 0 ? -7 : 10;
+      const zMin = sz < 0 ? -10 : 7;
+      const zMax = sz < 0 ? -7 : 10;
 
-      for (let y = 0; y <= 8; y++) {
-        for (let dz = -1; dz <= 1; dz++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            const tx = cx + dx;
-            const tz = cz + dz;
-            if (dx === 0 && dz === 0 && y <= 7) continue;
-            const isOuterCorner = Math.abs(dx) === 1 && Math.abs(dz) === 1;
-            const mat: BuildingBlockType =
-              y === 0
-                ? 'stoneBrick'
-                : isOuterCorner
-                  ? 'quartz'
-                  : y === 8
-                    ? 'quartz'
-                    : 'sandstone';
-            batch.set(mat, tx, y, tz);
+      for (let y = 0; y <= 13; y++) {
+        for (let z = zMin; z <= zMax; z++) {
+          for (let x = xMin; x <= xMax; x++) {
+            const isEdge = x === xMin || x === xMax || z === zMin || z === zMax;
+            if (!isEdge) continue;
+            const isCorner = (x === xMin || x === xMax) && (z === zMin || z === zMax);
+            const isOuterFace =
+              (sx < 0 ? x === xMin : x === xMax) || (sz < 0 ? z === zMin : z === zMax);
+            let mat: BuildingBlockType = 'stoneBrick';
+            if (y === 0 || y === 5 || y === 10 || y === 13) {
+              mat = 'obsidian';
+            } else if (isCorner) {
+              mat = 'obsidian';
+            } else if (isOuterFace && y >= 6 && y <= 9 && (x === xMin + 1 || x === xMax - 1) && (z === zMin + 1 || z === zMax - 1)) {
+              mat = 'netherBrick';
+            }
+            batch.set(mat, x, y, z);
           }
         }
       }
-      // Turret upper flared gallery & arrow slits
-      batch.set('glass', cx + sx, 6, cz);
-      batch.set('glass', cx, 6, cz + sz);
 
-      // Crenellated goldBlock merlons + central glowstone brazier (gy = 9..10)
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          batch.set('stoneBrick', cx + dx, 9, cz + dz);
-          if (Math.abs(dx) === 1 && Math.abs(dz) === 1) {
-            batch.set('goldBlock', cx + dx, 10, cz + dz);
+      // Turret royal netherBrick vertical banners on exterior mid-shafts
+      const outerX = sx < 0 ? xMin : xMax;
+      const outerZ = sz < 0 ? zMin : zMax;
+      const midX1 = xMin + 1;
+      const midX2 = xMin + 2;
+      const midZ1 = zMin + 1;
+      const midZ2 = zMin + 2;
+      for (let y = 6; y <= 11; y++) {
+        const bMat: BuildingBlockType = y === 11 ? 'goldBlock' : 'netherBrick';
+        batch.set(bMat, outerX, y, midZ1);
+        batch.set(bMat, outerX, y, midZ2);
+        batch.set(bMat, midX1, y, outerZ);
+        batch.set(bMat, midX2, y, outerZ);
+      }
+      // Turret arrow slits (glass)
+      batch.set('glass', outerX, 3, midZ1);
+      batch.set('glass', outerX, 3, midZ2);
+      batch.set('glass', midX1, 3, outerZ);
+      batch.set('glass', midX2, 3, outerZ);
+
+      // Turret upper flared gallery & floor (gy = 14)
+      for (let z = zMin; z <= zMax; z++) {
+        for (let x = xMin; x <= xMax; x++) {
+          const isEdge = x === xMin || x === xMax || z === zMin || z === zMax;
+          batch.set(isEdge ? 'obsidian' : 'darkOakPlanks', x, 14, z);
+        }
+      }
+      // StoneBrick crenellations & obsidian trim (gy = 15..16)
+      for (let z = zMin; z <= zMax; z++) {
+        for (let x = xMin; x <= xMax; x++) {
+          const isEdge = x === xMin || x === xMax || z === zMin || z === zMax;
+          const isCorner = (x === xMin || x === xMax) && (z === zMin || z === zMax);
+          if (!isEdge) continue;
+          batch.set('stoneBrick', x, 15, z);
+          if (isCorner) {
+            batch.set('obsidian', x, 15, z);
+            batch.set('glowstone', x, 16, z);
+          } else if ((x + z) % 2 === 0) {
+            batch.set('stoneBrick', x, 16, z);
           }
         }
       }
-      batch.set('goldBlock', cx, 9, cz);
-      batch.set('glowstone', cx, 10, cz);
+      // Central turret brazier pedestal
+      batch.set('goldBlock', midX1, 15, midZ1);
+      batch.set('goldBlock', midX2, 15, midZ2);
+      batch.set('glowstone', midX1, 16, midZ2);
+      batch.set('glowstone', midX2, 16, midZ1);
     }
   }
 
-  // Interior: 4 vaulted quartz columns & upper arches
-  for (const cx of [-3, 3]) {
-    for (const cz of [-3, 3]) {
-      for (let y = 0; y <= 6; y++) {
-        batch.set(y === 0 || y === 6 ? 'goldBlock' : 'quartz', cx, y, cz);
+  // Interior: 4 Massive StoneBrick & Obsidian Vaulted Pillars + Ribbed Arches
+  for (const px of [-5, 5]) {
+    for (const pz of [-5, 5]) {
+      for (let y = 0; y <= 9; y++) {
+        batch.set(y === 0 || y === 8 ? 'goldBlock' : y % 3 === 0 ? 'obsidian' : 'stoneBrick', px, y, pz);
       }
+      // Buttress thickenings on pillar bases
+      batch.set('obsidian', px + (px < 0 ? 1 : -1), 0, pz);
+      batch.set('obsidian', px, 0, pz + (pz < 0 ? 1 : -1));
     }
   }
-  for (let i = -3; i <= 3; i++) {
-    batch.set('quartz', i, 6, -3);
-    batch.set('quartz', i, 6, 3);
-    batch.set('quartz', -3, 6, i);
-    batch.set('quartz', 3, 6, i);
+  for (let i = -5; i <= 5; i++) {
+    batch.set('stoneBrick', i, 9, -5);
+    batch.set('stoneBrick', i, 9, 5);
+    batch.set('stoneBrick', -5, 9, i);
+    batch.set('stoneBrick', 5, 9, i);
   }
 
-  // Interior: Central 3x3 Gold Beacon Pedestal (gy = 0), keeping (0, 1.., 0) OPEN for Beacon!
+  // Interior: Central 3x3 Gold Beacon Pedestal (gy = 0), keeping (0, 1.., 0) COMPLETELY OPEN!
+  batch.fill('obsidian', -2, -1, -2, 2, -1, 2);
   batch.fill('goldBlock', -1, 0, -1, 1, 0, 1);
 
-  // Interior: Throne / Map-Table Dais along back wall (-Z)
-  batch.fill('quartz', -2, 0, -5, 2, 0, -4);
-  batch.set('goldBlock', -2, 0, -4);
-  batch.set('goldBlock', 2, 0, -4);
-  batch.set('netherBrick', 0, 0, -5);
-  batch.set('netherBrick', 0, 1, -5);
-  batch.set('goldBlock', -1, 0, -5);
-  batch.set('goldBlock', 1, 0, -5);
-  batch.set('goldBlock', 0, 2, -5);
-  batch.set('goldBlock', 0, 3, -5);
-  batch.set('glowstone', -2, 1, -5);
-  batch.set('glowstone', 2, 1, -5);
+  // Interior: Grand Royal Throne Dais along North wall (-Z: gz = -8..-6, gx = -3..3)
+  batch.fill('obsidian', -3, 0, -8, 3, 0, -6);
+  batch.fill('netherBrick', -1, 0, -8, 1, 0, -6);
+  batch.set('obsidian', -2, 1, -8);
+  batch.set('obsidian', 2, 1, -8);
+  batch.set('goldBlock', -2, 2, -8);
+  batch.set('goldBlock', 2, 2, -8);
+  batch.set('glowstone', -2, 3, -8);
+  batch.set('glowstone', 2, 3, -8);
+  batch.fill('netherBrick', -1, 1, -8, 1, 2, -8);
+  batch.set('goldBlock', 0, 1, -7);
+  batch.set('goldBlock', 0, 3, -8);
+  batch.set('goldBlock', 0, 4, -8);
 
-  // Interior: Side council map-tables
-  for (const sx of [-4, 4]) {
-    batch.set('darkOakPlanks', sx, 0, -2);
-    batch.set('oakPlanks', sx, 0, -1);
-    batch.set('darkOakPlanks', sx, 0, 0);
+  // Interior: Council War-Tables in East & West bays
+  for (const sx of [-7, 7]) {
+    for (let z = -2; z <= 2; z++) {
+      batch.set(Math.abs(z) === 2 ? 'obsidian' : 'darkOakPlanks', sx, 0, z);
+    }
+    batch.set('oakPlanks', sx, 1, 0);
+    batch.set('goldBlock', sx, 1, -1);
+    batch.set('goldBlock', sx, 1, 1);
+  }
+  // Royal bookshelves / archive alcoves along NW/NE interior walls
+  for (const sx of [-7, -6, 6, 7]) {
+    batch.set('darkOakPlanks', sx, 0, -8);
+    batch.set('oakPlanks', sx, 1, -8);
+    batch.set('darkOakPlanks', sx, 2, -8);
   }
 
-  // Roof deck rim (gy = 7) with open central skylight vault
-  for (let z = -6; z <= 6; z++) {
-    for (let x = -6; x <= 6; x++) {
-      if (Math.abs(x) >= 4 || Math.abs(z) >= 4) {
-        batch.set('quartz', x, 7, z);
+  // Roof Curtain Deck (gy = 9) leaving grand [-4..4] x [-4..4] central atrium skylight open
+  for (let z = -8; z <= 8; z++) {
+    for (let x = -8; x <= 8; x++) {
+      if (Math.abs(x) >= 5 || Math.abs(z) >= 5) {
+        batch.set((x + z) % 2 === 0 ? 'stoneBrick' : 'darkOakPlanks', x, 9, z);
       }
     }
   }
-  // Crenellated gold parapet around roof deck (gy = 8)
-  for (let i = -4; i <= 4; i += 2) {
-    batch.set('goldBlock', i, 8, -6);
-    batch.set('goldBlock', i, 8, 6);
-    batch.set('goldBlock', -6, 8, i);
-    batch.set('goldBlock', 6, 8, i);
-  }
 
-  // Hanging interior chandelier ring suspended around the beacon shaft (gy = 7..8)
+  // Hanging Iron & Glowstone Chandelier Ring surrounding Beacon Shaft (gy = 7..9)
   for (const [cx, cz] of [
-    [-2, 0],
-    [2, 0],
-    [0, -2],
-    [0, 2],
+    [-3, 0],
+    [3, 0],
+    [0, -3],
+    [0, 3],
+    [-2, -2],
+    [2, -2],
+    [-2, 2],
+    [2, 2],
   ]) {
+    batch.set('ironBlock', cx, 9, cz);
     batch.set('ironBlock', cx, 8, cz);
     batch.set('glowstone', cx, 7, cz);
   }
 
-  // Hollow stepped Royal Gold & Quartz Dome (gy = 7..13) with open skylight at (0, 0)
-  fillHollowBox(batch, 'quartz', -4, 7, -4, 4, 8, 4);
-  for (const cx of [-4, 4]) {
-    for (const cz of [-4, 4]) {
-      batch.clear(cx, 7, cz);
-      batch.clear(cx, 8, cz);
-    }
-  }
+  // Stepped Obsidian + GoldBlock Open Skylight Roof Crown (gy = 10..15, NO white dome!)
+  fillHollowBox(batch, 'obsidian', -5, 10, -5, 5, 11, 5);
   for (const s of [-1, 1]) {
-    batch.set('glass', s * 4, 8, 0);
-    batch.set('glass', 0, 8, s * 4);
+    for (const k of [-2, 0, 2]) {
+      batch.set('glass', s * 5, 11, k);
+      batch.set('glass', k, 11, s * 5);
+    }
+    batch.set('goldBlock', s * 5, 11, s * 5);
   }
 
-  fillHollowBox(batch, 'goldBlock', -3, 9, -3, 3, 10, 3);
+  fillHollowBox(batch, 'stoneBrick', -4, 12, -4, 4, 12, 4);
+  fillHollowBox(batch, 'obsidian', -4, 13, -4, 4, 13, 4);
+  for (const s of [-1, 1]) {
+    batch.set('goldBlock', s * 4, 13, 0);
+    batch.set('goldBlock', 0, 13, s * 4);
+    batch.set('goldBlock', s * 4, 13, s * 4);
+  }
+
+  fillHollowBox(batch, 'goldBlock', -3, 14, -3, 3, 14, 3);
   for (const cx of [-3, 3]) {
     for (const cz of [-3, 3]) {
-      batch.clear(cx, 10, cz);
+      batch.set('obsidian', cx, 14, cz);
+      batch.set('glowstone', cx, 15, cz);
     }
   }
 
-  fillHollowBox(batch, 'goldBlock', -2, 11, -2, 2, 11, 2);
-  for (const cx of [-2, 2]) {
-    for (const cz of [-2, 2]) {
-      batch.clear(cx, 11, cz);
-    }
+  fillHollowBox(batch, 'obsidian', -2, 15, -2, 2, 15, 2);
+  for (const s of [-1, 1]) {
+    batch.set('goldBlock', s * 2, 15, 0);
+    batch.set('goldBlock', 0, 15, s * 2);
   }
 
-  fillHollowBox(batch, 'goldBlock', -1, 12, -1, 1, 12, 1);
-  batch.set('glass', -1, 12, 0);
-  batch.set('glass', 1, 12, 0);
-  batch.set('glass', 0, 12, -1);
-  batch.set('glass', 0, 12, 1);
-  batch.set('goldBlock', -1, 13, 0);
-  batch.set('goldBlock', 1, 13, 0);
-  batch.set('goldBlock', 0, 13, -1);
-  batch.set('goldBlock', 0, 13, 1);
-
-  // Guarantee beacon shaft (gx=0, gz=0) is completely open from gy=1 through gy=14
-  for (let y = 1; y <= 14; y++) {
+  // Guarantee central Beacon shaft (gx=0, gz=0) is completely unobstructed gy = 1..25
+  for (let y = 1; y <= 25; y++) {
     batch.clear(0, y, 0);
   }
 }
 
 // =============================================================================
-// 2. MASJID — Grand Islamic Mosque (45° chamfered iwan facing +X, +Z)
+// 2. MASJID — Radiant White & Sandstone Grand Mosque (45° iwan facing +X, +Z)
 // =============================================================================
 function buildMasjidVoxels(batch: VoxelBatch): void {
-  // Geometric quartz & sandstone prayer floor with Qibla prayer-row lines (gy = -1)
-  fillChamferFloor(batch, -6, 6, -6, 6, 7, -1, (x, z) => {
-    if (x === -6 || z === -6 || x === 6 || z === 6 || x + z === 7) {
+  // Radiant quartz & sandstone prayer hall floor with Qibla prayer-row lines (gy = -1)
+  fillChamferFloor(batch, -9, 9, -9, 9, 11, -1, (x, z) => {
+    if (x === -9 || z === -9 || x === 9 || z === 9 || x + z === 11) {
       return 'quartz';
     }
     const rowSum = x + z;
-    if (rowSum === -2 || rowSum === 0 || rowSum === 2) {
+    if (rowSum === -5 || rowSum === -1 || rowSum === 3 || rowSum === 7) {
       return x === z ? 'goldBlock' : 'darkOakPlanks';
     }
     return (Math.abs(x) + Math.abs(z)) % 2 === 0 ? 'quartz' : 'sandstone';
   });
 
-  // Stepped quartz entrance threshold along 45° diagonal approach (x + z = 8..9)
-  for (let z = 2; z <= 7; z++) {
-    for (let x = 2; x <= 7; x++) {
+  // Stepped quartz entrance plaza along 45° diagonal approach (x + z = 12..15)
+  for (let z = 3; z <= 10; z++) {
+    for (let x = 3; x <= 10; x++) {
       const s = x + z;
-      if ((s === 8 || s === 9) && Math.abs(x - z) <= 3) {
-        batch.set(s === 8 ? 'quartz' : 'sandstone', x, -1, z);
+      if (s >= 12 && s <= 15 && Math.abs(x - z) <= 6) {
+        batch.set(s % 2 === 0 ? 'quartz' : 'sandstone', x, -1, z);
       }
     }
   }
-  // Low flanking lantern pedestals beside the steps
-  batch.set('quartz', 6, 0, 3);
-  batch.set('glowstone', 6, 1, 3);
-  batch.set('quartz', 3, 0, 6);
-  batch.set('glowstone', 3, 1, 6);
 
-  // Recessed Sanctuary Walls ([-6..6], chamfer x + z <= 7, gy = 0..6)
-  fillChamferWalls(batch, -6, 6, -6, 6, 7, 0, 6, (x, y, z) => {
+  // Ornamental oakLeaves courtyard garden planters flanking the plaza
+  for (const [px, pz] of [
+    [10, 4],
+    [4, 10],
+    [10, -2],
+    [-2, 10],
+  ]) {
+    batch.set('sandstone', px, -1, pz);
+    batch.set('sandstone', px, 0, pz);
+    batch.set('oakLeaves', px, 1, pz);
+    batch.set('oakLeaves', px, 2, pz);
+  }
+  // Entrance plaza lantern bollards
+  batch.set('quartz', 9, 0, 5);
+  batch.set('glowstone', 9, 1, 5);
+  batch.set('quartz', 5, 0, 9);
+  batch.set('glowstone', 5, 1, 9);
+
+  // Recessed Sanctuary Walls ([-9..9], chamfer x + z <= 11, gy = 0..8)
+  fillChamferWalls(batch, -9, 9, -9, 9, 11, 0, 8, (x, y, z) => {
     const isCorner =
-      (x === -6 && z === 6) ||
-      (x === 6 && z === -6) ||
-      (x === 6 && z === 1) ||
-      (x === 1 && z === 6);
-    if (y === 0) return 'quartz';
-    if (y === 5) return 'quartz';
-    if (y === 6) return (x + z) % 2 === 0 ? 'goldBlock' : 'quartz';
+      (x === -9 && z === -9) ||
+      (x === -9 && z === 9) ||
+      (x === 9 && z === -9) ||
+      (x === 9 && z === 2) ||
+      (x === 2 && z === 9);
+    if (y === 0 || y === 7) return 'quartz';
+    if (y === 8) return (x + z) % 2 === 0 ? 'goldBlock' : 'quartz';
     if (isCorner) return 'quartz';
     return 'sandstone';
   });
 
-  // Outer projecting quartz pilasters along back & sides
-  for (const p of [-3, 0]) {
-    for (let y = 0; y <= 6; y++) {
-      const mat: BuildingBlockType = y === 6 ? 'goldBlock' : 'quartz';
-      batch.set(mat, -7, y, p);
-      batch.set(mat, p, y, -7);
+  // Outer Colonnaded Side Arcade Pilasters (at ±10, gy = 0..8)
+  for (const p of [-6, -3, 0, 3]) {
+    for (let y = 0; y <= 8; y++) {
+      const mat: BuildingBlockType = y === 8 ? 'goldBlock' : 'quartz';
+      batch.set(mat, -10, y, p);
+      batch.set(mat, p, y, -10);
+      if (p <= 0) {
+        batch.set(mat, 10, y, p);
+        batch.set(mat, p, y, 10);
+      }
     }
   }
-  for (let y = 0; y <= 6; y++) {
-    const mat: BuildingBlockType = y === 6 ? 'goldBlock' : 'quartz';
-    batch.set(mat, 7, y, -3);
-    batch.set(mat, -3, y, 7);
+  // Arcade arches connecting pilasters at gy = 6..8
+  for (let i = -8; i <= 1; i++) {
+    batch.set('quartz', 10, 7, i);
+    batch.set('goldBlock', 10, 8, i);
+    batch.set('quartz', i, 7, 10);
+    batch.set('goldBlock', i, 8, 10);
+  }
+  for (let i = -8; i <= 5; i++) {
+    batch.set('quartz', -10, 7, i);
+    batch.set('goldBlock', -10, 8, i);
+    batch.set('quartz', i, 7, -10);
+    batch.set('goldBlock', i, 8, -10);
   }
 
-  // Grand 45° Chamfered Front Iwan Portal (x + z = 8, from (6,2) to (2,6))
-  for (let y = 0; y <= 6; y++) {
-    batch.set(y === 6 ? 'goldBlock' : 'quartz', 6, y, 2);
-    batch.set(y === 6 ? 'goldBlock' : 'quartz', 2, y, 6);
+  // Sweeping 45° Grand Quartz & GoldBlock Iwan Portal (x + z = 12, from (9,3) to (3,9))
+  for (let y = 0; y <= 10; y++) {
+    const mat: BuildingBlockType = y >= 9 ? 'goldBlock' : 'quartz';
+    batch.set(mat, 9, y, 3);
+    batch.set(mat, 3, y, 9);
   }
-  // Pointed iwan arch lintel across gy = 5..6 on x + z = 8
-  for (const [ax, az] of [
-    [5, 3],
-    [4, 4],
-    [3, 5],
+  // Grand arched iwan header across gy = 6..9 on x + z = 12
+  for (let i = 4; i <= 8; i++) {
+    const x = i;
+    const z = 12 - i;
+    batch.set(Math.abs(x - z) === 4 ? 'quartz' : 'goldBlock', x, 6, z);
+    batch.set('quartz', x, 7, z);
+    batch.set(Math.abs(x - z) <= 2 ? 'goldBlock' : 'quartz', x, 8, z);
+    if (Math.abs(x - z) <= 2) {
+      batch.set('quartz', x, 9, z);
+    }
+  }
+  batch.set('goldBlock', 6, 10, 6);
+  // Iwan sconces
+  batch.set('glowstone', 9, 4, 3);
+  batch.set('glowstone', 3, 4, 9);
+
+  // Clear grand 45° walk-in portal (x + z = 9..13, |x - z| <= 4 -> ~7 blocks wide, gy = 0..5 -> 6 blocks tall!)
+  clearDiagonalPortal(batch, 9, 13, 4, 0, 5);
+
+  // Recessed Arched Stained-Glass Windows along side & back colonnades
+  for (const pos of [-5, -2, 1, 4]) {
+    for (let y = 1; y <= 5; y++) {
+      batch.set('glass', -9, y, pos);
+      batch.set('glass', pos, y, -9);
+    }
+    batch.set('quartz', -9, 6, pos);
+    batch.set('quartz', pos, 6, -9);
+    batch.set('glowstone', -9, 5, pos);
+    batch.set('glowstone', pos, 5, -9);
+  }
+  for (const pos of [-7, -4, -1]) {
+    for (let y = 1; y <= 5; y++) {
+      batch.set('glass', 9, y, pos);
+      batch.set('glass', pos, y, 9);
+    }
+    batch.set('quartz', 9, 6, pos);
+    batch.set('quartz', pos, 6, 9);
+  }
+
+  // Interior: Carved Glowing Mihrab Niche at Qibla corner (-8, -8) & (-9, -9)
+  for (let y = 0; y <= 6; y++) {
+    batch.clear(-8, y, -8);
+    batch.set('goldBlock', -9, y, -8);
+    batch.set('goldBlock', -8, y, -9);
+    batch.set('quartz', -9, y, -9);
+  }
+  batch.set('glowstone', -9, 4, -9);
+  batch.set('goldBlock', -8, 6, -8);
+  // Stepped oak & gold Minbar pulpit beside Mihrab
+  batch.set('oakPlanks', -5, 0, -8);
+  batch.fill('oakPlanks', -6, 0, -8, -6, 1, -8);
+  batch.fill('darkOakPlanks', -7, 0, -8, -7, 2, -8);
+  batch.set('goldBlock', -7, 3, -8);
+  batch.set('glowstone', -7, 4, -8);
+
+  // Interior: 8 Sandstone & Quartz Prayer Hall Columns supporting the dome drum
+  for (const [cx, cz] of [
+    [-5, 2],
+    [2, -5],
+    [-5, -2],
+    [-2, -5],
+    [-2, 5],
+    [5, -2],
+    [-4, -4],
+    [4, 1],
+    [1, 4],
   ]) {
-    batch.set('quartz', ax, 5, az);
-    batch.set(ax === 4 ? 'goldBlock' : 'quartz', ax, 6, az);
+    for (let y = 0; y <= 7; y++) {
+      batch.set(y === 0 || y === 7 ? 'quartz' : 'sandstone', cx, y, cz);
+    }
   }
-  batch.set('goldBlock', 4, 5, 4);
-  batch.set('goldBlock', 5, 4, 3);
-  batch.set('goldBlock', 3, 4, 5);
-  // Iwan entry sconces
-  batch.set('glowstone', 6, 3, 2);
-  batch.set('glowstone', 2, 3, 6);
 
-  // Clear spacious 45° iwan walk-in opening (gy = 0..4, |x - z| <= 2)
-  clearDiagonalPortal(batch, 6, 8, 2, 0, 4);
-  batch.set('goldBlock', 5, 4, 3);
-  batch.set('goldBlock', 3, 4, 5);
+  // Roof Terrace Deck (gy = 8) leaving central circular dome drum opening clear (r^2 > 26)
+  for (let z = -9; z <= 9; z++) {
+    for (let x = -9; x <= 9; x++) {
+      if (x + z > 11) continue;
+      if (x * x + z * z > 26) {
+        batch.set((x + z) % 2 === 0 ? 'sandstone' : 'quartz', x, 8, z);
+      }
+    }
+  }
+  // Crenellated quartz & gold parapet (gy = 9)
+  fillChamferWalls(batch, -9, 9, -9, 9, 11, 9, 9, (x, _y, z) =>
+    (x + z) % 2 === 0 ? 'quartz' : 'goldBlock'
+  );
+  for (let z = -9; z <= 9; z++) {
+    for (let x = -9; x <= 9; x++) {
+      if (isChamferPerimeter(x, z, -9, 9, -9, 9, 11) && (x - z) % 2 !== 0 && x + z < 11) {
+        batch.clear(x, 9, z);
+      }
+    }
+  }
 
-  // Recessed arched stained-glass windows on back & side walls
-  for (const pos of [-2, 1]) {
+  // Massive Multi-Tier Sculpted Quartz & GoldBlock Central Dome (gy = 9..17) + Crescent Finial (gy = 18..20)
+  for (let z = -6; z <= 6; z++) {
+    for (let x = -6; x <= 6; x++) {
+      const r2 = x * x + z * z;
+      // Drum with clerestory stained glass (gy = 9..11)
+      if (r2 >= 25 && r2 <= 34) {
+        batch.set('quartz', x, 9, z);
+        batch.set(Math.abs(x) <= 1 || Math.abs(z) <= 1 ? 'glass' : 'quartz', x, 10, z);
+        batch.set('goldBlock', x, 11, z);
+      }
+      // Sculpted dome shell (gy = 12..17)
+      if (r2 >= 20 && r2 <= 30) {
+        batch.set('quartz', x, 12, z);
+      }
+      if (r2 >= 15 && r2 <= 25) {
+        batch.set(Math.abs(x) === 0 || Math.abs(z) === 0 ? 'goldBlock' : 'quartz', x, 13, z);
+      }
+      if (r2 >= 10 && r2 <= 18) {
+        batch.set('quartz', x, 14, z);
+      }
+      if (r2 >= 5 && r2 <= 12) {
+        batch.set((x + z) % 2 === 0 ? 'quartz' : 'goldBlock', x, 15, z);
+      }
+      if (r2 >= 2 && r2 <= 6) {
+        batch.set('goldBlock', x, 16, z);
+      }
+      if (r2 >= 1 && r2 <= 3) {
+        batch.set('goldBlock', x, 17, z);
+      }
+    }
+  }
+  batch.set('goldBlock', 0, 17, 0);
+  // Golden Crescent Finial (gy = 18..20)
+  batch.set('goldBlock', 0, 18, 0);
+  batch.set('glowstone', 0, 19, 0);
+  batch.set('goldBlock', -1, 20, 0);
+  batch.set('goldBlock', 0, 20, 0);
+  batch.set('goldBlock', 1, 20, 0);
+  batch.set('goldBlock', -1, 21, 0);
+  batch.set('goldBlock', 1, 21, 0);
+
+  // Grand Suspended Glowstone Chandelier under Central Dome (gy = 5..16)
+  for (let y = 8; y <= 16; y++) {
+    batch.set('ironBlock', 0, y, 0);
+  }
+  batch.set('goldBlock', 0, 7, 0);
+  batch.set('glowstone', 0, 5, 0);
+  for (const [dx, dz] of [
+    [-2, 0],
+    [2, 0],
+    [0, -2],
+    [0, 2],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    batch.set('goldBlock', dx, 7, dz);
+    batch.set('glowstone', dx, 6, dz);
+  }
+
+  // TWIN Slender Corner Minarets symmetrical across 45° diagonal: (-9, +7) and (+7, -9), rising to gy = 23
+  for (const [mx, mz] of [
+    [-9, 7],
+    [7, -9],
+  ]) {
+    // Minaret square plinth base (gy = 0..8)
+    for (let y = 0; y <= 8; y++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const isCorner = Math.abs(dx) === 1 && Math.abs(dz) === 1;
+          batch.set(isCorner || y === 8 ? 'quartz' : 'sandstone', mx + dx, y, mz + dz);
+        }
+      }
+    }
+    // Slender quartz shaft (gy = 9..19)
+    for (let y = 9; y <= 19; y++) {
+      const sMat: BuildingBlockType = y % 3 === 0 ? 'sandstone' : 'quartz';
+      batch.set(sMat, mx, y, mz);
+      batch.set('quartz', mx - 1, y, mz);
+      batch.set('quartz', mx + 1, y, mz);
+      batch.set('quartz', mx, y, mz - 1);
+      batch.set('quartz', mx, y, mz + 1);
+    }
+    // Lower & Upper GoldBlock Balconies (gy = 14 and gy = 19)
+    for (const by of [14, 19]) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          batch.set(dx === 0 && dz === 0 ? 'quartz' : 'goldBlock', mx + dx, by, mz + dz);
+        }
+      }
+      batch.set('glowstone', mx - 1, by + 1, mz - 1);
+      batch.set('glowstone', mx + 1, by + 1, mz - 1);
+      batch.set('glowstone', mx - 1, by + 1, mz + 1);
+      batch.set('glowstone', mx + 1, by + 1, mz + 1);
+    }
+    // Lantern Spire (gy = 20..23)
+    batch.set('quartz', mx, 20, mz);
+    batch.set('glowstone', mx, 21, mz);
+    batch.set('goldBlock', mx, 22, mz);
+    batch.set('goldBlock', mx, 23, mz);
+  }
+}
+
+// =============================================================================
+// 3. PHOENIX GYM — Monumental Modern Athletic Arena (45° chamfered front +X,+Z)
+// =============================================================================
+function buildGymVoxels(batch: VoxelBatch): void {
+  // Arena rubber floor, stoneBrick central promenade, & boxing/MMA ring platform (gy = -1)
+  fillChamferFloor(batch, -9, 9, -9, 9, 11, -1, (x, z) => {
+    if (x >= -7 && x <= -2 && z >= -7 && z <= -2) {
+      const onRingEdge = x === -7 || x === -2 || z === -7 || z === -2;
+      return onRingEdge ? 'darkOakPlanks' : 'oakPlanks';
+    }
+    if (Math.abs(x - z) <= 3 && x + z >= 0) {
+      return 'stoneBrick';
+    }
+    return 'obsidian';
+  });
+
+  // Front 45° Arena Entrance Plaza Apron (x + z = 12..15)
+  for (let z = 3; z <= 10; z++) {
+    for (let x = 3; x <= 10; x++) {
+      const s = x + z;
+      if (s >= 12 && s <= 15 && Math.abs(x - z) <= 6) {
+        batch.set(s === 12 || s === 15 ? 'ironBlock' : 'stoneBrick', x, -1, z);
+      }
+    }
+  }
+
+  // Double-Height Recessed Glass Curtain Walls ([-9..9], chamfer x + z <= 11, gy = 0..8)
+  fillChamferWalls(batch, -9, 9, -9, 9, 11, 0, 8, (x, y, z) => {
+    if (y === 0) return 'obsidian';
+    if (y === 4 || y === 8) return 'ironBlock';
+    if ((x === -9 || z === -9) && (Math.abs(x) === 5 || Math.abs(z) === 5)) return 'obsidian';
+    return 'glass';
+  });
+
+  // Monumental Obsidian & IronBlock Architectural Exoskeleton Ribs (at ±10 & chamfer corners, gy = 0..9)
+  for (let y = 0; y <= 9; y++) {
+    const colMat: BuildingBlockType = y % 2 === 0 ? 'obsidian' : 'ironBlock';
+    for (const [px, pz] of [
+      [-10, -10],
+      [-10, -5],
+      [-10, 0],
+      [-10, 5],
+      [-10, 10],
+      [-5, -10],
+      [0, -10],
+      [5, -10],
+      [10, -10],
+      [10, -5],
+      [10, 0],
+      [0, 10],
+      [-5, 10],
+    ]) {
+      batch.set(colMat, px, y, pz);
+    }
+    // Twin 45° Mega-Columns flanking the entrance at (9, 3) and (3, 9) (x + z = 12)
+    batch.set(y === 9 ? 'ironBlock' : 'obsidian', 9, y, 3);
+    batch.set(y === 9 ? 'ironBlock' : 'obsidian', 3, y, 9);
+    // Outrigger struts at (10, 3) and (3, 10)
+    batch.set(colMat, 10, y, 3);
+    batch.set(colMat, 3, y, 10);
+  }
+
+  // Clear wide double-height 45° walk-in portal (x + z = 9..14, |x - z| <= 4 -> ~7 wide, gy = 0..5 -> 6 tall!)
+  clearDiagonalPortal(batch, 9, 14, 4, 0, 5);
+
+  // Dramatic Cantilevered 45° Entrance Canopy (gy = 6..7, x + z = 12..14)
+  for (let z = 3; z <= 10; z++) {
+    for (let x = 3; x <= 10; x++) {
+      const s = x + z;
+      if (s >= 12 && s <= 14 && Math.abs(x - z) <= 5) {
+        const isEdge = s === 14 || Math.abs(x - z) === 5;
+        batch.set(isEdge ? 'obsidian' : 'ironBlock', x, 6, z);
+        if (s <= 14 && Math.abs(x - z) <= 4) {
+          batch.set(s === 14 ? 'obsidian' : 'ironBlock', x, 7, z);
+        }
+      }
+    }
+  }
+  // Glowing soffit downlights tucked under canopy at gy = 6 (flush ceiling) & outer corner posts
+  for (const [gx, gz] of [
+    [8, 5],
+    [7, 6],
+    [6, 7],
+    [5, 8],
+  ]) {
+    batch.set('glowstone', gx, 6, gz);
+  }
+  batch.set('glowstone', 9, 4, 3);
+  batch.set('glowstone', 3, 4, 9);
+
+  // Rooftop Outdoor Turf & Track Deck (gy = 9, [-10..10], chamfer x + z <= 13)
+  fillChamferFloor(batch, -10, 10, -10, 10, 13, 9, (x, z) => {
+    const isOuterRim =
+      Math.abs(x) === 10 || Math.abs(z) === 10 || x + z === 13 || x + z === 12;
+    if (isOuterRim) return 'ironBlock';
+    const isTrackLane =
+      Math.abs(x) === 8 || Math.abs(z) === 8 || Math.abs(x) === 7 || Math.abs(z) === 7 || x + z === 10 || x + z === 9;
+    if (isTrackLane) return 'obsidian';
+    return 'grass';
+  });
+  // Track lane markings & rooftop safety glass/glowstone parapet (gy = 10)
+  fillChamferWalls(batch, -10, 10, -10, 10, 13, 10, 10, (x, _y, z) => {
+    if (
+      (Math.abs(x) === 10 && Math.abs(z) === 10) ||
+      (x === 10 && z === 3) ||
+      (x === 3 && z === 10)
+    ) {
+      return 'ironBlock';
+    }
+    return (x + z) % 3 === 0 ? 'glowstone' : 'glass';
+  });
+
+  // Giant Iconic Rooftop Voxel Barbell aligned broadside to 45° front (gy = 10..14)
+  for (const [cx, cz] of [
+    [-2, 2],
+    [2, -2],
+  ]) {
+    batch.set('obsidian', cx, 10, cz);
+    batch.set('ironBlock', cx, 11, cz);
+  }
+  // Long steel barbell shaft
+  for (let t = -6; t <= 6; t++) {
+    batch.set('ironBlock', t, 12, -t);
+  }
+  // Huge multi-plate obsidian & iron weight plates at t = ±4, ±5
+  for (const c of [-4, 4]) {
+    for (let y = 10; y <= 14; y++) {
+      for (let d = -2; d <= 2; d++) {
+        if (Math.abs(y - 12) === 2 && Math.abs(d) === 2) continue;
+        const px = c + d;
+        const pz = -c + d;
+        batch.set(Math.abs(y - 12) <= 1 && Math.abs(d) <= 1 ? 'ironBlock' : 'obsidian', px, y, pz);
+      }
+    }
+  }
+
+  // Interior: Overhead Glowstone Arena Light Rig (gy = 8)
+  for (let i = -6; i <= 4; i++) {
+    batch.set('glowstone', i, 8, -4);
+    batch.set('glowstone', -4, 8, i);
+  }
+
+  // Interior: Boxing / MMA Ring Corner Posts & Ropes ([-7..-2] x [-7..-2])
+  for (const rx of [-7, -2]) {
+    for (const rz of [-7, -2]) {
+      batch.set('goldBlock', rx, 0, rz);
+      batch.set('obsidian', rx, 1, rz);
+      batch.set('glowstone', rx, 2, rz);
+    }
+  }
+
+  // Interior: 3 Heavy Squat / Bench Racks along -X and -Z walls
+  // Rack 1 (-X wall, gz = 0..2)
+  for (const z of [0, 2]) {
+    batch.set('ironBlock', -8, 0, z);
+    batch.set('ironBlock', -8, 1, z);
+    batch.set('ironBlock', -8, 2, z);
+    batch.set('obsidian', -8, 3, z);
+  }
+  batch.set('ironBlock', -8, 3, 1);
+  batch.set('darkOakPlanks', -6, 0, 1);
+  batch.set('darkOakPlanks', -5, 0, 1);
+
+  // Rack 2 (-X wall, gz = 4..6)
+  for (const z of [4, 6]) {
+    batch.set('ironBlock', -8, 0, z);
+    batch.set('ironBlock', -8, 1, z);
+    batch.set('ironBlock', -8, 2, z);
+    batch.set('obsidian', -8, 3, z);
+  }
+  batch.set('ironBlock', -8, 3, 5);
+  batch.set('darkOakPlanks', -6, 0, 5);
+  batch.set('darkOakPlanks', -5, 0, 5);
+
+  // Rack 3 (-Z wall, gx = 0..2)
+  for (const x of [0, 2]) {
+    batch.set('ironBlock', x, 0, -8);
+    batch.set('ironBlock', x, 1, -8);
+    batch.set('ironBlock', x, 2, -8);
+    batch.set('obsidian', x, 3, -8);
+  }
+  batch.set('ironBlock', 1, 3, -8);
+  batch.set('darkOakPlanks', 1, 0, -6);
+  batch.set('darkOakPlanks', 1, 0, -5);
+
+  // Dumbbell Wall (gx = 4..8, gz = -8)
+  for (let x = 4; x <= 7; x++) {
+    batch.set('ironBlock', x, 0, -8);
+    batch.set('obsidian', x, 1, -8);
+  }
+
+  // Locker & Juice Bar Counter near East/North alcove (gx = 7..8, gz = -6..-3)
+  for (let z = -6; z <= -3; z++) {
+    batch.set('oakPlanks', 7, 0, z);
+    batch.set(z % 2 === 0 ? 'quartz' : 'glass', 8, 1, z);
+  }
+  batch.set('glowstone', 8, 3, -4);
+}
+
+// =============================================================================
+// 4. ESF BBQ — Grand Timber & Brick Smokehouse Lodge (45° porch facing +X, +Z)
+// =============================================================================
+export const ESF_CHIMNEY_LOCAL: readonly [number, number, number] = [-6, 16, -6];
+
+function buildRestaurantVoxels(batch: VoxelBatch): void {
+  // Floor: Warm oakPlanks smokehouse floor + cobblestone wrapping porch deck (gy = -1)
+  fillChamferFloor(batch, -8, 8, -8, 8, 9, -1, (x, z) =>
+    x === -8 || z === -8 || x + z === 9 ? 'cobblestone' : 'oakPlanks'
+  );
+  // Wide Wrapping Covered Porch Deck around (+X, +Z) and flanks (x + z = 10..13, [-9..9])
+  for (let z = -6; z <= 9; z++) {
+    for (let x = -6; x <= 9; x++) {
+      const s = x + z;
+      if (s >= 10 && s <= 13 && (x >= -1 || z >= -1)) {
+        batch.set(s === 13 ? 'stoneBrick' : 'cobblestone', x, -1, z);
+      }
+    }
+  }
+  // Side porch aprons for outdoor picnic tables
+  batch.fill('cobblestone', -6, -1, 9, -1, -1, 9);
+  batch.fill('cobblestone', 9, -1, -6, 9, -1, -1);
+
+  // Timber & NetherBrick Smokehouse Cabin Walls ([-8..8], chamfer x + z <= 9, gy = 0..5)
+  fillChamferWalls(batch, -8, 8, -8, 8, 9, 0, 5, (x, y, z) => {
+    const isTimberCorner =
+      (x === -8 && z === -8) ||
+      (x === 8 && z === -8) ||
+      (x === -8 && z === 8) ||
+      (x === 8 && z === 1) ||
+      (x === 1 && z === 8);
+    if (isTimberCorner) return 'oakLog';
+    if (y === 0) return 'cobblestone';
+    if (y === 5) return 'oakLog';
+    return y === 2 || y === 3 ? 'netherBrick' : 'darkOakPlanks';
+  });
+
+  // Warm Tavern Glass Windows
+  for (const pos of [-5, -1, 3]) {
+    for (let y = 1; y <= 3; y++) {
+      batch.set('glass', -8, y, pos);
+      batch.set('glass', pos, y, -8);
+    }
+    batch.set('glowstone', -8, 4, pos);
+    batch.set('glowstone', pos, 4, -8);
+  }
+  for (const pos of [-5, -2]) {
+    for (let y = 1; y <= 3; y++) {
+      batch.set('glass', 8, y, pos);
+      batch.set('glass', pos, y, 8);
+    }
+  }
+  // Porch flanking cabin windows on x + z = 9
+  for (const [wx, wz] of [
+    [7, 2],
+    [2, 7],
+  ]) {
+    batch.set('glass', wx, 1, wz);
+    batch.set('glass', wx, 2, wz);
+    batch.set('glass', wx, 3, wz);
+  }
+
+  // Clear wide 45° walk-in smokehouse entrance (x + z = 7..13, |x - z| <= 4 -> ~7 wide, gy = 0..4 -> 5 tall!)
+  clearDiagonalPortal(batch, 7, 13, 4, 0, 4);
+
+  // Wrapping OakLog Porch Columns & Covered Porch Canopy (gy = 0..5, x + z = 10..12)
+  for (let y = 0; y <= 4; y++) {
+    batch.set('oakLog', 9, y, 3);
+    batch.set('oakLog', 3, y, 9);
+    batch.set('oakLog', 9, y, -3);
+    batch.set('oakLog', -3, y, 9);
+  }
+  for (let z = -3; z <= 9; z++) {
+    for (let x = -3; x <= 9; x++) {
+      const s = x + z;
+      if (s >= 10 && s <= 12 && (x >= 0 || z >= 0)) {
+        batch.set(s === 12 ? 'netherBrick' : 'darkOakPlanks', x, 5, z);
+      }
+      // Raised timber porch pediment fascia above the 45° entrance
+      if (s === 12 && Math.abs(x - z) <= 4) {
+        batch.set(Math.abs(x - z) <= 2 ? 'oakLog' : 'netherBrick', x, 6, z);
+      }
+    }
+  }
+  // Warm hanging glowstone string-lanterns under porch eaves (outside walk path)
+  batch.set('glowstone', 9, 4, 3);
+  batch.set('glowstone', 3, 4, 9);
+  batch.set('glowstone', 8, 4, 4);
+  batch.set('glowstone', 4, 4, 8);
+  batch.set('glowstone', 9, 4, -3);
+  batch.set('glowstone', -3, 4, 9);
+
+  // Outdoor Picnic Tables on Porch Wings
+  for (const [tx, tz] of [
+    [9, -5],
+    [-5, 9],
+  ]) {
+    batch.set('oakLog', tx, 0, tz);
+    batch.set('oakPlanks', tx, 0, tz + (tx > 0 ? 1 : 0));
+    batch.set('oakPlanks', tx + (tz > 0 ? 1 : 0), 0, tz);
+  }
+
+  // Steep Stepped Dark-Oak & NetherBrick Gable Smokehouse Roof (gy = 6..11)
+  fillChamferFloor(batch, -9, 9, -9, 9, 10, 6, (x, z) =>
+    Math.abs(x) === 9 || Math.abs(z) === 9 || x + z === 10 ? 'darkOakPlanks' : 'netherBrick'
+  );
+  // Hollow out interior ceiling cavity at gy = 6 so hall stays spacious
+  for (let z = -6; z <= 6; z++) {
+    for (let x = -6; x <= 6; x++) {
+      if (x + z <= 7) {
+        batch.clear(x, 6, z);
+      }
+    }
+  }
+  fillChamferFloor(batch, -7, 7, -7, 7, 8, 7, (x, z) =>
+    Math.abs(x) === 7 || Math.abs(z) === 7 || x + z === 8 ? 'netherBrick' : 'darkOakPlanks'
+  );
+  fillChamferFloor(batch, -5, 5, -5, 5, 6, 8, (x, z) =>
+    Math.abs(x) === 5 || Math.abs(z) === 5 || x + z === 6 ? 'darkOakPlanks' : 'oakPlanks'
+  );
+  fillChamferFloor(batch, -3, 3, -3, 3, 4, 9, (x, z) =>
+    Math.abs(x) === 3 || Math.abs(z) === 3 || x + z === 4 ? 'netherBrick' : 'darkOakPlanks'
+  );
+  batch.fill('darkOakPlanks', -2, 10, -2, 2, 10, 2);
+  batch.fill('netherBrick', -1, 11, -1, 1, 11, 1);
+
+  // Towering Tapered Cobblestone/StoneBrick BBQ Smoker Chimney at (-6, gy, -6) -> ESF_CHIMNEY_LOCAL = [-6, 16, -6]
+  for (let dz = -1; dz <= 1; dz++) {
+    for (let dx = -1; dx <= 1; dx++) {
+      const cx = -6 + dx;
+      const cz = -6 + dz;
+      for (let y = 0; y <= 5; y++) {
+        // Double-wide open blazing hearth facing the dining room (+X, +Z)
+        if ((dx === 1 || dz === 1) && !(dx === -1 && dz === -1) && y <= 1) continue;
+        if ((dx === 0 && dz === 0 && y <= 1) || (dx === 0 && dz === 1 && y === 0) || (dx === 1 && dz === 0 && y === 0)) {
+          batch.set('glowstone', cx, y, cz);
+        } else {
+          batch.set(y >= 4 ? 'stoneBrick' : 'cobblestone', cx, y, cz);
+        }
+      }
+    }
+  }
+  batch.set('netherBrick', -5, 2, -5);
+  // Mid tapered chimney stack rising through roof (gy = 6..12)
+  for (let y = 6; y <= 12; y++) {
+    batch.set(y % 2 === 0 ? 'cobblestone' : 'stoneBrick', -6, y, -6);
+    if (y <= 10) {
+      batch.set('stoneBrick', -7, y, -6);
+      batch.set('stoneBrick', -6, y, -7);
+    }
+  }
+  // Slender upper chimney flue crowned at ESF_CHIMNEY_LOCAL = [-6, 16, -6] (open sky above!)
+  batch.set('cobblestone', -6, 13, -6);
+  batch.set('stoneBrick', -6, 14, -6);
+  batch.set('cobblestone', -6, 15, -6);
+  batch.set('stoneBrick', ESF_CHIMNEY_LOCAL[0], ESF_CHIMNEY_LOCAL[1], ESF_CHIMNEY_LOCAL[2]);
+
+  // Interior: Long Open Kitchen Counter along -X wall (gx = -7, gz = -2..4)
+  for (let z = -2; z <= 4; z++) {
+    batch.set(z === 4 ? 'oakPlanks' : 'darkOakPlanks', -7, 0, z);
+  }
+  batch.set('glowstone', -7, 4, 1);
+
+  // Interior: Heavy Timber Dining Booths & Overhead Glowstone Chandeliers
+  for (const [bx, bz] of [
+    [4, -6],
+    [-1, -6],
+    [-3, 5],
+    [5, -2],
+  ]) {
+    batch.set('oakLog', bx, 0, bz);
+    batch.set('oakPlanks', bx + 1, 0, bz);
+    batch.set('darkOakPlanks', bx, 0, bz - 1);
+  }
+  batch.set('glowstone', 0, 6, -1);
+  batch.set('glowstone', 2, 6, -4);
+  batch.set('glowstone', -3, 6, 2);
+}
+
+// =============================================================================
+// 5. PHOENIX DOJO — Iconic 3-Tier Japanese Pagoda + 45° Torii Gate (+X, +Z)
+// =============================================================================
+function buildDojoVoxels(batch: VoxelBatch): void {
+  // Stepped stoneBrick citadel base ([-8..8], chamfer x + z <= 10, gy = -1)
+  fillChamferFloor(batch, -8, 8, -8, 8, 10, -1, () => 'stoneBrick');
+  // Inner tatami oakPlanks & darkOakPlanks training floor ([-6..6], chamfer x + z <= 8, gy = -1)
+  fillChamferFloor(batch, -6, 6, -6, 6, 8, -1, (x, z) => {
+    if (Math.abs(x) === 6 || Math.abs(z) === 6 || x + z === 8) {
+      return 'darkOakPlanks';
+    }
+    return x === 0 || z === 0 ? 'darkOakPlanks' : 'oakPlanks';
+  });
+
+  // Diagonal stoneBrick walkway from Torii Gate (x + z = 13..15) into Dojo portal
+  for (let z = 3; z <= 10; z++) {
+    for (let x = 3; x <= 10; x++) {
+      const s = x + z;
+      if (s >= 9 && s <= 15 && Math.abs(x - z) <= 3) {
+        batch.set(Math.abs(x - z) <= 1 ? 'stoneBrick' : 'cobblestone', x, -1, z);
+      }
+    }
+  }
+
+  // Tier 1 Shoji Sanctuary Walls ([-6..6], chamfer x + z <= 8, gy = 0..5)
+  fillChamferWalls(batch, -6, 6, -6, 6, 8, 0, 5, (x, y, z) => {
+    const isPillar =
+      (x === -6 && z === -6) ||
+      (x === 6 && z === -6) ||
+      (x === -6 && z === 6) ||
+      (x === 6 && z === 2) ||
+      (x === 2 && z === 6);
+    if (isPillar || y === 5) return 'oakLog';
+    if (y === 0) return 'stoneBrick';
+    return 'quartz';
+  });
+
+  // Shoji glass lattice windows
+  for (const pos of [-3, 0, 3]) {
     for (let y = 1; y <= 3; y++) {
       batch.set('glass', -6, y, pos);
       batch.set('glass', pos, y, -6);
     }
-    batch.set('glowstone', -6, 4, pos);
-    batch.set('glowstone', pos, 4, -6);
   }
   for (const pos of [-4, -1]) {
     for (let y = 1; y <= 3; y++) {
       batch.set('glass', 6, y, pos);
       batch.set('glass', pos, y, 6);
     }
-    batch.set('glowstone', 6, 4, pos);
-    batch.set('glowstone', pos, 4, 6);
   }
 
-  // Interior: Carved Glowing Mihrab Niche at Qibla corner (-5, -5) / (-6, -6)
-  for (let y = 0; y <= 4; y++) {
-    batch.clear(-5, y, -5);
-    batch.set('goldBlock', -6, y, -5);
-    batch.set('goldBlock', -5, y, -6);
-    batch.set('quartz', -6, y, -6);
+  // Clear wide 45° walk-in Dojo portal (x + z = 7..9, |x - z| <= 3 -> 5+ wide, gy = 0..4 -> 5 tall!)
+  clearDiagonalPortal(batch, 7, 9, 3, 0, 4);
+  batch.set('netherBrick', 5, 5, 3);
+  batch.set('netherBrick', 3, 5, 5);
+  batch.set('goldBlock', 4, 5, 4);
+
+  // Interior: Glowing Sensei Shrine Alcove at back corner (-5, -5)
+  batch.fill('darkOakPlanks', -5, 0, -5, -4, 0, -4);
+  batch.set('goldBlock', -5, 1, -5);
+  batch.set('netherBrick', -5, 2, -5);
+  batch.set('glowstone', -5, 3, -5);
+  batch.set('glowstone', -5, 1, -3);
+  batch.set('glowstone', -3, 1, -5);
+
+  // Interior: Corner lanterns, weapon rack & hanging punching bags
+  batch.set('darkOakPlanks', -5, 0, 5);
+  batch.set('glowstone', -5, 1, 5);
+  batch.set('darkOakPlanks', 5, 0, -5);
+  batch.set('glowstone', 5, 1, -5);
+
+  for (let i = -4; i <= 4; i++) {
+    batch.set('oakLog', i, 5, -2);
   }
-  batch.set('glowstone', -6, 3, -6);
-  batch.set('goldBlock', -5, 4, -5);
-  // Stepped oak Minbar beside Mihrab
-  batch.set('oakPlanks', -3, 0, -5);
-  batch.fill('oakPlanks', -4, 0, -5, -4, 1, -5);
-  batch.set('darkOakPlanks', -4, 2, -5);
-  batch.set('goldBlock', -4, 3, -5);
+  batch.set('ironBlock', 3, 4, -2);
+  batch.set('obsidian', 3, 3, -2);
+  batch.set('obsidian', 3, 2, -2);
+  batch.set('ironBlock', -2, 4, -2);
+  batch.set('obsidian', -2, 3, -2);
+  batch.set('obsidian', -2, 2, -2);
 
-  // Interior: 4 Prayer Hall Columns framing the central dome
-  for (const [cx, cz] of [
-    [-3, 3],
-    [3, -3],
-    [-4, -1],
-    [-1, -4],
-  ]) {
-    for (let y = 0; y <= 5; y++) {
-      batch.set(y === 0 || y === 5 ? 'quartz' : 'sandstone', cx, y, cz);
-    }
-  }
-
-  // Roof deck (gy = 6) leaving circular dome opening clear
-  for (let z = -6; z <= 6; z++) {
-    for (let x = -6; x <= 6; x++) {
-      if (x + z > 7) continue;
-      if (x * x + z * z > 10) {
-        batch.set('sandstone', x, 6, z);
-      }
-    }
-  }
-  // Crenellated quartz & gold parapet (gy = 7)
-  fillChamferWalls(batch, -6, 6, -6, 6, 7, 7, 7, (x, _y, z) =>
-    (x + z) % 2 === 0 ? 'quartz' : 'goldBlock'
-  );
-  for (let z = -6; z <= 6; z++) {
-    for (let x = -6; x <= 6; x++) {
-      if (isChamferPerimeter(x, z, -6, 6, -6, 6, 7) && (x - z) % 2 !== 0 && x + z < 7) {
-        batch.clear(x, 7, z);
-      }
-    }
-  }
-
-  // Multi-Tiered Sculpted Quartz & Gold Central Dome + Crescent Finial (gy = 7..16)
-  for (let z = -4; z <= 4; z++) {
-    for (let x = -4; x <= 4; x++) {
-      const r2 = x * x + z * z;
-      if (r2 >= 10 && r2 <= 17) {
-        batch.set('quartz', x, 7, z);
-        batch.set(Math.abs(x) === 0 || Math.abs(z) === 0 ? 'glass' : 'quartz', x, 8, z);
-      }
-      if (r2 >= 7 && r2 <= 13) {
-        batch.set('quartz', x, 9, z);
-      }
-      if (r2 >= 5 && r2 <= 10) {
-        batch.set('goldBlock', x, 10, z);
-      }
-      if (r2 >= 2 && r2 <= 6) {
-        batch.set('goldBlock', x, 11, z);
-      }
-      if (r2 >= 1 && r2 <= 3) {
-        batch.set('goldBlock', x, 12, z);
-      }
-    }
-  }
-  batch.fill('goldBlock', -1, 13, -1, 1, 13, 1);
-  batch.set('goldBlock', 0, 14, 0);
-  batch.set('glowstone', 0, 15, 0);
-  batch.set('goldBlock', -1, 16, 0);
-  batch.set('goldBlock', 0, 16, 0);
-  batch.set('goldBlock', 1, 16, 0);
-
-  // Hanging Glowstone Chandelier suspended under central dome (gy = 5..12)
-  for (let y = 7; y <= 12; y++) {
-    batch.set('ironBlock', 0, y, 0);
-  }
-  batch.set('goldBlock', 0, 6, 0);
-  batch.set('glowstone', 0, 5, 0);
-  for (const [dx, dz] of [
-    [-1, 0],
-    [1, 0],
-    [0, -1],
-    [0, 1],
-  ]) {
-    batch.set('glowstone', dx, 6, dz);
-    batch.set('goldBlock', dx * 2, 6, dz * 2);
-  }
-
-  // Tall Slender Corner Minaret at back corner (-6, -6) (gy = 0..18)
-  for (let y = 0; y <= 6; y++) {
-    const mat: BuildingBlockType = y % 3 === 0 ? 'quartz' : 'sandstone';
-    batch.set(mat, -6, y, -6);
-    batch.set('quartz', -7, y, -6);
-    batch.set('quartz', -6, y, -7);
-    if (y >= 4) {
-      batch.set('sandstone', -5, y, -6);
-      batch.set('sandstone', -6, y, -5);
-    }
-  }
-  for (let y = 7; y <= 11; y++) {
-    batch.set(y === 11 ? 'goldBlock' : y % 2 === 0 ? 'quartz' : 'sandstone', -6, y, -6);
-  }
-  // Viewing balcony at gy = 12
-  for (let dz = -1; dz <= 1; dz++) {
-    for (let dx = -1; dx <= 1; dx++) {
-      batch.set(dx === 0 && dz === 0 ? 'sandstone' : 'quartz', -6 + dx, 12, -6 + dz);
-    }
-  }
-  batch.set('glowstone', -7, 13, -7);
-  batch.set('glowstone', -5, 13, -7);
-  batch.set('glowstone', -7, 13, -5);
-  batch.set('glowstone', -5, 13, -5);
-  // Glowstone lantern spire (gy = 13..18)
-  batch.set('quartz', -6, 13, -6);
-  batch.set('glowstone', -6, 14, -6);
-  batch.set('glowstone', -6, 15, -6);
-  batch.set('quartz', -6, 16, -6);
-  batch.set('goldBlock', -6, 17, -6);
-  batch.set('goldBlock', -6, 18, -6);
-}
-
-// =============================================================================
-// 3. PHOENIX GYM — Modern Industrial Fitness Temple (45° chamfered front +X,+Z)
-// =============================================================================
-function buildGymVoxels(batch: VoxelBatch): void {
-  // Obsidian rubber lifting floor + stoneBrick walkways + oak sparring ring (gy = -1)
-  fillChamferFloor(batch, -6, 6, -6, 6, 7, -1, (x, z) => {
-    if (x >= -5 && x <= -1 && z >= -5 && z <= -1) {
-      const onRingEdge = x === -5 || x === -1 || z === -5 || z === -1;
-      return onRingEdge ? 'darkOakPlanks' : 'oakPlanks';
-    }
-    if (Math.abs(x - z) <= 2 && x + z >= 0) {
-      return 'stoneBrick';
-    }
-    return Math.abs(x) === 6 || Math.abs(z) === 6 || x + z === 7 ? 'obsidian' : 'obsidian';
-  });
-
-  // Front 45° entry apron (x + z = 8..9)
-  for (let z = 2; z <= 7; z++) {
-    for (let x = 2; x <= 7; x++) {
-      const s = x + z;
-      if ((s === 8 || s === 9) && Math.abs(x - z) <= 3) {
-        batch.set(s === 8 ? 'ironBlock' : 'stoneBrick', x, -1, z);
-      }
-    }
-  }
-
-  // Recessed Floor-to-Ceiling Glass Curtain Walls ([-6..6], chamfer x + z <= 7, gy = 0..5)
-  fillChamferWalls(batch, -6, 6, -6, 6, 7, 0, 5, (x, y, z) => {
-    if (y === 5) return 'ironBlock';
-    if (y === 0 && (x === -6 || z === -6)) return 'obsidian';
-    return 'glass';
-  });
-
-  // Bold Obsidian & IronBlock Exoskeleton Pillars (1 block proud at ±7 & chamfer corners)
-  for (let y = 0; y <= 6; y++) {
-    const colMat: BuildingBlockType = y % 2 === 0 ? 'obsidian' : 'ironBlock';
-    for (const [px, pz] of [
-      [-7, -7],
-      [-7, -3],
-      [-7, 1],
-      [-7, 6],
-      [-3, -7],
-      [1, -7],
-      [6, -7],
-      [7, -3],
-      [7, 1],
-      [1, 7],
-      [-3, 7],
-    ]) {
-      batch.set(colMat, px, y, pz);
-    }
-    // Front 45° chamfer portal mega-columns at (6, 2) and (2, 6) (x + z = 8)
-    batch.set(y === 6 ? 'ironBlock' : 'obsidian', 6, y, 2);
-    batch.set(y === 6 ? 'ironBlock' : 'obsidian', 2, y, 6);
-  }
-
-  // Clear spacious double-height 45° glass-and-iron entrance (gy = 0..4, |x - z| <= 2)
-  clearDiagonalPortal(batch, 6, 8, 2, 0, 4);
-
-  // Dramatic 45° Cantilevered Double-Height Entrance Canopy (gy = 5, x + z = 8..9)
-  for (let z = 2; z <= 7; z++) {
-    for (let x = 2; x <= 7; x++) {
-      const s = x + z;
-      if ((s === 8 || s === 9) && Math.abs(x - z) <= 3) {
-        const isEdge = s === 9 || Math.abs(x - z) === 3;
-        batch.set(isEdge ? 'obsidian' : 'ironBlock', x, 5, z);
-      }
-    }
-  }
-  // Glowing soffit lights tucked under canopy corners
-  batch.set('glowstone', 5, 4, 3);
-  batch.set('glowstone', 3, 4, 5);
-  batch.set('glowstone', 6, 3, 2);
-  batch.set('glowstone', 2, 3, 6);
-
-  // Cantilevered Rooftop Deck (gy = 6, [-7..7], chamfer x + z <= 9) + Glowstone Strips
-  fillChamferFloor(batch, -7, 7, -7, 7, 9, 6, (x, z) => {
-    const isRim =
-      Math.abs(x) === 7 || Math.abs(z) === 7 || x + z === 9 || x + z === 8;
-    return isRim ? 'obsidian' : 'ironBlock';
-  });
-  // Rooftop glass safety parapet & glowing perimeter strips (gy = 7)
-  fillChamferWalls(batch, -7, 7, -7, 7, 9, 7, 7, (x, _y, z) => {
-    if ((Math.abs(x) === 7 && Math.abs(z) === 7) || (x === 7 && z === 2) || (x === 2 && z === 7)) {
-      return 'ironBlock';
-    }
-    return (x + z) % 3 === 0 ? 'glowstone' : 'glass';
-  });
-
-  // Interior overhead glowstone light strips (gy = 5)
-  for (let i = -4; i <= 2; i++) {
-    batch.set('glowstone', i, 5, -3);
-    batch.set('glowstone', -3, 5, i);
-  }
-
-  // Interior: Dark-Oak & Gold Sparring Ring Corner Posts ([-5..-1] x [-5..-1])
-  for (const rx of [-5, -1]) {
-    for (const rz of [-5, -1]) {
-      batch.set('goldBlock', rx, 0, rz);
-      batch.set('goldBlock', rx, 1, rz);
-    }
-  }
-
-  // Interior: 2 Iron Barbell Squat / Bench Stations along -X and -Z
-  // Station 1 (along -X: gx = -5, gz = 1..4)
-  batch.set('ironBlock', -5, 0, 1);
-  batch.set('ironBlock', -5, 1, 1);
-  batch.set('ironBlock', -5, 0, 3);
-  batch.set('ironBlock', -5, 1, 3);
-  batch.set('obsidian', -5, 2, 1);
-  batch.set('ironBlock', -5, 2, 2);
-  batch.set('obsidian', -5, 2, 3);
-  batch.set('darkOakPlanks', -4, 0, 2);
-  batch.set('darkOakPlanks', -3, 0, 2);
-
-  // Station 2 (along -Z: gz = -5, gx = 1..3)
-  batch.set('ironBlock', 1, 0, -5);
-  batch.set('ironBlock', 1, 1, -5);
-  batch.set('ironBlock', 3, 0, -5);
-  batch.set('ironBlock', 3, 1, -5);
-  batch.set('obsidian', 1, 2, -5);
-  batch.set('ironBlock', 2, 2, -5);
-  batch.set('obsidian', 3, 2, -5);
-  batch.set('darkOakPlanks', 2, 0, -4);
-  batch.set('darkOakPlanks', 2, 0, -3);
-
-  // Dumbbell racks
-  for (const [dx, dz] of [
-    [4, -5],
-    [5, -4],
-    [-5, 5],
-  ]) {
-    batch.set('ironBlock', dx, 0, dz);
-    batch.set('obsidian', dx, 1, dz);
-  }
-
-  // Monumental Rooftop Voxel Barbell aligned broadside to 45° front (gy = 7..10)
-  batch.set('ironBlock', -1, 7, 1);
-  batch.set('ironBlock', 1, 7, -1);
-  for (let t = -4; t <= 4; t++) {
-    batch.set('ironBlock', t, 8, -t);
-  }
-  for (const c of [-3, 3]) {
-    const cx = c;
-    const cz = -c;
-    for (let y = 7; y <= 9; y++) {
-      for (let d = -1; d <= 1; d++) {
-        const px = cx + d;
-        const pz = cz + d;
-        batch.set(y === 8 && d === 0 ? 'ironBlock' : 'obsidian', px, y, pz);
-      }
-    }
-  }
-}
-
-// =============================================================================
-// 4. ESF BBQ — Warm Ember Smokehouse (45° chamfered porch facing +X, +Z)
-// =============================================================================
-export const ESF_CHIMNEY_LOCAL: readonly [number, number, number] = [-4, 12, -4];
-
-function buildRestaurantVoxels(batch: VoxelBatch): void {
-  // Floor: Warm oakPlanks cabin floor + cobblestone wrapping porch (gy = -1)
-  fillChamferFloor(batch, -6, 6, -6, 6, 6, -1, (x, z) =>
-    x === -6 || z === -6 || x + z === 6 ? 'cobblestone' : 'oakPlanks'
-  );
-  // Wrapping covered porch deck around (+X, +Z) corner (x + z = 7..9)
-  for (let z = 0; z <= 7; z++) {
-    for (let x = 0; x <= 7; x++) {
-      const s = x + z;
-      if (s >= 7 && s <= 9 && x <= 7 && z <= 7) {
-        batch.set(s === 9 ? 'stoneBrick' : 'cobblestone', x, -1, z);
-      }
-    }
-  }
-
-  // Timber-Framed Smokehouse Cabin Walls ([-6..6], chamfer x + z <= 6, gy = 0..4)
-  fillChamferWalls(batch, -6, 6, -6, 6, 6, 0, 4, (x, y, z) => {
-    const isTimberCorner =
-      (x === -6 && z === -6) ||
-      (x === 6 && z === -6) ||
-      (x === -6 && z === 6) ||
-      (x === 6 && z === 0) ||
-      (x === 0 && z === 6);
-    if (isTimberCorner) return 'oakLog';
-    if (y === 0) return 'cobblestone';
-    if (y === 4) return 'oakLog';
-    return y === 2 ? 'netherBrick' : 'darkOakPlanks';
-  });
-
-  // Warm glowing tavern windows
-  for (const pos of [-2, 1]) {
-    batch.set('glass', -6, 1, pos);
-    batch.set('glass', -6, 2, pos);
-    batch.set('glass', pos, 1, -6);
-    batch.set('glass', pos, 2, -6);
-  }
-  for (const pos of [-4, -2]) {
-    batch.set('glass', 6, 1, pos);
-    batch.set('glass', 6, 2, pos);
-    batch.set('glass', pos, 1, 6);
-    batch.set('glass', pos, 2, 6);
-  }
-  // Porch flanking cabin windows on x + z = 6
-  batch.set('glass', 5, 1, 1);
-  batch.set('glass', 5, 2, 1);
-  batch.set('glass', 1, 1, 5);
-  batch.set('glass', 1, 2, 5);
-
-  // Clear wide 45° walk-in cabin doorway (x + z = 5..6, |x - z| <= 2, gy = 0..3)
-  clearDiagonalPortal(batch, 5, 6, 2, 0, 3);
-
-  // Wrapping OakLog & DarkOakPlanks Covered Porch at (+X, +Z) (gy = 0..5)
-  for (let y = 0; y <= 3; y++) {
-    batch.set('oakLog', 6, y, 3);
-    batch.set('oakLog', 3, y, 6);
-    batch.set('oakLog', 7, y, 1);
-    batch.set('oakLog', 1, y, 7);
-  }
-  // Porch sloped roof canopy (gy = 4..5, x + z = 7..9)
-  for (let z = 0; z <= 7; z++) {
-    for (let x = 0; x <= 7; x++) {
-      const s = x + z;
-      if (s === 7 || s === 8) {
-        batch.set(s === 7 ? 'netherBrick' : 'darkOakPlanks', x, 4, z);
-      } else if (s === 9) {
-        batch.set('darkOakPlanks', x, 4, z);
-      }
-    }
-  }
-  // Glowing outdoor string-lanterns along the porch eaves (outside central walk path)
-  batch.set('glowstone', 6, 3, 2);
-  batch.set('glowstone', 2, 3, 6);
-  batch.set('glowstone', 7, 3, 1);
-  batch.set('glowstone', 1, 3, 7);
-
-  // Multi-Tiered Stepped Timber & NetherBrick Smokehouse Roof (gy = 5..8)
-  fillChamferFloor(batch, -7, 7, -7, 7, 7, 5, (x, z) =>
-    Math.abs(x) === 7 || Math.abs(z) === 7 || x + z === 7 ? 'darkOakPlanks' : 'netherBrick'
-  );
-  fillChamferFloor(batch, -5, 5, -5, 5, 5, 6, (x, z) =>
-    Math.abs(x) === 5 || Math.abs(z) === 5 || x + z === 5 ? 'netherBrick' : 'darkOakPlanks'
-  );
-  fillChamferFloor(batch, -3, 3, -3, 3, 3, 7, (x, z) =>
-    Math.abs(x) === 3 || Math.abs(z) === 3 || x + z === 3 ? 'darkOakPlanks' : 'oakPlanks'
-  );
-  batch.fill('netherBrick', -1, 8, -1, 1, 8, 1);
-  batch.clear(1, 8, 1);
-
-  // Interior: Blazing Hearth Pit & Tapered StoneBrick/Cobblestone BBQ Chimney at (-4, gy, -4)
-  for (let dz = -1; dz <= 1; dz++) {
-    for (let dx = -1; dx <= 1; dx++) {
-      const cx = -4 + dx;
-      const cz = -4 + dz;
-      for (let y = 0; y <= 3; y++) {
-        if (dx === 1 && dz === 1 && y <= 1) continue; // open hearth facing dining room
-        if (dx === 0 && dz === 0 && y <= 1) {
-          batch.set('glowstone', cx, y, cz);
-        } else {
-          batch.set(y === 3 ? 'stoneBrick' : 'cobblestone', cx, y, cz);
-        }
-      }
-    }
-  }
-  batch.set('netherBrick', -3, 2, -3);
-  // Mid tapered chimney stack (gy = 4..8)
-  for (let y = 4; y <= 8; y++) {
-    batch.set(y % 2 === 0 ? 'cobblestone' : 'stoneBrick', -4, y, -4);
-    if (y <= 7) {
-      batch.set('stoneBrick', -5, y, -4);
-      batch.set('stoneBrick', -4, y, -5);
-    }
-  }
-  // Slender upper flue crowned at ESF_CHIMNEY_LOCAL = [-4, 12, -4]
-  batch.set('cobblestone', -4, 9, -4);
-  batch.set('stoneBrick', -4, 10, -4);
-  batch.set('cobblestone', -4, 11, -4);
-  batch.set('stoneBrick', ESF_CHIMNEY_LOCAL[0], ESF_CHIMNEY_LOCAL[1], ESF_CHIMNEY_LOCAL[2]);
-
-  // Interior: Long Serving Counter along -X wall (gx = -5, gz = -1..3)
-  for (let z = -1; z <= 3; z++) {
-    batch.set(z === 3 ? 'oakPlanks' : 'darkOakPlanks', -5, 0, z);
-  }
-  batch.set('glowstone', -5, 3, 1);
-
-  // Interior: Oak Dining Booths & Overhead Smokehouse Lanterns
-  batch.set('oakLog', 3, 0, -4);
-  batch.set('oakPlanks', 4, 0, -4);
-  batch.set('darkOakPlanks', 3, 0, -5);
-
-  batch.set('oakLog', -1, 0, -4);
-  batch.set('oakPlanks', 0, 0, -4);
-  batch.set('darkOakPlanks', -1, 0, -5);
-
-  batch.set('oakLog', -2, 0, 3);
-  batch.set('oakPlanks', -3, 0, 3);
-  batch.set('darkOakPlanks', -2, 0, 4);
-
-  batch.set('glowstone', 0, 4, -1);
-  batch.set('glowstone', 2, 4, -3);
-}
-
-// =============================================================================
-// 5. PHOENIX DOJO — Multi-Tiered Japanese Pagoda + 45° Torii Gate (+X, +Z)
-// =============================================================================
-function buildDojoVoxels(batch: VoxelBatch): void {
-  // Stepped stoneBrick foundation skirt ([-6..6], chamfer x + z <= 7, gy = -1)
-  fillChamferFloor(batch, -6, 6, -6, 6, 7, -1, () => 'stoneBrick');
-  // Inner tatami oakPlanks & darkOakPlanks floor ([-5..5], chamfer x + z <= 6, gy = -1)
-  fillChamferFloor(batch, -5, 5, -5, 5, 6, -1, (x, z) => {
-    if (Math.abs(x) === 5 || Math.abs(z) === 5 || x + z === 6) {
-      return 'darkOakPlanks';
-    }
-    return x === 0 || z === 0 ? 'darkOakPlanks' : 'oakPlanks';
-  });
-
-  // Diagonal stoneBrick walkway from Torii Gate (x + z = 10..11) to Dojo portal
-  for (let z = 3; z <= 7; z++) {
-    for (let x = 3; x <= 7; x++) {
-      const s = x + z;
-      if (s >= 7 && s <= 11 && Math.abs(x - z) <= 1) {
-        batch.set('stoneBrick', x, -1, z);
-      }
-    }
-  }
-
-  // Tier 1 Shoji Sanctuary Walls ([-5..5], chamfer x + z <= 6, gy = 0..4)
-  fillChamferWalls(batch, -5, 5, -5, 5, 6, 0, 4, (x, y, z) => {
-    const isPillar =
-      (x === -5 && z === -5) ||
-      (x === 5 && z === -5) ||
-      (x === -5 && z === 5) ||
-      (x === 5 && z === 1) ||
-      (x === 1 && z === 5);
-    if (isPillar || y === 4) return 'oakLog';
-    if (y === 0) return 'stoneBrick';
-    return 'quartz';
-  });
-
-  // Shoji glass windows along back & side walls
-  for (const pos of [-2, 1]) {
-    for (let y = 1; y <= 2; y++) {
-      batch.set('glass', -5, y, pos);
-      batch.set('glass', pos, y, -5);
-    }
-  }
-  for (const pos of [-3, -1]) {
-    for (let y = 1; y <= 2; y++) {
-      batch.set('glass', 5, y, pos);
-      batch.set('glass', pos, y, 5);
-    }
-  }
-
-  // Clear wide 45° Dojo front portal (x + z = 5..6, |x - z| <= 2, gy = 0..3)
-  clearDiagonalPortal(batch, 5, 6, 2, 0, 3);
-  batch.set('netherBrick', 4, 3, 2);
-  batch.set('netherBrick', 2, 3, 4);
-
-  // Interior: Glowing Sensei Shrine Alcove at back corner (-4, -4)
-  batch.fill('darkOakPlanks', -4, 0, -4, -3, 0, -3);
-  batch.set('goldBlock', -4, 1, -4);
-  batch.set('netherBrick', -4, 2, -4);
-  batch.set('glowstone', -4, 3, -4);
-  batch.set('glowstone', -4, 1, -2);
-  batch.set('glowstone', -2, 1, -4);
-
-  // Interior: Corner lanterns & hanging punching bag
-  batch.set('darkOakPlanks', -4, 0, 4);
-  batch.set('glowstone', -4, 1, 4);
-  batch.set('darkOakPlanks', 4, 0, -4);
-  batch.set('glowstone', 4, 1, -4);
-
-  for (let i = -3; i <= 3; i++) {
-    batch.set('oakLog', i, 4, -2);
-  }
-  batch.set('ironBlock', 2, 3, -2);
-  batch.set('obsidian', 2, 2, -2);
-  batch.set('obsidian', 2, 1, -2);
-
-  // Tier 1 Sweeping Flared Pagoda Roof ([-7..7], chamfer x + z <= 8, gy = 5..6)
-  fillChamferFloor(batch, -7, 7, -7, 7, 8, 5, (x, z) => {
+  // Tier 1 Dramatic Overhanging Flared Pagoda Roof ([-8..8], chamfer x + z <= 9, gy = 6..7)
+  fillChamferFloor(batch, -8, 8, -8, 8, 9, 6, (x, z) => {
     const isOuterEave =
-      Math.abs(x) === 7 || Math.abs(z) === 7 || x + z === 8 || x + z === 7;
+      Math.abs(x) === 8 || Math.abs(z) === 8 || x + z === 9 || x + z === 8;
     return isOuterEave ? 'netherBrick' : 'darkOakPlanks';
   });
-  // Hollow out interior ceiling cavity under Tier 1 roof so interior stays tall
-  for (let z = -3; z <= 3; z++) {
-    for (let x = -3; x <= 3; x++) {
-      if (x + z <= 4) {
-        batch.clear(x, 5, z);
+  for (let z = -4; z <= 4; z++) {
+    for (let x = -4; x <= 4; x++) {
+      if (x + z <= 5) {
+        batch.clear(x, 6, z);
       }
     }
   }
-  // Upturned pagoda corner tips (gy = 6) + warm glowing under-eave lanterns (gy = 4)
   for (const [tx, tz] of [
+    [-8, -8],
+    [8, -8],
+    [-8, 8],
+    [8, 1],
+    [1, 8],
+  ]) {
+    batch.set('netherBrick', tx, 7, tz);
+  }
+  for (const [lx, lz] of [
     [-7, -7],
     [7, -7],
     [-7, 7],
     [7, 1],
     [1, 7],
   ]) {
-    batch.set('netherBrick', tx, 6, tz);
+    batch.set('glowstone', lx, 5, lz);
+  }
+
+  // Tier 2 Middle Pagoda Sanctum ([-5..5], chamfer x + z <= 7, gy = 7..10)
+  fillChamferWalls(batch, -5, 5, -5, 5, 7, 7, 10, (x, y, z) => {
+    const isCorner =
+      (x === -5 && z === -5) ||
+      (x === 5 && z === -5) ||
+      (x === -5 && z === 5) ||
+      (x === 5 && z === 2) ||
+      (x === 2 && z === 5);
+    if (isCorner || y === 10) return 'oakLog';
+    if ((y === 8 || y === 9) && (Math.abs(x) <= 1 || Math.abs(z) <= 1 || Math.abs(x - z) <= 1)) {
+      return 'glass';
+    }
+    return 'quartz';
+  });
+  batch.set('glowstone', 0, 9, 0);
+
+  // Tier 2 Dramatic Overhanging Flared Pagoda Roof ([-7..7], chamfer x + z <= 9, gy = 11..12)
+  fillChamferFloor(batch, -7, 7, -7, 7, 9, 11, (x, z) => {
+    const isOuter = Math.abs(x) === 7 || Math.abs(z) === 7 || x + z === 9 || x + z === 8;
+    return isOuter ? 'netherBrick' : 'darkOakPlanks';
+  });
+  for (const [tx, tz] of [
+    [-7, -7],
+    [7, -7],
+    [-7, 7],
+    [7, 2],
+    [2, 7],
+  ]) {
+    batch.set('netherBrick', tx, 12, tz);
   }
   for (const [lx, lz] of [
     [-6, -6],
     [6, -6],
     [-6, 6],
-    [6, 1],
-    [1, 6],
+    [6, 2],
+    [2, 6],
   ]) {
-    batch.set('glowstone', lx, 4, lz);
+    batch.set('glowstone', lx, 10, lz);
   }
 
-  // Tier 2 Upper Sanctum ([-3..3], chamfer x + z <= 4, gy = 6..9)
-  fillChamferWalls(batch, -3, 3, -3, 3, 4, 6, 9, (x, y, z) => {
+  // Tier 3 Upper Pagoda Lantern Chamber ([-3..3], chamfer x + z <= 4, gy = 12..15)
+  fillChamferWalls(batch, -3, 3, -3, 3, 4, 12, 15, (x, y, z) => {
     const isCorner =
       (x === -3 && z === -3) ||
       (x === 3 && z === -3) ||
       (x === -3 && z === 3) ||
       (x === 3 && z === 1) ||
       (x === 1 && z === 3);
-    if (isCorner || y === 9) return 'oakLog';
-    if (y === 7 || y === 8) {
-      if (x === 0 || z === 0 || x + z === 4) return 'glass';
-    }
+    if (isCorner || y === 15) return 'oakLog';
+    if (y === 13 || y === 14) return 'glass';
     return 'quartz';
   });
-  batch.set('glowstone', 0, 8, 0);
-  batch.set('glowstone', 2, 8, 2);
+  batch.set('glowstone', 0, 14, 0);
 
-  // Tier 2 Sweeping Flared Pagoda Roof + Golden Spire (gy = 10..15)
-  fillChamferFloor(batch, -5, 5, -5, 5, 6, 10, (x, z) => {
+  // Tier 3 Dramatic Overhanging Flared Pagoda Roof ([-5..5], chamfer x + z <= 6, gy = 16..17) + Golden Spire (gy = 18..21)
+  fillChamferFloor(batch, -5, 5, -5, 5, 6, 16, (x, z) => {
     const isOuter = Math.abs(x) === 5 || Math.abs(z) === 5 || x + z === 6;
     return isOuter ? 'netherBrick' : 'darkOakPlanks';
   });
@@ -1122,56 +1381,58 @@ function buildDojoVoxels(batch: VoxelBatch): void {
     [5, 1],
     [1, 5],
   ]) {
-    batch.set('netherBrick', tx, 11, tz);
+    batch.set('netherBrick', tx, 17, tz);
   }
-  fillChamferFloor(batch, -3, 3, -3, 3, 4, 11, () => 'netherBrick');
-  batch.fill('darkOakPlanks', -1, 12, -1, 1, 12, 1);
-  batch.set('goldBlock', 0, 13, 0);
-  batch.set('goldBlock', 0, 14, 0);
-  batch.set('goldBlock', 0, 15, 0);
+  fillChamferFloor(batch, -3, 3, -3, 3, 4, 17, () => 'netherBrick');
+  batch.fill('darkOakPlanks', -1, 18, -1, 1, 18, 1);
+  for (let y = 19; y <= 21; y++) {
+    batch.set('goldBlock', 0, y, 0);
+  }
 
-  // Cherry Blossom Bonsai Corner Accents at (-7, 5) and (5, -7)
+  // Lush Sakura Cherry Blossom Trees Flanking the Entrance at (9, 2) and (2, 9)
   for (const [bx, bz] of [
-    [-7, 5],
-    [5, -7],
+    [9, 2],
+    [2, 9],
   ]) {
-    batch.set('oakLog', bx, 0, bz);
-    batch.set('oakLog', bx, 1, bz);
-    batch.set('oakLog', bx, 2, bz);
+    for (let y = 0; y <= 3; y++) {
+      batch.set('oakLog', bx, y, bz);
+    }
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
         batch.set('cherryLeaves', bx + dx, 3, bz + dz);
+        batch.set('cherryLeaves', bx + dx, 4, bz + dz);
       }
     }
-    batch.set('cherryLeaves', bx, 4, bz);
+    batch.set('cherryLeaves', bx, 5, bz);
   }
 
-  // Iconic Crimson Torii Gate framing the 45° diagonal approach (x + z = 10)
+  // Grand Crimson NetherBrick + GoldBlock Torii Gate straddling 45° diagonal approach (x + z = 13)
   for (const [px, pz] of [
-    [7, 3],
-    [3, 7],
+    [9, 4],
+    [4, 9],
   ]) {
     batch.set('obsidian', px, 0, pz);
-    for (let y = 1; y <= 4; y++) {
+    for (let y = 1; y <= 5; y++) {
       batch.set('netherBrick', px, y, pz);
     }
   }
-  // Nuki & Kasagi lintels across x + z = 10 (gy = 4..5)
-  for (let i = 0; i <= 4; i++) {
-    const x = 7 - i;
-    const z = 3 + i;
-    batch.set('netherBrick', x, 4, z);
-    batch.set('netherBrick', x, 5, z);
+  // Nuki & Kasagi crossbeams across x + z = 13 (gy = 6..7, leaving gy = 0..5 = 6 blocks tall clear!)
+  for (let i = 0; i <= 5; i++) {
+    const x = 9 - i;
+    const z = 4 + i;
+    batch.set('netherBrick', x, 6, z);
+    batch.set('netherBrick', x, 7, z);
   }
-  batch.set('goldBlock', 5, 5, 5);
-  // Flared Torii wingtips (2, 8) and (8, 2)
-  batch.set('netherBrick', 8, 5, 2);
-  batch.set('netherBrick', 8, 6, 2);
-  batch.set('netherBrick', 2, 5, 8);
-  batch.set('netherBrick', 2, 6, 8);
-  // Torii pillar lanterns (outside walk center)
-  batch.set('glowstone', 6, 3, 4);
-  batch.set('glowstone', 4, 3, 6);
+  batch.set('goldBlock', 7, 7, 6);
+  batch.set('goldBlock', 6, 7, 7);
+  // Flared Torii wingtips inside [-10..10]
+  batch.set('netherBrick', 10, 7, 3);
+  batch.set('netherBrick', 10, 8, 3);
+  batch.set('netherBrick', 3, 7, 10);
+  batch.set('netherBrick', 3, 8, 10);
+  // Torii pillar lanterns (outside walk-in path)
+  batch.set('glowstone', 9, 4, 4);
+  batch.set('glowstone', 4, 4, 9);
 }
 
 // =============================================================================
@@ -1188,32 +1449,32 @@ export const BUILDING_VOXEL_BUILDERS: Record<BuildingId, (batch: VoxelBatch) => 
 export const BUILDING_SIGN_ANCHORS: Record<BuildingId, BuildingSignAnchor> = {
   townhall: {
     lx: 0,
-    ly: 5.65,
-    lz: 7.72,
+    ly: 6.25,
+    lz: 10.72,
     localYaw: 0,
   },
   masjid: {
-    lx: 4.65,
-    ly: 5.55,
-    lz: 4.65,
+    lx: 6.68,
+    ly: 7.15,
+    lz: 6.68,
     localYaw: Math.PI / 4,
   },
   gym: {
-    lx: 5.18,
-    ly: 5.45,
-    lz: 5.18,
+    lx: 7.68,
+    ly: 7.1,
+    lz: 7.68,
     localYaw: Math.PI / 4,
   },
   restaurant: {
-    lx: 5.18,
-    ly: 4.95,
-    lz: 5.18,
+    lx: 6.68,
+    ly: 6.05,
+    lz: 6.68,
     localYaw: Math.PI / 4,
   },
   dojo: {
-    lx: 5.68,
-    ly: 5.15,
-    lz: 5.68,
+    lx: 7.18,
+    ly: 6.95,
+    lz: 7.18,
     localYaw: Math.PI / 4,
   },
 };

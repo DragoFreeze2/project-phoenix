@@ -6,12 +6,40 @@ import {
   Check,
   Eye,
   EyeOff,
+  LayoutGrid,
   Pickaxe,
   RotateCcw,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import { HOTBAR_BLOCKS, type EditableBlockType } from '../city/minecraftWorld';
+
+interface CreativeBlockDef {
+  type: EditableBlockType;
+  label: string;
+  textureFile: string;
+}
+
+const ALL_CREATIVE_BLOCKS: CreativeBlockDef[] = [
+  { type: 'grass', label: 'Grass', textureFile: 'grassSide.png' },
+  { type: 'dirt', label: 'Dirt', textureFile: 'dirt.png' },
+  { type: 'stoneBrick', label: 'Stone', textureFile: 'stoneBrick.png' },
+  { type: 'cobblestone', label: 'Cobble', textureFile: 'cobblestone.png' },
+  { type: 'sandstone', label: 'Sand', textureFile: 'sandstone.png' },
+  { type: 'quartz', label: 'Quartz', textureFile: 'quartz.png' },
+  { type: 'oakPlanks', label: 'Oak', textureFile: 'oakPlanks.png' },
+  { type: 'darkOakPlanks', label: 'Dark', textureFile: 'darkOakPlanks.png' },
+  { type: 'oakLog', label: 'Log', textureFile: 'oakLog.png' },
+  { type: 'oakLeaves', label: 'Leaves', textureFile: 'oakLeaves.png' },
+  { type: 'cherryLeaves', label: 'Cherry', textureFile: 'cherryLeaves.png' },
+  { type: 'goldBlock', label: 'Gold', textureFile: 'goldBlock.png' },
+  { type: 'ironBlock', label: 'Iron', textureFile: 'ironBlock.png' },
+  { type: 'netherBrick', label: 'Nether', textureFile: 'netherBrick.png' },
+  { type: 'obsidian', label: 'Obsidian', textureFile: 'obsidian.png' },
+  { type: 'glass', label: 'Glass', textureFile: 'glass.png' },
+  { type: 'glowstone', label: 'Glow', textureFile: 'glowstone.png' },
+  { type: 'water', label: 'Water', textureFile: 'water.png' },
+];
 
 export interface MinecraftFpsHudProps {
   selectedBlock: EditableBlockType;
@@ -195,6 +223,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   const [editHud, setEditHud] = useState(false);
   const [selectedControl, setSelectedControl] = useState<HudControlId | null>(null);
   const [flyBanner, setFlyBanner] = useState<'on' | 'off' | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [hotbarSlots, setHotbarSlots] = useState<CreativeBlockDef[]>(() => [...HOTBAR_BLOCKS]);
+  const [activeSlotIdx, setActiveSlotIdx] = useState(0);
 
   const hudRootRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -571,6 +602,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
       onDescendChangeRef.current(false);
     }
     setConfirmReset(false);
+    setPickerOpen(false);
     setSelectedControl(null);
     setEditHud(true);
   };
@@ -785,6 +817,38 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   const selectedPlacement = selectedControl ? activeLayout[selectedControl] : null;
   const selectedLabel =
     selectedControl === 'move' ? 'Move' : selectedControl === 'look' ? 'Look' : 'Actions';
+
+  const matchingHotbarIdx = hotbarSlots.findIndex((b) => b.type === selectedBlock);
+  const effectiveHotbar: CreativeBlockDef[] =
+    matchingHotbarIdx !== -1
+      ? hotbarSlots
+      : (() => {
+          const selectedDef = ALL_CREATIVE_BLOCKS.find((b) => b.type === selectedBlock);
+          if (!selectedDef) return hotbarSlots;
+          const next = [...hotbarSlots];
+          next[activeSlotIdx] = selectedDef;
+          return next;
+        })();
+
+  const handleHotbarSlotSelect = (block: CreativeBlockDef, idx: number) => {
+    setActiveSlotIdx(idx);
+    setHotbarSlots(effectiveHotbar);
+    onSelectBlock(block.type);
+  };
+
+  const handleCreativeBlockSelect = (block: CreativeBlockDef) => {
+    const existingIdx = effectiveHotbar.findIndex((slot) => slot.type === block.type);
+    if (existingIdx !== -1) {
+      setActiveSlotIdx(existingIdx);
+      setHotbarSlots(effectiveHotbar);
+    } else {
+      const next = [...effectiveHotbar];
+      next[activeSlotIdx] = block;
+      setHotbarSlots(next);
+    }
+    onSelectBlock(block.type);
+    setPickerOpen(false);
+  };
 
   return (
     <div
@@ -1652,7 +1716,188 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </div>
       )}
 
-      {/* 5. Bottom 10-Slot Block Hotbar */}
+      {/* 5. Creative Block Picker Drawer (All 18 Blocks) */}
+      {!editHud && pickerOpen && (
+        <>
+          <div
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              setPickerOpen(false);
+            }}
+            style={{
+              position: 'absolute',
+              inset: 0,
+              backgroundColor: 'rgba(6, 9, 15, 0.3)',
+              pointerEvents: 'auto',
+              zIndex: 25,
+            }}
+          />
+
+          <div
+            id="mc-creative-block-picker"
+            role="dialog"
+            aria-label="All 18 creative blocks"
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              left: '50%',
+              bottom: isLandscape
+                ? 'calc(64px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(68px + env(safe-area-inset-bottom, 0px))',
+              transform: 'translateX(-50%)',
+              width: isLandscape
+                ? 'min(584px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))'
+                : 'min(374px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))',
+              maxHeight:
+                'calc(100vh - 86px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              boxSizing: 'border-box',
+              padding: isLandscape ? '8px 10px 10px' : '8px 8px 10px',
+              borderRadius: 12,
+              backgroundColor: 'rgba(11, 14, 22, 0.96)',
+              border: '1px solid rgba(255, 255, 255, 0.16)',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.72)',
+              pointerEvents: 'auto',
+              touchAction: 'manipulation',
+              zIndex: 28,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                marginBottom: isLandscape ? 7 : 6,
+                padding: '0 2px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    color: '#f8fafc',
+                    letterSpacing: '0.02em',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  All Blocks
+                </span>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 600,
+                    color: '#94a3b8',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  18 · Slot {activeSlotIdx + 1}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPickerOpen(false)}
+                aria-label="Close creative block picker"
+                style={{
+                  minWidth: 44,
+                  height: 32,
+                  padding: '0 8px',
+                  borderRadius: 8,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: '#151a27',
+                  border: HAIRLINE_BORDER,
+                  color: '#cbd5e1',
+                  flexShrink: 0,
+                }}
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: isLandscape
+                  ? 'repeat(9, minmax(0, 1fr))'
+                  : 'repeat(6, minmax(0, 1fr))',
+                gap: isLandscape ? 6 : 5,
+              }}
+            >
+              {ALL_CREATIVE_BLOCKS.map((b) => {
+                const isSelected = selectedBlock === b.type;
+                return (
+                  <button
+                    key={b.type}
+                    type="button"
+                    onClick={() => handleCreativeBlockSelect(b)}
+                    aria-label={b.label}
+                    aria-pressed={isSelected}
+                    title={b.label}
+                    style={{
+                      width: '100%',
+                      minHeight: isLandscape ? 50 : 52,
+                      padding: '5px 2px 4px',
+                      borderRadius: 8,
+                      backgroundColor: isSelected ? 'rgba(245, 158, 11, 0.22)' : '#151a27',
+                      border: isSelected
+                        ? '2px solid #f59e0b'
+                        : '1px solid rgba(255, 255, 255, 0.12)',
+                      boxShadow: isSelected
+                        ? '0 0 0 1px rgba(245, 158, 11, 0.4), 0 0 12px rgba(245, 158, 11, 0.24)'
+                        : 'none',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 3,
+                      minWidth: 0,
+                    }}
+                  >
+                    <img
+                      src={`${import.meta.env.BASE_URL}textures/mc/${b.textureFile}`}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      style={{
+                        width: 22,
+                        height: 22,
+                        objectFit: 'cover',
+                        borderRadius: 2,
+                        imageRendering: 'pixelated',
+                        display: 'block',
+                        pointerEvents: 'none',
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      style={{
+                        fontSize: 9.5,
+                        fontWeight: isSelected ? 700 : 600,
+                        lineHeight: 1.05,
+                        color: isSelected ? '#fde68a' : '#cbd5e1',
+                        maxWidth: '100%',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {b.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* 6. Bottom 10-Slot Block Hotbar + All Blocks Button */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
         role="toolbar"
@@ -1664,34 +1909,38 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             ? 'calc(8px + env(safe-area-inset-bottom, 0px))'
             : 'calc(10px + env(safe-area-inset-bottom, 0px))',
           transform: 'translateX(-50%)',
-          maxWidth: 'calc(100vw - 12px)',
+          maxWidth:
+            'calc(100vw - 12px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))',
+          boxSizing: 'border-box',
           overflowX: 'auto',
           display: 'flex',
           alignItems: 'center',
-          gap: 3,
+          gap: isLandscape ? 3 : 2,
           padding: isLandscape ? 3 : 4,
           borderRadius: 10,
           backgroundColor: OBSIDIAN_BG,
           border: HAIRLINE_BORDER,
           boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55)',
-          pointerEvents: 'auto',
+          opacity: editHud ? 0.55 : 1,
+          pointerEvents: editHud ? 'none' : 'auto',
           touchAction: 'pan-x',
           scrollbarWidth: 'none',
+          zIndex: 29,
         }}
       >
-        {HOTBAR_BLOCKS.map((b) => {
+        {effectiveHotbar.map((b, idx) => {
           const isSelected = selectedBlock === b.type;
           return (
             <button
-              key={b.type}
+              key={`${b.type}-${idx}`}
               type="button"
-              onClick={() => onSelectBlock(b.type)}
+              onClick={() => handleHotbarSlotSelect(b, idx)}
               aria-label={b.label}
               aria-pressed={isSelected}
               title={b.label}
               style={{
-                width: isLandscape ? 34 : 32,
-                height: isLandscape ? 34 : 32,
+                width: isLandscape ? 34 : 29,
+                height: isLandscape ? 36 : 36,
                 flexShrink: 0,
                 padding: 3,
                 borderRadius: 7,
@@ -1720,6 +1969,38 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             </button>
           );
         })}
+
+        <button
+          type="button"
+          disabled={editHud}
+          onClick={() => setPickerOpen((prev) => !prev)}
+          aria-label="Toggle all 18 blocks picker"
+          aria-expanded={!editHud && pickerOpen}
+          aria-controls="mc-creative-block-picker"
+          title="All Blocks"
+          style={{
+            minWidth: 44,
+            minHeight: 44,
+            height: 44,
+            flexShrink: 0,
+            padding: '0 6px',
+            borderRadius: 7,
+            backgroundColor: pickerOpen ? 'rgba(245, 158, 11, 0.22)' : '#151a27',
+            border: pickerOpen
+              ? '1px solid rgba(245, 158, 11, 0.8)'
+              : '1px solid rgba(255, 255, 255, 0.18)',
+            color: pickerOpen ? '#fde68a' : '#e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 2,
+            boxShadow: pickerOpen ? '0 0 10px rgba(245, 158, 11, 0.25)' : 'none',
+          }}
+        >
+          <LayoutGrid size={15} aria-hidden="true" />
+          <span style={{ fontSize: 9, fontWeight: 700, lineHeight: 1 }}>All</span>
+        </button>
       </div>
     </div>
   );

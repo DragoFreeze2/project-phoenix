@@ -104,8 +104,8 @@ function getOverviewFrame(
   const tanHalfV = Math.tan(vFovRad * 0.5);
   const tanHalfH = tanHalfV * aspect;
 
-  const horizHalf = isMinecraft ? (isPortrait ? 15.2 : 16.8) : isPortrait ? 12.1 : 13.8;
-  const vertHalf = isMinecraft ? (isPortrait ? 11.4 : 10.2) : isPortrait ? 9.4 : 8.4;
+  const horizHalf = isMinecraft ? (isPortrait ? 21.5 : 23.8) : isPortrait ? 12.1 : 13.8;
+  const vertHalf = isMinecraft ? (isPortrait ? 15.8 : 14.2) : isPortrait ? 9.4 : 8.4;
   const distH = horizHalf / Math.max(0.12, tanHalfH);
   const distV = vertHalf / Math.max(0.12, tanHalfV);
   const dist = Math.max(distH, distV);
@@ -459,7 +459,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     controls.zoomToCursor = true;
     controls.target.copy(OVERVIEW_TARGET);
     controls.minDistance = 5.4;
-    controls.maxDistance = Math.max(isMinecraft ? 110 : 85, frame0.dist * 1.45);
+    controls.maxDistance = Math.max(isMinecraft ? 140 : 85, frame0.dist * 1.45);
     controls.maxPolarAngle = Math.PI / 2.15;
     controls.minPolarAngle = 0.14; // Allows crisp bird's-eye top-down inspection
     controls.rotateSpeed = isNarrow0 ? 0.65 : 0.78;
@@ -714,7 +714,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const goingTopDown = tmpSpherical.phi > 0.72;
       tmpSpherical.phi = goingTopDown ? 0.42 : narrow ? 1.18 : 1.24;
       if (goingTopDown) {
-        const minTopDist = narrow ? 30 : 26;
+        const minTopDist = isMinecraft ? (narrow ? 42 : 36) : narrow ? 30 : 26;
         if (tmpSpherical.radius < minTopDist) {
           tmpSpherical.radius = Math.min(controls.maxDistance, minTopDist);
         }
@@ -729,7 +729,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const w = Math.max(1, host.clientWidth);
       const h = Math.max(1, host.clientHeight);
       const ov = getOverviewFrame(w, h, isMinecraft);
-      controls.maxDistance = Math.max(isMinecraft ? 110 : 85, ov.dist * 1.45);
+      controls.maxDistance = Math.max(isMinecraft ? 140 : 85, ov.dist * 1.45);
       startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.72, null, nowMs, true);
     };
 
@@ -1257,7 +1257,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       camera.updateProjectionMatrix();
 
       controls.rotateSpeed = narrow ? 0.65 : 0.78;
-      controls.maxDistance = Math.max(isMinecraft ? 110 : 85, nextFrame.dist * 1.45);
+      controls.maxDistance = Math.max(isMinecraft ? 140 : 85, nextFrame.dist * 1.45);
       renderer.setPixelRatio(dprCap(narrow));
       renderer.setSize(w, h);
       if (composer && bloomPass) {
@@ -1595,16 +1595,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
                 const bx = buildingGroups[spec.id].position.x;
                 const bz = buildingGroups[spec.id].position.z;
                 // Position camera directly along each building's front/45-deg entrance axis,
-                // cleanly outside Town Hall HQ's footprint ([-3.15..3.15]) and facing the doorway & sign.
+                // cleanly outside Town Hall HQ's footprint ([-4.5..4.5]) and facing the doorway & sign.
                 const mcFocusMap: Record<
                   BuildingId,
                   { camOffset: [number, number, number]; targetOffset: [number, number, number] }
                 > = {
-                  townhall: { camOffset: [0, 5.2, 11.2], targetOffset: [0, 2.8, 0] },
-                  gym: { camOffset: [5.1, 3.6, 5.1], targetOffset: [0.4, 2.1, 0.4] },
-                  masjid: { camOffset: [-5.1, 4.0, 5.1], targetOffset: [-0.4, 2.5, 0.4] },
-                  dojo: { camOffset: [5.1, 3.6, -5.1], targetOffset: [0.4, 2.2, -0.4] },
-                  restaurant: { camOffset: [-5.1, 3.4, -5.1], targetOffset: [-0.4, 2.0, -0.4] },
+                  townhall: { camOffset: [0, 6.8, 15.2], targetOffset: [0, 3.6, 0] },
+                  gym: { camOffset: [7.4, 5.2, 7.4], targetOffset: [0.6, 2.8, 0.6] },
+                  masjid: { camOffset: [-7.4, 5.8, 7.4], targetOffset: [-0.6, 3.4, 0.6] },
+                  dojo: { camOffset: [7.4, 5.4, -7.4], targetOffset: [0.6, 3.0, -0.6] },
+                  restaurant: { camOffset: [-7.4, 4.8, -7.4], targetOffset: [-0.6, 2.6, -0.6] },
                 };
                 const mf = mcFocusMap[spec.id];
                 const targetVec = new THREE.Vector3(
@@ -1634,7 +1634,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
             }
           } else {
             const ov = getOverviewFrame(width, height, isMinecraft);
-            controls.maxDistance = Math.max(isMinecraft ? 110 : 85, ov.dist * 1.45);
+            controls.maxDistance = Math.max(isMinecraft ? 140 : 85, ov.dist * 1.45);
             startCameraFlight(ov.pos, OVERVIEW_TARGET, 0.68, null, now, true);
           }
         }
@@ -1833,8 +1833,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         const prevTy = controls.target.y;
         const prevTz = controls.target.z;
         const targetRad = Math.hypot(prevTx, prevTz);
-        if (targetRad > MAX_PAN_RADIUS) {
-          const s = MAX_PAN_RADIUS / targetRad;
+        const maxPanRadius = isMinecraft ? 32.0 : MAX_PAN_RADIUS;
+        if (targetRad > maxPanRadius) {
+          const s = maxPanRadius / targetRad;
           controls.target.x = prevTx * s;
           controls.target.z = prevTz * s;
         }

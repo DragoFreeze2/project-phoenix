@@ -167,10 +167,10 @@ interface BuildingGridTransform {
 
 const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   townhall: [0, 1, 0],
-  masjid: [22, 0, -22],
-  restaurant: [22, 0, 22],
-  dojo: [-22, 0, 22],
-  gym: [-22, 0, -22],
+  masjid: [33, 0, -33],
+  restaurant: [33, 0, 33],
+  dojo: [-33, 0, 33],
+  gym: [-33, 0, -33],
 };
 
 const MC_GRID_STEPS: Record<BuildingId, number> = {
@@ -300,7 +300,7 @@ interface MoodPalette {
   waterShallowHex: number;
   cloudTintHex: number;
   glowIntensity: number;
-  glowLightIntensity: number;
+  blockLightStrength: number;
   starOpacity: number;
   showSun: boolean;
   showMoon: boolean;
@@ -326,8 +326,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x0c4a8a,
     waterShallowHex: 0x20b4d6,
     cloudTintHex: 0xf4f8ff,
-    glowIntensity: 1.05,
-    glowLightIntensity: 2.6,
+    glowIntensity: 1.15,
+    blockLightStrength: 0.44,
     starOpacity: 0.0,
     showSun: true,
     showMoon: false,
@@ -351,8 +351,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x162447,
     waterShallowHex: 0x32647d,
     cloudTintHex: 0xffcaa6,
-    glowIntensity: 1.55,
-    glowLightIntensity: 4.2,
+    glowIntensity: 1.65,
+    blockLightStrength: 0.85,
     starOpacity: 0.28,
     showSun: true,
     showMoon: false,
@@ -376,8 +376,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x050d1e,
     waterShallowHex: 0x0f284b,
     cloudTintHex: 0x47597e,
-    glowIntensity: 2.15,
-    glowLightIntensity: 5.4,
+    glowIntensity: 2.25,
+    blockLightStrength: 1.22,
     starOpacity: 1.0,
     showSun: false,
     showMoon: true,
@@ -455,6 +455,35 @@ const MC_OCEAN_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec2 vUv;
 
+  float oceanHash(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float oceanNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = oceanHash(i);
+    float b = oceanHash(i + vec2(1.0, 0.0));
+    float c = oceanHash(i + vec2(0.0, 1.0));
+    float d = oceanHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  float oceanFbm(vec2 p, float t) {
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    float sum = 0.0;
+    vec2 p1 = p * 1.0 + vec2(t * 0.28, -t * 0.19);
+    sum += (oceanNoise(p1) - 0.5) * 0.56;
+    vec2 p2 = (rot * p) * 2.13 + vec2(-t * 0.34, t * 0.25);
+    sum += (oceanNoise(p2) - 0.5) * 0.28;
+    vec2 p3 = (rot * (rot * p)) * 4.47 + vec2(t * 0.41, t * 0.31);
+    sum += (oceanNoise(p3) - 0.5) * 0.16;
+    return sum;
+  }
+
   void main() {
     vec2 p = vWorldPos.xz;
     float distFromCenter = length(p);
@@ -462,31 +491,31 @@ const MC_OCEAN_FRAGMENT = /* glsl */ `
     float camDist = length(viewVec);
     vec3 V = viewVec / max(camDist, 0.0001);
 
-    float rippleAtten = smoothstep(88.0, 14.0, camDist);
+    float rippleAtten = smoothstep(140.0, 18.0, camDist);
 
-    // 3 overlapping directional ripple waves + analytical derivatives
-    float p1 = p.x * 1.45 + p.y * 0.95 - uTime * 2.15;
-    float p2 = -p.x * 1.15 + p.y * 1.65 + uTime * 1.75;
-    float p3 = p.x * 0.60 - p.y * 2.05 - uTime * 2.60;
-
-    float c1 = cos(p1) * 0.042;
-    float c2 = cos(p2) * 0.034;
-    float c3 = cos(p3) * 0.024;
-    float waveHeight = sin(p1) * 0.042 + sin(p2) * 0.034 + sin(p3) * 0.024;
-
-    float dHdx = (1.45 * c1 - 1.15 * c2 + 0.60 * c3) * rippleAtten;
-    float dHdz = (0.95 * c1 + 1.65 * c2 - 2.05 * c3) * rippleAtten;
+    // Organic non-repeating 3-octave rotated FBM height field + finite-difference normal
+    vec2 fp = p * 0.36;
+    float h0 = oceanFbm(fp, uTime);
+    float eps = 0.08;
+    float hx = oceanFbm(fp + vec2(eps, 0.0), uTime);
+    float hz = oceanFbm(fp + vec2(0.0, eps), uTime);
+    float dHdx = ((hx - h0) / eps) * 0.11 * rippleAtten;
+    float dHdz = ((hz - h0) / eps) * 0.11 * rippleAtten;
     vec3 N = normalize(vec3(-dHdx, 1.0, -dHdz));
+    float waveHeight = h0 * 0.18;
 
-    // Real Minecraft water texture (.mcpack compatible) with world-space wave-distorted UVs
+    // Close-up Minecraft water texture smoothly faded out into open FBM ocean at distance
     vec2 waterUv = vWorldPos.xz * 0.18 + vec2(uTime * 0.055, uTime * 0.032) + N.xz * 0.32;
     vec3 texSample = texture2D(uWaterTex, waterUv).rgb;
     float texDetail = clamp(dot(texSample, vec3(0.30, 0.59, 0.11)) * 1.55, 0.58, 1.42);
+    float texFade = 1.0 - smoothstep(14.0, 42.0, camDist);
 
-    float shallowMask = 1.0 - smoothstep(uIslandRadius - 0.6, uIslandRadius + 14.5, distFromCenter);
+    float shallowMask = 1.0 - smoothstep(uIslandRadius - 0.6, uIslandRadius + 16.5, distFromCenter);
     vec3 depthCol = mix(uDeepColor, uShallowColor, shallowMask);
     float moodLuma = clamp(max(uShallowColor.r, max(uShallowColor.g, uShallowColor.b)) * 1.45, 0.18, 1.2);
-    vec3 waterBase = mix(depthCol * texDetail, texSample * moodLuma, 0.34);
+    vec3 texWater = mix(depthCol * texDetail, texSample * moodLuma, 0.34);
+    vec3 openOcean = depthCol * (0.94 + h0 * 0.14);
+    vec3 waterBase = mix(openOcean, texWater, texFade);
 
     // Schlick Fresnel sky reflection
     float NdotV = clamp(dot(N, V), 0.0, 1.0);
@@ -511,8 +540,8 @@ const MC_OCEAN_FRAGMENT = /* glsl */ `
     col = mix(col, foamCol, foamMask * 0.54);
 
     // Smooth endless-ocean horizon fog blend into uSkyHorizon
-    float distFog = smoothstep(130.0, 520.0, camDist);
-    float radialFog = smoothstep(240.0, 620.0, distFromCenter);
+    float distFog = smoothstep(150.0, 560.0, camDist);
+    float radialFog = smoothstep(260.0, 640.0, distFromCenter);
     float fogAmt = clamp(max(radialFog, distFog), 0.0, 1.0);
     col = mix(col, uSkyHorizon, fogAmt);
 
@@ -656,6 +685,58 @@ transformed.z += cos(uWindTime * 1.7 + mcLeafWPos.z * 0.8) * 0.025;`
   };
 }
 
+function attachBlockLightShader(
+  mat: THREE.MeshLambertMaterial,
+  uStrength: { value: number }
+): void {
+  const prevCacheKey =
+    mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
+      ? mat.customProgramCacheKey.bind(mat)
+      : null;
+  mat.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|phoenix-mc-blocklight-v1` : 'phoenix-mc-blocklight-v1';
+  };
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile.call(mat, shader, renderer);
+    }
+    shader.uniforms.uBlockLightStrength = uStrength;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+#ifdef USE_INSTANCING
+attribute float aBlockLight;
+#endif
+varying float vBlockLight;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vBlockLight = aBlockLight;
+#else
+vBlockLight = 0.0;
+#endif`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uBlockLightStrength;
+varying float vBlockLight;`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+totalEmissiveRadiance += vec3(1.0, 0.74, 0.34) * vBlockLight * uBlockLightStrength;`
+      );
+  };
+}
+
 export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const root = new THREE.Group();
   root.name = 'MinecraftWorldRoot';
@@ -705,7 +786,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const oceanDeepColor = new THREE.Color(initPalette.waterDeepHex);
   const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
   const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
-  let currentGlowLightIntensity = initPalette.glowLightIntensity;
+  const uBlockLightStrength = { value: initPalette.blockLightStrength };
 
   const oceanUniforms = {
     uTime: { value: 0 },
@@ -716,7 +797,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     uSkyHorizon: { value: skyHorizon },
     uDeepColor: { value: oceanDeepColor },
     uShallowColor: { value: oceanShallowColor },
-    uIslandRadius: { value: 42.4 * S },
+    uIslandRadius: { value: 62.0 * S },
   };
 
   const fountainWaterMat = trackMat(
@@ -766,6 +847,21 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     glowstone: glowstoneMat,
     water: fountainWaterMat,
   };
+
+  const patchedBlockLightMats = new Set<THREE.MeshLambertMaterial>();
+  for (const entry of Object.values(blockMaterials)) {
+    const mats = Array.isArray(entry) ? entry : [entry];
+    for (const mat of mats) {
+      if (
+        mat instanceof THREE.MeshLambertMaterial &&
+        mat !== glowstoneMat &&
+        !patchedBlockLightMats.has(mat)
+      ) {
+        patchedBlockLightMats.add(mat);
+        attachBlockLightShader(mat, uBlockLightStrength);
+      }
+    }
+  }
 
   scene.background = skyColor;
   const fog = new THREE.Fog(fogColor.getHex(), 180, 640);
@@ -822,37 +918,27 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   fillLight.position.set(-22, 16, -18);
   root.add(fillLight);
 
-  // Dynamic reusable PointLight pool for world & player-placed glowstone blocks
-  const GLOW_POOL_SIZE = 28;
-  const glowLights: THREE.PointLight[] = [];
-  for (let i = 0; i < GLOW_POOL_SIZE; i++) {
-    const pt = new THREE.PointLight(0xffbe55, 0, 11.5, 1.4);
-    pt.castShadow = false;
-    pt.visible = true;
-    root.add(pt);
-    glowLights.push(pt);
-  }
-
-  // ---- 3-Block Tall Tiered Voxel Island (radius ~42.4), Grand Pier, 45° Diagonal Walkways, Fountains & Trees ----
+  // ---- 3-Block Tall Tiered Voxel Island (radius 62.0), Grand Pier, Wide 45° Royal Avenues, Fountains & Trees ----
   const islandGroup = new THREE.Group();
   islandGroup.name = 'MinecraftIsland';
   root.add(islandGroup);
 
   const islandBatch = new VoxelBatch();
-  const R_PLATEAU = 42.4;
-  const R_OUTER_LEDGE = 44.2;
+  const R_PLATEAU = 62.0;
+  const R_OUTER_LEDGE = 64.5;
 
-  for (let gz = -46; gz <= 46; gz++) {
-    for (let gx = -46; gx <= 46; gx++) {
-      // Leave clean water channel under the grand front pier (Math.abs(gx) <= 4 && gz >= 42)
-      if (Math.abs(gx) <= 4 && gz >= 42) continue;
+  for (let gz = -66; gz <= 66; gz++) {
+    for (let gx = -66; gx <= 66; gx++) {
+      // Leave clean water channel under the grand front pier (Math.abs(gx) <= 5 && gz >= 61)
+      if (Math.abs(gx) <= 5 && gz >= 61) continue;
       const r = Math.hypot(gx, gz);
       if (r > R_OUTER_LEDGE + 0.4) continue;
 
       const edgeNoise = ((Math.abs(gx * 7 + gz * 13) % 5) - 2) * 0.22;
       if (r <= R_PLATEAU + edgeNoise * 0.6) {
         islandBatch.set('grass', gx, -1, gz);
-        if (r >= 39.4) {
+        // 60fps surface-only optimization inside r < 57.5; cliff skirt only on perimeter & pier channel bank
+        if (r >= 57.5 || (Math.abs(gx) <= 6 && gz >= 60)) {
           islandBatch.set('dirt', gx, -2, gz);
           islandBatch.set((gx + gz) % 3 === 0 ? 'cobblestone' : 'stoneBrick', gx, -3, gz);
           islandBatch.set((gx + gz) % 2 === 0 ? 'cobblestone' : 'stoneBrick', gx, -4, gz);
@@ -865,31 +951,42 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Cleanly paved Central Courtyard Plaza around Town Hall (-10..10 at gy = -1)
-  for (let gz = -10; gz <= 10; gz++) {
-    for (let gx = -10; gx <= 10; gx++) {
-      const isBorder = Math.abs(gx) === 10 || Math.abs(gz) === 10;
-      islandBatch.set(isBorder ? 'stoneBrick' : 'cobblestone', gx, -1, gz);
+  // Cleanly paved Central Courtyard Plaza around Town Hall (-13..13 at gy = -1)
+  for (let gz = -13; gz <= 13; gz++) {
+    for (let gx = -13; gx <= 13; gx++) {
+      const isBorder = Math.abs(gx) === 13 || Math.abs(gz) === 13;
+      islandBatch.set(isBorder ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
     }
   }
 
-  // 4 Grand 45° Diagonal Stone-Brick Walkways from Town Hall courtyard (|gx|=8,|gz|=8)
-  // straight to each outer building's 45° chamfered doorway (|gx|=17,|gz|=17)
+  // 4 Wide 5–6 Block 45° Diagonal Royal Avenues from Town Hall courtyard (t = 12..26) to all 4 outer entrances
   for (const [sx, sz] of [
     [-1, -1],
     [1, -1],
     [-1, 1],
     [1, 1],
   ] as const) {
-    for (let t = 8; t <= 17; t++) {
-      islandBatch.set('stoneBrick', sx * t, -1, sz * t);
-      islandBatch.set('cobblestone', sx * (t - 1), -1, sz * t);
-      islandBatch.set('cobblestone', sx * t, -1, sz * (t - 1));
+    for (let t = 12; t <= 26; t++) {
+      for (let o = -2; o <= 2; o++) {
+        const mat = Math.abs(o) <= 1 ? 'stoneBrick' : 'cobblestone';
+        islandBatch.set(mat, sx * (t + o), -1, sz * (t - o));
+        if (o <= 1) {
+          islandBatch.set(mat, sx * (t + o + 1), -1, sz * (t - o));
+        }
+      }
+    }
+    for (const t of [16, 22]) {
+      for (const o of [-3, 3]) {
+        const lx = sx * (t + o);
+        const lz = sz * (t - o);
+        islandBatch.set('oakLog', lx, 0, lz);
+        islandBatch.set('glowstone', lx, 1, lz);
+      }
     }
   }
 
   // Cardinal 3-block Cobblestone Avenues from central plaza to N, W, E Fountains
-  for (let t = 11; t <= 16; t++) {
+  for (let t = 14; t <= 24; t++) {
     for (let w = -1; w <= 1; w++) {
       islandBatch.set('cobblestone', w, -1, -t);
       islandBatch.set('cobblestone', -t, -1, w);
@@ -899,11 +996,11 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   // Fountain plaza aprons (7x7) for all 5 framing fountains
   const FOUNTAIN_CENTERS: ReadonlyArray<readonly [number, number]> = [
-    [0, -20],
-    [-20, 0],
-    [20, 0],
-    [-8, 32],
-    [8, 32],
+    [0, -28],
+    [-28, 0],
+    [28, 0],
+    [-12, 48],
+    [12, 48],
   ];
   for (const [fx, fz] of FOUNTAIN_CENTERS) {
     for (let dz = -3; dz <= 3; dz++) {
@@ -917,52 +1014,56 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       }
     }
   }
-  // Short cobblestone connectors from the South promenade to the two flanking South fountains
+  // Cobblestone connectors from the South promenade to the two flanking South fountains
   for (const sx of [-1, 1]) {
-    for (let gx = 3; gx <= 4; gx++) {
-      for (let gz = 31; gz <= 33; gz++) {
+    for (let gx = 4; gx <= 8; gx++) {
+      for (let gz = 47; gz <= 49; gz++) {
         islandBatch.set('cobblestone', sx * gx, -1, gz);
       }
     }
   }
 
-  // South Grand Promenade (gx = -2..2, gz = 8..42 at gy = -1)
-  for (let gz = 8; gz <= 42; gz++) {
-    for (let gx = -2; gx <= 2; gx++) {
-      islandBatch.set(Math.abs(gx) === 2 ? 'stoneBrick' : 'cobblestone', gx, -1, gz);
+  // South Grand Promenade: 7 blocks wide (gx = -3..3, gz = 12..61 at gy = -1)
+  for (let gz = 12; gz <= 61; gz++) {
+    for (let gx = -3; gx <= 3; gx++) {
+      islandBatch.set(Math.abs(gx) === 3 ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
     }
   }
 
-  // Lantern posts framing the N/W/E cardinal avenues & South Grand Promenade (outside walk lanes)
+  // Lantern posts framing the N/W/E cardinal avenues & South Grand Promenade (every 8 blocks along gx = ±4)
   for (const [lx, lz] of [
-    [-2, -13],
-    [2, -13],
-    [-13, -2],
-    [-13, 2],
-    [13, -2],
-    [13, 2],
-    [-3, 16],
-    [3, 16],
-    [-3, 25],
-    [3, 25],
-    [-3, 37],
-    [3, 37],
+    [-2, -18],
+    [2, -18],
+    [-18, -2],
+    [-18, 2],
+    [18, -2],
+    [18, 2],
+    [-4, 16],
+    [4, 16],
+    [-4, 24],
+    [4, 24],
+    [-4, 32],
+    [4, 32],
+    [-4, 40],
+    [4, 40],
+    [-4, 56],
+    [4, 56],
   ]) {
     islandBatch.set('oakLog', lx, 0, lz);
     islandBatch.set('glowstone', lx, 1, lz);
   }
 
-  // Grand Front Oak Pier / Bridge (gz = 41..56, width 7 blocks gx = -3..3)
-  for (let gz = 41; gz <= 56; gz++) {
-    for (let gx = -3; gx <= 3; gx++) {
-      const isEdge = Math.abs(gx) === 3 || gz === 56;
+  // Grand Front Oak Pier / Bridge (gz = 61..78, width 9 blocks gx = -4..4)
+  for (let gz = 61; gz <= 78; gz++) {
+    for (let gx = -4; gx <= 4; gx++) {
+      const isEdge = Math.abs(gx) === 4 || gz === 78;
       islandBatch.set(isEdge ? 'darkOakPlanks' : 'oakPlanks', gx, -1, gz);
     }
   }
-  // Pier railings (gx = ±3, gz = 41..55), oakLog pilings dipping into the ocean, and glowstone lantern posts every 5 blocks
-  for (const px of [-3, 3]) {
-    for (let gz = 41; gz <= 56; gz++) {
-      const isPost = (gz - 41) % 5 === 0;
+  // Pier railings (gx = ±4, gz = 61..78), oakLog pilings dipping into the ocean, and glowstone lantern posts every 5 blocks
+  for (const px of [-4, 4]) {
+    for (let gz = 61; gz <= 78; gz++) {
+      const isPost = (gz - 61) % 5 === 0;
       if (isPost) {
         for (let py = -4; py <= 1; py++) {
           islandBatch.set('oakLog', px, py, gz);
@@ -979,48 +1080,33 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     addCardinalFountain(islandBatch, fx, fz);
   }
 
-  // Classic Minecraft Oak Trees in the outer garden wedges
+  // Classic Minecraft Oak Trees in the outer garden wedges around the expanded R = 62 island
   const oakSpots: [number, number][] = [
-    [34, 8],
-    [34, -8],
-    [-34, 8],
-    [-34, -8],
-    [9, -34],
-    [-9, -34],
-    [17, 34],
-    [34, -19],
-    [34, 19],
-    [-34, -19],
+    [49, 10],
+    [49, -10],
+    [-49, 10],
+    [-49, -10],
+    [14, -49],
+    [-14, -49],
+    [26, 49],
+    [49, -22],
+    [49, 22],
+    [-49, -22],
+    [12, -36],
+    [-12, -36],
+    [36, 12],
+    [36, -12],
+    [-36, -12],
   ];
   for (const [tx, tz] of oakSpots) {
     addOakTree(islandBatch, tx, tz);
   }
 
-  // 4 Lush Cherry Blossom Trees framing the Dojo (SW: -22, +22)
-  addCherryTree(islandBatch, -34, 17);
-  addCherryTree(islandBatch, -26, 10);
-  addCherryTree(islandBatch, -16, 34);
-  addCherryTree(islandBatch, -11, 25);
-
-  // Raised Central Dais under Town Hall (world gy = 0)
-  for (let dz = -7; dz <= 7; dz++) {
-    for (let dx = -7; dx <= 7; dx++) {
-      if (Math.abs(dx) === 7 && Math.abs(dz) === 7) continue;
-      if (Math.abs(dx) === 7 || Math.abs(dz) === 7) {
-        islandBatch.set('stoneBrick', dx, 0, dz);
-      } else {
-        islandBatch.set('sandstone', dx, 0, dz);
-      }
-    }
-  }
-  // Grand quartz front landing on the dais (gz = 7, gx = -2..2) + stepped threshold onto South promenade (gz = 8..10)
-  for (let dx = -2; dx <= 2; dx++) {
-    islandBatch.set('quartz', dx, 0, 7);
-    islandBatch.set(Math.abs(dx) <= 1 ? 'quartz' : 'stoneBrick', dx, -1, 8);
-  }
-  for (let gz = 9; gz <= 10; gz++) {
-    islandBatch.set('stoneBrick', 0, -1, gz);
-  }
+  // 4 Lush Cherry Blossom Trees framing the Dojo (SW: -33, +33)
+  addCherryTree(islandBatch, -49, 22);
+  addCherryTree(islandBatch, -36, 12);
+  addCherryTree(islandBatch, -24, 49);
+  addCherryTree(islandBatch, -14, 36);
 
   // ---- BSL / Complementary Shader Endless Ocean (Subdivided PlaneGeometry + Custom ShaderMaterial) ----
   const oceanGeo = trackGeo(new THREE.PlaneGeometry(1600, 1600, 96, 96));
@@ -1274,203 +1360,92 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     gz: number;
   }
 
-  interface GlowstoneCell {
-    gx: number;
-    gy: number;
-    gz: number;
-    isUserPlaced: boolean;
-  }
-
-  interface GlowCandidate {
-    wx: number;
-    wy: number;
-    wz: number;
-    distSq: number;
-  }
-
   const baseVoxels = new Map<string, WorldVoxel>();
   const baseWaterSources = new Map<string, CoordEntry>();
   const worldVoxels = new Map<string, WorldVoxel>();
-  const glowstoneCells = new Map<string, GlowstoneCell>();
+  const glowstoneCells = new Map<string, CoordEntry>();
   const ownerTypeBuckets = new Map<string, Map<string, CoordEntry>>();
   const ownerMeshes = new Map<string, THREE.InstancedMesh>();
 
-  let glowLightsDirty = true;
-  let glowPoolSaturated = false;
-  let activeGlowLightCount = 0;
-  const lastGlowAssignCamPos = new THREE.Vector3(0, 10, 22);
-  const userGlowCandidates: GlowCandidate[] = [];
-  const worldGlowCandidates: GlowCandidate[] = [];
-  const assignedGlowPositions: Array<{ wx: number; wy: number; wz: number }> = Array.from(
-    { length: GLOW_POOL_SIZE },
-    () => ({ wx: 0, wy: 0, wz: 0 })
-  );
+  const LIGHT_DIRS: ReadonlyArray<readonly [number, number, number]> = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ];
+  const airLightMap = new Map<string, number>();
 
-  const hasAdjacentGlowstone = (gx: number, gy: number, gz: number): boolean =>
-    glowstoneCells.has(`${gx + 1},${gy},${gz}`) ||
-    glowstoneCells.has(`${gx - 1},${gy},${gz}`) ||
-    glowstoneCells.has(`${gx},${gy + 1},${gz}`) ||
-    glowstoneCells.has(`${gx},${gy - 1},${gz}`) ||
-    glowstoneCells.has(`${gx},${gy},${gz + 1}`) ||
-    glowstoneCells.has(`${gx},${gy},${gz - 1}`);
+  const isLightPassable = (gx: number, gy: number, gz: number): boolean => {
+    const v = worldVoxels.get(`${gx},${gy},${gz}`);
+    return v === undefined || v.type === 'glass' || v.type === 'water';
+  };
 
-  const sortGlowCandidates = (arr: GlowCandidate[], count: number): void => {
-    for (let i = 1; i < count; i++) {
-      const key = arr[i];
-      const keyDist = key.distSq;
-      let j = i - 1;
-      while (j >= 0 && arr[j].distSq > keyDist) {
-        arr[j + 1] = arr[j];
-        j--;
+  const recomputeBlockLight = (): void => {
+    airLightMap.clear();
+    if (glowstoneCells.size === 0) return;
+
+    const qx: number[] = [];
+    const qy: number[] = [];
+    const qz: number[] = [];
+    const ql: number[] = [];
+
+    for (const cell of glowstoneCells.values()) {
+      qx.push(cell.gx);
+      qy.push(cell.gy);
+      qz.push(cell.gz);
+      ql.push(15);
+    }
+
+    let head = 0;
+    while (head < qx.length) {
+      const cx = qx[head];
+      const cy = qy[head];
+      const cz = qz[head];
+      const curLevel = ql[head];
+      head++;
+
+      const nextLevel = curLevel - 1;
+      if (nextLevel <= 0) continue;
+
+      for (let d = 0; d < 6; d++) {
+        const nx = cx + LIGHT_DIRS[d][0];
+        const ny = cy + LIGHT_DIRS[d][1];
+        const nz = cz + LIGHT_DIRS[d][2];
+        if (!isLightPassable(nx, ny, nz)) continue;
+        const nKey = `${nx},${ny},${nz}`;
+        if (nextLevel > (airLightMap.get(nKey) ?? 0)) {
+          airLightMap.set(nKey, nextLevel);
+          qx.push(nx);
+          qy.push(ny);
+          qz.push(nz);
+          ql.push(nextLevel);
+        }
       }
-      arr[j + 1] = key;
     }
   };
 
-  const assignGlowstoneLights = (camPos: THREE.Vector3): void => {
-    let userCount = 0;
-    let worldCount = 0;
-
-    for (const cell of glowstoneCells.values()) {
-      const { gx, gy, gz, isUserPlaced } = cell;
-      let dx = 0;
-      let dy = 0;
-      let dz = 0;
-      let openCount = 0;
-
-      if (!worldVoxels.has(`${gx + 1},${gy},${gz}`)) {
-        dx += 1;
-        openCount++;
+  const getVoxelBlockLight = (gx: number, gy: number, gz: number): number => {
+    let exposed = false;
+    let maxLvl = 0;
+    for (let d = 0; d < 6; d++) {
+      const nx = gx + LIGHT_DIRS[d][0];
+      const ny = gy + LIGHT_DIRS[d][1];
+      const nz = gz + LIGHT_DIRS[d][2];
+      const nKey = `${nx},${ny},${nz}`;
+      if (isLightPassable(nx, ny, nz)) {
+        exposed = true;
       }
-      if (!worldVoxels.has(`${gx - 1},${gy},${gz}`)) {
-        dx -= 1;
-        openCount++;
-      }
-      if (!worldVoxels.has(`${gx},${gy + 1},${gz}`)) {
-        dy += 1;
-        openCount++;
-      }
-      if (!worldVoxels.has(`${gx},${gy - 1},${gz}`)) {
-        dy -= 1;
-        openCount++;
-      }
-      if (!worldVoxels.has(`${gx},${gy},${gz + 1}`)) {
-        dz += 1;
-        openCount++;
-      }
-      if (!worldVoxels.has(`${gx},${gy},${gz - 1}`)) {
-        dz -= 1;
-        openCount++;
-      }
-
-      if (openCount === 0) continue;
-
-      let wx = gx * S;
-      let wy = (gy + 0.5) * S;
-      let wz = gz * S;
-      const dirLen = Math.hypot(dx, dy, dz);
-      if (dirLen > 0) {
-        const offsetDist = (openCount <= 3 ? 0.62 : 0.22) * S;
-        const scale = offsetDist / dirLen;
-        wx += dx * scale;
-        wy += dy * scale;
-        wz += dz * scale;
-      }
-
-      const cdx = wx - camPos.x;
-      const cdy = wy - camPos.y;
-      const cdz = wz - camPos.z;
-      const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
-
-      if (isUserPlaced) {
-        if (userCount < userGlowCandidates.length) {
-          const slot = userGlowCandidates[userCount];
-          slot.wx = wx;
-          slot.wy = wy;
-          slot.wz = wz;
-          slot.distSq = distSq;
-        } else {
-          userGlowCandidates.push({ wx, wy, wz, distSq });
-        }
-        userCount++;
+      if (glowstoneCells.has(nKey)) {
+        maxLvl = 15;
       } else {
-        if (worldCount < worldGlowCandidates.length) {
-          const slot = worldGlowCandidates[worldCount];
-          slot.wx = wx;
-          slot.wy = wy;
-          slot.wz = wz;
-          slot.distSq = distSq;
-        } else {
-          worldGlowCandidates.push({ wx, wy, wz, distSq });
-        }
-        worldCount++;
+        const lvl = airLightMap.get(nKey) ?? 0;
+        if (lvl > maxLvl) maxLvl = lvl;
       }
     }
-
-    sortGlowCandidates(userGlowCandidates, userCount);
-    sortGlowCandidates(worldGlowCandidates, worldCount);
-
-    let assigned = 0;
-    glowPoolSaturated = false;
-
-    // Pass 1: Player-placed glowstone (minimum separation 1.1 world units -> distSq >= 1.21)
-    for (let i = 0; i < userCount; i++) {
-      const cand = userGlowCandidates[i];
-      let tooClose = false;
-      for (let j = 0; j < assigned; j++) {
-        const a = assignedGlowPositions[j];
-        const ax = cand.wx - a.wx;
-        const ay = cand.wy - a.wy;
-        const az = cand.wz - a.wz;
-        if (ax * ax + ay * ay + az * az < 1.21) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-      if (assigned >= GLOW_POOL_SIZE) {
-        glowPoolSaturated = true;
-        break;
-      }
-      assignedGlowPositions[assigned].wx = cand.wx;
-      assignedGlowPositions[assigned].wy = cand.wy;
-      assignedGlowPositions[assigned].wz = cand.wz;
-      glowLights[assigned].position.set(cand.wx, cand.wy, cand.wz);
-      assigned++;
-    }
-
-    // Pass 2: World glowstone (minimum separation 2.4 world units -> distSq >= 5.76)
-    for (let i = 0; i < worldCount; i++) {
-      const cand = worldGlowCandidates[i];
-      let tooClose = false;
-      for (let j = 0; j < assigned; j++) {
-        const a = assignedGlowPositions[j];
-        const ax = cand.wx - a.wx;
-        const ay = cand.wy - a.wy;
-        const az = cand.wz - a.wz;
-        if (ax * ax + ay * ay + az * az < 5.76) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-      if (assigned >= GLOW_POOL_SIZE) {
-        glowPoolSaturated = true;
-        break;
-      }
-      assignedGlowPositions[assigned].wx = cand.wx;
-      assignedGlowPositions[assigned].wy = cand.wy;
-      assignedGlowPositions[assigned].wz = cand.wz;
-      glowLights[assigned].position.set(cand.wx, cand.wy, cand.wz);
-      assigned++;
-    }
-
-    activeGlowLightCount = assigned;
-    for (let i = assigned; i < GLOW_POOL_SIZE; i++) {
-      glowLights[i].intensity = 0;
-    }
-    glowLightsDirty = false;
-    lastGlowAssignCamPos.copy(camPos);
+    if (!exposed || maxLvl <= 0) return 0;
+    return Math.pow(maxLvl / 15, 1.35);
   };
 
   const setBaseVoxel = (gx: number, gy: number, gz: number, type: BlockType, owner: VoxelOwner) => {
@@ -1534,6 +1509,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   root.add(buildingSigns.group);
 
   const phoenixMob = createMinecraftPhoenixMob(S);
+  phoenixMob.group.position.y = 2.6;
   root.add(phoenixMob.group);
 
   const addToBucket = (owner: VoxelOwner, type: BlockType, key: string, gx: number, gy: number, gz: number) => {
@@ -1566,6 +1542,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const existing = ownerMeshes.get(bucketKey);
     if (existing) {
       parent.remove(existing);
+      existing.geometry.dispose();
       existing.dispose();
       ownerMeshes.delete(bucketKey);
     }
@@ -1573,7 +1550,11 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const bucket = ownerTypeBuckets.get(bucketKey);
     if (!bucket || bucket.size === 0) return;
 
-    const inst = new THREE.InstancedMesh(sharedBoxGeo, blockMaterials[blockType], bucket.size);
+    const geo = sharedBoxGeo.clone();
+    const lightArr = new Float32Array(bucket.size);
+    geo.setAttribute('aBlockLight', new THREE.InstancedBufferAttribute(lightArr, 1));
+
+    const inst = new THREE.InstancedMesh(geo, blockMaterials[blockType], bucket.size);
     const ox = owner === 'island' ? 0 : buildingTransforms[owner].offsetX;
     const oz = owner === 'island' ? 0 : buildingTransforms[owner].offsetZ;
     let hasActivePop = false;
@@ -1600,6 +1581,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       meshDummy.scale.setScalar(popHidden ? 0.0001 : 1);
       meshDummy.updateMatrix();
       inst.setMatrixAt(idx, meshDummy.matrix);
+      lightArr[idx] = getVoxelBlockLight(c.gx, c.gy, c.gz);
       idx++;
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -1614,6 +1596,23 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
     parent.add(inst);
     ownerMeshes.set(bucketKey, inst);
+  };
+
+  const refreshAllBlockLightAttributes = (): void => {
+    for (const [bucketKey, inst] of ownerMeshes.entries()) {
+      const bucket = ownerTypeBuckets.get(bucketKey);
+      const attr = inst.geometry.getAttribute('aBlockLight');
+      if (!bucket || !(attr instanceof THREE.InstancedBufferAttribute)) continue;
+      const arr = attr.array as Float32Array;
+      let idx = 0;
+      for (const c of bucket.values()) {
+        if (idx < arr.length) {
+          arr[idx] = getVoxelBlockLight(c.gx, c.gy, c.gz);
+        }
+        idx++;
+      }
+      attr.needsUpdate = true;
+    }
   };
 
   // ---- Pre-allocated Zero-GC Break Shatter & Place Pop/Dust Pools ----
@@ -1827,7 +1826,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const WATER_TICK_INTERVAL = 0.2;
   const WATER_MIN_Y = -3;
   const WATER_MAX_Y = 32;
-  const WATER_MAX_XZ = 48;
+  const WATER_MAX_XZ = 66;
   const WATER_H_DIRS: ReadonlyArray<readonly [number, number]> = [
     [1, 0],
     [-1, 0],
@@ -2327,10 +2326,11 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         gx: voxel.gx,
         gy: voxel.gy,
         gz: voxel.gz,
-        isUserPlaced: edits[key] === 'glowstone',
       });
     }
   }
+
+  recomputeBlockLight();
 
   for (const bucketKey of ownerTypeBuckets.keys()) {
     const sep = bucketKey.indexOf(':');
@@ -2350,12 +2350,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   waterDirty = false;
   waterTickAccum = 0;
   rebuildWaterMesh();
-
-  assignGlowstoneLights(lastGlowAssignCamPos);
-  for (let i = 0; i < activeGlowLightCount; i++) {
-    glowLights[i].intensity = currentGlowLightIntensity;
-  }
-  glowLightsDirty = true;
 
   // ---- Classic Minecraft Black Wireframe Selection Cube ----
   const highlightBoxTemp = new THREE.BoxGeometry(S * 1.012, S * 1.012, S * 1.012);
@@ -2616,15 +2610,13 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         gx: x,
         gy: y,
         gz: z,
-        isUserPlaced: edits[key] === 'glowstone',
       });
-      glowLightsDirty = true;
-    } else if (hasAdjacentGlowstone(x, y, z)) {
-      glowLightsDirty = true;
     }
 
+    recomputeBlockLight();
     spawnPlacePop(x, y, z, owner, type, key);
     rebuildOwnerMesh(owner, type);
+    refreshAllBlockLightAttributes();
     saveVoxelEdits(edits);
     return true;
   };
@@ -2664,9 +2656,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
     if (existing.type === 'glowstone') {
       glowstoneCells.delete(key);
-      glowLightsDirty = true;
-    } else if (hasAdjacentGlowstone(x, y, z)) {
-      glowLightsDirty = true;
     }
 
     if (baseVoxels.has(key) || baseWaterSources.has(key)) {
@@ -2675,8 +2664,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       delete edits[key];
     }
 
+    recomputeBlockLight();
     spawnBreakDebris(x, y, z, existing.type);
     rebuildOwnerMesh(existing.owner, existing.type);
+    refreshAllBlockLightAttributes();
     if (hasAdjacentWater(x, y, z)) {
       rebuildWaterMesh();
     }
@@ -2732,12 +2723,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
           gx: voxel.gx,
           gy: voxel.gy,
           gz: voxel.gz,
-          isUserPlaced: false,
         });
       }
       dirtyBuckets.add(`${voxel.owner}:${voxel.type}`);
     }
-    glowLightsDirty = true;
+
+    recomputeBlockLight();
 
     for (const bucketKey of dirtyBuckets) {
       const sep = bucketKey.indexOf(':');
@@ -2746,6 +2737,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       const blockType = bucketKey.slice(sep + 1) as BlockType;
       rebuildOwnerMesh(owner, blockType);
     }
+    refreshAllBlockLightAttributes();
 
     waterSources.clear();
     waterCells.clear();
@@ -2909,21 +2901,9 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     cloudMat.color.lerp(targetCloudTint, alpha);
 
     glowstoneMat.emissiveIntensity += (p.glowIntensity - glowstoneMat.emissiveIntensity) * alpha;
+    uBlockLightStrength.value += (p.blockLightStrength - uBlockLightStrength.value) * alpha;
     starMat.opacity += (p.starOpacity - starMat.opacity) * alpha;
     stars.visible = starMat.opacity > 0.02;
-
-    if (glowLightsDirty || (glowPoolSaturated && camPos.distanceToSquared(lastGlowAssignCamPos) > 2.25)) {
-      assignGlowstoneLights(camPos);
-    }
-    currentGlowLightIntensity += (p.glowLightIntensity - currentGlowLightIntensity) * alpha;
-    for (let i = 0; i < GLOW_POOL_SIZE; i++) {
-      if (i < activeGlowLightCount) {
-        const flicker = reducedMotion ? 1.0 : 1.0 + Math.sin(elapsed * 2.8 + i * 1.9) * 0.03;
-        glowLights[i].intensity = currentGlowLightIntensity * flicker;
-      } else {
-        glowLights[i].intensity = 0;
-      }
-    }
 
     buildingSigns.update(mode, dt, reducedMotion);
     phoenixMob.update(elapsed, dt, reducedMotion);
@@ -3044,13 +3024,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     buildingSigns.dispose();
     phoenixMob.dispose();
     for (const inst of ownerMeshes.values()) {
+      inst.geometry.dispose();
       inst.dispose();
     }
     ownerMeshes.clear();
     glowstoneCells.clear();
-    for (let i = 0; i < glowLights.length; i++) {
-      glowLights[i].dispose();
-    }
+    airLightMap.clear();
     waterGeo.dispose();
     splashInst.dispose();
     cloudInst.dispose();

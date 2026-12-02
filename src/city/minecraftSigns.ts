@@ -10,6 +10,13 @@ export interface BuildingSignTransform {
   sin: number;
 }
 
+export interface BuildingSignAnchorOverride {
+  lx: number;
+  ly: number;
+  lz: number;
+  localYaw: number;
+}
+
 export interface MinecraftSignsHandle {
   group: THREE.Group;
   update: (mode: 'day' | 'dusk' | 'night', dt: number, reducedMotion: boolean) => void;
@@ -19,10 +26,6 @@ export interface MinecraftSignsHandle {
 interface SignSpec {
   id: BuildingId;
   label: string;
-  boardColor: string;
-  borderColor: string;
-  textColor: string;
-  frameHex: number;
   widthVoxels: number;
   lx: number;
   ly: number;
@@ -30,27 +33,31 @@ interface SignSpec {
   seed: number;
 }
 
-const SIGN_HEIGHT_VOXELS = 1.35;
-const SIGN_DEPTH_VOXELS = 0.28;
+const SIGN_HEIGHT_VOXELS = 1.75;
+const SIGN_DEPTH_VOXELS = 0.30;
 const GRID_HEIGHT = 40;
 const GLYPH_HEIGHT = 7;
-const SHADOW_COLOR = '#0b0c10';
+
+const OAK_PLANK_BANDS: readonly number[] = [7, 6, 7, 7, 6, 7];
+const OAK_PLANK_COLORS: readonly string[] = ['#b9925a', '#ad8750', '#c49e64', '#a07b47'];
+const OAK_SEAM_COLOR = '#7d5d33';
+const OAK_BEVEL_HIGHLIGHT = '#d4b17b';
+const OAK_BEVEL_SHADOW = '#6b4e29';
+const OAK_POST_COLOR = '#8d6a3b';
+const OAK_INK_COLOR = '#1f150c';
+const OAK_TEXT_HIGHLIGHT = '#d4b37f';
 
 const MOOD_EMISSIVE: Record<'day' | 'dusk' | 'night', number> = {
-  day: 0.35,
-  dusk: 0.72,
-  night: 0.95,
+  day: 0.12,
+  dusk: 0.38,
+  night: 0.58,
 };
 
 const SIGN_SPECS: readonly SignSpec[] = [
   {
     id: 'townhall',
     label: 'PHOENIX HQ',
-    boardColor: '#141824',
-    borderColor: '#e8b84b',
-    textColor: '#fff2c6',
-    frameHex: 0x1e2230,
-    widthVoxels: 5.2,
+    widthVoxels: 6.8,
     lx: 0,
     ly: 5.85,
     lz: 6.72,
@@ -59,11 +66,7 @@ const SIGN_SPECS: readonly SignSpec[] = [
   {
     id: 'gym',
     label: 'PHOENIX GYM',
-    boardColor: '#111827',
-    borderColor: '#38bdf8',
-    textColor: '#e0f2fe',
-    frameHex: 0x1a2232,
-    widthVoxels: 5.2,
+    widthVoxels: 6.8,
     lx: 0,
     ly: 5.95,
     lz: 5.72,
@@ -72,11 +75,7 @@ const SIGN_SPECS: readonly SignSpec[] = [
   {
     id: 'masjid',
     label: 'MASJID',
-    boardColor: '#0f201a',
-    borderColor: '#d4af37',
-    textColor: '#fef3c7',
-    frameHex: 0x172b24,
-    widthVoxels: 3.8,
+    widthVoxels: 5.0,
     lx: 0,
     ly: 5.85,
     lz: 6.72,
@@ -85,11 +84,7 @@ const SIGN_SPECS: readonly SignSpec[] = [
   {
     id: 'restaurant',
     label: 'ESF',
-    boardColor: '#1f110d',
-    borderColor: '#f97316',
-    textColor: '#ffedd5',
-    frameHex: 0x2b1a14,
-    widthVoxels: 3.8,
+    widthVoxels: 5.0,
     lx: 0,
     ly: 4.6,
     lz: 6.72,
@@ -98,11 +93,7 @@ const SIGN_SPECS: readonly SignSpec[] = [
   {
     id: 'dojo',
     label: 'PHOENIX DOJO',
-    boardColor: '#1c0e14',
-    borderColor: '#ef4444',
-    textColor: '#fee2e2',
-    frameHex: 0x28151d,
-    widthVoxels: 5.2,
+    widthVoxels: 6.8,
     lx: 0,
     ly: 4.7,
     lz: 7.72,
@@ -110,7 +101,7 @@ const SIGN_SPECS: readonly SignSpec[] = [
   },
 ];
 
-// Authentic 5x7 (3x7 for narrow I/1) Mojangles-inspired pixel bitmap glyphs.
+// Authentic 5x7 (3x7 for narrow I/1) Mojangles pixel bitmap glyphs.
 const PIXEL_FONT: Record<string, readonly string[]> = {
   A: ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
   B: ['####.', '#...#', '#...#', '####.', '#...#', '#...#', '####.'],
@@ -218,7 +209,96 @@ function drawPixelTextPass(
   }
 }
 
-function createFrameTexture(): THREE.CanvasTexture {
+function paintOakPlankSurface(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  plankBands: readonly number[],
+  seed: number
+): void {
+  const rng = mulberry32(seed);
+  const colorOffset = seed % OAK_PLANK_COLORS.length;
+
+  let currentY = 0;
+  for (let bandIdx = 0; bandIdx < plankBands.length; bandIdx++) {
+    const bandH = plankBands[bandIdx];
+    const bandColor = OAK_PLANK_COLORS[(bandIdx + colorOffset) % OAK_PLANK_COLORS.length];
+
+    ctx.fillStyle = bandColor;
+    ctx.fillRect(0, currentY, width, bandH);
+
+    // Subtle warm top highlight strip inside each plank below the seam
+    if (bandIdx > 0) {
+      ctx.fillStyle = OAK_SEAM_COLOR;
+      ctx.fillRect(0, currentY, width, 1);
+      if (bandH > 2) {
+        ctx.fillStyle = 'rgba(255, 232, 188, 0.14)';
+        ctx.fillRect(0, currentY + 1, width, 1);
+      }
+    }
+
+    // Staggered vertical plank joint
+    if (width >= 24) {
+      const jointX = Math.floor(((bandIdx * 37 + seed) % (width - 16)) + 8);
+      ctx.fillStyle = OAK_SEAM_COLOR;
+      ctx.fillRect(jointX, currentY, 1, bandH);
+    }
+
+    // Subtle deterministic horizontal oak pixel grain
+    for (let y = currentY + (bandIdx > 0 ? 1 : 0); y < currentY + bandH; y++) {
+      for (let x = 0; x < width; x++) {
+        const n = rng();
+        if (n < 0.065) {
+          ctx.fillStyle = 'rgba(107, 78, 41, 0.28)';
+          const streakLen = x + 1 < width && rng() < 0.45 ? 2 : 1;
+          ctx.fillRect(x, y, streakLen, 1);
+          if (streakLen === 2) x++;
+        } else if (n > 0.945) {
+          ctx.fillStyle = 'rgba(232, 200, 146, 0.22)';
+          ctx.fillRect(x, y, 1, 1);
+        }
+      }
+    }
+
+    currentY += bandH;
+  }
+
+  // 1px warm bevel highlight on top/left and dark oak shadow edge on bottom/right
+  ctx.fillStyle = OAK_BEVEL_HIGHLIGHT;
+  ctx.fillRect(0, 0, width, 1);
+  ctx.fillRect(0, 0, 1, height - 1);
+
+  ctx.fillStyle = OAK_BEVEL_SHADOW;
+  ctx.fillRect(0, height - 1, width, 1);
+  ctx.fillRect(width - 1, 1, 1, height - 1);
+}
+
+function createNearestCanvasTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createOakSideTexture(): THREE.CanvasTexture {
+  const size = 24;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.imageSmoothingEnabled = false;
+    paintOakPlankSurface(ctx, size, size, [6, 6, 6, 6], 88421);
+  }
+  return createNearestCanvasTexture(canvas);
+}
+
+function createOakPostTexture(): THREE.CanvasTexture {
   const size = 16;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -226,34 +306,35 @@ function createFrameTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.imageSmoothingEnabled = false;
-    const rng = mulberry32(88421);
-    ctx.fillStyle = '#d4d4d8';
+    const rng = mulberry32(49103);
+    ctx.fillStyle = OAK_POST_COLOR;
     ctx.fillRect(0, 0, size, size);
-    for (let y = 0; y < size; y++) {
-      const rowShade = y % 4 === 0 ? 'rgba(0,0,0,0.22)' : 'rgba(255,255,255,0.04)';
-      ctx.fillStyle = rowShade;
-      ctx.fillRect(0, y, size, 1);
-      for (let x = 0; x < size; x++) {
+
+    for (let x = 0; x < size; x++) {
+      if (x % 4 === 0) {
+        ctx.fillStyle = 'rgba(107, 78, 41, 0.25)';
+        ctx.fillRect(x, 0, 1, size);
+      }
+      for (let y = 0; y < size; y++) {
         const n = rng();
-        if (n < 0.22) {
-          ctx.fillStyle = 'rgba(0,0,0,0.16)';
+        if (n < 0.14) {
+          ctx.fillStyle = 'rgba(107, 78, 41, 0.30)';
           ctx.fillRect(x, y, 1, 1);
-        } else if (n > 0.84) {
-          ctx.fillStyle = 'rgba(255,255,255,0.10)';
+        } else if (n > 0.88) {
+          ctx.fillStyle = 'rgba(196, 158, 100, 0.24)';
           ctx.fillRect(x, y, 1, 1);
         }
       }
     }
+
+    ctx.fillStyle = '#a07b47';
+    ctx.fillRect(0, 0, size, 1);
+    ctx.fillRect(0, 0, 1, size - 1);
+    ctx.fillStyle = OAK_BEVEL_SHADOW;
+    ctx.fillRect(0, size - 1, size, 1);
+    ctx.fillRect(size - 1, 1, 1, size - 1);
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.needsUpdate = true;
-  return tex;
+  return createNearestCanvasTexture(canvas);
 }
 
 function createSignFaceTexture(spec: SignSpec): THREE.CanvasTexture {
@@ -268,109 +349,30 @@ function createSignFaceTexture(spec: SignSpec): THREE.CanvasTexture {
 
   if (ctx) {
     ctx.imageSmoothingEnabled = false;
-    const rng = mulberry32(spec.seed);
 
-    // Base dark oak/obsidian plaque fill
-    ctx.fillStyle = spec.boardColor;
-    ctx.fillRect(0, 0, gridWidth, gridHeight);
+    paintOakPlankSurface(ctx, gridWidth, gridHeight, OAK_PLANK_BANDS, spec.seed);
 
-    // Classic Minecraft horizontal plank bands (8px rows) + pixel wood/stone grain
-    const plankHeight = 8;
-    for (let y = 0; y < gridHeight; y++) {
-      if (y % plankHeight === 0) {
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.34)';
-        ctx.fillRect(0, y, gridWidth, 1);
-      } else if (y % plankHeight === 1) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-        ctx.fillRect(0, y, gridWidth, 1);
-      }
-      for (let x = 0; x < gridWidth; x++) {
-        const r = rng();
-        if (r < 0.14) {
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.20)';
-          ctx.fillRect(x, y, 1, 1);
-        } else if (r > 0.91) {
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-          ctx.fillRect(x, y, 1, 1);
-        }
-      }
-    }
-
-    // Staggered vertical plank joints
-    const numPlanks = Math.ceil(gridHeight / plankHeight);
-    for (let row = 0; row < numPlanks; row++) {
-      const jointX = Math.floor(((row * 37 + spec.seed) % (gridWidth - 24)) + 12);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.24)';
-      ctx.fillRect(jointX, row * plankHeight, 1, plankHeight);
-    }
-
-    // Crisp 1px pixel bevel on the outer edge
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
-    ctx.fillRect(0, 0, gridWidth, 1);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-    ctx.fillRect(0, gridHeight - 1, gridWidth, 1);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    ctx.fillRect(0, 0, 1, gridHeight);
-    ctx.fillRect(gridWidth - 1, 0, 1, gridHeight);
-
-    // Crisp 1px pixel border at inset 1 + 1px dark inner recessed edge at inset 2
-    ctx.fillStyle = spec.borderColor;
-    ctx.fillRect(1, 1, gridWidth - 2, 1);
-    ctx.fillRect(1, gridHeight - 2, gridWidth - 2, 1);
-    ctx.fillRect(1, 1, 1, gridHeight - 2);
-    ctx.fillRect(gridWidth - 2, 1, 1, gridHeight - 2);
-
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
-    ctx.fillRect(2, 2, gridWidth - 4, 1);
-    ctx.fillRect(2, gridHeight - 3, gridWidth - 4, 1);
-    ctx.fillRect(2, 2, 1, gridHeight - 4);
-    ctx.fillRect(gridWidth - 3, 2, 1, gridHeight - 4);
-
-    // 4 crisp 2x2 pixel corner rivets with highlight dot
-    const rivetCoords: readonly [number, number][] = [
-      [4, 4],
-      [gridWidth - 6, 4],
-      [4, gridHeight - 6],
-      [gridWidth - 6, gridHeight - 6],
-    ];
-    for (const [rx, ry] of rivetCoords) {
-      ctx.fillStyle = SHADOW_COLOR;
-      ctx.fillRect(rx + 1, ry + 1, 2, 2);
-      ctx.fillStyle = spec.borderColor;
-      ctx.fillRect(rx, ry, 2, 2);
-      ctx.fillStyle = spec.textColor;
-      ctx.fillRect(rx, ry, 1, 1);
-    }
-
-    // Choose largest integer pixel scale with generous margin inside the border + rivets
+    // Choose largest integer pixel scale with clean margin inside the oak bevel
     const rawTextWidth = measurePixelTextWidth(spec.label);
-    const maxW = gridWidth - 14;
-    const maxH = gridHeight - 12;
+    const maxW = gridWidth - 12;
+    const maxH = gridHeight - 10;
     let scale = 1;
-    for (let s = 3; s >= 1; s--) {
-      if (rawTextWidth * s + s <= maxW && GLYPH_HEIGHT * s + s <= maxH) {
+    for (let s = 4; s >= 1; s--) {
+      if (rawTextWidth * s + 1 <= maxW && GLYPH_HEIGHT * s + 1 <= maxH) {
         scale = s;
         break;
       }
     }
 
-    const textX = Math.floor((gridWidth - (rawTextWidth * scale + scale)) / 2);
-    const textY = Math.floor((gridHeight - (GLYPH_HEIGHT * scale + scale)) / 2);
+    const textX = Math.floor((gridWidth - (rawTextWidth * scale + 1)) / 2);
+    const textY = Math.floor((gridHeight - (GLYPH_HEIGHT * scale + 1)) / 2);
 
-    // Classic Minecraft 1px-grid dark drop shadow (x + scale, y + scale) then crisp foreground
-    drawPixelTextPass(ctx, spec.label, textX + scale, textY + scale, scale, SHADOW_COLOR);
-    drawPixelTextPass(ctx, spec.label, textX, textY, scale, spec.textColor);
+    // Subtle crisp 1px warm engraved highlight edge, then classic dark Minecraft oak ink
+    drawPixelTextPass(ctx, spec.label, textX + 1, textY + 1, scale, OAK_TEXT_HIGHLIGHT);
+    drawPixelTextPass(ctx, spec.label, textX, textY, scale, OAK_INK_COLOR);
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.generateMipmaps = false;
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.needsUpdate = true;
-  return tex;
+  return createNearestCanvasTexture(canvas);
 }
 
 const noopRaycast = (): void => {};
@@ -378,7 +380,7 @@ const noopRaycast = (): void => {};
 export function createMinecraftBuildingSigns(
   transforms: Record<BuildingId, BuildingSignTransform>,
   voxelSize: number,
-  anchors?: Partial<Record<BuildingId, { lx: number; ly: number; lz: number; localYaw: number }>>
+  anchors?: Partial<Record<BuildingId, BuildingSignAnchorOverride>>
 ): MinecraftSignsHandle {
   const S = voxelSize;
   const group = new THREE.Group();
@@ -388,16 +390,32 @@ export function createMinecraftBuildingSigns(
   const materials: THREE.Material[] = [];
   const textures: THREE.CanvasTexture[] = [];
   const frontMaterials: THREE.MeshLambertMaterial[] = [];
+  const sideMaterials: THREE.MeshLambertMaterial[] = [];
 
-  const sharedFrameTex = createFrameTexture();
-  textures.push(sharedFrameTex);
+  const sharedOakSideTex = createOakSideTexture();
+  const sharedOakPostTex = createOakPostTexture();
+  textures.push(sharedOakSideTex, sharedOakPostTex);
 
-  const bracketGeo = new THREE.BoxGeometry(0.26 * S, 0.24 * S, 0.24 * S);
+  const postMat = new THREE.MeshLambertMaterial({
+    map: sharedOakPostTex,
+  });
+  materials.push(postMat);
+
+  const bracketGeo = new THREE.BoxGeometry(0.30 * S, 0.34 * S, 0.34 * S);
   geometries.push(bracketGeo);
 
   const boardHeight = SIGN_HEIGHT_VOXELS * S;
   const boardDepth = SIGN_DEPTH_VOXELS * S;
   let currentEmissive = MOOD_EMISSIVE.day;
+
+  const sideMat = new THREE.MeshLambertMaterial({
+    map: sharedOakSideTex,
+    emissiveMap: sharedOakSideTex,
+    emissive: new THREE.Color(0xffe4b5),
+    emissiveIntensity: currentEmissive * 0.75,
+  });
+  materials.push(sideMat);
+  sideMaterials.push(sideMat);
 
   for (const spec of SIGN_SPECS) {
     const t = transforms[spec.id];
@@ -429,37 +447,31 @@ export function createMinecraftBuildingSigns(
     const frontMat = new THREE.MeshLambertMaterial({
       map: faceTex,
       emissiveMap: faceTex,
-      emissive: new THREE.Color(0xffffff),
+      emissive: new THREE.Color(0xffe4b5),
       emissiveIntensity: currentEmissive,
     });
     materials.push(frontMat);
     frontMaterials.push(frontMat);
 
-    const frameMat = new THREE.MeshLambertMaterial({
-      color: spec.frameHex,
-      map: sharedFrameTex,
-    });
-    materials.push(frameMat);
-
     const boardMesh = new THREE.Mesh(boardGeo, [
-      frameMat,
-      frameMat,
-      frameMat,
-      frameMat,
+      sideMat,
+      sideMat,
+      sideMat,
+      sideMat,
       frontMat,
-      frameMat,
+      sideMat,
     ]);
     boardMesh.castShadow = true;
     boardMesh.receiveShadow = true;
     boardMesh.raycast = noopRaycast;
     signGroup.add(boardMesh);
 
-    // Two top mounting bracket/post blocks bridging the plaque back into the facade
-    const bracketX = boardWidth * 0.3;
-    const bracketY = 0.22 * S;
-    const bracketZ = -0.16 * S;
+    // Two blocky oak-wood mounting posts/brackets bridging into the building facade
+    const bracketX = boardWidth * 0.28;
+    const bracketY = 0.14 * S;
+    const bracketZ = -0.22 * S;
     for (const dir of [-1, 1]) {
-      const bracket = new THREE.Mesh(bracketGeo, frameMat);
+      const bracket = new THREE.Mesh(bracketGeo, postMat);
       bracket.position.set(dir * bracketX, bracketY, bracketZ);
       bracket.castShadow = true;
       bracket.receiveShadow = true;
@@ -480,6 +492,9 @@ export function createMinecraftBuildingSigns(
     currentEmissive += (target - currentEmissive) * alpha;
     for (let i = 0; i < frontMaterials.length; i++) {
       frontMaterials[i].emissiveIntensity = currentEmissive;
+    }
+    for (let i = 0; i < sideMaterials.length; i++) {
+      sideMaterials[i].emissiveIntensity = currentEmissive * 0.75;
     }
   };
 
