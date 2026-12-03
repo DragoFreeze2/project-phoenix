@@ -66,8 +66,9 @@ function createPixelTexture(
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.NearestFilter;
-  tex.generateMipmaps = false;
+  tex.minFilter = THREE.NearestMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   if (repeat) {
     tex.wrapS = THREE.RepeatWrapping;
@@ -501,8 +502,9 @@ export function createMinecraftTextures(): MinecraftTextures {
 
   const applyTextureSettings = (tex: THREE.CanvasTexture, isWater: boolean) => {
     tex.magFilter = THREE.NearestFilter;
-    tex.minFilter = THREE.NearestFilter;
-    tex.generateMipmaps = false;
+    tex.minFilter = THREE.NearestMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = 8;
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = isWater ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
     tex.wrapT = isWater ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;

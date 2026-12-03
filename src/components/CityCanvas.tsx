@@ -424,7 +424,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     }
 
     const isMinecraft = visualMode === 'minecraft';
-    const dprCap = (narrow: boolean) => Math.min(window.devicePixelRatio || 1, narrow ? 1.5 : 2);
+    const dprCap = (narrow: boolean) => Math.min(window.devicePixelRatio || 1, narrow ? 2.5 : 2);
     renderer.setPixelRatio(dprCap(isNarrow0));
     renderer.setSize(width0, height0);
     renderer.shadowMap.enabled = true;

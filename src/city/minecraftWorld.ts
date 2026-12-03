@@ -902,10 +902,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const sunLight = new THREE.DirectionalLight(initPalette.sunColorHex, initPalette.sunIntensity);
   sunLight.position.set(...initPalette.sunPos);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 4;
-  sunLight.shadow.camera.far = 100;
-  const shadowExtent = 24;
+  sunLight.shadow.camera.far = 110;
+  const shadowExtent = 30;
   sunLight.shadow.camera.left = -shadowExtent;
   sunLight.shadow.camera.right = shadowExtent;
   sunLight.shadow.camera.top = shadowExtent;
