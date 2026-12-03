@@ -108,6 +108,15 @@ const SIGN_SPECS: readonly SignSpec[] = [
     lz: 10.72,
     seed: 6606,
   },
+  {
+    id: 'neural',
+    label: 'AI LAB',
+    widthVoxels: 5.0,
+    lx: 0,
+    ly: 6.25,
+    lz: 10.72,
+    seed: 7707,
+  },
 ];
 
 // Authentic 5x7 (3x7 for narrow I/1) Mojangles pixel bitmap glyphs.

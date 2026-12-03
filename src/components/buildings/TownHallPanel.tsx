@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  BrainCircuit,
   Check,
   ChevronDown,
   ChevronRight,
@@ -28,7 +29,7 @@ import {
   formatTodayHeading,
 } from '../townhall/townHallTimers';
 
-type DistrictBuildingId = 'masjid' | 'gym' | 'dojo' | 'restaurant' | 'university';
+type DistrictBuildingId = 'masjid' | 'gym' | 'dojo' | 'restaurant' | 'university' | 'neural';
 
 interface TownHallPanelProps {
   onClose?: () => void;
@@ -248,6 +249,10 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
     const uniPending = state.university.deadlines.filter((d) => !d.completed).length;
     const uniClasses = state.university.timetable.length;
 
+    // Neural Lab
+    const neuralCompletedSteps = Math.min(8, new Set(state.neural.completedStepIds).size);
+    const neuralEpochs = Math.max(0, state.neural.epochsTrained);
+
     return {
       bestStreak,
       activityDays,
@@ -268,6 +273,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       mapsRating,
       uniPending,
       uniClasses,
+      neuralCompletedSteps,
+      neuralEpochs,
     };
   }, [state, todayKey]);
 
@@ -332,6 +339,16 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       badgeBg: 'rgba(212, 168, 75, 0.14)',
       badgeBorder: 'rgba(212, 168, 75, 0.28)',
       icon: <GraduationCap size={18} aria-hidden="true" />,
+    },
+    {
+      id: 'neural',
+      name: 'AI Lab',
+      summary: `${report.neuralCompletedSteps}/8 XOR steps · ${report.neuralEpochs} ${report.neuralEpochs === 1 ? 'epoch' : 'epochs'}`,
+      ratio: buildingVitality.neural ?? 0,
+      accentColor: '#3b82f6',
+      badgeBg: 'rgba(59, 130, 246, 0.14)',
+      badgeBorder: 'rgba(59, 130, 246, 0.28)',
+      icon: <BrainCircuit size={18} aria-hidden="true" />,
     },
   ];
 
@@ -941,7 +958,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             </div>
           </section>
 
-          {/* 3. Elevated 5 Districts Cards */}
+          {/* 3. Elevated 6 Districts Cards */}
           <section
             aria-label="City Districts"
             style={{

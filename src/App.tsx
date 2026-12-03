@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  BrainCircuit,
   Building2,
   Dumbbell,
   Flame,
@@ -25,6 +26,7 @@ import { HOTBAR_BLOCKS, type EditableBlockType } from './city/minecraftWorld';
 import { DojoPanel } from './components/buildings/DojoPanel';
 import { GymPanel } from './components/buildings/GymPanel';
 import { MasjidPanel } from './components/buildings/MasjidPanel';
+import { NeuralLabPanel } from './components/buildings/NeuralLabPanel';
 import { RestaurantPanel } from './components/buildings/RestaurantPanel';
 import { TownHallPanel } from './components/buildings/TownHallPanel';
 import { UniversityPanel } from './components/buildings/UniversityPanel';
@@ -36,7 +38,7 @@ import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } 
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
 import { usePhoenix } from './store/phoenixContext';
-import type { BuildingId, TimeOfDayMode, UniversityState } from './types/phoenix';
+import type { BuildingId, NeuralLabState, TimeOfDayMode, UniversityState } from './types/phoenix';
 import { extractFirstUrl, sanitizeHttpUrl } from './utils/safety';
 
 type ExtendedCityCanvasProps = React.ComponentProps<typeof CityCanvas> & {
@@ -114,6 +116,14 @@ const BUILDINGS: BuildingMeta[] = [
     subtitle: 'CS & AI · Schedule, Grades & AI SecOps',
     icon: GraduationCap,
     color: '#d4a84b',
+  },
+  {
+    id: 'neural',
+    shortName: 'AI',
+    fullName: 'Neural Lab',
+    subtitle: 'XOR Neural Nets · Live Code, RAM & Math',
+    icon: BrainCircuit,
+    color: '#3b82f6',
   },
 ];
 
@@ -343,6 +353,7 @@ const PhoenixAppShell: React.FC = () => {
   const stepsToday = state.dailySteps[todayKey] ?? 0;
   const openRestTasks = state.restaurantTasks.filter((t) => !t.done).length;
   const uniPendingDeadlines = state.university.deadlines.filter((d) => !d.completed).length;
+  const neuralCompletedSteps = Math.min(8, new Set(state.neural.completedStepIds).size);
 
   const markers: BuildingMarkerInfo[] = useMemo(
     () => [
@@ -394,6 +405,15 @@ const PhoenixAppShell: React.FC = () => {
             : `${state.university.currentYear} · S${state.university.currentSemester}`,
         color: 'var(--accent-university)',
       },
+      {
+        id: 'neural',
+        name: 'AI Lab',
+        meta:
+          state.neural.epochsTrained > 0
+            ? `${neuralCompletedSteps}/8 · ${state.neural.epochsTrained} ep`
+            : `${neuralCompletedSteps}/8 steps`,
+        color: 'var(--accent-neural)',
+      },
     ],
     [
       keptPromises,
@@ -406,6 +426,8 @@ const PhoenixAppShell: React.FC = () => {
       state.university.currentYear,
       state.university.currentSemester,
       uniPendingDeadlines,
+      neuralCompletedSteps,
+      state.neural.epochsTrained,
     ]
   );
 
@@ -764,7 +786,7 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Zero-Overflow 6-Column Bottom City Dock */}
+      {/* Zero-Overflow 7-Column Bottom City Dock */}
       {!activeFpsMode && (
         <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
           <div
@@ -940,6 +962,28 @@ const PhoenixAppShell: React.FC = () => {
                   ...prev,
                   university:
                     typeof updater === 'function' ? updater(prev.university) : updater,
+                }))
+              }
+            />
+          </>
+        ) : activeMeta?.id === 'neural' ? (
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <NeuralLabPanel
+              neural={state.neural}
+              onUpdateNeural={(updater: NeuralLabState | ((prev: NeuralLabState) => NeuralLabState)) =>
+                updateState((prev) => ({
+                  ...prev,
+                  neural:
+                    typeof updater === 'function' ? updater(prev.neural) : updater,
                 }))
               }
             />

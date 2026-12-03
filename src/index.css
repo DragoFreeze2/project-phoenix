@@ -39,6 +39,7 @@
   --accent-datacenter: #4ec9a3;
   --accent-dojo: #e8646e;
   --accent-university: #d4a84b;
+  --accent-neural: #3b82f6;
 
   /* Semantic Status Palette */
   --semantic-ok: #5bc286;
@@ -209,6 +210,14 @@
   --b-accent-soft: rgba(212, 168, 75, 0.14);
   --b-accent-border: rgba(212, 168, 75, 0.38);
   --b-accent-text: #ecd084;
+}
+
+[data-building='neural'] {
+  --b-accent: #3b82f6;
+  --b-accent-hover: #60a5fa;
+  --b-accent-soft: rgba(59, 130, 246, 0.14);
+  --b-accent-border: rgba(59, 130, 246, 0.38);
+  --b-accent-text: #93c5fd;
 }
 
 /* ==========================================================================
@@ -686,7 +695,7 @@ button {
 }
 
 /* ==========================================================================
-   Zero-Overflow 6-Column Bottom City Dock
+   Zero-Overflow 7-Column Bottom City Dock
    ========================================================================== */
 
 .bottom-dock-wrap {
@@ -705,7 +714,7 @@ button {
 .bottom-dock {
   pointer-events: auto;
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   width: 100%;
   max-width: 100%;
   gap: 2px;
@@ -804,7 +813,7 @@ button {
 
 @media (min-width: 640px) {
   .bottom-dock {
-    width: min(504px, calc(100vw - 32px));
+    width: min(520px, calc(100vw - 32px));
     gap: var(--sp-1);
     padding: 5px;
   }
@@ -828,7 +837,7 @@ button {
   }
 
   .bottom-dock {
-    width: min(460px, calc(100vw - 32px));
+    width: min(520px, calc(100vw - 32px));
   }
 
   .bottom-dock-wrap.sheet-open {
@@ -838,7 +847,7 @@ button {
 
 @media (min-width: 1120px) {
   .bottom-dock {
-    width: min(490px, calc(100vw - 32px));
+    width: min(540px, calc(100vw - 32px));
   }
 }
 
@@ -6901,6 +6910,10 @@ button.hud-flame-pill:active {
 
 .prog-b-icon.university {
   color: var(--accent-university);
+}
+
+.prog-b-icon.neural {
+  color: var(--accent-neural);
 }
 
 .prog-b-name {

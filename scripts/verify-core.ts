@@ -58,9 +58,16 @@ import {
   getModulesForTerm,
   getUkhGradeBand,
 } from '../src/data/universityData.ts';
+import {
+  XOR_CURRICULUM_STEPS,
+  computeXorDecisionGrid,
+  createXorNetwork,
+  forwardXor,
+  trainXorEpochs,
+} from '../src/data/neuralLabData.ts';
 
 async function runChecks() {
-  const TOTAL_GROUPS = 9;
+  const TOTAL_GROUPS = 10;
   let passedGroups = 0;
 
   // 1. Erbil prayer schedule offsets + Qibla + Asia/Baghdad timezone formatting + all 4 solar phases
@@ -260,17 +267,17 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 6 buildings)
+  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 7 buildings)
   {
     const today = getTodayKey();
     const init = createInitialState();
-    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo', 'university']);
+    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo', 'university', 'neural']);
     assert.equal(init.promises.length, 0, 'Clean-slate state must have 0 dummy promises');
     assert.equal(init.habits.length, 0, 'Clean-slate state must have 0 dummy habits');
     // Skills are structural (the 10-skill curriculum), seeded with zero logged progress.
     assert.equal(init.skills.length, 10, 'Initial state must seed the 10-skill curriculum');
     assert.ok(init.skills.some((s) => s.id === 'sk-voice'), 'Seeded skills must include sk-voice (ESF voice log target)');
-    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 6 active buildings');
+    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 7 active buildings');
     assert.ok(init.skills.every((s) => s.loggedMinutes === 0), 'Seeded skills must start with 0 logged minutes');
     assert.equal(init.workouts.length, 0, 'Clean-slate state must have 0 dummy workouts');
     assert.equal(init.gymPlans.length, 0, 'Clean-slate state must have 0 dummy gym plans');
@@ -302,6 +309,10 @@ async function runChecks() {
     assert.equal(Object.keys(init.university.moduleRecords).length, 0, 'Clean-slate university moduleRecords must be empty');
     assert.equal(init.university.completedResourceIds.length, 0, 'Clean-slate university completedResourceIds must be empty');
     assert.equal(Object.keys(init.university.projectStatuses).length, 0, 'Clean-slate university projectStatuses must be empty');
+    assert.equal(init.neural.currentStepIndex, 0, 'Neural Lab must start at step 0');
+    assert.equal(init.neural.completedStepIds.length, 0, 'Clean-slate neural completedStepIds must be empty');
+    assert.equal(Object.keys(init.neural.typedByStep).length, 0, 'Clean-slate neural typedByStep must be empty');
+    assert.equal(init.neural.epochsTrained, 0, 'Clean-slate neural epochsTrained must be 0');
 
     passedGroups += 1;
   }
@@ -343,6 +354,9 @@ async function runChecks() {
       );
       assert.equal(mergedRes.state.university.currentYear, 'UG-1', 'Backup without university must safely hydrate defaults');
       assert.equal(mergedRes.state.university.timetable.length, 8, 'Backup without timetable at UG-1 S1 must hydrate 8 G2 slots');
+      assert.equal(mergedRes.state.neural.currentStepIndex, 0, 'Backup without neural must safely hydrate defaults');
+      assert.equal(mergedRes.state.neural.completedStepIds.length, 0, 'Backup without neural must hydrate empty completedStepIds');
+      assert.equal(mergedRes.state.neural.epochsTrained, 0, 'Backup without neural must hydrate 0 epochsTrained');
     }
 
     const emptyUg1S1Backup = parseAndMergeBackup(
@@ -369,8 +383,8 @@ async function runChecks() {
 
     assert.deepEqual(
       Object.keys(baseMetrics.buildingVitality).sort(),
-      ['dojo', 'gym', 'masjid', 'restaurant', 'townhall', 'university'],
-      'buildingVitality must contain exactly the 6 active buildings'
+      ['dojo', 'gym', 'masjid', 'neural', 'restaurant', 'townhall', 'university'],
+      'buildingVitality must contain exactly the 7 active buildings'
     );
 
     const thActiveState = {
@@ -700,6 +714,74 @@ async function runChecks() {
     const uniMetrics = computePhoenixMetrics(uniActive, today);
     assert.ok(uniMetrics.buildingVitality.university > 0.4, 'Active university progress must raise university vitality');
     assert.ok(uniMetrics.phoenixScore > 0, 'Active university progress must raise phoenixScore');
+
+    passedGroups += 1;
+  }
+
+  // 10. Neural Lab: Real 2->4->1 XOR Network Backprop Convergence, Decision Grid, 8-Step Curriculum & Vitality
+  {
+    assert.equal(XOR_CURRICULUM_STEPS.length, 8, 'XOR curriculum must contain all 8 interactive steps');
+    const stepIds = new Set(XOR_CURRICULUM_STEPS.map((s) => s.id));
+    assert.equal(stepIds.size, 8, 'All 8 XOR curriculum step IDs must be unique');
+    for (let i = 0; i < XOR_CURRICULUM_STEPS.length; i += 1) {
+      const step = XOR_CURRICULUM_STEPS[i];
+      assert.equal(step.stepNumber, i + 1, `Step ${i} must have sequential stepNumber ${i + 1}`);
+      assert.ok(step.targetCode.trim().length > 0, `Step ${step.id} must have targetCode`);
+      assert.ok(step.ramBlocks.length > 0, `Step ${step.id} must define at least 1 RAM block`);
+    }
+
+    const initialNet = createXorNetwork();
+    assert.equal(initialNet.epoch, 0, 'Initial XOR network must start at epoch 0');
+    assert.equal(initialNet.w1.length, 2, 'w1 must have 2 input rows');
+    assert.equal(initialNet.w1[0]?.length, 4, 'w1 must have 4 hidden columns');
+    assert.equal(initialNet.b1.length, 4, 'b1 must have 4 hidden biases');
+    assert.equal(initialNet.w2.length, 4, 'w2 must have 4 output weights');
+
+    const trained15 = trainXorEpochs(initialNet, 1000, 1.5);
+    assert.equal(initialNet.epoch, 0, 'trainXorEpochs must not mutate the input network');
+    assert.equal(trained15.epoch, 1000, 'Trained network epoch count must equal 1000');
+    assert.ok(trained15.loss < 0.02, `Expected XOR MSE loss < 0.02 after 1000 epochs at lr=1.5, got ${trained15.loss}`);
+    assert.ok(
+      trained15.lossHistory.length > 1 && trained15.lossHistory.length <= 80,
+      `lossHistory must be capped at 80 points, got ${trained15.lossHistory.length}`
+    );
+
+    const p00 = forwardXor(trained15, 0, 0);
+    const p01 = forwardXor(trained15, 0, 1);
+    const p10 = forwardXor(trained15, 1, 0);
+    const p11 = forwardXor(trained15, 1, 1);
+    assert.ok(p00.yHat < 0.2, `Expected XOR(0,0) < 0.2, got ${p00.yHat}`);
+    assert.ok(p01.yHat > 0.8, `Expected XOR(0,1) > 0.8, got ${p01.yHat}`);
+    assert.ok(p10.yHat > 0.8, `Expected XOR(1,0) > 0.8, got ${p10.yHat}`);
+    assert.ok(p11.yHat < 0.2, `Expected XOR(1,1) < 0.2, got ${p11.yHat}`);
+
+    const trained12 = trainXorEpochs(initialNet, 1000, 1.2);
+    assert.ok(trained12.loss < 0.005, `Expected XOR MSE loss < 0.005 after 1000 epochs at lr=1.2, got ${trained12.loss}`);
+
+    const grid = computeXorDecisionGrid(trained15, 14);
+    assert.equal(grid.length, 14, 'Decision grid must have 14 rows');
+    assert.ok(
+      grid.every((row) => row.length === 14 && row.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)),
+      'Every decision grid cell must be a finite probability in [0, 1]'
+    );
+
+    const base = createInitialState();
+    const today = getTodayKey();
+    const neuralActive = {
+      ...base,
+      neural: {
+        currentStepIndex: 4,
+        completedStepIds: XOR_CURRICULUM_STEPS.slice(0, 4).map((s) => s.id),
+        typedByStep: { [XOR_CURRICULUM_STEPS[0].id]: XOR_CURRICULUM_STEPS[0].targetCode },
+        epochsTrained: 500,
+      },
+    };
+    const neuralMetrics = computePhoenixMetrics(neuralActive, today);
+    assert.ok(
+      Math.abs(neuralMetrics.buildingVitality.neural - 0.65) < 1e-9,
+      `Expected neural vitality 0.65 (4/8*0.7 + 1*0.3), got ${neuralMetrics.buildingVitality.neural}`
+    );
+    assert.ok(neuralMetrics.phoenixScore > 0, 'Active neural lab progress must raise phoenixScore');
 
     passedGroups += 1;
   }

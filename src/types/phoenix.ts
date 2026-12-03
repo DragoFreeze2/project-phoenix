@@ -4,7 +4,8 @@ export type BuildingId =
   | 'restaurant'
   | 'masjid'
   | 'dojo'
-  | 'university';
+  | 'university'
+  | 'neural';
 
 export type TimeOfDayMode = 'auto' | 'day' | 'dusk' | 'night';
 
@@ -460,6 +461,15 @@ export interface UniversityState {
   projectStatuses: Record<string, UniProjectStatus>;
 }
 
+/* ---- Neural Lab: Interactive NumPy XOR Curriculum & Simulator ---- */
+
+export interface NeuralLabState {
+  currentStepIndex: number;
+  completedStepIds: string[];
+  typedByStep: Record<string, string>;
+  epochsTrained: number;
+}
+
 /* ---- AI Chat & Settings ---- */
 
 export interface ChatMessage {
@@ -536,6 +546,7 @@ export interface PhoenixState {
   dojoCompletedLessons: Record<string, string>; // lessonId -> YYYY-MM-DD
 
   university: UniversityState;
+  neural: NeuralLabState;
 
   chatHistory: ChatMessage[];
   settings: AppSettings;

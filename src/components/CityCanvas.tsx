@@ -1308,6 +1308,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       restaurant: 0,
       dojo: 0,
       university: 0,
+      neural: 0,
     };
 
     const tick = (now: number) => {
@@ -1607,6 +1608,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
                   dojo: { camOffset: [7.4, 5.4, -7.4], targetOffset: [0.6, 3.0, -0.6] },
                   restaurant: { camOffset: [-7.4, 4.8, -7.4], targetOffset: [-0.6, 2.6, -0.6] },
                   university: { camOffset: [0, 5.4, 11.2], targetOffset: [0, 3.2, 0] },
+                  neural: { camOffset: [11.2, 5.4, 0], targetOffset: [0, 3.2, 0] },
                 };
                 const mf = mcFocusMap[spec.id];
                 const targetVec = new THREE.Vector3(

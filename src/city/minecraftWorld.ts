@@ -172,6 +172,7 @@ const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   dojo: [-33, 0, 33],
   gym: [-33, 0, -33],
   university: [0, 0, -45],
+  neural: [-45, 0, 0],
 };
 
 const MC_GRID_STEPS: Record<BuildingId, number> = {
@@ -181,6 +182,7 @@ const MC_GRID_STEPS: Record<BuildingId, number> = {
   restaurant: 2,  // SE corner -> local (+X, +Z) faces NW toward Town Hall
   masjid: 3,      // NE corner -> local (+X, +Z) faces SW toward Town Hall
   university: 0,  // North axial crown -> faces +Z (South) straight toward Town Hall HQ
+  neural: 1,      // West axial landmark -> local +Z rotates to +X (East) straight toward Town Hall HQ
 };
 
 function getBuildingGridTransform(spec: BuildingPlacement): BuildingGridTransform {
@@ -987,12 +989,18 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Cardinal 5-block StoneBrick & Cobblestone Avenues from Town Hall E/W doors to W, E Fountains
+  // Cardinal 5-block StoneBrick & Cobblestone Avenue on East side (gx = 13..24)
   for (let t = 13; t <= 24; t++) {
     for (let w = -2; w <= 2; w++) {
       const mat = Math.abs(w) === 2 ? 'cobblestone' : 'stoneBrick';
-      islandBatch.set(mat, -t, -1, w);
       islandBatch.set(mat, t, -1, w);
+    }
+  }
+
+  // Wide West Royal Avenue: 7 blocks wide (gz = -3..3, gx = -34..-13 at gy = -1) connecting Town Hall HQ to Neural Lab
+  for (let gx = -34; gx <= -13; gx++) {
+    for (let gz = -3; gz <= 3; gz++) {
+      islandBatch.set(Math.abs(gz) === 3 ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
     }
   }
 
@@ -1003,10 +1011,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Fountain plaza aprons (7x7) for 4 symmetrical framing fountains (North slot now belongs to UKH University)
+  // Fountain plaza aprons (7x7) for 4 clean symmetrical framing fountains (clear of North & West avenues)
   const FOUNTAIN_CENTERS: ReadonlyArray<readonly [number, number]> = [
-    [-28, 0],
-    [28, 0],
+    [-18, -32],
+    [18, -32],
     [-12, 48],
     [12, 48],
   ];
@@ -1038,7 +1046,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Lantern posts framing the North Royal Avenue, W/E cardinal avenues & South Grand Promenade
+  // Lantern posts framing North & West Royal Avenues, East avenue & South Grand Promenade
   for (const [lx, lz] of [
     [-4, -17],
     [4, -17],
@@ -1046,8 +1054,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     [4, -23],
     [-4, -29],
     [4, -29],
-    [-18, -3],
-    [-18, 3],
+    [-17, -4],
+    [-17, 4],
+    [-23, -4],
+    [-23, 4],
+    [-29, -4],
+    [-29, 4],
     [18, -3],
     [18, 3],
     [-4, 16],
@@ -1087,7 +1099,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Framing Voxel Water Fountains (clear of all diagonal walkways, central avenue & building footprints)
+  // Framing Voxel Water Fountains (clear of all diagonal walkways, central avenues & building footprints)
   for (const [fx, fz] of FOUNTAIN_CENTERS) {
     addCardinalFountain(islandBatch, fx, fz);
   }
@@ -1096,8 +1108,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const oakSpots: [number, number][] = [
     [49, 10],
     [49, -10],
-    [-49, 10],
-    [-49, -10],
+    [-53, 15],
+    [-53, -15],
     [14, -49],
     [-14, -49],
     [20, -48],
@@ -1108,20 +1120,23 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     [-49, -22],
     [36, 12],
     [36, -12],
-    [-36, -12],
+    [-41, -17],
   ];
   const isBlockedByNorthAxis = (gx: number, gz: number): boolean =>
     (Math.abs(gx) <= 13 && gz <= -31 && gz >= -58) ||
     (Math.abs(gx) <= 5 && gz <= -11 && gz >= -35);
+  const isBlockedByWestAxis = (gx: number, gz: number): boolean =>
+    (gx <= -31 && gx >= -58 && Math.abs(gz) <= 13) ||
+    (gx <= -11 && gx >= -35 && Math.abs(gz) <= 5);
   for (const [tx, tz] of oakSpots) {
-    if (!isBlockedByNorthAxis(tx, tz)) {
+    if (!isBlockedByNorthAxis(tx, tz) && !isBlockedByWestAxis(tx, tz)) {
       addOakTree(islandBatch, tx, tz);
     }
   }
 
   // 4 Lush Cherry Blossom Trees framing the Dojo (SW: -33, +33)
   addCherryTree(islandBatch, -49, 22);
-  addCherryTree(islandBatch, -36, 12);
+  addCherryTree(islandBatch, -39, 17);
   addCherryTree(islandBatch, -24, 49);
   addCherryTree(islandBatch, -14, 36);
 
@@ -1358,7 +1373,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   stars.raycast = noopOrbRaycast;
   root.add(stars);
 
-  // ---- Build All 6 Landmarks & Unified Integer Voxel Grid ----
+  // ---- Build All 7 Landmarks & Unified Integer Voxel Grid ----
   const buildingGroups = {} as Record<BuildingId, THREE.Group>;
   const selectionRings = {} as Record<BuildingId, THREE.Mesh>;
   const buildingTransforms = {} as Record<BuildingId, BuildingGridTransform>;

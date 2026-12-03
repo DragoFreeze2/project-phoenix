@@ -425,6 +425,7 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     restaurant: [],
     dojo: [],
     university: [],
+    neural: [],
   };
   const selectionRings = {} as Record<BuildingId, THREE.MeshBasicMaterial>;
   const smokeSprites: SmokeSpriteItem[] = [];
@@ -2089,6 +2090,195 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     tagGroup(g, 'university');
     scene.add(g);
     groups.university = g;
+  }
+
+  // =========================================================================
+  // 7. NEURAL LAB — GLASS-AND-QUARTZ NEURAL OBSERVATORY (West Axial Landmark)
+  // =========================================================================
+  {
+    const place = getPlacement('neural');
+    const g = new THREE.Group();
+    addSelectionRing(g, 'neural', place.ringRadius);
+
+    const obsidianMat = mat(0x161b26, 0.42, 0.36);
+    const quartzMat = mat(0xeef2f7, 0.35, 0.14);
+    const steelRibMat = mat(0x94a3b8, 0.28, 0.82);
+    const observatoryGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x60a5fa,
+      roughness: 0.12,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.44,
+      emissive: new THREE.Color(0x1d4ed8),
+      emissiveIntensity: 0.32,
+    });
+    const neuralCoreMat = new THREE.MeshStandardMaterial({
+      color: 0xffe08a,
+      emissive: new THREE.Color(0xfbbf24),
+      emissiveIntensity: 1.5,
+      roughness: 0.18,
+      metalness: 0.16,
+    });
+    const neuralBlueGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x93c5fd,
+      emissive: new THREE.Color(0x3b82f6),
+      emissiveIntensity: 1.35,
+      roughness: 0.22,
+      metalness: 0.12,
+    });
+    windowMats.neural.push(neuralCoreMat, neuralBlueGlowMat);
+
+    // Stepped Octagonal Obsidian & Quartz Base (y = 0 .. 0.46)
+    const plinthLower = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 1.9, 0.24, 8), obsidianMat);
+    plinthLower.position.y = 0.12;
+    plinthLower.castShadow = true;
+    plinthLower.receiveShadow = true;
+    g.add(plinthLower);
+
+    const circuitRim = new THREE.Mesh(new THREE.CylinderGeometry(1.74, 1.74, 0.04, 8), neuralBlueGlowMat);
+    circuitRim.position.y = 0.25;
+    g.add(circuitRim);
+
+    const plinthUpper = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.72, 0.2, 8), quartzMat);
+    plinthUpper.position.y = 0.36;
+    plinthUpper.castShadow = true;
+    plinthUpper.receiveShadow = true;
+    g.add(plinthUpper);
+
+    // East-Facing (+Z local) Approach Steps
+    for (let st = 0; st < 3; st++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.42 - st * 0.08, 0.08, 0.22), quartzMat);
+      step.position.set(0, 0.04 + st * 0.08, 1.96 - st * 0.16);
+      step.receiveShadow = true;
+      g.add(step);
+    }
+
+    // Lower Octagonal Obsidian Drum + Quartz Cornice
+    const drumLower = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.46, 0.68, 8), obsidianMat);
+    drumLower.position.y = 0.8;
+    drumLower.castShadow = true;
+    drumLower.receiveShadow = true;
+    g.add(drumLower);
+
+    const drumCornice = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.44, 0.12, 8), quartzMat);
+    drumCornice.position.y = 1.18;
+    drumCornice.castShadow = true;
+    g.add(drumCornice);
+
+    // Translucent Glass Observatory Cylinder (exposes golden neural core inside)
+    const glassCylinder = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.3, 1.3, 1.44, 24),
+      observatoryGlassMat
+    );
+    glassCylinder.position.y = 1.94;
+    g.add(glassCylinder);
+
+    // 8 Brushed-Steel & Quartz Exoskeleton Buttress Ribs (InstancedMesh)
+    const ribGeo = new THREE.BoxGeometry(0.11, 1.56, 0.14);
+    const ribInst = new THREE.InstancedMesh(ribGeo, quartzMat, 8);
+    ribInst.castShadow = true;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+      dummy.position.set(Math.sin(a) * 1.35, 1.96, Math.cos(a) * 1.35);
+      dummy.rotation.set(0, a, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      ribInst.setMatrixAt(i, dummy.matrix);
+    }
+    ribInst.instanceMatrix.needsUpdate = true;
+    g.add(ribInst);
+
+    // Upper Quartz Observatory Gallery Ring & Blue Synapse Band
+    const galleryRing = new THREE.Mesh(new THREE.CylinderGeometry(1.44, 1.4, 0.18, 16), quartzMat);
+    galleryRing.position.y = 2.74;
+    galleryRing.castShadow = true;
+    g.add(galleryRing);
+
+    const galleryGlow = new THREE.Mesh(new THREE.CylinderGeometry(1.46, 1.46, 0.045, 24), neuralBlueGlowMat);
+    galleryGlow.position.y = 2.66;
+    g.add(galleryGlow);
+
+    // Geodesic Glass Observatory Dome + Crossed Brushed-Steel Meridian Ribs
+    const glassDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.28, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      observatoryGlassMat
+    );
+    glassDome.position.y = 2.8;
+    g.add(glassDome);
+
+    const domeRibGeo = new THREE.TorusGeometry(1.3, 0.036, 8, 28, Math.PI);
+    for (let i = 0; i < 4; i++) {
+      const domeRib = new THREE.Mesh(domeRibGeo, steelRibMat);
+      domeRib.position.y = 2.8;
+      domeRib.rotation.y = (i * Math.PI) / 4;
+      domeRib.castShadow = true;
+      g.add(domeRib);
+    }
+
+    // Apex Sensor Crown, Spire Mast & Glowing Neural Beacon Node
+    const crownCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.46, 0.22, 8), obsidianMat);
+    crownCollar.position.y = 4.14;
+    crownCollar.castShadow = true;
+    g.add(crownCollar);
+
+    const crownTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.06, 8), brassMat);
+    crownTrim.position.y = 4.27;
+    g.add(crownTrim);
+
+    const spireMast = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.055, 0.96, 8), steelRibMat);
+    spireMast.position.y = 4.78;
+    g.add(spireMast);
+
+    const apexNode = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), neuralCoreMat);
+    apexNode.position.y = 5.34;
+    g.add(apexNode);
+
+    // Glowing Golden Neural Core & Synapse Ring Suspended Inside Observatory
+    const coreOcta = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 1), neuralCoreMat);
+    coreOcta.position.y = 2.08;
+    g.add(coreOcta);
+
+    const coreHalo1 = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.03, 8, 28), brassMat);
+    coreHalo1.position.y = 2.08;
+    coreHalo1.rotation.set(Math.PI / 3, 0.3, 0);
+    g.add(coreHalo1);
+
+    const coreHalo2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.025, 8, 24), neuralBlueGlowMat);
+    coreHalo2.position.y = 2.08;
+    coreHalo2.rotation.set(-Math.PI / 3, -0.4, 0.25);
+    g.add(coreHalo2);
+
+    const nodeGeo = new THREE.SphereGeometry(0.105, 10, 10);
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const ny = 1.82 + (i % 2) * 0.52;
+      const node = new THREE.Mesh(nodeGeo, neuralCoreMat);
+      node.position.set(Math.cos(a) * 0.74, ny, Math.sin(a) * 0.74);
+      g.add(node);
+    }
+
+    // East-Facing (+Z local) Tech Arch Portal & Holographic Entry Visor
+    const portalFrame = new THREE.Mesh(
+      createRoundedArchFrameGeometry(1.36, 1.56, 0.86, 1.32, 0.22),
+      quartzMat
+    );
+    portalFrame.position.set(0, 0.46, 1.34);
+    portalFrame.castShadow = true;
+    g.add(portalFrame);
+
+    const portalHolo = new THREE.Mesh(createRoundedArchPaneGeometry(0.84, 1.28), neuralBlueGlowMat);
+    portalHolo.position.set(0, 0.46, 1.46);
+    g.add(portalHolo);
+
+    const portalVisor = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.08, 0.28), neuralBlueGlowMat);
+    portalVisor.position.set(0, 2.04, 1.48);
+    g.add(portalVisor);
+
+    g.position.set(...place.pos);
+    g.rotation.y = place.rotY;
+    tagGroup(g, 'neural');
+    scene.add(g);
+    groups.neural = g;
   }
 
   return {

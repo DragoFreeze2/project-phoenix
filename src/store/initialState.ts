@@ -1,6 +1,7 @@
 import type {
   BuildingId,
   KickUpMilestone,
+  NeuralLabState,
   PhoenixState,
   ReelScriptItem,
   SkillItem,
@@ -211,6 +212,15 @@ export function createDefaultUniversityState(): UniversityState {
   };
 }
 
+export function createDefaultNeuralLabState(): NeuralLabState {
+  return {
+    currentStepIndex: 0,
+    completedStepIds: [],
+    typedByStep: {},
+    epochsTrained: 0,
+  };
+}
+
 /**
  * Initial state — structural defaults, 10 core skills, and 6 progressive kick-up milestones.
  */
@@ -291,6 +301,7 @@ export function createInitialState(): PhoenixState {
     dojoCompletedLessons: {},
 
     university: createDefaultUniversityState(),
+    neural: createDefaultNeuralLabState(),
 
     chatHistory: [],
     settings: {
@@ -371,7 +382,8 @@ export function mergePhoenixState(
     val === 'restaurant' ||
     val === 'masjid' ||
     val === 'dojo' ||
-    val === 'university'
+    val === 'university' ||
+    val === 'neural'
       ? val
       : 'townhall';
 
@@ -569,6 +581,39 @@ export function mergePhoenixState(
     projectStatuses: finalProjectStatuses,
   };
 
+  const incomingNeural: Record<string, unknown> = isPlainRecord(parsed.neural)
+    ? parsed.neural
+    : {};
+  const finalCompletedNeuralSteps = Array.isArray(incomingNeural.completedStepIds)
+    ? incomingNeural.completedStepIds.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0
+      )
+    : base.neural.completedStepIds;
+  const finalTypedByStep: Record<string, string> = {};
+  if (isPlainRecord(incomingNeural.typedByStep)) {
+    for (const [k, v] of Object.entries(incomingNeural.typedByStep)) {
+      if (typeof v === 'string') {
+        finalTypedByStep[k] = v;
+      }
+    }
+  }
+  const finalNeural: NeuralLabState = {
+    currentStepIndex:
+      typeof incomingNeural.currentStepIndex === 'number' &&
+      Number.isFinite(incomingNeural.currentStepIndex) &&
+      incomingNeural.currentStepIndex >= 0
+        ? Math.min(7, Math.floor(incomingNeural.currentStepIndex))
+        : base.neural.currentStepIndex,
+    completedStepIds: finalCompletedNeuralSteps,
+    typedByStep: finalTypedByStep,
+    epochsTrained:
+      typeof incomingNeural.epochsTrained === 'number' &&
+      Number.isFinite(incomingNeural.epochsTrained) &&
+      incomingNeural.epochsTrained >= 0
+        ? Math.floor(incomingNeural.epochsTrained)
+        : base.neural.epochsTrained,
+  };
+
   return {
     promises: cleanRecords<PhoenixState['promises'][number]>(parsed.promises, base.promises).map((p) => ({
       ...p,
@@ -673,6 +718,7 @@ export function mergePhoenixState(
     dojoCompletedLessons: finalDojoLessons,
 
     university: finalUniversity,
+    neural: finalNeural,
 
     chatHistory: cleanRecords(parsed.chatHistory, base.chatHistory),
     settings: {
@@ -786,6 +832,13 @@ export function computePhoenixMetrics(
     deadlinesSub * 0.3 + recordsSub * 0.3 + resourcesSub * 0.2 + projectsSub * 0.2
   );
 
+  const neuralCompletedCount = Math.min(8, new Set(state.neural.completedStepIds).size);
+  const neuralRatio = Math.min(
+    1,
+    (neuralCompletedCount / 8) * 0.7 +
+      Math.min(1, Math.max(0, state.neural.epochsTrained) / 500) * 0.3
+  );
+
   const vitality: Record<BuildingId, number> = {
     townhall: townhallRatio,
     masjid: masjidRatio,
@@ -793,14 +846,16 @@ export function computePhoenixMetrics(
     restaurant: restaurantRatio,
     dojo: dojoRatio,
     university: universityRatio,
+    neural: neuralRatio,
   };
 
   const score = Math.round(
-    townhallRatio * 20 +
-      masjidRatio * 24 +
-      gymRatio * 24 +
-      universityRatio * 14 +
-      restaurantRatio * 10 +
+    townhallRatio * 18 +
+      masjidRatio * 22 +
+      gymRatio * 22 +
+      universityRatio * 12 +
+      neuralRatio * 10 +
+      restaurantRatio * 8 +
       dojoRatio * 8
   );
 
