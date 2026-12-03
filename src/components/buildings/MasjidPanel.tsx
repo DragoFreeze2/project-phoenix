@@ -355,6 +355,12 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                 type="button"
                 className="cal-navy-close"
                 aria-label="Prayer calculation and minute offsets"
+                aria-pressed={showSettings}
+                style={
+                  showSettings
+                    ? { background: 'rgba(34, 197, 94, 0.25)', borderColor: 'rgba(74, 222, 128, 0.55)', color: '#4ade80' }
+                    : undefined
+                }
                 onClick={() => setShowSettings((v) => !v)}
               >
                 <SlidersHorizontal size={16} aria-hidden="true" />
@@ -776,6 +782,132 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
             </div>
           )}
 
+          {/* Collapsible Settings Drawer (Erbil Per-Prayer Minute Offsets & Method) — directly in view */}
+          {showSettings && (
+            <div className="cal-card cal-stack" style={{ gap: 12 }}>
+              <div className="cal-row-between">
+                <h3 className="cal-card-title">Prayer Times &amp; Offsets</h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <button
+                    type="button"
+                    className="cal-text-btn"
+                    style={{ minHeight: 44, padding: '0 8px', color: 'var(--cal-muted)' }}
+                    onClick={() =>
+                      updateState((prev) => ({
+                        ...prev,
+                        prayerSettings: {
+                          ...prev.prayerSettings,
+                          offsets: { fajr: 0, sunrise: 0, dhuhr: 0, asr: 0, maghrib: 0, isha: 0 },
+                        },
+                      }))
+                    }
+                  >
+                    Reset 0m
+                  </button>
+                  <button
+                    type="button"
+                    className="cal-text-btn"
+                    style={{ minHeight: 44, padding: '0 8px', color: '#4ade80', fontWeight: 700 }}
+                    onClick={() => setShowSettings(false)}
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+
+              <div className="cal-hairline-list">
+                {todaySchedule.prayers.map((p) => (
+                  <div key={p.key} className="cal-hairline-row" style={{ padding: '6px 0' }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--cal-ink)' }}>{p.label}</span>
+                      <span className="mono" style={{ fontSize: 11.5, color: 'var(--cal-muted)' }}>
+                        {p.adjustedTimeFormatted}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="cal-soft-pill-btn"
+                        style={{ minWidth: 48, minHeight: 44 }}
+                        aria-label={`Decrease ${p.label} offset`}
+                        onClick={() => adjustOffset(p.key, -1)}
+                      >
+                        −1m
+                      </button>
+                      <span
+                        className="mono"
+                        style={{ minWidth: 42, textAlign: 'center', fontSize: 13, fontWeight: 700, color: '#4ade80' }}
+                      >
+                        {p.offsetMinutes > 0 ? `+${p.offsetMinutes}m` : `${p.offsetMinutes}m`}
+                      </span>
+                      <button
+                        type="button"
+                        className="cal-soft-pill-btn"
+                        style={{ minWidth: 48, minHeight: 44 }}
+                        aria-label={`Increase ${p.label} offset`}
+                        onClick={() => adjustOffset(p.key, 1)}
+                      >
+                        +1m
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <label className="cal-field">
+                <span className="cal-field-label">Calculation Method</span>
+                <select
+                  className="cal-input"
+                  value={state.prayerSettings.method}
+                  onChange={(e) =>
+                    updateState((prev) => ({
+                      ...prev,
+                      prayerSettings: {
+                        ...prev.prayerSettings,
+                        method: e.target.value as PrayerMethodKey,
+                      },
+                    }))
+                  }
+                >
+                  {METHODS.map((m) => (
+                    <option key={m.key} value={m.key}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="cal-seg-row">
+                <button
+                  type="button"
+                  className={`cal-seg-btn ${state.prayerSettings.madhab === 'shafi' ? 'active' : ''}`}
+                  style={{ minHeight: 44 }}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      prayerSettings: { ...prev.prayerSettings, madhab: 'shafi' },
+                    }))
+                  }
+                >
+                  Shafi&apos;i Asr
+                </button>
+                <button
+                  type="button"
+                  className={`cal-seg-btn ${state.prayerSettings.madhab === 'hanafi' ? 'active' : ''}`}
+                  style={{ minHeight: 44 }}
+                  onClick={() =>
+                    updateState((prev) => ({
+                      ...prev,
+                      prayerSettings: { ...prev.prayerSettings, madhab: 'hanafi' },
+                    }))
+                  }
+                >
+                  Hanafi Asr
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* 6-Row Prayer Schedule with Right-Side 1-Tap Checkboxes (IMG_3259 GREEN!) */}
           <div className="masjid-prayer-list">
             {viewedSchedule.prayers.map((p) => {
@@ -799,9 +931,15 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                       <Volume2 size={13} style={{ color: '#22c55e', opacity: 0.75 }} aria-hidden="true" />
                     )}
                     {p.offsetMinutes !== 0 && (
-                      <span className="masjid-offset-tag">
+                      <button
+                        type="button"
+                        className="masjid-offset-tag"
+                        aria-label={`Edit ${p.label} minute offset`}
+                        style={{ cursor: 'pointer', border: 'none' }}
+                        onClick={() => setShowSettings(true)}
+                      >
                         {p.offsetMinutes > 0 ? `+${p.offsetMinutes}m` : `${p.offsetMinutes}m`}
-                      </span>
+                      </button>
                     )}
                   </div>
 
@@ -854,96 +992,6 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
             </button>
           </div>
 
-          {/* Optional Collapsible Settings Drawer (Erbil Per-Prayer Minute Offsets & Method) */}
-          {showSettings && (
-            <div className="cal-card cal-stack" style={{ gap: 12 }}>
-              <div className="cal-row-between">
-                <h3 className="cal-card-title">Prayer Times &amp; Offsets</h3>
-                <button type="button" className="cal-text-btn" onClick={() => setShowSettings(false)}>
-                  Done
-                </button>
-              </div>
-
-              <label className="cal-field">
-                <span className="cal-field-label">Calculation Method</span>
-                <select
-                  className="cal-input"
-                  value={state.prayerSettings.method}
-                  onChange={(e) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      prayerSettings: {
-                        ...prev.prayerSettings,
-                        method: e.target.value as PrayerMethodKey,
-                      },
-                    }))
-                  }
-                >
-                  {METHODS.map((m) => (
-                    <option key={m.key} value={m.key}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <div className="cal-seg-row">
-                <button
-                  type="button"
-                  className={`cal-seg-btn ${state.prayerSettings.madhab === 'shafi' ? 'active' : ''}`}
-                  onClick={() =>
-                    updateState((prev) => ({
-                      ...prev,
-                      prayerSettings: { ...prev.prayerSettings, madhab: 'shafi' },
-                    }))
-                  }
-                >
-                  Shafi&apos;i Asr
-                </button>
-                <button
-                  type="button"
-                  className={`cal-seg-btn ${state.prayerSettings.madhab === 'hanafi' ? 'active' : ''}`}
-                  onClick={() =>
-                    updateState((prev) => ({
-                      ...prev,
-                      prayerSettings: { ...prev.prayerSettings, madhab: 'hanafi' },
-                    }))
-                  }
-                >
-                  Hanafi Asr
-                </button>
-              </div>
-
-              <div className="cal-hairline-list">
-                {todaySchedule.prayers.map((p) => (
-                  <div key={p.key} className="cal-hairline-row" style={{ padding: '7px 0' }}>
-                    <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--cal-ink)' }}>{p.label}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <button
-                        type="button"
-                        className="cal-soft-pill-btn"
-                        aria-label={`Decrease ${p.label} offset`}
-                        onClick={() => adjustOffset(p.key, -1)}
-                      >
-                        −1m
-                      </button>
-                      <span className="mono" style={{ minWidth: 40, textAlign: 'center', fontSize: 12.5, color: '#4ade80' }}>
-                        {p.offsetMinutes > 0 ? `+${p.offsetMinutes}m` : `${p.offsetMinutes}m`}
-                      </span>
-                      <button
-                        type="button"
-                        className="cal-soft-pill-btn"
-                        aria-label={`Increase ${p.label} offset`}
-                        onClick={() => adjustOffset(p.key, 1)}
-                      >
-                        +1m
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>
