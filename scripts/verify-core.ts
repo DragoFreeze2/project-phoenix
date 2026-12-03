@@ -52,6 +52,7 @@ import {
   AI_SECOPS_ROADMAP,
   UKH_ACADEMIC_CALENDAR_2026_2027,
   UKH_CS_AI_CURRICULUM,
+  UKH_UG1_G2_DEFAULT_TIMETABLE,
   UKH_YEAR_WEIGHTS,
   UNI_SUBJECT_BOOSTERS,
   getModulesForTerm,
@@ -287,7 +288,16 @@ async function runChecks() {
     assert.equal(init.dailyWater[today] ?? 0, 0, 'Clean-slate state must start with 0L water');
     assert.equal(init.university.currentYear, 'UG-1', 'University must start at UG-1');
     assert.equal(init.university.currentSemester, 1, 'University must start at Semester 1');
-    assert.equal(init.university.timetable.length, 0, 'Clean-slate university timetable must be empty');
+    assert.equal(
+      init.university.timetable.length,
+      8,
+      'Default university state must pre-load all 8 UKH UG-1 G2 timetable slots'
+    );
+    assert.equal(
+      init.university.timetable.filter((s) => s.day === 'Sat').length,
+      2,
+      'UKH UG-1 G2 timetable must have 2 Saturday classes'
+    );
     assert.equal(init.university.deadlines.length, 0, 'Clean-slate university deadlines must be empty');
     assert.equal(Object.keys(init.university.moduleRecords).length, 0, 'Clean-slate university moduleRecords must be empty');
     assert.equal(init.university.completedResourceIds.length, 0, 'Clean-slate university completedResourceIds must be empty');
@@ -332,6 +342,29 @@ async function runChecks() {
         'Deprecated gemini-2.5-flash saved in backup must auto-migrate to gemini-3.5-flash-lite'
       );
       assert.equal(mergedRes.state.university.currentYear, 'UG-1', 'Backup without university must safely hydrate defaults');
+      assert.equal(mergedRes.state.university.timetable.length, 8, 'Backup without timetable at UG-1 S1 must hydrate 8 G2 slots');
+    }
+
+    const emptyUg1S1Backup = parseAndMergeBackup(
+      JSON.stringify({
+        workouts: [],
+        university: { currentYear: 'UG-1', currentSemester: 1, timetable: [] },
+      })
+    );
+    assert.equal(emptyUg1S1Backup.ok, true);
+    if (emptyUg1S1Backup.ok) {
+      assert.equal(emptyUg1S1Backup.state.university.timetable.length, 8, 'Empty UG-1 S1 timetable must auto-hydrate 8 G2 slots');
+    }
+
+    const emptyUg2Backup = parseAndMergeBackup(
+      JSON.stringify({
+        workouts: [],
+        university: { currentYear: 'UG-2', currentSemester: 1, timetable: [] },
+      })
+    );
+    assert.equal(emptyUg2Backup.ok, true);
+    if (emptyUg2Backup.ok) {
+      assert.equal(emptyUg2Backup.state.university.timetable.length, 0, 'Empty non-UG-1-S1 timetable must stay empty');
     }
 
     assert.deepEqual(
@@ -589,6 +622,28 @@ async function runChecks() {
   {
     assert.equal(UKH_CS_AI_CURRICULUM.length, 33, 'Curriculum must contain all 33 official UKH CS & AI modules');
     assert.equal(getModulesForTerm('UG-1', 1).length, 4, 'UG-1 Sem 1 must have 4 modules');
+    assert.deepEqual(
+      getModulesForTerm('UG-1', 1).map((m) => m.title),
+      [
+        'CSE102 · Problem Solving Techniques',
+        'CSE109 · Computer Fundamentals & Digital Logic',
+        'MAT119 · Mathematics for AI',
+        'ENG103 · Public Speaking',
+      ],
+      'UG-1 Sem 1 must have the exact 4 UKH CS-AI modules'
+    );
+    assert.equal(UKH_UG1_G2_DEFAULT_TIMETABLE.length, 8, 'UG-1 G2 default timetable must have 8 sessions');
+    const ug1Titles = new Set(getModulesForTerm('UG-1', 1).map((m) => m.title));
+    for (const expectedTitle of [
+      'CSE109 · Computer Fundamentals & Digital Logic',
+      'MAT119 · Mathematics for AI',
+      'CSE102 · Problem Solving Techniques',
+    ]) {
+      assert.ok(
+        UNI_SUBJECT_BOOSTERS.some((b) => b.matchedTopics.includes(expectedTitle) && ug1Titles.has(expectedTitle)),
+        `Subject boosters must match ${expectedTitle}`
+      );
+    }
     assert.equal(getModulesForTerm('UG-3', 1).length, 5, 'UG-3 Sem 1 must have 5 modules');
     assert.equal(
       UKH_YEAR_WEIGHTS['UG-1'] + UKH_YEAR_WEIGHTS['UG-2'] + UKH_YEAR_WEIGHTS['UG-3'] + UKH_YEAR_WEIGHTS['UG-4'],
@@ -632,7 +687,7 @@ async function runChecks() {
           },
         ],
         moduleRecords: {
-          'Problem Solving Techniques': {
+          'CSE102 · Problem Solving Techniques': {
             items: [{ id: 'g-1', label: 'Midterm', weight: 30, score: 88 }],
             attended: 6,
             missed: 0,

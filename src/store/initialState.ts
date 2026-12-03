@@ -17,6 +17,7 @@ import type {
   UniversityState,
 } from '../types/phoenix';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini.ts';
+import { UKH_UG1_G2_DEFAULT_TIMETABLE } from '../data/universityData.ts';
 
 export function getTodayKey(date: Date = new Date()): string {
   const y = date.getFullYear();
@@ -202,7 +203,7 @@ export function createDefaultUniversityState(): UniversityState {
   return {
     currentYear: 'UG-1',
     currentSemester: 1,
-    timetable: [],
+    timetable: UKH_UG1_G2_DEFAULT_TIMETABLE.map((slot) => ({ ...slot })),
     deadlines: [],
     moduleRecords: {},
     completedResourceIds: [],
@@ -454,7 +455,14 @@ export function mergePhoenixState(
   const normalizeUniYear = (val: unknown): UniYear =>
     val === 'UG-1' || val === 'UG-2' || val === 'UG-3' || val === 'UG-4' ? val : 'UG-1';
   const normalizeUniDay = (val: unknown): UniDay =>
-    val === 'Sun' || val === 'Mon' || val === 'Tue' || val === 'Wed' || val === 'Thu' ? val : 'Sun';
+    val === 'Sat' ||
+    val === 'Sun' ||
+    val === 'Mon' ||
+    val === 'Tue' ||
+    val === 'Wed' ||
+    val === 'Thu'
+      ? val
+      : 'Sat';
   const normalizeSlotKind = (val: unknown): UniTimetableSlot['kind'] =>
     val === 'lecture' || val === 'lab' || val === 'tutorial' ? val : 'lecture';
   const normalizeDeadlineKind = (val: unknown): UniDeadlineKind =>
@@ -467,9 +475,12 @@ export function mergePhoenixState(
       ? val
       : 'homework';
 
-  const finalTimetable: UniTimetableSlot[] = cleanRecords<Partial<UniTimetableSlot>>(
+  const resolvedYear = normalizeUniYear(incomingUni.currentYear);
+  const resolvedSemester: 1 | 2 = incomingUni.currentSemester === 2 ? 2 : 1;
+
+  const parsedTimetable: UniTimetableSlot[] = cleanRecords<Partial<UniTimetableSlot>>(
     incomingUni.timetable,
-    base.university.timetable
+    []
   )
     .filter((slot) => typeof slot.moduleTitle === 'string' && slot.moduleTitle.trim().length > 0)
     .map((slot, idx) => ({
@@ -481,6 +492,11 @@ export function mergePhoenixState(
       room: typeof slot.room === 'string' ? slot.room : '',
       kind: normalizeSlotKind(slot.kind),
     }));
+
+  const finalTimetable: UniTimetableSlot[] =
+    parsedTimetable.length === 0 && resolvedYear === 'UG-1' && resolvedSemester === 1
+      ? UKH_UG1_G2_DEFAULT_TIMETABLE.map((slot) => ({ ...slot }))
+      : parsedTimetable;
 
   const finalDeadlines: UniDeadline[] = cleanRecords<Partial<UniDeadline>>(
     incomingUni.deadlines,
@@ -544,8 +560,8 @@ export function mergePhoenixState(
   }
 
   const finalUniversity: UniversityState = {
-    currentYear: normalizeUniYear(incomingUni.currentYear),
-    currentSemester: incomingUni.currentSemester === 2 ? 2 : 1,
+    currentYear: resolvedYear,
+    currentSemester: resolvedSemester,
     timetable: finalTimetable,
     deadlines: finalDeadlines,
     moduleRecords: finalModuleRecords,

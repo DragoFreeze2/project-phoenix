@@ -88,9 +88,10 @@ const UNI_TABS: Array<{ id: UniTab; label: string }> = [
   { id: 'beyond', label: 'Beyond' },
 ];
 
-const UNI_DAYS: UniDay[] = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
+const UNI_DAYS: UniDay[] = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 
 const DAY_TO_JS_WEEKDAY: Record<UniDay, number> = {
+  Sat: 6,
   Sun: 0,
   Mon: 1,
   Tue: 2,
@@ -99,6 +100,7 @@ const DAY_TO_JS_WEEKDAY: Record<UniDay, number> = {
 };
 
 const JS_WEEKDAY_TO_UNI_DAY: Partial<Record<number, UniDay>> = {
+  6: 'Sat',
   0: 'Sun',
   1: 'Mon',
   2: 'Tue',
@@ -339,7 +341,7 @@ function formatDurationMinutes(mins: number): string {
 }
 
 function getDefaultUniDay(): UniDay {
-  return JS_WEEKDAY_TO_UNI_DAY[new Date().getDay()] ?? 'Sun';
+  return JS_WEEKDAY_TO_UNI_DAY[new Date().getDay()] ?? 'Sat';
 }
 
 function getUkhEventsForDate(dateKey: string): UkhCalendarEntry[] {
@@ -641,7 +643,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   );
 
   const dayCounts = useMemo(() => {
-    const map: Record<UniDay, number> = { Sun: 0, Mon: 0, Tue: 0, Wed: 0, Thu: 0 };
+    const map: Record<UniDay, number> = { Sat: 0, Sun: 0, Mon: 0, Tue: 0, Wed: 0, Thu: 0 };
     for (const slot of university.timetable) {
       map[slot.day] = (map[slot.day] ?? 0) + 1;
     }
@@ -1363,7 +1365,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                         Add your UKH timetable
                       </div>
                       <div style={{ fontSize: 12.5, color: UNI.muted, marginTop: 2 }}>
-                        Sun–Thu lectures, labs, and rooms appear live here.
+                        Sat–Thu lectures, labs, and rooms appear live here.
                       </div>
                     </div>
                     <button
@@ -1494,14 +1496,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               </div>
             </section>
 
-            {/* Sun–Thu Day Selector Pills */}
+            {/* Sat–Thu Day Selector Pills */}
             <div
               role="group"
               aria-label="Timetable weekday"
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-                gap: 6,
+                gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+                gap: 5,
               }}
             >
               {UNI_DAYS.map((day) => {
@@ -1526,8 +1528,9 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                       justifyContent: 'center',
                       gap: 2,
                       padding: '4px 2px',
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: active ? 700 : 600,
+                      whiteSpace: 'nowrap',
                     }}
                   >
                     <span>{day}</span>
@@ -1620,8 +1623,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-                      gap: 5,
+                      gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
+                      gap: 4,
                     }}
                   >
                     {UNI_DAYS.map((d) => {
@@ -1633,12 +1636,15 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                           onClick={() => setClassDayDraft(d)}
                           style={{
                             minHeight: 44,
+                            minWidth: 0,
+                            padding: '0 2px',
                             borderRadius: 8,
                             background: active ? UNI.sapphireSoft : UNI.input,
                             border: `1px solid ${active ? UNI.sapphireBorder : UNI.line}`,
                             color: active ? UNI.sapphire : UNI.muted,
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: 700,
+                            whiteSpace: 'nowrap',
                           }}
                         >
                           {d}

@@ -1,4 +1,4 @@
-import type { UniYear } from '../types/phoenix';
+import type { UniTimetableSlot, UniYear } from '../types/phoenix';
 
 export interface UkhModule {
   id: string;
@@ -23,29 +23,29 @@ export const UKH_CS_AI_CURRICULUM: UkhModule[] = [
     id: 'ukh-ug1-s1-pst',
     year: 'UG-1',
     semester: 1,
-    title: 'Problem Solving Techniques',
+    title: 'CSE102 · Problem Solving Techniques',
     topics: ['Algorithms', 'Flowcharts & Pseudocode', 'Python Basics', 'Computational Thinking'],
   },
   {
     id: 'ukh-ug1-s1-cfdl',
     year: 'UG-1',
     semester: 1,
-    title: 'Computer Fundamentals and Digital Logic',
+    title: 'CSE109 · Computer Fundamentals & Digital Logic',
     topics: ['Boolean Algebra', 'Logic Gates', 'Combinational & Sequential Circuits', 'Binary Arithmetic'],
   },
   {
     id: 'ukh-ug1-s1-emai',
     year: 'UG-1',
     semester: 1,
-    title: 'Engineering Mathematics for AI',
+    title: 'MAT119 · Mathematics for AI',
     topics: ['Calculus', 'Derivatives & Gradients', 'Optimization Foundations', 'Multivariable Functions'],
   },
   {
     id: 'ukh-ug1-s1-eng1',
     year: 'UG-1',
     semester: 1,
-    title: 'English Composition I',
-    topics: ['Academic Writing', 'Critical Reading', 'Technical Clarity'],
+    title: 'ENG103 · Public Speaking',
+    topics: ['Speech Delivery', 'Persuasive Structure', 'Audience Engagement', 'Academic Presentations'],
   },
 
   // UG-1 · Semester 2
@@ -270,6 +270,81 @@ export function getModulesForTerm(year: UniYear, semester: 1 | 2): UkhModule[] {
   return UKH_CS_AI_CURRICULUM.filter((m) => m.year === year && m.semester === semester);
 }
 
+export const UKH_UG1_G2_DEFAULT_TIMETABLE: UniTimetableSlot[] = [
+  {
+    id: 'ukh-g2-sat-cse109',
+    day: 'Sat',
+    startTime: '11:00',
+    endTime: '12:30',
+    moduleTitle: 'CSE109 · Computer Fundamentals & Digital Logic',
+    room: 'T24',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-sat-eng103',
+    day: 'Sat',
+    startTime: '13:00',
+    endTime: '14:30',
+    moduleTitle: 'ENG103 · Public Speaking',
+    room: 'S15',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-mon-cse109',
+    day: 'Mon',
+    startTime: '09:00',
+    endTime: '10:30',
+    moduleTitle: 'CSE109 · Computer Fundamentals & Digital Logic',
+    room: 'F11',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-mon-mat119',
+    day: 'Mon',
+    startTime: '11:00',
+    endTime: '12:30',
+    moduleTitle: 'MAT119 · Mathematics for AI',
+    room: 'F16',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-mon-cse102',
+    day: 'Mon',
+    startTime: '13:00',
+    endTime: '14:30',
+    moduleTitle: 'CSE102 · Problem Solving Techniques',
+    room: 'F23',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-mon-eng103',
+    day: 'Mon',
+    startTime: '15:00',
+    endTime: '16:30',
+    moduleTitle: 'ENG103 · Public Speaking',
+    room: 'S15',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-tue-mat119',
+    day: 'Tue',
+    startTime: '11:00',
+    endTime: '12:30',
+    moduleTitle: 'MAT119 · Mathematics for AI',
+    room: 'W8',
+    kind: 'lecture',
+  },
+  {
+    id: 'ukh-g2-tue-cse102',
+    day: 'Tue',
+    startTime: '13:00',
+    endTime: '14:30',
+    moduleTitle: 'CSE102 · Problem Solving Techniques',
+    room: 'G15',
+    kind: 'lecture',
+  },
+];
+
 export interface UkhCalendarEntry {
   id: string;
   date: string;
@@ -446,7 +521,7 @@ export const UNI_SUBJECT_BOOSTERS: UniSubjectBooster[] = [
     provider: 'Harvard University',
     url: 'https://cs50.harvard.edu/x/',
     matchedTopics: [
-      'Problem Solving Techniques',
+      'CSE102 · Problem Solving Techniques',
       'Principles of Programming',
       'Data Structures and Algorithms',
       'Web Development',
@@ -458,7 +533,7 @@ export const UNI_SUBJECT_BOOSTERS: UniSubjectBooster[] = [
     title: "CS50P: CS50's Introduction to Programming with Python",
     provider: 'Harvard University',
     url: 'https://cs50.harvard.edu/python/',
-    matchedTopics: ['Problem Solving Techniques', 'Principles of Programming', 'Object-Oriented Programming'],
+    matchedTopics: ['CSE102 · Problem Solving Techniques', 'Principles of Programming', 'Object-Oriented Programming'],
     note: 'Hands-on Python drills covering exceptions, unit tests, regex, and OOP.',
   },
   {
@@ -474,7 +549,7 @@ export const UNI_SUBJECT_BOOSTERS: UniSubjectBooster[] = [
     title: 'NeetCode 150',
     provider: 'NeetCode',
     url: 'https://neetcode.io/practice',
-    matchedTopics: ['Data Structures and Algorithms', 'Problem Solving Techniques', 'Advanced Programming'],
+    matchedTopics: ['Data Structures and Algorithms', 'CSE102 · Problem Solving Techniques', 'Advanced Programming'],
     note: 'Curated pattern-by-pattern coding interview and algorithmic mastery roadmap.',
   },
   {
@@ -490,7 +565,7 @@ export const UNI_SUBJECT_BOOSTERS: UniSubjectBooster[] = [
     title: '3Blue1Brown: Essence of Calculus',
     provider: '3Blue1Brown',
     url: 'https://www.3blue1brown.com/topics/calculus',
-    matchedTopics: ['Engineering Mathematics for AI', 'Optimization Algorithms in AI', 'Deep Learning'],
+    matchedTopics: ['MAT119 · Mathematics for AI', 'Optimization Algorithms in AI', 'Deep Learning'],
     note: 'Visual clarity on derivatives, chain rule, and multivariable gradients.',
   },
   {
@@ -539,7 +614,7 @@ export const UNI_SUBJECT_BOOSTERS: UniSubjectBooster[] = [
     provider: 'Nisan & Schocken',
     url: 'https://www.nand2tetris.org/',
     matchedTopics: [
-      'Computer Fundamentals and Digital Logic',
+      'CSE109 · Computer Fundamentals & Digital Logic',
       'Computer Architecture and Organisation',
       'Operating System',
     ],

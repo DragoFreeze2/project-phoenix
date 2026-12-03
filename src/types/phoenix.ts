@@ -404,7 +404,7 @@ export interface KickUpMilestone {
 
 export type UniYear = 'UG-1' | 'UG-2' | 'UG-3' | 'UG-4';
 
-export type UniDay = 'Sun' | 'Mon' | 'Tue' | 'Wed' | 'Thu';
+export type UniDay = 'Sat' | 'Sun' | 'Mon' | 'Tue' | 'Wed' | 'Thu';
 
 export interface UniTimetableSlot {
   id: string;
