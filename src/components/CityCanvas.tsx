@@ -2044,7 +2044,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
   }, [visualMode, mcRebuildKey]);
 
-  const hideLayer = !showLabels || isOverlayOpen || Boolean(fpsMode && visualMode === 'minecraft');
+  const hideLayer = true;
 
   return (
     <div className="city-canvas-host" ref={hostRef} aria-label="Interactive 3D Project Phoenix City">
@@ -2078,7 +2078,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           className="city-labels-layer"
           aria-hidden={hideLayer}
           inert={hideLayer || undefined}
-          style={hideLayer ? { opacity: 0, visibility: 'hidden', pointerEvents: 'none' } : undefined}
+          style={{ display: 'none', pointerEvents: 'none' }}
         >
           {markers.map((m) => (
             <button

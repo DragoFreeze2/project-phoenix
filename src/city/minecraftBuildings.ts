@@ -936,26 +936,36 @@ function buildGymVoxels(batch: VoxelBatch): void {
     return (x + z) % 3 === 0 ? 'glowstone' : 'glass';
   });
 
-  // Giant Iconic Rooftop Voxel Barbell aligned broadside to 45° front (gy = 10..14)
+  // Giant Iconic Rooftop Voxel Barbell aligned broadside to 45° front (gy = 10..16)
   for (const [cx, cz] of [
     [-2, 2],
     [2, -2],
   ]) {
     batch.set('obsidian', cx, 10, cz);
-    batch.set('ironBlock', cx, 11, cz);
+    batch.set('obsidian', cx, 11, cz);
+    batch.set('ironBlock', cx, 12, cz);
   }
-  // Long steel barbell shaft
-  for (let t = -6; t <= 6; t++) {
-    batch.set('ironBlock', t, 12, -t);
+  // Long steel barbell shaft with gold collar rings
+  for (let t = -7; t <= 7; t++) {
+    const isCollar = Math.abs(t) === 3 || Math.abs(t) === 7;
+    batch.set(isCollar ? 'goldBlock' : 'ironBlock', t, 13, -t);
   }
-  // Huge multi-plate obsidian & iron weight plates at t = ±4, ±5
-  for (const c of [-4, 4]) {
-    for (let y = 10; y <= 14; y++) {
+  // Double-stacked heavy obsidian & iron weight plates at t = ±4, ±5 (gy = 10..16)
+  for (const c of [-5, -4, 4, 5]) {
+    const isInner = Math.abs(c) === 4;
+    const halfY = isInner ? 3 : 2;
+    for (let dy = -halfY; dy <= halfY; dy++) {
       for (let d = -2; d <= 2; d++) {
-        if (Math.abs(y - 12) === 2 && Math.abs(d) === 2) continue;
+        if (Math.abs(dy) === halfY && Math.abs(d) === 2) continue;
         const px = c + d;
         const pz = -c + d;
-        batch.set(Math.abs(y - 12) <= 1 && Math.abs(d) <= 1 ? 'ironBlock' : 'obsidian', px, y, pz);
+        const mat =
+          dy === 0 && d === 0
+            ? 'goldBlock'
+            : Math.abs(dy) <= 1 && Math.abs(d) <= 1
+              ? 'ironBlock'
+              : 'obsidian';
+        batch.set(mat, px, 13 + dy, pz);
       }
     }
   }
