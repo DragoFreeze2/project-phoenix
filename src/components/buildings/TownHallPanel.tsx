@@ -8,6 +8,7 @@ import {
   Dumbbell,
   Edit3,
   Flame,
+  GraduationCap,
   Landmark,
   MoreHorizontal,
   Plus,
@@ -27,7 +28,7 @@ import {
   formatTodayHeading,
 } from '../townhall/townHallTimers';
 
-type DistrictBuildingId = 'masjid' | 'gym' | 'dojo' | 'restaurant';
+type DistrictBuildingId = 'masjid' | 'gym' | 'dojo' | 'restaurant' | 'university';
 
 interface TownHallPanelProps {
   onClose?: () => void;
@@ -243,6 +244,10 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
     const mapsRating =
       state.socialChannels.find((c) => c.id === 'google_maps')?.rating ?? 0;
 
+    // UKH University
+    const uniPending = state.university.deadlines.filter((d) => !d.completed).length;
+    const uniClasses = state.university.timetable.length;
+
     return {
       bestStreak,
       activityDays,
@@ -261,6 +266,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       hasAnySocialCheckIn,
       totalFollowers,
       mapsRating,
+      uniPending,
+      uniClasses,
     };
   }, [state, todayKey]);
 
@@ -315,6 +322,16 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       badgeBg: 'rgba(249, 115, 22, 0.14)',
       badgeBorder: 'rgba(249, 115, 22, 0.28)',
       icon: <Flame size={18} aria-hidden="true" />,
+    },
+    {
+      id: 'university',
+      name: 'UKH Uni',
+      summary: `${state.university.currentYear} S${state.university.currentSemester} · ${report.uniClasses} ${report.uniClasses === 1 ? 'class' : 'classes'} · ${report.uniPending > 0 ? `${report.uniPending} due` : 'All caught up'}`,
+      ratio: buildingVitality.university ?? 0,
+      accentColor: '#d4a84b',
+      badgeBg: 'rgba(212, 168, 75, 0.14)',
+      badgeBorder: 'rgba(212, 168, 75, 0.28)',
+      icon: <GraduationCap size={18} aria-hidden="true" />,
     },
   ];
 
@@ -924,7 +941,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             </div>
           </section>
 
-          {/* 3. Elevated 4 Districts Cards */}
+          {/* 3. Elevated 5 Districts Cards */}
           <section
             aria-label="City Districts"
             style={{

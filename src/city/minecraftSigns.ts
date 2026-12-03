@@ -99,6 +99,15 @@ const SIGN_SPECS: readonly SignSpec[] = [
     lz: 7.72,
     seed: 5505,
   },
+  {
+    id: 'university',
+    label: 'UKH UNI',
+    widthVoxels: 5.0,
+    lx: 0,
+    ly: 6.25,
+    lz: 10.72,
+    seed: 6606,
+  },
 ];
 
 // Authentic 5x7 (3x7 for narrow I/1) Mojangles pixel bitmap glyphs.

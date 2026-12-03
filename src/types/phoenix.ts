@@ -3,7 +3,8 @@ export type BuildingId =
   | 'gym'
   | 'restaurant'
   | 'masjid'
-  | 'dojo';
+  | 'dojo'
+  | 'university';
 
 export type TimeOfDayMode = 'auto' | 'day' | 'dusk' | 'night';
 
@@ -399,6 +400,66 @@ export interface KickUpMilestone {
   done: boolean;
 }
 
+/* ---- University: UKH BSc CS & AI + AI SecOps ---- */
+
+export type UniYear = 'UG-1' | 'UG-2' | 'UG-3' | 'UG-4';
+
+export type UniDay = 'Sun' | 'Mon' | 'Tue' | 'Wed' | 'Thu';
+
+export interface UniTimetableSlot {
+  id: string;
+  day: UniDay;
+  startTime: string;
+  endTime: string;
+  moduleTitle: string;
+  room: string;
+  kind: 'lecture' | 'lab' | 'tutorial';
+}
+
+export type UniDeadlineKind =
+  | 'exam'
+  | 'worksheet'
+  | 'project'
+  | 'homework'
+  | 'announcement'
+  | 'event';
+
+export interface UniDeadline {
+  id: string;
+  title: string;
+  date: string;
+  time?: string;
+  moduleTitle?: string;
+  kind: UniDeadlineKind;
+  completed: boolean;
+  notes?: string;
+}
+
+export interface UniGradeItem {
+  id: string;
+  label: string;
+  weight: number; // 0-100
+  score: number; // 0-100
+}
+
+export interface UniModuleRecord {
+  items: UniGradeItem[];
+  attended: number;
+  missed: number;
+}
+
+export type UniProjectStatus = 'planned' | 'building' | 'shipped';
+
+export interface UniversityState {
+  currentYear: UniYear;
+  currentSemester: 1 | 2;
+  timetable: UniTimetableSlot[];
+  deadlines: UniDeadline[];
+  moduleRecords: Record<string, UniModuleRecord>;
+  completedResourceIds: string[];
+  projectStatuses: Record<string, UniProjectStatus>;
+}
+
 /* ---- AI Chat & Settings ---- */
 
 export interface ChatMessage {
@@ -473,6 +534,8 @@ export interface PhoenixState {
   dojoSessions: DojoSession[];
   kickUpMilestones: KickUpMilestone[];
   dojoCompletedLessons: Record<string, string>; // lessonId -> YYYY-MM-DD
+
+  university: UniversityState;
 
   chatHistory: ChatMessage[];
   settings: AppSettings;

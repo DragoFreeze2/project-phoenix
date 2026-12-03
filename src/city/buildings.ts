@@ -424,6 +424,7 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     gym: [],
     restaurant: [],
     dojo: [],
+    university: [],
   };
   const selectionRings = {} as Record<BuildingId, THREE.MeshBasicMaterial>;
   const smokeSprites: SmokeSpriteItem[] = [];
@@ -1758,6 +1759,336 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     tagGroup(g, 'dojo');
     scene.add(g);
     groups.dojo = g;
+  }
+
+  // =========================================================================
+  // 6. UKH UNIVERSITY — COLLEGIATE CLOCKTOWER HALL (North Axial Crown)
+  // =========================================================================
+  {
+    const place = getPlacement('university');
+    const g = new THREE.Group();
+    addSelectionRing(g, 'university', place.ringRadius);
+
+    const slateRoofMat = new THREE.MeshStandardMaterial({
+      map: kawaraMaps.map,
+      bumpMap: kawaraMaps.bumpMap,
+      bumpScale: 0.03,
+      roughnessMap: kawaraMaps.roughnessMap,
+      color: 0x3b4454,
+      roughness: 0.58,
+      metalness: 0.2,
+    });
+
+    const uniWinMat = new THREE.MeshStandardMaterial({
+      map: archedWinMaps.map,
+      roughnessMap: archedWinMaps.roughnessMap,
+      emissiveMap: archedWinMaps.map,
+      emissive: new THREE.Color(0xffc466),
+      emissiveIntensity: 1.25,
+      roughness: 0.28,
+      metalness: 0.12,
+    });
+
+    const clockDialMat = new THREE.MeshStandardMaterial({
+      color: 0xffeba8,
+      emissive: new THREE.Color(0xffbd4a),
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+
+    const oakDoorMat = mat(0x5a3b26, 0.72, 0.08);
+    windowMats.university.push(uniWinMat, clockDialMat);
+
+    // Stepped Warm Sandstone Plinth + Grand South (+Z) Approach Steps
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.62, 0.24, 2.74), warmTravertineTrim);
+    plinth.position.set(0, 0.12, -0.05);
+    plinth.castShadow = true;
+    plinth.receiveShadow = true;
+    g.add(plinth);
+
+    const porticoDeck = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.24, 0.62), warmTravertineTrim);
+    porticoDeck.position.set(0, 0.12, 1.48);
+    porticoDeck.castShadow = true;
+    porticoDeck.receiveShadow = true;
+    g.add(porticoDeck);
+
+    for (let st = 0; st < 3; st++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.64 - st * 0.08, 0.08, 0.22), warmTravertineTrim);
+      step.position.set(0, 0.04 + st * 0.08, 1.98 - st * 0.16);
+      step.receiveShadow = true;
+      g.add(step);
+    }
+
+    // Watertight Gabled Sandstone Collegiate Hall Body
+    const hallBody = new THREE.Mesh(
+      createGabledHouseBodyGeometry(3.26, 1.62, 2.12, 0.72),
+      travertineMat
+    );
+    hallBody.position.set(0, 0.24, -0.14);
+    hallBody.castShadow = true;
+    hallBody.receiveShadow = true;
+    g.add(hallBody);
+
+    // Stone Water-Table Trim & Upper Entablature Cornice
+    const waterTable = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.12, 2.24), warmTravertineTrim);
+    waterTable.position.set(0, 0.3, -0.14);
+    g.add(waterTable);
+
+    const upperCornice = new THREE.Mesh(new THREE.BoxGeometry(3.42, 0.14, 2.28), warmTravertineTrim);
+    upperCornice.position.set(0, 1.85, -0.14);
+    upperCornice.castShadow = true;
+    g.add(upperCornice);
+
+    // Classical Corner Quoins (InstancedMesh)
+    const quoinInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.18, 1.62, 0.18), warmTravertineTrim, 4);
+    const cornerPts: Array<[number, number]> = [
+      [-1.58, 0.88],
+      [1.58, 0.88],
+      [-1.58, -1.16],
+      [1.58, -1.16],
+    ];
+    cornerPts.forEach(([cx, cz], i) => {
+      dummy.position.set(cx, 1.06, cz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      quoinInst.setMatrixAt(i, dummy.matrix);
+    });
+    quoinInst.instanceMatrix.needsUpdate = true;
+    g.add(quoinInst);
+
+    // Dark-Slate Pitched Roof + Brass Ridge Cap + Flanking Academic Dormers
+    const roofSlopeLen = Math.hypot(1.06, 0.72) + 0.34;
+    const roofAngle = Math.atan2(0.72, 1.06);
+    for (const side of [-1, 1]) {
+      const slope = new THREE.Mesh(new THREE.BoxGeometry(3.54, 0.1, roofSlopeLen), slateRoofMat);
+      slope.position.set(0, 1.86 + 0.36, -0.14 + side * 0.6);
+      slope.rotation.x = side * roofAngle;
+      slope.castShadow = true;
+      slope.receiveShadow = true;
+      g.add(slope);
+    }
+
+    const ridgeCap = new THREE.Mesh(new THREE.BoxGeometry(3.56, 0.1, 0.14), brassMat);
+    ridgeCap.position.set(0, 2.6, -0.14);
+    g.add(ridgeCap);
+
+    for (const dx of [-1.06, 1.06]) {
+      const dormerBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.42), warmTravertineTrim);
+      dormerBox.position.set(dx, 2.18, 0.46);
+      dormerBox.castShadow = true;
+      g.add(dormerBox);
+
+      const dormerRoof = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.24, 4), slateRoofMat);
+      dormerRoof.rotation.y = Math.PI / 4;
+      dormerRoof.position.set(dx, 2.48, 0.46);
+      g.add(dormerRoof);
+
+      const dormerPane = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.05), uniWinMat);
+      dormerPane.position.set(dx, 2.18, 0.67);
+      g.add(dormerPane);
+    }
+
+    // Recessed Collegiate Arched Windows (Front Wings, Side Study Wings & Rear Facade)
+    const wingFrameGeo = createRoundedArchFrameGeometry(0.56, 1.12, 0.38, 0.96, 0.07);
+    const wingPaneGeo = createRoundedArchPaneGeometry(0.38, 0.96);
+    const winPlacements: Array<[number, number, number, number]> = [
+      [-1.06, 0.56, 0.91, 0],
+      [1.06, 0.56, 0.91, 0],
+      [-1.62, 0.56, 0.24, -Math.PI / 2],
+      [-1.62, 0.56, -0.54, -Math.PI / 2],
+      [1.62, 0.56, 0.24, Math.PI / 2],
+      [1.62, 0.56, -0.54, Math.PI / 2],
+      [-0.86, 0.56, -1.19, Math.PI],
+      [0, 0.56, -1.19, Math.PI],
+      [0.86, 0.56, -1.19, Math.PI],
+    ];
+    for (const [wx, wy, wz, ry] of winPlacements) {
+      const frame = new THREE.Mesh(wingFrameGeo, warmTravertineTrim);
+      frame.position.set(wx, wy, wz);
+      frame.rotation.y = ry;
+      g.add(frame);
+
+      const pane = new THREE.Mesh(wingPaneGeo, uniWinMat);
+      pane.position.set(wx + Math.sin(ry) * 0.025, wy + 0.02, wz + Math.cos(ry) * 0.025);
+      pane.rotation.y = ry;
+      g.add(pane);
+    }
+
+    // Grand South (+Z) Portico: 4 Classical Columns, Architrave, Triangular Pediment & Brass Crest
+    const porticoColX = [-0.68, -0.26, 0.26, 0.68];
+    const pColBaseInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.2, 0.1, 0.2), warmTravertineTrim, 4);
+    const pColShaftInst = new THREE.InstancedMesh(
+      new THREE.CylinderGeometry(0.068, 0.084, 1.38, 12),
+      warmTravertineTrim,
+      4
+    );
+    const pColCapInst = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.125, 0.075, 0.12, 8), brassMat, 4);
+    pColShaftInst.castShadow = true;
+
+    porticoColX.forEach((px, i) => {
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+
+      dummy.position.set(px, 0.29, 1.62);
+      dummy.updateMatrix();
+      pColBaseInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, 1.02, 1.62);
+      dummy.updateMatrix();
+      pColShaftInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, 1.75, 1.62);
+      dummy.updateMatrix();
+      pColCapInst.setMatrixAt(i, dummy.matrix);
+    });
+    pColBaseInst.instanceMatrix.needsUpdate = true;
+    pColShaftInst.instanceMatrix.needsUpdate = true;
+    pColCapInst.instanceMatrix.needsUpdate = true;
+    g.add(pColBaseInst, pColShaftInst, pColCapInst);
+
+    const porticoEntablature = new THREE.Mesh(new THREE.BoxGeometry(1.68, 0.16, 0.86), warmTravertineTrim);
+    porticoEntablature.position.set(0, 1.89, 1.28);
+    porticoEntablature.castShadow = true;
+    g.add(porticoEntablature);
+
+    const pedShape = new THREE.Shape();
+    pedShape.moveTo(-0.88, 0);
+    pedShape.lineTo(0.88, 0);
+    pedShape.lineTo(0, 0.52);
+    pedShape.closePath();
+    const pedGeo = new THREE.ExtrudeGeometry(pedShape, { depth: 0.86, bevelEnabled: false });
+    pedGeo.translate(0, 0, -0.43);
+    const pediment = new THREE.Mesh(pedGeo, warmTravertineTrim);
+    pediment.position.set(0, 1.97, 1.28);
+    pediment.castShadow = true;
+    g.add(pediment);
+
+    const pedRoofLen = Math.hypot(0.88, 0.52) + 0.14;
+    const pedRoofAng = Math.atan2(0.52, 0.88);
+    for (const side of [-1, 1]) {
+      const rSlope = new THREE.Mesh(new THREE.BoxGeometry(pedRoofLen, 0.07, 0.94), slateRoofMat);
+      rSlope.position.set(side * 0.46, 2.24, 1.28);
+      rSlope.rotation.z = -side * pedRoofAng;
+      rSlope.castShadow = true;
+      g.add(rSlope);
+    }
+
+    const tympanumCrest = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.06, 16), brassMat);
+    tympanumCrest.rotation.x = Math.PI / 2;
+    tympanumCrest.position.set(0, 2.18, 1.72);
+    g.add(tympanumCrest);
+
+    // Grand Double Entry Doors + Transom Light
+    const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.88, 1.42, 0.1), warmTravertineTrim);
+    doorFrame.position.set(0, 0.95, 0.93);
+    g.add(doorFrame);
+
+    const oakDoors = new THREE.Mesh(new THREE.BoxGeometry(0.68, 1.06, 0.12), oakDoorMat);
+    oakDoors.position.set(0, 0.78, 0.94);
+    g.add(oakDoors);
+
+    const doorTransom = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.24, 0.12), uniWinMat);
+    doorTransom.position.set(0, 1.46, 0.94);
+    g.add(doorTransom);
+
+    // Central Collegiate Clocktower (Base + Belfry + 4 Glowing Golden Clock Dials + Slate Spire)
+    const towerZ = -0.14;
+    const towerCollar = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.66, 1.16), warmTravertineTrim);
+    towerCollar.position.set(0, 2.66, towerZ);
+    towerCollar.castShadow = true;
+    g.add(towerCollar);
+
+    const towerCollarRim = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.1, 1.28), warmTravertineTrim);
+    towerCollarRim.position.set(0, 3.02, towerZ);
+    g.add(towerCollarRim);
+
+    const belfryShaft = new THREE.Mesh(new THREE.BoxGeometry(0.98, 1.24, 0.98), travertineMat);
+    belfryShaft.position.set(0, 3.68, towerZ);
+    belfryShaft.castShadow = true;
+    g.add(belfryShaft);
+
+    // Belfry Lancet Windows on all 4 cardinal faces
+    const belfryWinGeo = createRoundedArchPaneGeometry(0.32, 0.74);
+    const belfryDirs: Array<[number, number, number]> = [
+      [0, 0.5, 0],
+      [0.5, 0, Math.PI / 2],
+      [0, -0.5, Math.PI],
+      [-0.5, 0, -Math.PI / 2],
+    ];
+    for (const [ox, oz, ry] of belfryDirs) {
+      const bw = new THREE.Mesh(belfryWinGeo, uniWinMat);
+      bw.position.set(ox, 3.3, towerZ + oz);
+      bw.rotation.y = ry;
+      g.add(bw);
+    }
+
+    const clockStage = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.88, 1.06), warmTravertineTrim);
+    clockStage.position.set(0, 4.74, towerZ);
+    clockStage.castShadow = true;
+    g.add(clockStage);
+
+    const clockCornice = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.12, 1.18), brassMat);
+    clockCornice.position.set(0, 5.22, towerZ);
+    g.add(clockCornice);
+
+    // 4-Sided Glowing Golden Clock Dials with Brass Bezels & Dark Iron Hands
+    const dialBezelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.05, 24);
+    const dialFaceGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.06, 24);
+    const dialFaces: Array<[number, number, number]> = [
+      [0, 0.54, 0],
+      [0.54, 0, Math.PI / 2],
+      [0, -0.54, Math.PI],
+      [-0.54, 0, -Math.PI / 2],
+    ];
+    for (const [dx, dz, ry] of dialFaces) {
+      const dialGroup = new THREE.Group();
+      dialGroup.position.set(dx, 4.74, towerZ + dz);
+      dialGroup.rotation.y = ry;
+
+      const bezel = new THREE.Mesh(dialBezelGeo, brassMat);
+      bezel.rotation.x = Math.PI / 2;
+      dialGroup.add(bezel);
+
+      const face = new THREE.Mesh(dialFaceGeo, clockDialMat);
+      face.rotation.x = Math.PI / 2;
+      face.position.z = 0.008;
+      dialGroup.add(face);
+
+      // Clock hands (minute hand at 12, hour hand at 2)
+      const minuteHand = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.18, 0.02), darkIronMat);
+      minuteHand.position.set(0, 0.08, 0.042);
+      dialGroup.add(minuteHand);
+
+      const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.032, 0.02), darkIronMat);
+      hourHand.position.set(0.055, 0.02, 0.042);
+      hourHand.rotation.z = 0.42;
+      dialGroup.add(hourHand);
+
+      g.add(dialGroup);
+    }
+
+    // Steep Dark-Slate Spire & Golden Finial Rod
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.76, 1.06, 4), slateRoofMat);
+    spire.rotation.y = Math.PI / 4;
+    spire.position.set(0, 5.8, towerZ);
+    spire.castShadow = true;
+    g.add(spire);
+
+    const spireOrb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 10, 10), brassMat);
+    spireOrb.position.set(0, 6.32, towerZ);
+    g.add(spireOrb);
+
+    const spireRod = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.032, 0.34, 8), brassMat);
+    spireRod.position.set(0, 6.48, towerZ);
+    g.add(spireRod);
+
+    g.position.set(...place.pos);
+    g.rotation.y = place.rotY;
+    tagGroup(g, 'university');
+    scene.add(g);
+    groups.university = g;
   }
 
   return {

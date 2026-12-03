@@ -171,6 +171,7 @@ const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   restaurant: [33, 0, 33],
   dojo: [-33, 0, 33],
   gym: [-33, 0, -33],
+  university: [0, 0, -33],
 };
 
 const MC_GRID_STEPS: Record<BuildingId, number> = {
@@ -179,6 +180,7 @@ const MC_GRID_STEPS: Record<BuildingId, number> = {
   dojo: 1,        // SW corner -> local (+X, +Z) faces NE toward Town Hall
   restaurant: 2,  // SE corner -> local (+X, +Z) faces NW toward Town Hall
   masjid: 3,      // NE corner -> local (+X, +Z) faces SW toward Town Hall
+  university: 0,  // North axial crown -> faces +Z (South) straight toward Town Hall HQ
 };
 
 function getBuildingGridTransform(spec: BuildingPlacement): BuildingGridTransform {
@@ -985,18 +987,23 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Cardinal 3-block Cobblestone Avenues from central plaza to N, W, E Fountains
+  // Cardinal 3-block Cobblestone Avenues from central plaza to W, E Fountains
   for (let t = 14; t <= 24; t++) {
     for (let w = -1; w <= 1; w++) {
-      islandBatch.set('cobblestone', w, -1, -t);
       islandBatch.set('cobblestone', -t, -1, w);
       islandBatch.set('cobblestone', t, -1, w);
     }
   }
 
-  // Fountain plaza aprons (7x7) for all 5 framing fountains
+  // Wide North Royal Avenue: 7 blocks wide (gx = -3..3, gz = -13..-22 at gy = -1) connecting Town Hall HQ to UKH University
+  for (let gz = -22; gz <= -13; gz++) {
+    for (let gx = -3; gx <= 3; gx++) {
+      islandBatch.set(Math.abs(gx) === 3 ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
+    }
+  }
+
+  // Fountain plaza aprons (7x7) for 4 symmetrical framing fountains (North slot now belongs to UKH University)
   const FOUNTAIN_CENTERS: ReadonlyArray<readonly [number, number]> = [
-    [0, -28],
     [-28, 0],
     [28, 0],
     [-12, 48],
@@ -1030,10 +1037,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Lantern posts framing the N/W/E cardinal avenues & South Grand Promenade (every 8 blocks along gx = ±4)
+  // Lantern posts framing the North Royal Avenue, W/E cardinal avenues & South Grand Promenade
   for (const [lx, lz] of [
-    [-2, -18],
-    [2, -18],
+    [-4, -16],
+    [4, -16],
+    [-4, -20],
+    [4, -20],
     [-18, -2],
     [-18, 2],
     [18, -2],
@@ -1088,18 +1097,23 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     [-49, -10],
     [14, -49],
     [-14, -49],
+    [20, -48],
+    [-20, -48],
     [26, 49],
     [49, -22],
     [49, 22],
     [-49, -22],
-    [12, -36],
-    [-12, -36],
     [36, 12],
     [36, -12],
     [-36, -12],
   ];
+  const isBlockedByNorthAxis = (gx: number, gz: number): boolean =>
+    (Math.abs(gx) <= 13 && gz <= -19 && gz >= -47) ||
+    (Math.abs(gx) <= 5 && gz <= -11 && gz >= -24);
   for (const [tx, tz] of oakSpots) {
-    addOakTree(islandBatch, tx, tz);
+    if (!isBlockedByNorthAxis(tx, tz)) {
+      addOakTree(islandBatch, tx, tz);
+    }
   }
 
   // 4 Lush Cherry Blossom Trees framing the Dojo (SW: -33, +33)
@@ -1341,7 +1355,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   stars.raycast = noopOrbRaycast;
   root.add(stars);
 
-  // ---- Build All 5 Landmarks & Unified Integer Voxel Grid ----
+  // ---- Build All 6 Landmarks & Unified Integer Voxel Grid ----
   const buildingGroups = {} as Record<BuildingId, THREE.Group>;
   const selectionRings = {} as Record<BuildingId, THREE.Mesh>;
   const buildingTransforms = {} as Record<BuildingId, BuildingGridTransform>;

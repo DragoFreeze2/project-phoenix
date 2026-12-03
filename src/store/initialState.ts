@@ -6,6 +6,15 @@ import type {
   SkillItem,
   SocialChannel,
   SocialSnapshot,
+  UniDay,
+  UniDeadline,
+  UniDeadlineKind,
+  UniGradeItem,
+  UniModuleRecord,
+  UniProjectStatus,
+  UniTimetableSlot,
+  UniYear,
+  UniversityState,
 } from '../types/phoenix';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini.ts';
 
@@ -189,6 +198,18 @@ export function createDefaultSocialChannels(): SocialChannel[] {
   ];
 }
 
+export function createDefaultUniversityState(): UniversityState {
+  return {
+    currentYear: 'UG-1',
+    currentSemester: 1,
+    timetable: [],
+    deadlines: [],
+    moduleRecords: {},
+    completedResourceIds: [],
+    projectStatuses: {},
+  };
+}
+
 /**
  * Initial state — structural defaults, 10 core skills, and 6 progressive kick-up milestones.
  */
@@ -268,6 +289,8 @@ export function createInitialState(): PhoenixState {
     kickUpMilestones: createDefaultKickUpMilestones(),
     dojoCompletedLessons: {},
 
+    university: createDefaultUniversityState(),
+
     chatHistory: [],
     settings: {
       geminiApiKey: '',
@@ -342,7 +365,12 @@ export function mergePhoenixState(
     Array.isArray(arr) ? (arr.filter((item) => isPlainRecord(item)) as T[]) : fallback;
 
   const normalizeBuildingId = (val: unknown): BuildingId =>
-    val === 'townhall' || val === 'gym' || val === 'restaurant' || val === 'masjid' || val === 'dojo'
+    val === 'townhall' ||
+    val === 'gym' ||
+    val === 'restaurant' ||
+    val === 'masjid' ||
+    val === 'dojo' ||
+    val === 'university'
       ? val
       : 'townhall';
 
@@ -419,6 +447,111 @@ export function mergePhoenixState(
       }
     }
   }
+
+  const incomingUni: Record<string, unknown> = isPlainRecord(parsed.university)
+    ? parsed.university
+    : {};
+  const normalizeUniYear = (val: unknown): UniYear =>
+    val === 'UG-1' || val === 'UG-2' || val === 'UG-3' || val === 'UG-4' ? val : 'UG-1';
+  const normalizeUniDay = (val: unknown): UniDay =>
+    val === 'Sun' || val === 'Mon' || val === 'Tue' || val === 'Wed' || val === 'Thu' ? val : 'Sun';
+  const normalizeSlotKind = (val: unknown): UniTimetableSlot['kind'] =>
+    val === 'lecture' || val === 'lab' || val === 'tutorial' ? val : 'lecture';
+  const normalizeDeadlineKind = (val: unknown): UniDeadlineKind =>
+    val === 'exam' ||
+    val === 'worksheet' ||
+    val === 'project' ||
+    val === 'homework' ||
+    val === 'announcement' ||
+    val === 'event'
+      ? val
+      : 'homework';
+
+  const finalTimetable: UniTimetableSlot[] = cleanRecords<Partial<UniTimetableSlot>>(
+    incomingUni.timetable,
+    base.university.timetable
+  )
+    .filter((slot) => typeof slot.moduleTitle === 'string' && slot.moduleTitle.trim().length > 0)
+    .map((slot, idx) => ({
+      id: typeof slot.id === 'string' && slot.id.trim() ? slot.id : `slot-${idx}`,
+      day: normalizeUniDay(slot.day),
+      startTime: typeof slot.startTime === 'string' ? slot.startTime : '09:00',
+      endTime: typeof slot.endTime === 'string' ? slot.endTime : '10:30',
+      moduleTitle: String(slot.moduleTitle).trim(),
+      room: typeof slot.room === 'string' ? slot.room : '',
+      kind: normalizeSlotKind(slot.kind),
+    }));
+
+  const finalDeadlines: UniDeadline[] = cleanRecords<Partial<UniDeadline>>(
+    incomingUni.deadlines,
+    base.university.deadlines
+  )
+    .filter((d) => typeof d.title === 'string' && d.title.trim().length > 0)
+    .map((d, idx) => ({
+      id: typeof d.id === 'string' && d.id.trim() ? d.id : `dl-${idx}`,
+      title: String(d.title).trim(),
+      date: typeof d.date === 'string' && d.date.trim() ? d.date : today,
+      ...(typeof d.time === 'string' && d.time.trim() ? { time: d.time } : {}),
+      ...(typeof d.moduleTitle === 'string' && d.moduleTitle.trim()
+        ? { moduleTitle: d.moduleTitle }
+        : {}),
+      kind: normalizeDeadlineKind(d.kind),
+      completed: Boolean(d.completed),
+      ...(typeof d.notes === 'string' && d.notes.trim() ? { notes: d.notes } : {}),
+    }));
+
+  const finalModuleRecords: Record<string, UniModuleRecord> = {};
+  if (isPlainRecord(incomingUni.moduleRecords)) {
+    for (const [modKey, rawRec] of Object.entries(incomingUni.moduleRecords)) {
+      if (!isPlainRecord(rawRec)) continue;
+      const items = cleanRecords<Partial<UniGradeItem>>(rawRec.items, [])
+        .filter((it) => typeof it.label === 'string' && it.label.trim().length > 0)
+        .map((it, idx) => ({
+          id: typeof it.id === 'string' && it.id.trim() ? it.id : `gi-${idx}`,
+          label: String(it.label).trim(),
+          weight:
+            typeof it.weight === 'number' && Number.isFinite(it.weight)
+              ? Math.min(100, Math.max(0, it.weight))
+              : 0,
+          score:
+            typeof it.score === 'number' && Number.isFinite(it.score)
+              ? Math.min(100, Math.max(0, it.score))
+              : 0,
+        }));
+      const attended =
+        typeof rawRec.attended === 'number' && Number.isFinite(rawRec.attended) && rawRec.attended >= 0
+          ? rawRec.attended
+          : 0;
+      const missed =
+        typeof rawRec.missed === 'number' && Number.isFinite(rawRec.missed) && rawRec.missed >= 0
+          ? rawRec.missed
+          : 0;
+      finalModuleRecords[modKey] = { items, attended, missed };
+    }
+  }
+
+  const finalCompletedResources = Array.isArray(incomingUni.completedResourceIds)
+    ? incomingUni.completedResourceIds.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+    : base.university.completedResourceIds;
+
+  const finalProjectStatuses: Record<string, UniProjectStatus> = {};
+  if (isPlainRecord(incomingUni.projectStatuses)) {
+    for (const [projId, st] of Object.entries(incomingUni.projectStatuses)) {
+      if (st === 'planned' || st === 'building' || st === 'shipped') {
+        finalProjectStatuses[projId] = st;
+      }
+    }
+  }
+
+  const finalUniversity: UniversityState = {
+    currentYear: normalizeUniYear(incomingUni.currentYear),
+    currentSemester: incomingUni.currentSemester === 2 ? 2 : 1,
+    timetable: finalTimetable,
+    deadlines: finalDeadlines,
+    moduleRecords: finalModuleRecords,
+    completedResourceIds: finalCompletedResources,
+    projectStatuses: finalProjectStatuses,
+  };
 
   return {
     promises: cleanRecords<PhoenixState['promises'][number]>(parsed.promises, base.promises).map((p) => ({
@@ -523,6 +656,8 @@ export function mergePhoenixState(
     kickUpMilestones: finalMilestones,
     dojoCompletedLessons: finalDojoLessons,
 
+    university: finalUniversity,
+
     chatHistory: cleanRecords(parsed.chatHistory, base.chatHistory),
     settings: {
       ...base.settings,
@@ -612,19 +747,44 @@ export function computePhoenixMetrics(
       (state.kickUpMilestones.length > 0 ? (kuDone / state.kickUpMilestones.length) * 0.5 : 0)
   );
 
+  const uni = state.university;
+  const deadlinesSub =
+    uni.deadlines.length > 0
+      ? uni.deadlines.filter((d) => d.completed).length / uni.deadlines.length
+      : 0;
+  const moduleRecords = Object.values(uni.moduleRecords);
+  const totalAttended = moduleRecords.reduce((s, r) => s + Math.max(0, r.attended), 0);
+  const totalMissed = moduleRecords.reduce((s, r) => s + Math.max(0, r.missed), 0);
+  const totalSessions = totalAttended + totalMissed;
+  const attendanceRate = totalSessions > 0 ? totalAttended / totalSessions : 0;
+  const gradedModules = moduleRecords.filter((r) => r.items.length > 0).length;
+  const recordsSub = Math.min(1, (gradedModules / 4) * 0.5 + attendanceRate * 0.5);
+  const resourcesSub = Math.min(1, uni.completedResourceIds.length / 8);
+  const projectPoints = Object.values(uni.projectStatuses).reduce(
+    (s, status) => s + (status === 'shipped' ? 1 : status === 'building' ? 0.5 : 0),
+    0
+  );
+  const projectsSub = Math.min(1, projectPoints / 5);
+  const universityRatio = Math.min(
+    1,
+    deadlinesSub * 0.3 + recordsSub * 0.3 + resourcesSub * 0.2 + projectsSub * 0.2
+  );
+
   const vitality: Record<BuildingId, number> = {
     townhall: townhallRatio,
     masjid: masjidRatio,
     gym: gymRatio,
     restaurant: restaurantRatio,
     dojo: dojoRatio,
+    university: universityRatio,
   };
 
   const score = Math.round(
-    townhallRatio * 24 +
-      masjidRatio * 28 +
-      gymRatio * 28 +
-      restaurantRatio * 12 +
+    townhallRatio * 20 +
+      masjidRatio * 24 +
+      gymRatio * 24 +
+      universityRatio * 14 +
+      restaurantRatio * 10 +
       dojoRatio * 8
   );
 

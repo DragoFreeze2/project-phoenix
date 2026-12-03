@@ -1446,6 +1446,365 @@ function buildDojoVoxels(batch: VoxelBatch): void {
 }
 
 // =============================================================================
+// 6. UKH UNIVERSITY — Grand Collegiate Clocktower Hall (faces +Z South)
+// =============================================================================
+function buildUniversityVoxels(batch: VoxelBatch): void {
+  // Campus stoneBrick foundation & warm academic floor ([-10..10], gy = -2..-1)
+  for (let z = -10; z <= 10; z++) {
+    for (let x = -10; x <= 10; x++) {
+      batch.set('stoneBrick', x, -2, z);
+      if (Math.abs(x) === 10 || Math.abs(z) === 10) {
+        batch.set(Math.abs(x) === 10 && Math.abs(z) === 10 ? 'stoneBrick' : 'sandstone', x, -1, z);
+      } else if (Math.abs(x) === 9 || Math.abs(z) === 9) {
+        batch.set('stoneBrick', x, -1, z);
+      } else if (Math.abs(x) <= 2 && z >= -7 && z <= 8) {
+        batch.set(Math.abs(x) <= 1 ? 'quartz' : 'sandstone', x, -1, z);
+      } else {
+        batch.set((x + z) % 2 === 0 ? 'oakPlanks' : 'darkOakPlanks', x, -1, z);
+      }
+    }
+  }
+
+  // Sweeping +Z South Grand Steps (gz = 10..11) leading into the 5x5 portico entrance
+  for (let x = -6; x <= 6; x++) {
+    batch.set('stoneBrick', x, -2, 10);
+    batch.set(Math.abs(x) <= 2 ? 'quartz' : Math.abs(x) <= 5 ? 'sandstone' : 'stoneBrick', x, -1, 10);
+  }
+  for (let x = -5; x <= 5; x++) {
+    batch.set('stoneBrick', x, -2, 11);
+    batch.set(Math.abs(x) <= 2 ? 'sandstone' : 'stoneBrick', x, -1, 11);
+  }
+  // Flanking South approach lantern bollards & courtyard greenery (outside walk-in path)
+  for (const sx of [-5, 5]) {
+    batch.set('stoneBrick', sx, 0, 11);
+    batch.set('goldBlock', sx, 1, 11);
+    batch.set('glowstone', sx, 2, 11);
+  }
+  for (const sx of [-8, 8]) {
+    batch.set('stoneBrick', sx, 0, 10);
+    batch.set('oakLeaves', sx, 1, 10);
+    batch.set('oakLeaves', sx, 2, 10);
+  }
+
+  // Main Collegiate Hall Perimeter Walls ([-9..9], gy = 0..8)
+  for (let y = 0; y <= 8; y++) {
+    for (let z = -9; z <= 9; z++) {
+      for (let x = -9; x <= 9; x++) {
+        if (Math.abs(x) !== 9 && Math.abs(z) !== 9) continue;
+        const isCorner = Math.abs(x) === 9 && Math.abs(z) === 9;
+        let mat: BuildingBlockType = 'sandstone';
+        if (y === 0 || y === 7 || isCorner) {
+          mat = 'stoneBrick';
+        } else if (y === 4) {
+          mat = 'stoneBrick';
+        } else if (y === 8) {
+          mat = (x + z) % 2 === 0 ? 'quartz' : 'sandstone';
+        }
+        batch.set(mat, x, y, z);
+      }
+    }
+  }
+
+  // Exterior Academic Pilasters / Buttresses framing symmetrical study wings (at ±10, gy = 0..8)
+  for (const p of [-9, -4, 4, 9]) {
+    for (let y = 0; y <= 8; y++) {
+      const mat: BuildingBlockType = y === 0 || y === 4 || y === 7 ? 'stoneBrick' : y === 8 ? 'quartz' : 'sandstone';
+      batch.set(mat, -10, y, p);
+      batch.set(mat, 10, y, p);
+      batch.set(mat, p, y, -10);
+    }
+  }
+  for (const sx of [-9, -5, 5, 9]) {
+    for (let y = 0; y <= 8; y++) {
+      const mat: BuildingBlockType = y === 0 || y === 4 || y === 7 ? 'stoneBrick' : y === 8 ? 'quartz' : 'sandstone';
+      batch.set(mat, sx, y, 10);
+    }
+  }
+
+  // Tall Arched Glass Library Windows on West (-X) & East (+X) Study Wings
+  for (const sx of [-9, 9]) {
+    // Flanking North & South bay windows (gz = -7..-6 and gz = 6..7)
+    for (const gz of [-7, -6, 6, 7]) {
+      for (let y = 1; y <= 5; y++) {
+        batch.set('glass', sx, y, gz);
+      }
+      batch.set('quartz', sx, 6, gz);
+    }
+    // Central grand arched library lancet window (gz = -1..1)
+    for (let gz = -1; gz <= 1; gz++) {
+      const topY = gz === 0 ? 6 : 5;
+      for (let y = 1; y <= topY; y++) {
+        batch.set('glass', sx, y, gz);
+      }
+      batch.set('quartz', sx, topY + 1, gz);
+    }
+  }
+
+  // Tall Arched Glass Library Windows on North (-Z) & South (+Z) Flanking Wings
+  for (const gx of [-7, -6, 6, 7]) {
+    for (let y = 1; y <= 5; y++) {
+      batch.set('glass', gx, y, -9);
+      batch.set('glass', gx, y, 9);
+    }
+    batch.set('quartz', gx, 6, -9);
+    batch.set('quartz', gx, 6, 9);
+  }
+
+  // Grand Quartz Columned South (+Z) Portico (gx = -5..5, gz = 10)
+  for (const cx of [-5, -3, 3, 5]) {
+    for (let y = 0; y <= 5; y++) {
+      batch.set('quartz', cx, y, 10);
+    }
+  }
+  // Portico Architrave, Frieze (sign mount surface at gz = 10, gy = 6), Cornice & Pediment
+  for (let x = -5; x <= 5; x++) {
+    batch.set('quartz', x, 5, 10);
+    batch.set(x === 0 ? 'goldBlock' : 'sandstone', x, 6, 10);
+    batch.set(Math.abs(x) <= 4 ? 'quartz' : 'stoneBrick', x, 7, 10);
+  }
+  for (let x = -4; x <= 4; x++) {
+    batch.set(Math.abs(x) === 4 ? 'quartz' : 'darkOakPlanks', x, 8, 10);
+  }
+  for (let x = -2; x <= 2; x++) {
+    batch.set(x === 0 ? 'goldBlock' : 'darkOakPlanks', x, 9, 10);
+  }
+  // Recessed warm portico sconces on South inner wall (gz = 9, flanking entrance)
+  batch.set('glowstone', -4, 3, 9);
+  batch.set('glowstone', 4, 3, 9);
+
+  // Clear spacious 5x5 walk-in South entrance (gx = -2..2, gy = 0..4, gz = 8..11)
+  for (let z = 8; z <= 11; z++) {
+    for (let y = 0; y <= 4; y++) {
+      for (let x = -2; x <= 2; x++) {
+        batch.clear(x, y, z);
+      }
+    }
+  }
+
+  // DarkOakPlanks Pitched Mansard / Gable Roof (gy = 9..11) with StoneBrick Dormers
+  for (let z = -10; z <= 10; z++) {
+    for (let x = -10; x <= 10; x++) {
+      if (Math.abs(x) >= 9 || Math.abs(z) >= 9) {
+        if (z === 10 && Math.abs(x) <= 4) continue;
+        batch.set('darkOakPlanks', x, 9, z);
+      }
+    }
+  }
+  for (let z = -8; z <= 8; z++) {
+    for (let x = -8; x <= 8; x++) {
+      if (Math.abs(x) >= 7 || Math.abs(z) >= 7) {
+        batch.set('darkOakPlanks', x, 10, z);
+      }
+    }
+  }
+  for (let z = -6; z <= 6; z++) {
+    for (let x = -6; x <= 6; x++) {
+      if (Math.abs(x) >= 4 || Math.abs(z) >= 4) {
+        batch.set('darkOakPlanks', x, 11, z);
+      }
+    }
+  }
+  // Cardinal Roof Dormers with Glass Transoms (N, E, W)
+  for (const s of [-1, 1]) {
+    for (let gz = -1; gz <= 1; gz++) {
+      batch.set('glass', s * 9, 10, gz);
+      batch.set('stoneBrick', s * 9, 11, gz);
+    }
+    batch.set('quartz', s * 9, 12, 0);
+  }
+  for (let gx = -1; gx <= 1; gx++) {
+    batch.set('glass', gx, 10, -9);
+    batch.set('stoneBrick', gx, 11, -9);
+  }
+  batch.set('quartz', 0, 12, -9);
+
+  // Rooftop Collegiate Terrace Collar around Clocktower Base (gy = 12, [-5..5])
+  fillHollowBox(batch, 'stoneBrick', -5, 12, -5, 5, 12, 5);
+  for (const sx of [-5, 5]) {
+    for (const sz of [-5, 5]) {
+      batch.set('goldBlock', sx, 13, sz);
+    }
+  }
+
+  // Soaring Central Collegiate Clocktower ([-3..3], gy = 11..18) + Spire (gy = 19..22)
+  // Floor plate & belfry shaft (gy = 11..15)
+  batch.fill('sandstone', -3, 11, -3, 3, 11, 3);
+  for (let y = 12; y <= 15; y++) {
+    for (let z = -3; z <= 3; z++) {
+      for (let x = -3; x <= 3; x++) {
+        if (Math.abs(x) !== 3 && Math.abs(z) !== 3) continue;
+        const isCorner = Math.abs(x) === 3 && Math.abs(z) === 3;
+        const isWindow =
+          (y === 13 || y === 14) &&
+          ((Math.abs(x) === 3 && z === 0) || (Math.abs(z) === 3 && x === 0));
+        if (isWindow) {
+          batch.set('glass', x, y, z);
+        } else if (isCorner || y === 12) {
+          batch.set('stoneBrick', x, y, z);
+        } else if (y === 15 && (Math.abs(x) <= 2 || Math.abs(z) <= 2)) {
+          batch.set('goldBlock', x, y, z);
+        } else {
+          batch.set('sandstone', x, y, z);
+        }
+      }
+    }
+  }
+  // Belfry interior glowstone core
+  batch.set('glowstone', 0, 14, 0);
+
+  // 4-Sided Golden-Trimmed Glowstone Clock Dials (gy = 16..18)
+  for (let y = 16; y <= 18; y++) {
+    for (let z = -3; z <= 3; z++) {
+      for (let x = -3; x <= 3; x++) {
+        if (Math.abs(x) !== 3 && Math.abs(z) !== 3) continue;
+        const isCorner = Math.abs(x) === 3 && Math.abs(z) === 3;
+        const onZFace = Math.abs(z) === 3 && Math.abs(x) <= 2;
+        const onXFace = Math.abs(x) === 3 && Math.abs(z) <= 2;
+        if (isCorner) {
+          batch.set(y === 18 ? 'goldBlock' : 'stoneBrick', x, y, z);
+        } else if (onZFace) {
+          if (Math.abs(x) === 2) {
+            batch.set('goldBlock', x, y, z);
+          } else if (x === 0 && y === 17) {
+            batch.set('obsidian', x, y, z);
+          } else {
+            batch.set('glowstone', x, y, z);
+          }
+        } else if (onXFace) {
+          if (Math.abs(z) === 2) {
+            batch.set('goldBlock', x, y, z);
+          } else if (z === 0 && y === 17) {
+            batch.set('obsidian', x, y, z);
+          } else {
+            batch.set('glowstone', x, y, z);
+          }
+        }
+      }
+    }
+  }
+
+  // Clocktower Cornice & Steep DarkOakPlanks + GoldBlock Spire (gy = 19..22)
+  for (let z = -3; z <= 3; z++) {
+    for (let x = -3; x <= 3; x++) {
+      const isCorner = Math.abs(x) === 3 && Math.abs(z) === 3;
+      const isDialCrown = (Math.abs(x) === 3 && Math.abs(z) <= 1) || (Math.abs(z) === 3 && Math.abs(x) <= 1);
+      batch.set(isCorner || isDialCrown ? 'goldBlock' : 'darkOakPlanks', x, 19, z);
+    }
+  }
+  batch.fill('darkOakPlanks', -2, 20, -2, 2, 20, 2);
+  for (const sx of [-2, 2]) {
+    for (const sz of [-2, 2]) {
+      batch.set('goldBlock', sx, 20, sz);
+    }
+  }
+  batch.fill('darkOakPlanks', -1, 21, -1, 1, 21, 1);
+  batch.set('goldBlock', 0, 21, 0);
+  batch.set('goldBlock', 0, 22, 0);
+
+  // Interior: 4 Grand Quartz & Sandstone Nave Columns framing the Lecture Hall (gy = 0..8)
+  for (const px of [-6, 6]) {
+    for (const pz of [-4, 4]) {
+      for (let y = 0; y <= 8; y++) {
+        batch.set(y === 0 || y >= 7 ? 'quartz' : 'sandstone', px, y, pz);
+      }
+    }
+  }
+
+  // Interior: Front Obsidian Smart-Board / Chalkboard Wall (gz = -8, gx = -4..4)
+  for (let x = -3; x <= 3; x++) {
+    batch.set('darkOakPlanks', x, 0, -8);
+    batch.set('obsidian', x, 1, -8);
+    batch.set('obsidian', x, 2, -8);
+    batch.set('obsidian', x, 3, -8);
+    batch.set(Math.abs(x) === 2 ? 'glowstone' : 'oakLog', x, 4, -8);
+  }
+  for (let y = 0; y <= 4; y++) {
+    batch.set('oakLog', -4, y, -8);
+    batch.set('oakLog', 4, y, -8);
+  }
+  // Professor's podium facing the lecture hall
+  batch.set('darkOakPlanks', 0, 0, -6);
+  batch.set('goldBlock', 0, 1, -6);
+
+  // Interior: Tiered OakPlanks Lecture Hall Benches (flanking center aisle gx = -2..2)
+  for (const side of [-1, 1]) {
+    for (let dx = 3; dx <= 5; dx++) {
+      const bx = side * dx;
+      // Front tier (gz = -4)
+      batch.set('oakPlanks', bx, 0, -4);
+      // Middle tier (gz = -2)
+      batch.set('darkOakPlanks', bx, 0, -2);
+      batch.set('oakPlanks', bx, 1, -2);
+      // Upper tier (gz = 0..1)
+      batch.set('darkOakPlanks', bx, 0, 1);
+      batch.set('oakPlanks', bx, 1, 1);
+    }
+  }
+
+  // Interior: West Library Bookshelves & Study Desks (gx = -8..-6)
+  for (const bz of [-8, -5, -4, 4, 5, 8]) {
+    batch.set('oakLog', -8, 0, bz);
+    batch.set('darkOakPlanks', -8, 1, bz);
+    batch.set('oakPlanks', -8, 2, bz);
+    batch.set('darkOakPlanks', -8, 3, bz);
+  }
+  for (let z = -2; z <= 2; z++) {
+    batch.set(Math.abs(z) === 2 ? 'oakLog' : 'darkOakPlanks', -7, 0, z);
+  }
+  batch.set('glowstone', -7, 1, 0);
+
+  // Interior: East Library Bookshelves & Study Desk (gx = 7..8)
+  for (const bz of [4, 5, 8]) {
+    batch.set('oakLog', 8, 0, bz);
+    batch.set('darkOakPlanks', 8, 1, bz);
+    batch.set('oakPlanks', 8, 2, bz);
+    batch.set('darkOakPlanks', 8, 3, bz);
+  }
+  for (let z = -2; z <= 2; z++) {
+    batch.set(Math.abs(z) === 2 ? 'oakLog' : 'darkOakPlanks', 7, 0, z);
+  }
+  batch.set('glowstone', 7, 1, 0);
+
+  // Interior: Northeast Glowing AI / Computing Lab Desk Corner (gx = 6..8, gz = -8..-5)
+  batch.set('darkOakPlanks', 6, 0, -8);
+  batch.set('ironBlock', 7, 0, -8);
+  batch.set('ironBlock', 8, 0, -8);
+  batch.set('darkOakPlanks', 8, 0, -7);
+  batch.set('ironBlock', 8, 0, -6);
+  batch.set('quartz', 6, 1, -8);
+  batch.set('glowstone', 7, 1, -8);
+  batch.set('glowstone', 8, 1, -7);
+  batch.set('ironBlock', 8, 1, -6);
+  batch.set('glowstone', 8, 2, -6);
+  batch.set('oakPlanks', 6, 0, -6);
+
+  // Interior: Warm Suspended Glowstone Chandeliers (Central Hall & Study Wings)
+  batch.set('ironBlock', 0, 10, -1);
+  batch.set('ironBlock', 0, 9, -1);
+  batch.set('ironBlock', 0, 8, -1);
+  batch.set('goldBlock', 0, 7, -1);
+  for (const [cx, cz] of [
+    [-2, -1],
+    [2, -1],
+    [0, -3],
+    [0, 1],
+  ]) {
+    batch.set('darkOakPlanks', cx, 8, cz);
+    batch.set('glowstone', cx, 7, cz);
+  }
+  for (const [wx, wz] of [
+    [-7, -5],
+    [-7, 5],
+    [7, -5],
+    [7, 5],
+  ]) {
+    batch.set('ironBlock', wx, 9, wz);
+    batch.set('ironBlock', wx, 8, wz);
+    batch.set('glowstone', wx, 7, wz);
+  }
+}
+
+// =============================================================================
 // EXPORTS
 // =============================================================================
 export const BUILDING_VOXEL_BUILDERS: Record<BuildingId, (batch: VoxelBatch) => void> = {
@@ -1454,6 +1813,7 @@ export const BUILDING_VOXEL_BUILDERS: Record<BuildingId, (batch: VoxelBatch) => 
   restaurant: buildRestaurantVoxels,
   dojo: buildDojoVoxels,
   gym: buildGymVoxels,
+  university: buildUniversityVoxels,
 };
 
 export const BUILDING_SIGN_ANCHORS: Record<BuildingId, BuildingSignAnchor> = {
@@ -1486,5 +1846,11 @@ export const BUILDING_SIGN_ANCHORS: Record<BuildingId, BuildingSignAnchor> = {
     ly: 6.95,
     lz: 7.18,
     localYaw: Math.PI / 4,
+  },
+  university: {
+    lx: 0,
+    ly: 6.25,
+    lz: 10.72,
+    localYaw: 0,
   },
 };

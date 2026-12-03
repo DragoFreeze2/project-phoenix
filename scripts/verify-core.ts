@@ -47,9 +47,19 @@ import {
   parseQuranComTajweedHtml,
   splitHadithIsnadAndMatn,
 } from '../src/services/masjidApi.ts';
+import {
+  AI_SECOPS_PORTFOLIO_PROJECTS,
+  AI_SECOPS_ROADMAP,
+  UKH_ACADEMIC_CALENDAR_2026_2027,
+  UKH_CS_AI_CURRICULUM,
+  UKH_YEAR_WEIGHTS,
+  UNI_SUBJECT_BOOSTERS,
+  getModulesForTerm,
+  getUkhGradeBand,
+} from '../src/data/universityData.ts';
 
 async function runChecks() {
-  const TOTAL_GROUPS = 8;
+  const TOTAL_GROUPS = 9;
   let passedGroups = 0;
 
   // 1. Erbil prayer schedule offsets + Qibla + Asia/Baghdad timezone formatting + all 4 solar phases
@@ -249,17 +259,17 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 5 buildings)
+  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 6 buildings)
   {
     const today = getTodayKey();
     const init = createInitialState();
-    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo']);
+    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo', 'university']);
     assert.equal(init.promises.length, 0, 'Clean-slate state must have 0 dummy promises');
     assert.equal(init.habits.length, 0, 'Clean-slate state must have 0 dummy habits');
     // Skills are structural (the 10-skill curriculum), seeded with zero logged progress.
     assert.equal(init.skills.length, 10, 'Initial state must seed the 10-skill curriculum');
     assert.ok(init.skills.some((s) => s.id === 'sk-voice'), 'Seeded skills must include sk-voice (ESF voice log target)');
-    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 5 active buildings');
+    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 6 active buildings');
     assert.ok(init.skills.every((s) => s.loggedMinutes === 0), 'Seeded skills must start with 0 logged minutes');
     assert.equal(init.workouts.length, 0, 'Clean-slate state must have 0 dummy workouts');
     assert.equal(init.gymPlans.length, 0, 'Clean-slate state must have 0 dummy gym plans');
@@ -275,6 +285,13 @@ async function runChecks() {
     assert.ok(init.kickUpMilestones.length > 0 && init.kickUpMilestones.every((m) => !m.done), 'Kick-up milestones must be seeded as targets, none completed');
     assert.equal(init.dailySteps[today] ?? 0, 0, 'Clean-slate state must start with 0 steps');
     assert.equal(init.dailyWater[today] ?? 0, 0, 'Clean-slate state must start with 0L water');
+    assert.equal(init.university.currentYear, 'UG-1', 'University must start at UG-1');
+    assert.equal(init.university.currentSemester, 1, 'University must start at Semester 1');
+    assert.equal(init.university.timetable.length, 0, 'Clean-slate university timetable must be empty');
+    assert.equal(init.university.deadlines.length, 0, 'Clean-slate university deadlines must be empty');
+    assert.equal(Object.keys(init.university.moduleRecords).length, 0, 'Clean-slate university moduleRecords must be empty');
+    assert.equal(init.university.completedResourceIds.length, 0, 'Clean-slate university completedResourceIds must be empty');
+    assert.equal(Object.keys(init.university.projectStatuses).length, 0, 'Clean-slate university projectStatuses must be empty');
 
     passedGroups += 1;
   }
@@ -314,12 +331,13 @@ async function runChecks() {
         'gemini-3.5-flash-lite',
         'Deprecated gemini-2.5-flash saved in backup must auto-migrate to gemini-3.5-flash-lite'
       );
+      assert.equal(mergedRes.state.university.currentYear, 'UG-1', 'Backup without university must safely hydrate defaults');
     }
 
     assert.deepEqual(
       Object.keys(baseMetrics.buildingVitality).sort(),
-      ['dojo', 'gym', 'masjid', 'restaurant', 'townhall'],
-      'buildingVitality must contain exactly the 5 active buildings'
+      ['dojo', 'gym', 'masjid', 'restaurant', 'townhall', 'university'],
+      'buildingVitality must contain exactly the 6 active buildings'
     );
 
     const thActiveState = {
@@ -563,6 +581,70 @@ async function runChecks() {
       bukhari1.replace(/\s+/g, ' '),
       'Isnad/Matn split must be 100% verbatim lossless'
     );
+
+    passedGroups += 1;
+  }
+
+  // 9. UKH University: BSc CS & AI Curriculum, 2026-2027 Calendar, Grade Bands, Boosters, AI SecOps Roadmap & Vitality
+  {
+    assert.equal(UKH_CS_AI_CURRICULUM.length, 33, 'Curriculum must contain all 33 official UKH CS & AI modules');
+    assert.equal(getModulesForTerm('UG-1', 1).length, 4, 'UG-1 Sem 1 must have 4 modules');
+    assert.equal(getModulesForTerm('UG-3', 1).length, 5, 'UG-3 Sem 1 must have 5 modules');
+    assert.equal(
+      UKH_YEAR_WEIGHTS['UG-1'] + UKH_YEAR_WEIGHTS['UG-2'] + UKH_YEAR_WEIGHTS['UG-3'] + UKH_YEAR_WEIGHTS['UG-4'],
+      1,
+      'UKH year weights must sum to 1.0'
+    );
+
+    assert.equal(UKH_ACADEMIC_CALENDAR_2026_2027.length, 20, '2026-2027 calendar must include all 20 official entries');
+    assert.equal(UKH_ACADEMIC_CALENDAR_2026_2027[0]?.date, '2026-09-27', 'Calendar must start with Sem 1 Begins');
+    assert.equal(
+      UKH_ACADEMIC_CALENDAR_2026_2027[UKH_ACADEMIC_CALENDAR_2026_2027.length - 1]?.date,
+      '2027-07-07',
+      'Calendar must end with Sem 2 Results Release'
+    );
+
+    assert.deepEqual(getUkhGradeBand(94), { label: 'Excellent', color: '#34d399', passing: true });
+    assert.equal(getUkhGradeBand(85).label, 'Very Good');
+    assert.equal(getUkhGradeBand(75).label, 'Good');
+    assert.equal(getUkhGradeBand(60).label, 'Medium');
+    assert.equal(getUkhGradeBand(60).passing, true);
+    assert.equal(getUkhGradeBand(59).label, 'Fail');
+    assert.equal(getUkhGradeBand(59).passing, false);
+
+    assert.ok(UNI_SUBJECT_BOOSTERS.length >= 13, 'Subject boosters must include all 13 curated off-campus resources');
+    assert.equal(AI_SECOPS_ROADMAP.length, 4, 'AI SecOps roadmap must contain all 4 stages');
+    assert.equal(AI_SECOPS_PORTFOLIO_PROJECTS.length, 5, 'AI SecOps portfolio must contain all 5 progressive projects');
+
+    const base = createInitialState();
+    const today = getTodayKey();
+    const uniActive = {
+      ...base,
+      university: {
+        ...base.university,
+        deadlines: [
+          {
+            id: 'dl-1',
+            title: 'Discrete Math Sheet 1',
+            date: today,
+            kind: 'worksheet' as const,
+            completed: true,
+          },
+        ],
+        moduleRecords: {
+          'Problem Solving Techniques': {
+            items: [{ id: 'g-1', label: 'Midterm', weight: 30, score: 88 }],
+            attended: 6,
+            missed: 0,
+          },
+        },
+        completedResourceIds: ['booster-cs50x', 'sec-otw-bandit'],
+        projectStatuses: { 'proj-logsentinel-py': 'building' as const },
+      },
+    };
+    const uniMetrics = computePhoenixMetrics(uniActive, today);
+    assert.ok(uniMetrics.buildingVitality.university > 0.4, 'Active university progress must raise university vitality');
+    assert.ok(uniMetrics.phoenixScore > 0, 'Active university progress must raise phoenixScore');
 
     passedGroups += 1;
   }

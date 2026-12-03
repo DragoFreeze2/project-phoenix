@@ -5,6 +5,7 @@ import {
   Dumbbell,
   Flame,
   Footprints,
+  GraduationCap,
   Landmark,
   Moon,
   Sun,
@@ -26,6 +27,7 @@ import { GymPanel } from './components/buildings/GymPanel';
 import { MasjidPanel } from './components/buildings/MasjidPanel';
 import { RestaurantPanel } from './components/buildings/RestaurantPanel';
 import { TownHallPanel } from './components/buildings/TownHallPanel';
+import { UniversityPanel } from './components/buildings/UniversityPanel';
 import { PhoenixAIModal } from './components/PhoenixAIModal';
 import { ProgressModal } from './components/ProgressModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -34,7 +36,7 @@ import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } 
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
 import { usePhoenix } from './store/phoenixContext';
-import type { BuildingId, TimeOfDayMode } from './types/phoenix';
+import type { BuildingId, TimeOfDayMode, UniversityState } from './types/phoenix';
 import { extractFirstUrl, sanitizeHttpUrl } from './utils/safety';
 
 type ExtendedCityCanvasProps = React.ComponentProps<typeof CityCanvas> & {
@@ -66,6 +68,7 @@ interface BuildingMeta {
   fullName: string;
   subtitle: string;
   icon: React.FC<{ size?: number }>;
+  color?: string;
 }
 
 const BUILDINGS: BuildingMeta[] = [
@@ -103,6 +106,14 @@ const BUILDINGS: BuildingMeta[] = [
     fullName: 'The Dojo',
     subtitle: 'Boxing rounds, martial arts drills & kick-up',
     icon: Swords,
+  },
+  {
+    id: 'university',
+    shortName: 'Uni',
+    fullName: 'UKH University',
+    subtitle: 'CS & AI · Schedule, Grades & AI SecOps',
+    icon: GraduationCap,
+    color: '#d4a84b',
   },
 ];
 
@@ -331,6 +342,7 @@ const PhoenixAppShell: React.FC = () => {
   const keptPromises = todayPromises.filter((p) => p.status === 'kept').length;
   const stepsToday = state.dailySteps[todayKey] ?? 0;
   const openRestTasks = state.restaurantTasks.filter((t) => !t.done).length;
+  const uniPendingDeadlines = state.university.deadlines.filter((d) => !d.completed).length;
 
   const markers: BuildingMarkerInfo[] = useMemo(
     () => [
@@ -373,6 +385,15 @@ const PhoenixAppShell: React.FC = () => {
         meta: state.dojoSessions.length > 0 ? `${state.dojoSessions.length} logs` : '',
         color: 'var(--accent-dojo)',
       },
+      {
+        id: 'university',
+        name: 'UKH Uni',
+        meta:
+          uniPendingDeadlines > 0
+            ? `${state.university.currentYear} · ${uniPendingDeadlines} due`
+            : `${state.university.currentYear} · S${state.university.currentSemester}`,
+        color: 'var(--accent-university)',
+      },
     ],
     [
       keptPromises,
@@ -382,6 +403,9 @@ const PhoenixAppShell: React.FC = () => {
       state.workouts.length,
       openRestTasks,
       state.dojoSessions.length,
+      state.university.currentYear,
+      state.university.currentSemester,
+      uniPendingDeadlines,
     ]
   );
 
@@ -740,7 +764,7 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Zero-Overflow 5-Column Bottom City Dock */}
+      {/* Zero-Overflow 6-Column Bottom City Dock */}
       {!activeFpsMode && (
         <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
           <div
@@ -897,6 +921,28 @@ const PhoenixAppShell: React.FC = () => {
               <div className="cal-drag-pill" aria-hidden="true" />
             </div>
             <RestaurantCaliberPanel onClose={() => navigateToBuilding(null)} />
+          </>
+        ) : activeMeta?.id === 'university' ? (
+          <>
+            <div
+              className="cal-drag-zone"
+              onPointerDown={handleSheetPointerDown}
+              onPointerMove={handleSheetPointerMove}
+              onPointerUp={finishSheetDrag}
+              onPointerCancel={finishSheetDrag}
+            >
+              <div className="cal-drag-pill" aria-hidden="true" />
+            </div>
+            <UniversityPanel
+              university={state.university}
+              onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
+                updateState((prev) => ({
+                  ...prev,
+                  university:
+                    typeof updater === 'function' ? updater(prev.university) : updater,
+                }))
+              }
+            />
           </>
         ) : null}
       </aside>
