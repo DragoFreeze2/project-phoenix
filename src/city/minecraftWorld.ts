@@ -326,8 +326,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x0c4a8a,
     waterShallowHex: 0x20b4d6,
     cloudTintHex: 0xf4f8ff,
-    glowIntensity: 1.15,
-    blockLightStrength: 0.44,
+    glowIntensity: 1.05,
+    blockLightStrength: 0.16,
     starOpacity: 0.0,
     showSun: true,
     showMoon: false,
@@ -351,8 +351,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x162447,
     waterShallowHex: 0x32647d,
     cloudTintHex: 0xffcaa6,
-    glowIntensity: 1.65,
-    blockLightStrength: 0.85,
+    glowIntensity: 1.45,
+    blockLightStrength: 0.48,
     starOpacity: 0.28,
     showSun: true,
     showMoon: false,
@@ -376,8 +376,8 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterDeepHex: 0x050d1e,
     waterShallowHex: 0x0f284b,
     cloudTintHex: 0x47597e,
-    glowIntensity: 2.25,
-    blockLightStrength: 1.22,
+    glowIntensity: 1.85,
+    blockLightStrength: 0.78,
     starOpacity: 1.0,
     showSun: false,
     showMoon: true,
@@ -695,7 +695,7 @@ function attachBlockLightShader(
       : null;
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return base ? `${base}|phoenix-mc-blocklight-v1` : 'phoenix-mc-blocklight-v1';
+    return base ? `${base}|phoenix-mc-blocklight-v2` : 'phoenix-mc-blocklight-v2';
   };
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
@@ -732,7 +732,7 @@ varying float vBlockLight;`
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-totalEmissiveRadiance += vec3(1.0, 0.74, 0.34) * vBlockLight * uBlockLightStrength;`
+totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.30) * vBlockLight * uBlockLightStrength;`
       );
   };
 }
@@ -1445,7 +1445,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       }
     }
     if (!exposed || maxLvl <= 0) return 0;
-    return Math.pow(maxLvl / 15, 1.35);
+    const norm = maxLvl / 15;
+    return norm * norm;
   };
 
   const setBaseVoxel = (gx: number, gy: number, gz: number, type: BlockType, owner: VoxelOwner) => {
