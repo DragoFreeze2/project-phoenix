@@ -980,6 +980,8 @@ const PhoenixAppShell: React.FC = () => {
             </div>
             <NeuralLabPanel
               neural={state.neural}
+              geminiApiKey={state.settings.geminiApiKey}
+              geminiModel={state.settings.geminiModel}
               onClose={() => navigateToBuilding(null)}
               onUpdateNeural={(updater: NeuralLabState | ((prev: NeuralLabState) => NeuralLabState)) =>
                 updateState((prev) => ({

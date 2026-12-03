@@ -65,6 +65,7 @@ import {
   forwardXor,
   trainXorEpochs,
 } from '../src/data/neuralLabData.ts';
+import { askNeuralTutor } from '../src/services/neuralTutor.ts';
 
 async function runChecks() {
   const TOTAL_GROUPS = 10;
@@ -729,6 +730,20 @@ async function runChecks() {
       assert.ok(step.targetCode.trim().length > 0, `Step ${step.id} must have targetCode`);
       assert.ok(step.ramBlocks.length > 0, `Step ${step.id} must define at least 1 RAM block`);
     }
+    assert.deepEqual(
+      XOR_CURRICULUM_STEPS.map((s) => s.targetCode),
+      [
+        'import numpy as np',
+        'inputs = np.array([[0,0],[0,1],[1,0],[1,1]])',
+        'layer1_weights = np.random.randn(2, 4)',
+        'output_weights = np.random.randn(4, 1)',
+        'def squash(score): return 1 / (1 + np.exp(-score))',
+        'hidden = squash(inputs @ layer1_weights)',
+        'error = np.mean((expected - guess) ** 2)',
+        'output_weights -= step_size * (hidden.T @ error_signal)',
+      ],
+      'XOR_CURRICULUM_STEPS must use self-documenting plain-English variable names'
+    );
 
     const initialNet = createXorNetwork();
     assert.equal(initialNet.epoch, 0, 'Initial XOR network must start at epoch 0');
@@ -763,6 +778,43 @@ async function runChecks() {
     assert.ok(
       grid.every((row) => row.length === 14 && row.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)),
       'Every decision grid cell must be a finite probability in [0, 1]'
+    );
+
+    const tutorContext = {
+      stepNumber: 6,
+      stepTitle: XOR_CURRICULUM_STEPS[5].title,
+      targetCode: XOR_CURRICULUM_STEPS[5].targetCode,
+      typedCode: 'hidden = squash(',
+      mode: 'guided' as const,
+      activeInput: [0, 1] as [number, number],
+      expectedOutput: 1,
+      currentGuess: p01.yHat,
+      epoch: trained15.epoch,
+      loss: trained15.loss,
+    };
+    const tutorStepReply = await askNeuralTutor({
+      question: 'What is happening in this step?',
+      history: [],
+      context: tutorContext,
+    });
+    assert.equal(tutorStepReply.usedGemini, false, 'Empty API key must fall back to offline tutor');
+    assert.ok(
+      tutorStepReply.reply.includes('Step 6') &&
+        tutorStepReply.reply.includes('[0, 1]') &&
+        tutorStepReply.reply.includes('1000'),
+      'Offline tutor step summary must interpolate live step, active input, and epoch'
+    );
+
+    const tutorEpochReply = await askNeuralTutor({
+      question: 'What is an epoch?',
+      history: [{ id: 'u1', role: 'user', text: 'What is happening in this step?' }],
+      context: tutorContext,
+    });
+    assert.equal(tutorEpochReply.usedGemini, false);
+    assert.ok(
+      tutorEpochReply.reply.toLowerCase().includes('round') &&
+        tutorEpochReply.reply.includes('Gemini API key'),
+      'Offline tutor must explain epoch in plain English and mention Gemini API key tip'
     );
 
     const base = createInitialState();

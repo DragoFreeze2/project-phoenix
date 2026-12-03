@@ -84,64 +84,79 @@ def _phoenix_finite_float(val):
 
 def _phoenix_extract_weights(ns):
     out = {}
-    W1 = ns.get("W1")
-    if isinstance(W1, np.ndarray) and W1.shape == (2, 4):
-        rows = []
-        valid = True
-        for i in range(2):
-            row = []
-            for j in range(4):
-                v = _phoenix_finite_float(W1[i, j])
-                if v is None:
-                    valid = False
+
+    for name in ("layer1_weights", "W1"):
+        W1 = ns.get(name)
+        if isinstance(W1, np.ndarray) and W1.shape == (2, 4):
+            rows = []
+            valid = True
+            for i in range(2):
+                row = []
+                for j in range(4):
+                    v = _phoenix_finite_float(W1[i, j])
+                    if v is None:
+                        valid = False
+                        break
+                    row.append(v)
+                if not valid:
                     break
-                row.append(v)
-            if not valid:
+                rows.append(row)
+            if valid:
+                out["w1"] = rows
                 break
-            rows.append(row)
-        if valid:
-            out["w1"] = rows
 
-    b1 = ns.get("b1")
-    if isinstance(b1, np.ndarray) and b1.shape in ((1, 4), (4,)):
-        flat = b1.reshape(-1)
-        vals = [_phoenix_finite_float(flat[j]) for j in range(4)]
-        if all(v is not None for v in vals):
-            out["b1"] = vals
+    for name in ("layer1_bias", "b1"):
+        b1 = ns.get(name)
+        if isinstance(b1, np.ndarray) and b1.shape in ((1, 4), (4,)):
+            flat = b1.reshape(-1)
+            vals = [_phoenix_finite_float(flat[j]) for j in range(4)]
+            if all(v is not None for v in vals):
+                out["b1"] = vals
+                break
 
-    W2 = ns.get("W2")
-    if isinstance(W2, np.ndarray) and W2.shape in ((4, 1), (4,)):
-        flat = W2.reshape(-1)
-        vals = [_phoenix_finite_float(flat[j]) for j in range(4)]
-        if all(v is not None for v in vals):
-            out["w2"] = vals
+    for name in ("output_weights", "W2"):
+        W2 = ns.get(name)
+        if isinstance(W2, np.ndarray) and W2.shape in ((4, 1), (4,)):
+            flat = W2.reshape(-1)
+            vals = [_phoenix_finite_float(flat[j]) for j in range(4)]
+            if all(v is not None for v in vals):
+                out["w2"] = vals
+                break
 
-    b2 = ns.get("b2")
-    if isinstance(b2, np.ndarray) and b2.size == 1:
-        v = _phoenix_finite_float(b2.reshape(-1)[0])
-        if v is not None:
-            out["b2"] = v
-    elif isinstance(b2, (int, float, np.integer, np.floating)):
-        v = _phoenix_finite_float(b2)
-        if v is not None:
-            out["b2"] = v
+    for name in ("output_bias", "b2"):
+        b2 = ns.get(name)
+        if isinstance(b2, np.ndarray) and b2.size == 1:
+            v = _phoenix_finite_float(b2.reshape(-1)[0])
+            if v is not None:
+                out["b2"] = v
+                break
+        elif not isinstance(b2, bool) and isinstance(b2, (int, float, np.integer, np.floating)):
+            v = _phoenix_finite_float(b2)
+            if v is not None:
+                out["b2"] = v
+                break
 
-    loss = ns.get("loss")
-    if isinstance(loss, np.ndarray) and loss.size == 1:
-        v = _phoenix_finite_float(loss.reshape(-1)[0])
-        if v is not None:
-            out["loss"] = v
-    elif isinstance(loss, (int, float, np.integer, np.floating)):
-        v = _phoenix_finite_float(loss)
-        if v is not None:
-            out["loss"] = v
+    for name in ("error", "loss"):
+        loss = ns.get(name)
+        if isinstance(loss, np.ndarray) and loss.size == 1:
+            v = _phoenix_finite_float(loss.reshape(-1)[0])
+            if v is not None:
+                out["loss"] = v
+                break
+        elif not isinstance(loss, bool) and isinstance(loss, (int, float, np.integer, np.floating)):
+            v = _phoenix_finite_float(loss)
+            if v is not None:
+                out["loss"] = v
+                break
 
-    y_hat = ns.get("y_hat")
-    if isinstance(y_hat, np.ndarray) and y_hat.shape in ((4, 1), (4,)):
-        flat = y_hat.reshape(-1)
-        vals = [_phoenix_finite_float(flat[i]) for i in range(4)]
-        if all(v is not None for v in vals):
-            out["yHat"] = vals
+    for name in ("guess", "y_hat"):
+        y_hat = ns.get(name)
+        if isinstance(y_hat, np.ndarray) and y_hat.shape in ((4, 1), (4,)):
+            flat = y_hat.reshape(-1)
+            vals = [_phoenix_finite_float(flat[i]) for i in range(4)]
+            if all(v is not None for v in vals):
+                out["yHat"] = vals
+                break
 
     return out if out else None
 
