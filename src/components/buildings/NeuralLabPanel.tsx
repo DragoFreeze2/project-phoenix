@@ -569,6 +569,221 @@ const HIDDEN_POS: ReadonlyArray<{ x: number; y: number; label: string }> = [
 
 const OUTPUT_POS = { x: 306, y: 95, label: 'ŷ' };
 
+interface SymbolKeyDef {
+  id: string;
+  label: string;
+  insertText?: string;
+  caretOffset?: number;
+  action?: 'backspace';
+  ariaLabel: string;
+  tone?: 'default' | 'accent' | 'muted' | 'danger';
+  sandboxOnly?: boolean;
+}
+
+const CODE_SYMBOL_KEYS: ReadonlyArray<SymbolKeyDef> = [
+  { id: 'eq', label: '=', insertText: '=', ariaLabel: 'Insert equals sign' },
+  { id: 'comma', label: ',', insertText: ',', ariaLabel: 'Insert comma' },
+  { id: 'dot', label: '.', insertText: '.', ariaLabel: 'Insert period' },
+  { id: 'lparen', label: '(', insertText: '(', ariaLabel: 'Insert left parenthesis' },
+  { id: 'rparen', label: ')', insertText: ')', ariaLabel: 'Insert right parenthesis' },
+  { id: 'lbracket', label: '[', insertText: '[', ariaLabel: 'Insert left bracket' },
+  { id: 'rbracket', label: ']', insertText: ']', ariaLabel: 'Insert right bracket' },
+  { id: 'colon', label: ':', insertText: ':', ariaLabel: 'Insert colon' },
+  { id: 'underscore', label: '_', insertText: '_', ariaLabel: 'Insert underscore' },
+  {
+    id: 'at',
+    label: '@',
+    insertText: '@',
+    ariaLabel: 'Insert matrix multiply operator @',
+    tone: 'accent',
+  },
+  { id: 'minus', label: '-', insertText: '-', ariaLabel: 'Insert minus sign' },
+  { id: 'plus', label: '+', insertText: '+', ariaLabel: 'Insert plus sign' },
+  { id: 'mul', label: '*', insertText: '*', ariaLabel: 'Insert asterisk' },
+  { id: 'div', label: '/', insertText: '/', ariaLabel: 'Insert slash' },
+  { id: 'pow', label: '**', insertText: '**', ariaLabel: 'Insert power operator **' },
+  {
+    id: 'np',
+    label: 'np.',
+    insertText: 'np.',
+    ariaLabel: 'Insert np. prefix',
+    tone: 'accent',
+  },
+  {
+    id: 'parens',
+    label: '()',
+    insertText: '()',
+    caretOffset: 1,
+    ariaLabel: 'Insert parentheses pair and place cursor inside',
+    tone: 'accent',
+  },
+  {
+    id: 'brackets',
+    label: '[]',
+    insertText: '[]',
+    caretOffset: 1,
+    ariaLabel: 'Insert square brackets pair and place cursor inside',
+    tone: 'accent',
+  },
+  {
+    id: 'spaces4',
+    label: 'Spaces (4)',
+    insertText: '    ',
+    ariaLabel: 'Insert 4 spaces for indentation',
+    tone: 'muted',
+    sandboxOnly: true,
+  },
+  {
+    id: 'backspace',
+    label: '⌫',
+    action: 'backspace',
+    ariaLabel: 'Backspace one character',
+    tone: 'danger',
+  },
+];
+
+interface CodeSymbolBarProps {
+  targetRef: React.RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  value: string;
+  onChange: (nextValue: string) => void;
+  includeIndent?: boolean;
+  ariaLabel?: string;
+}
+
+const CodeSymbolBar: React.FC<CodeSymbolBarProps> = ({
+  targetRef,
+  value,
+  onChange,
+  includeIndent = false,
+  ariaLabel = 'Python and NumPy symbol bar',
+}) => {
+  const keys = useMemo(
+    () => (includeIndent ? CODE_SYMBOL_KEYS : CODE_SYMBOL_KEYS.filter((k) => !k.sandboxOnly)),
+    [includeIndent]
+  );
+
+  const handlePressKey = (keyDef: SymbolKeyDef) => {
+    const target = targetRef.current;
+    if (!target) return;
+
+    const currentValue = target.value ?? value;
+    const isFocused = document.activeElement === target;
+    const rawStart = target.selectionStart;
+    const rawEnd = target.selectionEnd;
+    const start =
+      rawStart !== null
+        ? !isFocused && rawStart === 0 && rawEnd === 0 && !includeIndent && currentValue.length > 0
+          ? currentValue.length
+          : rawStart
+        : currentValue.length;
+    const end =
+      rawEnd !== null
+        ? !isFocused && rawStart === 0 && rawEnd === 0 && !includeIndent && currentValue.length > 0
+          ? currentValue.length
+          : rawEnd
+        : start;
+
+    let nextValue = currentValue;
+    let nextCaret = start;
+
+    if (keyDef.action === 'backspace') {
+      if (start !== end) {
+        nextValue = currentValue.slice(0, start) + currentValue.slice(end);
+        nextCaret = start;
+      } else if (start > 0) {
+        nextValue = currentValue.slice(0, start - 1) + currentValue.slice(end);
+        nextCaret = start - 1;
+      }
+    } else if (keyDef.insertText !== undefined) {
+      const insert = keyDef.insertText;
+      const offset = keyDef.caretOffset ?? insert.length;
+      nextValue = currentValue.slice(0, start) + insert + currentValue.slice(end);
+      nextCaret = start + offset;
+    }
+
+    target.focus({ preventScroll: true });
+    if (nextValue !== currentValue) {
+      onChange(nextValue);
+    }
+
+    window.requestAnimationFrame(() => {
+      const el = targetRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      try {
+        el.setSelectionRange(nextCaret, nextCaret);
+      } catch {
+        // Ignore if selection range is unavailable
+      }
+    });
+  };
+
+  return (
+    <div
+      role="toolbar"
+      aria-label={ariaLabel}
+      className="phoenix-symbol-bar"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6,
+        overflowX: 'auto',
+        WebkitOverflowScrolling: 'touch',
+        scrollbarWidth: 'thin',
+        padding: '2px 0',
+        minWidth: 0,
+        maxWidth: '100%',
+      }}
+    >
+      {keys.map((keyDef) => {
+        const textColor =
+          keyDef.tone === 'danger'
+            ? '#fda4af'
+            : keyDef.tone === 'accent'
+              ? '#93c5fd'
+              : keyDef.tone === 'muted'
+                ? PALETTE.slate
+                : PALETTE.ivory;
+
+        return (
+          <button
+            key={keyDef.id}
+            type="button"
+            className="phoenix-symbol-key"
+            aria-label={keyDef.ariaLabel}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => handlePressKey(keyDef)}
+            style={{
+              minHeight: 44,
+              minWidth: 40,
+              flexShrink: 0,
+              padding: keyDef.sandboxOnly ? '0 11px' : '0 10px',
+              borderRadius: 9,
+              background: '#141a29',
+              border: '1px solid rgba(255, 255, 255, 0.10)',
+              color: textColor,
+              fontFamily: MONO_FONT,
+              fontSize: keyDef.sandboxOnly ? 12 : 14,
+              fontWeight: 600,
+              lineHeight: 1,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              whiteSpace: 'nowrap',
+              userSelect: 'none',
+              WebkitUserSelect: 'none',
+              WebkitTapHighlightColor: 'transparent',
+            }}
+          >
+            {keyDef.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdateNeural }) => {
   const safeStepIdx = Math.max(
     0,
@@ -604,6 +819,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
   const [syncedFromPython, setSyncedFromPython] = useState<boolean>(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const sandboxTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const isSandbox = labMode === 'sandbox';
   const typed = neural.typedByStep[step.id] ?? '';
@@ -2455,6 +2671,14 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
               </div>
             </div>
 
+            {/* Non-blurring Python / NumPy Programmer Symbol Bar */}
+            <CodeSymbolBar
+              targetRef={inputRef}
+              value={typed}
+              onChange={handleCodeChange}
+              ariaLabel="Python and NumPy symbol bar for Guided Steps"
+            />
+
             {/* Mobile-Friendly Action Bar (>= 44px touch targets) */}
             <div
               style={{
@@ -3166,6 +3390,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
 
             {/* Dark Monospace Python Editor */}
             <textarea
+              ref={sandboxTextareaRef}
               value={sandboxCode}
               onChange={(e) => setSandboxCode(e.target.value)}
               onKeyDown={(e) => {
@@ -3177,8 +3402,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                   const next = `${sandboxCode.slice(0, start)}    ${sandboxCode.slice(end)}`;
                   setSandboxCode(next);
                   window.requestAnimationFrame(() => {
-                    target.selectionStart = start + 4;
-                    target.selectionEnd = start + 4;
+                    target.setSelectionRange(start + 4, start + 4);
                   });
                 }
               }}
@@ -3206,6 +3430,15 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                 resize: 'vertical',
                 outline: 'none',
               }}
+            />
+
+            {/* Non-blurring Python / NumPy Programmer Symbol Bar */}
+            <CodeSymbolBar
+              targetRef={sandboxTextareaRef}
+              value={sandboxCode}
+              onChange={setSandboxCode}
+              includeIndent
+              ariaLabel="Python and NumPy symbol bar for Python Sandbox"
             />
 
             {/* Primary Sandbox Actions (>=44px touch targets) */}
@@ -3576,7 +3809,24 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
           </section>
         </>
       )}
-      <style>{`@keyframes phoenix-spin { to { transform: rotate(360deg); } }`}</style>
+      <style>{`
+        @keyframes phoenix-spin { to { transform: rotate(360deg); } }
+        .phoenix-symbol-key {
+          transition: transform 80ms ease, background-color 80ms ease, border-color 80ms ease;
+        }
+        .phoenix-symbol-key:active {
+          transform: scale(0.94);
+          background-color: #1e293b !important;
+          border-color: rgba(96, 165, 250, 0.48) !important;
+        }
+        .phoenix-symbol-bar::-webkit-scrollbar {
+          height: 4px;
+        }
+        .phoenix-symbol-bar::-webkit-scrollbar-thumb {
+          background: rgba(255, 255, 255, 0.14);
+          border-radius: 999px;
+        }
+      `}</style>
     </div>
   );
 };
