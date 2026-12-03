@@ -191,44 +191,69 @@ function clearDiagonalPortal(
 }
 
 // =============================================================================
-// 1. TOWN HALL HQ — Medieval Erbil Citadel Fortress Keep (faces +Z, skylight open at 0,0)
+// 1. TOWN HALL HQ — Medieval Erbil Citadel Fortress Keep (4-way walk-through, flush floor beacon)
 // =============================================================================
 function buildTownHallVoxels(batch: VoxelBatch): void {
-  // Fortress plinth foundation & vaulted dark stone/timber floor ([-10..10], gy = -2..-1)
+  const CARDINALS: ReadonlyArray<readonly [number, number, number, number]> = [
+    [0, 1, 1, 0],   // +Z South
+    [0, -1, 1, 0],  // -Z North
+    [1, 0, 0, 1],   // +X East
+    [-1, 0, 0, 1],  // -X West
+  ];
+
+  // Fortress plinth foundation & vaulted floor with 4-way compass inlay ([-10..10], gy = -2..-1)
   for (let z = -10; z <= 10; z++) {
     for (let x = -10; x <= 10; x++) {
       const inTurret = Math.abs(x) >= 7 && Math.abs(z) >= 7;
       if (Math.abs(x) === 10 || Math.abs(z) === 10) {
         if (!inTurret) continue;
       }
-      batch.set('obsidian', x, -2, z);
-      if (inTurret || Math.abs(x) === 9 || Math.abs(z) === 9) {
+      batch.set(x === 0 && z === 0 ? 'goldBlock' : 'obsidian', x, -2, z);
+
+      const inCorridor =
+        (Math.abs(x) <= 2 && Math.abs(z) <= 9) || (Math.abs(z) <= 2 && Math.abs(x) <= 9);
+      if (x === 0 && z === 0) {
+        // Flush walkable glass floor casing for the central floor Beacon
+        batch.set('glass', x, -1, z);
+      } else if (inCorridor) {
+        if (x === 0 || z === 0) {
+          batch.set('goldBlock', x, -1, z);
+        } else if (Math.abs(x) === 1 || Math.abs(z) === 1) {
+          batch.set('quartz', x, -1, z);
+        } else {
+          batch.set('stoneBrick', x, -1, z);
+        }
+      } else if (inTurret || Math.abs(x) === 9 || Math.abs(z) === 9) {
         batch.set('stoneBrick', x, -1, z);
-      } else if (Math.abs(x) <= 2 && z >= -6 && z <= 9) {
-        batch.set(Math.abs(x) <= 1 ? 'netherBrick' : 'goldBlock', x, -1, z);
-      } else if (Math.abs(x) <= 3 && Math.abs(z) <= 3) {
-        batch.set((x + z) % 2 === 0 ? 'obsidian' : 'stoneBrick', x, -1, z);
       } else {
         batch.set((x + z) % 2 === 0 ? 'stoneBrick' : 'darkOakPlanks', x, -1, z);
       }
     }
   }
 
-  // Sweeping +Z South Stepped Stone-Brick Staircase & Gatehouse Landing (gz = 10..12)
-  for (let x = -5; x <= 5; x++) {
-    batch.set(Math.abs(x) <= 2 ? 'netherBrick' : 'stoneBrick', x, -1, 10);
-    batch.set('obsidian', x, -2, 10);
-    batch.set(Math.abs(x) <= 3 ? 'stoneBrick' : 'obsidian', x, -2, 11);
-  }
-  for (let x = -4; x <= 4; x++) {
-    batch.set(Math.abs(x) <= 2 ? 'stoneBrick' : 'obsidian', x, -2, 12);
-  }
-  // Flanking South stair bastions & blazing braziers
-  for (const sx of [-5, 5]) {
-    batch.set('obsidian', sx, -1, 11);
-    batch.set('stoneBrick', sx, 0, 11);
-    batch.set('goldBlock', sx, 1, 11);
-    batch.set('glowstone', sx, 2, 11);
+  // Sweeping Stepped Stone-Brick Staircases & Gatehouse Landings on ALL 4 Cardinal Sides (dist = 10..12)
+  for (const [dx, dz, tx, tz] of CARDINALS) {
+    const setDir = (dist: number, trans: number, gy: number, mat: BuildingBlockType) => {
+      batch.set(mat, dx * dist + tx * trans, gy, dz * dist + tz * trans);
+    };
+
+    for (let trans = -5; trans <= 5; trans++) {
+      const topMat: BuildingBlockType =
+        trans === 0 ? 'goldBlock' : Math.abs(trans) === 1 ? 'quartz' : 'stoneBrick';
+      setDir(10, trans, -1, topMat);
+      setDir(10, trans, -2, 'obsidian');
+      setDir(11, trans, -2, Math.abs(trans) <= 3 ? 'stoneBrick' : 'obsidian');
+    }
+    for (let trans = -4; trans <= 4; trans++) {
+      setDir(12, trans, -2, Math.abs(trans) <= 2 ? 'stoneBrick' : 'obsidian');
+    }
+    // Flanking stair bastions & blazing braziers
+    for (const st of [-5, 5]) {
+      setDir(11, st, -1, 'obsidian');
+      setDir(11, st, 0, 'stoneBrick');
+      setDir(11, st, 1, 'goldBlock');
+      setDir(11, st, 2, 'glowstone');
+    }
   }
 
   // Main Fortress Keep Perimeter Walls ([-9..9], gy = 0..9)
@@ -247,101 +272,75 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     }
   }
 
-  // Crenellated Castle Battlements along Keep Curtain Walls (gy = 10)
+  // Crenellated Castle Battlements along Keep Curtain Walls (gy = 10, clear of all 4 gatehouse arches)
   for (let i = -6; i <= 6; i += 2) {
-    batch.set('stoneBrick', i, 10, -9);
-    batch.set('stoneBrick', -9, 10, i);
-    batch.set('stoneBrick', 9, 10, i);
     if (Math.abs(i) >= 4) {
+      batch.set('stoneBrick', i, 10, -9);
       batch.set('stoneBrick', i, 10, 9);
+      batch.set('stoneBrick', -9, 10, i);
+      batch.set('stoneBrick', 9, 10, i);
     }
   }
 
-  // Projecting Fortress Buttresses & Crimson Royal Banners (at ±10, gy = 0..9)
-  for (const p of [-4, 0, 4]) {
-    for (let y = 0; y <= 9; y++) {
-      const mat: BuildingBlockType = y === 0 || y === 4 || y === 8 ? 'obsidian' : y === 9 ? 'goldBlock' : 'stoneBrick';
-      batch.set(mat, -10, y, p);
-      batch.set(mat, 10, y, p);
-      if (p !== 0) {
-        batch.set(mat, p, y, -10);
-      }
-    }
-  }
-  for (let y = 0; y <= 9; y++) {
-    batch.set(y === 0 || y === 4 || y === 8 ? 'obsidian' : y === 9 ? 'goldBlock' : 'stoneBrick', 0, y, -10);
-  }
-  // Recessed crimson netherBrick royal banners on outer curtain walls
-  for (const b of [-2, 2]) {
-    for (let y = 3; y <= 7; y++) {
-      const mat: BuildingBlockType = y === 7 ? 'goldBlock' : 'netherBrick';
-      batch.set(mat, -10, y, b);
-      batch.set(mat, 10, y, b);
-      batch.set(mat, b, y, -10);
-    }
-  }
-
-  // Tall Stained-Glass Lancet Windows with Obsidian Framing & Glowstone Sconces
+  // Tall Stained-Glass Lancet Windows with Glowstone Sconces flanking all 4 facades (±5 on ±9 walls)
   for (const s of [-1, 1]) {
-    for (const gz of [-5, -3, -1, 1, 3, 5]) {
-      if (Math.abs(gz) === 4) continue;
+    for (const p of [-5, 5]) {
       for (let y = 2; y <= 6; y++) {
-        batch.set('glass', s * 9, y, gz);
+        batch.set('glass', s * 9, y, p);
+        batch.set('glass', p, y, s * 9);
       }
-      batch.set('goldBlock', s * 9, 7, gz);
+      batch.set('glowstone', s * 9, 7, p);
+      batch.set('glowstone', p, 7, s * 9);
     }
-    batch.set('glowstone', s * 9, 7, -5);
-    batch.set('glowstone', s * 9, 7, 5);
-  }
-  for (const gx of [-5, -3, -1, 1, 3, 5]) {
-    if (Math.abs(gx) === 4) continue;
-    for (let y = 2; y <= 6; y++) {
-      batch.set('glass', gx, y, -9);
-    }
-    batch.set('goldBlock', gx, 7, -9);
   }
 
-  // Grand Recessed +Z Fortress Gatehouse Arch (gz = 9..10, gx = -4..4)
-  for (const bx of [-4, 4]) {
-    for (let y = 0; y <= 9; y++) {
-      batch.set(y === 0 || y === 4 || y === 8 ? 'obsidian' : 'stoneBrick', bx, y, 10);
-    }
-    batch.set('goldBlock', bx, 10, 10);
-    batch.set('glowstone', bx, 3, 10);
-  }
-  for (const px of [-3, 3]) {
-    for (let y = 0; y <= 5; y++) {
-      batch.set(y === 0 || y === 5 ? 'goldBlock' : 'obsidian', px, y, 10);
-    }
-  }
-  // Gatehouse Architrave & Gold/Obsidian Lintel Header (gy = 5..8 at gz = 9..10)
-  for (let x = -3; x <= 3; x++) {
-    batch.set(Math.abs(x) === 3 ? 'obsidian' : 'goldBlock', x, 5, 10);
-    batch.set(Math.abs(x) <= 1 ? 'goldBlock' : 'obsidian', x, 6, 10);
-    batch.set('stoneBrick', x, 7, 10);
-    batch.set('obsidian', x, 8, 10);
-    batch.set(x % 2 === 0 ? 'stoneBrick' : 'obsidian', x, 9, 10);
-  }
-  batch.set('netherBrick', -3, 7, 10);
-  batch.set('netherBrick', 3, 7, 10);
-  batch.set('goldBlock', 0, 8, 10);
-  batch.set('glowstone', -3, 8, 10);
-  batch.set('glowstone', 3, 8, 10);
+  // Grand Recessed 5x5 Walk-In Gatehouse Arches on ALL 4 Cardinal Sides (dist = 9..10, trans = -4..4)
+  for (const [dx, dz, tx, tz] of CARDINALS) {
+    const setDir = (dist: number, trans: number, gy: number, mat: BuildingBlockType) => {
+      batch.set(mat, dx * dist + tx * trans, gy, dz * dist + tz * trans);
+    };
+    const clearDir = (dist: number, trans: number, gy: number) => {
+      batch.clear(dx * dist + tx * trans, gy, dz * dist + tz * trans);
+    };
 
-  // Clear spacious 5x5 walk-in fortress gatehouse portal (gx = -2..2, gy = 0..4, gz = 8..10)
-  for (let z = 8; z <= 10; z++) {
-    for (let y = 0; y <= 4; y++) {
-      for (let x = -2; x <= 2; x++) {
-        batch.clear(x, y, z);
+    // Flanking gatehouse buttress piers (trans = ±4, dist = 10)
+    for (const bx of [-4, 4]) {
+      for (let y = 0; y <= 9; y++) {
+        setDir(10, bx, y, y === 0 || y === 4 || y === 8 ? 'obsidian' : 'stoneBrick');
+      }
+      setDir(10, bx, 10, 'goldBlock');
+      setDir(10, bx, 3, 'glowstone');
+    }
+    // Inner doorway jambs (trans = ±3, dist = 10)
+    for (const px of [-3, 3]) {
+      for (let y = 0; y <= 5; y++) {
+        setDir(10, px, y, y === 0 || y === 5 ? 'goldBlock' : 'obsidian');
+      }
+    }
+    // Gatehouse Architrave & Gold/Obsidian Lintel Header (gy = 5..9 at dist = 10)
+    for (let t = -3; t <= 3; t++) {
+      setDir(10, t, 5, Math.abs(t) === 3 ? 'obsidian' : 'goldBlock');
+      setDir(10, t, 6, Math.abs(t) <= 1 ? 'goldBlock' : 'obsidian');
+      setDir(10, t, 7, Math.abs(t) === 3 ? 'netherBrick' : 'stoneBrick');
+      setDir(10, t, 8, t === 0 ? 'goldBlock' : Math.abs(t) === 3 ? 'glowstone' : 'obsidian');
+      setDir(10, t, 9, t % 2 === 0 ? 'stoneBrick' : 'obsidian');
+    }
+    // Stepped arch corbel crown inside dist = 9 above the 5x5 opening (gy = 5)
+    setDir(9, -2, 5, 'goldBlock');
+    setDir(9, 2, 5, 'goldBlock');
+    setDir(9, -1, 5, 'obsidian');
+    setDir(9, 0, 5, 'goldBlock');
+    setDir(9, 1, 5, 'obsidian');
+
+    // Clear spacious 5x5 walk-in portal (trans = -2..2, gy = 0..4, dist = 8..10)
+    for (let dist = 8; dist <= 10; dist++) {
+      for (let y = 0; y <= 4; y++) {
+        for (let t = -2; t <= 2; t++) {
+          clearDir(dist, t, y);
+        }
       }
     }
   }
-  // Stepped arch corbels inside gz = 9..10 top corners only (leaves 5-wide floor & 3-wide crown at y=4, wait keep full 5x5 clear!)
-  batch.set('goldBlock', -2, 5, 9);
-  batch.set('goldBlock', 2, 5, 9);
-  batch.set('obsidian', -1, 5, 9);
-  batch.set('goldBlock', 0, 5, 9);
-  batch.set('obsidian', 1, 5, 9);
 
   // 4 Towering Corner Castle Watch-Turrets ([±7..±10], gy = 0..16)
   for (const sx of [-1, 1]) {
@@ -422,58 +421,6 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     }
   }
 
-  // Interior: 4 Massive StoneBrick & Obsidian Vaulted Pillars + Ribbed Arches
-  for (const px of [-5, 5]) {
-    for (const pz of [-5, 5]) {
-      for (let y = 0; y <= 9; y++) {
-        batch.set(y === 0 || y === 8 ? 'goldBlock' : y % 3 === 0 ? 'obsidian' : 'stoneBrick', px, y, pz);
-      }
-      // Buttress thickenings on pillar bases
-      batch.set('obsidian', px + (px < 0 ? 1 : -1), 0, pz);
-      batch.set('obsidian', px, 0, pz + (pz < 0 ? 1 : -1));
-    }
-  }
-  for (let i = -5; i <= 5; i++) {
-    batch.set('stoneBrick', i, 9, -5);
-    batch.set('stoneBrick', i, 9, 5);
-    batch.set('stoneBrick', -5, 9, i);
-    batch.set('stoneBrick', 5, 9, i);
-  }
-
-  // Interior: Central 3x3 Gold Beacon Pedestal (gy = 0), keeping (0, 1.., 0) COMPLETELY OPEN!
-  batch.fill('obsidian', -2, -1, -2, 2, -1, 2);
-  batch.fill('goldBlock', -1, 0, -1, 1, 0, 1);
-
-  // Interior: Grand Royal Throne Dais along North wall (-Z: gz = -8..-6, gx = -3..3)
-  batch.fill('obsidian', -3, 0, -8, 3, 0, -6);
-  batch.fill('netherBrick', -1, 0, -8, 1, 0, -6);
-  batch.set('obsidian', -2, 1, -8);
-  batch.set('obsidian', 2, 1, -8);
-  batch.set('goldBlock', -2, 2, -8);
-  batch.set('goldBlock', 2, 2, -8);
-  batch.set('glowstone', -2, 3, -8);
-  batch.set('glowstone', 2, 3, -8);
-  batch.fill('netherBrick', -1, 1, -8, 1, 2, -8);
-  batch.set('goldBlock', 0, 1, -7);
-  batch.set('goldBlock', 0, 3, -8);
-  batch.set('goldBlock', 0, 4, -8);
-
-  // Interior: Council War-Tables in East & West bays
-  for (const sx of [-7, 7]) {
-    for (let z = -2; z <= 2; z++) {
-      batch.set(Math.abs(z) === 2 ? 'obsidian' : 'darkOakPlanks', sx, 0, z);
-    }
-    batch.set('oakPlanks', sx, 1, 0);
-    batch.set('goldBlock', sx, 1, -1);
-    batch.set('goldBlock', sx, 1, 1);
-  }
-  // Royal bookshelves / archive alcoves along NW/NE interior walls
-  for (const sx of [-7, -6, 6, 7]) {
-    batch.set('darkOakPlanks', sx, 0, -8);
-    batch.set('oakPlanks', sx, 1, -8);
-    batch.set('darkOakPlanks', sx, 2, -8);
-  }
-
   // Roof Curtain Deck (gy = 9) leaving grand [-4..4] x [-4..4] central atrium skylight open
   for (let z = -8; z <= 8; z++) {
     for (let x = -8; x <= 8; x++) {
@@ -483,7 +430,15 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     }
   }
 
-  // Hanging Iron & Glowstone Chandelier Ring surrounding Beacon Shaft (gy = 7..9)
+  // High Overhead Iron & Glowstone Chandelier Ring surrounding Beacon Shaft (gy = 8..9, leaving gy = 0..7 100% open!)
+  for (const [ax, az] of [
+    [-4, 0],
+    [4, 0],
+    [0, -4],
+    [0, 4],
+  ]) {
+    batch.set('ironBlock', ax, 9, az);
+  }
   for (const [cx, cz] of [
     [-3, 0],
     [3, 0],
@@ -495,8 +450,7 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     [2, 2],
   ]) {
     batch.set('ironBlock', cx, 9, cz);
-    batch.set('ironBlock', cx, 8, cz);
-    batch.set('glowstone', cx, 7, cz);
+    batch.set('glowstone', cx, 8, cz);
   }
 
   // Stepped Obsidian + GoldBlock Open Skylight Roof Crown (gy = 10..15, NO white dome!)
@@ -531,8 +485,8 @@ function buildTownHallVoxels(batch: VoxelBatch): void {
     batch.set('goldBlock', 0, 15, s * 2);
   }
 
-  // Guarantee central Beacon shaft (gx=0, gz=0) is completely unobstructed gy = 1..25
-  for (let y = 1; y <= 25; y++) {
+  // Guarantee central Beacon shaft (gx=0, gz=0) is completely unobstructed gy = 0..25 above the flush gy = -1 glass block
+  for (let y = 0; y <= 25; y++) {
     batch.clear(0, y, 0);
   }
 }

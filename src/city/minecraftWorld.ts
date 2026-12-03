@@ -171,7 +171,7 @@ const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   restaurant: [33, 0, 33],
   dojo: [-33, 0, 33],
   gym: [-33, 0, -33],
-  university: [0, 0, -33],
+  university: [0, 0, -45],
 };
 
 const MC_GRID_STEPS: Record<BuildingId, number> = {
@@ -987,16 +987,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
-  // Cardinal 3-block Cobblestone Avenues from central plaza to W, E Fountains
-  for (let t = 14; t <= 24; t++) {
-    for (let w = -1; w <= 1; w++) {
-      islandBatch.set('cobblestone', -t, -1, w);
-      islandBatch.set('cobblestone', t, -1, w);
+  // Cardinal 5-block StoneBrick & Cobblestone Avenues from Town Hall E/W doors to W, E Fountains
+  for (let t = 13; t <= 24; t++) {
+    for (let w = -2; w <= 2; w++) {
+      const mat = Math.abs(w) === 2 ? 'cobblestone' : 'stoneBrick';
+      islandBatch.set(mat, -t, -1, w);
+      islandBatch.set(mat, t, -1, w);
     }
   }
 
-  // Wide North Royal Avenue: 7 blocks wide (gx = -3..3, gz = -13..-22 at gy = -1) connecting Town Hall HQ to UKH University
-  for (let gz = -22; gz <= -13; gz++) {
+  // Wide North Royal Avenue: 7 blocks wide (gx = -3..3, gz = -34..-13 at gy = -1) connecting Town Hall HQ to UKH University
+  for (let gz = -34; gz <= -13; gz++) {
     for (let gx = -3; gx <= 3; gx++) {
       islandBatch.set(Math.abs(gx) === 3 ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
     }
@@ -1039,14 +1040,16 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   // Lantern posts framing the North Royal Avenue, W/E cardinal avenues & South Grand Promenade
   for (const [lx, lz] of [
-    [-4, -16],
-    [4, -16],
-    [-4, -20],
-    [4, -20],
-    [-18, -2],
-    [-18, 2],
-    [18, -2],
-    [18, 2],
+    [-4, -17],
+    [4, -17],
+    [-4, -23],
+    [4, -23],
+    [-4, -29],
+    [4, -29],
+    [-18, -3],
+    [-18, 3],
+    [18, -3],
+    [18, 3],
     [-4, 16],
     [4, 16],
     [-4, 24],
@@ -1108,8 +1111,8 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     [-36, -12],
   ];
   const isBlockedByNorthAxis = (gx: number, gz: number): boolean =>
-    (Math.abs(gx) <= 13 && gz <= -19 && gz >= -47) ||
-    (Math.abs(gx) <= 5 && gz <= -11 && gz >= -24);
+    (Math.abs(gx) <= 13 && gz <= -31 && gz >= -58) ||
+    (Math.abs(gx) <= 5 && gz <= -11 && gz >= -35);
   for (const [tx, tz] of oakSpots) {
     if (!isBlockedByNorthAxis(tx, tz)) {
       addOakTree(islandBatch, tx, tz);
@@ -2378,12 +2381,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   targetHighlight.raycast = () => {};
   root.add(targetHighlight);
 
-  // ---- Authentic 3-Part Town Hall Minecraft Beacon + Dual-Layer Rotating Sky Beam ----
+  // ---- Authentic Town Hall Flush Floor Beacon (inside (0, -1, 0) glass voxel) + Dual-Layer Rotating Sky Beam ----
   const thTransform = buildingTransforms.townhall;
   const beaconGroup = new THREE.Group();
-  beaconGroup.position.set(0, (thTransform.offsetY + 1) * S, 0);
+  beaconGroup.position.set(0, (thTransform.offsetY - 1) * S, 0);
 
-  // 1. Obsidian base plate seated at bottom inside the glass casing
+  // 1. Obsidian base plate seated at bottom inside the flush floor glass voxel
   const beaconObsidian = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(S * 0.78, S * 0.22, S * 0.78)),
     blockMaterials.obsidian
@@ -2394,7 +2397,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   beaconObsidian.renderOrder = 1;
   beaconObsidian.userData.buildingId = 'townhall';
 
-  // 2. Bright glowing Nether Star core centered inside
+  // 2. Bright glowing Nether Star core centered inside the flush floor glass voxel
   const beaconStarMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xc9fbff,
@@ -2410,26 +2413,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   beaconStarMesh.renderOrder = 1;
   beaconStarMesh.userData.buildingId = 'townhall';
 
-  // 3. Outer Glass casing
-  const beaconGlassMat = trackMat(
-    new THREE.MeshLambertMaterial({
-      map: textures.glass,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    })
-  );
-  const beaconGlassMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(S * 0.99, S * 0.99, S * 0.99)),
-    beaconGlassMat
-  );
-  beaconGlassMesh.position.y = S * 0.5;
-  beaconGlassMesh.castShadow = false;
-  beaconGlassMesh.receiveShadow = false;
-  beaconGlassMesh.renderOrder = 2;
-  beaconGlassMesh.userData.buildingId = 'townhall';
-
-  // Dual-layer rotating Beacon Beam rising straight through the skylight into the sky (height = 44)
+  // Dual-layer rotating Beacon Beam rising straight from the flush floor star through the skylight (height = 44)
   const beaconCoreMat = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0xe8ffff,
@@ -2462,7 +2446,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   beaconAura.renderOrder = 4;
   beaconAura.userData.buildingId = 'townhall';
 
-  beaconGroup.add(beaconObsidian, beaconStarMesh, beaconGlassMesh, beaconCore, beaconAura);
+  beaconGroup.add(beaconObsidian, beaconStarMesh, beaconCore, beaconAura);
   buildingGroups.townhall.add(beaconGroup);
 
   // ---- ESF BBQ Rising Voxel Smoke Cubes (Single InstancedMesh, local to buildingGroups.restaurant) ----
