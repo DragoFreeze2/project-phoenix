@@ -82,6 +82,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const { state, todayKey, updateState } = usePhoenix();
   const [screen, setScreen] = useState<MasjidScreen>('home');
   const [dayOffset, setDayOffset] = useState(0);
+  const [editingPrayer, setEditingPrayer] = useState<PrayerName | null>(null);
   const [liveNow, setLiveNow] = useState(() => now);
 
   // Clock / Timetable OCR Scanner state
@@ -151,6 +152,54 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
       return {
         ...prev,
         prayersCompleted: { ...prev.prayersCompleted, [viewedDateKey]: updated },
+      };
+    });
+  };
+
+  const formatDateToHHMM = (d: Date): string => {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: state.prayerSettings.timeZone || 'Asia/Baghdad',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).formatToParts(d);
+      const hh = parts.find((part) => part.type === 'hour')?.value ?? '00';
+      const mm = parts.find((part) => part.type === 'minute')?.value ?? '00';
+      return `${hh === '24' ? '00' : hh}:${mm}`;
+    } catch {
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+  };
+
+  const handleManualTimeChange = (key: PrayerName, hhmm: string, baseTime: Date) => {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+    if (!match) return;
+    const targetMins = Number(match[1]) * 60 + Number(match[2]);
+    const baseParts = formatDateToHHMM(baseTime).split(':');
+    const baseMins = Number(baseParts[0]) * 60 + Number(baseParts[1]);
+    let diff = targetMins - baseMins;
+    if (diff > 720) diff -= 1440;
+    if (diff < -720) diff += 1440;
+    const clamped = Math.max(-120, Math.min(120, diff));
+    updateState((prev) => ({
+      ...prev,
+      prayerSettings: {
+        ...prev.prayerSettings,
+        offsets: { ...prev.prayerSettings.offsets, [key]: clamped },
+      },
+    }));
+  };
+
+  const nudgePrayerOffset = (key: PrayerName, delta: number) => {
+    updateState((prev) => {
+      const next = Math.max(-120, Math.min(120, (prev.prayerSettings.offsets[key] ?? 0) + delta));
+      return {
+        ...prev,
+        prayerSettings: {
+          ...prev.prayerSettings,
+          offsets: { ...prev.prayerSettings.offsets, [key]: next },
+        },
       };
     });
   };
@@ -752,34 +801,134 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
               const isUpcoming =
                 dayOffset === 0 && nextPrayer && nextPrayer.key === p.key && !nextPrayer.label.includes('Tomorrow');
 
+              const isEditing = editingPrayer === p.key;
+
               return (
-                <div
-                  key={p.key}
-                  className={`masjid-prayer-row ${isUpcoming ? 'upcoming' : ''} ${isDone ? 'done' : ''}`}
-                >
-                  <div className="masjid-prayer-left">
-                    <span className={`masjid-prayer-icon ${p.key}`}>
-                      <Icon size={18} />
-                    </span>
-                    <span className="masjid-prayer-name">{p.label}</span>
-                    {!isSunrise && (
-                      <Volume2 size={13} style={{ color: '#22c55e', opacity: 0.75 }} aria-hidden="true" />
-                    )}
+                <div key={p.key} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div
+                    className={`masjid-prayer-row ${isUpcoming ? 'upcoming' : ''} ${isDone ? 'done' : ''}`}
+                  >
+                    <div className="masjid-prayer-left">
+                      <span className={`masjid-prayer-icon ${p.key}`}>
+                        <Icon size={18} />
+                      </span>
+                      <span className="masjid-prayer-name">{p.label}</span>
+                      {!isSunrise && (
+                        <Volume2 size={13} style={{ color: '#22c55e', opacity: 0.75 }} aria-hidden="true" />
+                      )}
+                    </div>
+
+                    <div className="masjid-prayer-right">
+                      <button
+                        type="button"
+                        className="masjid-prayer-time mono"
+                        aria-label={`Edit ${p.label} time`}
+                        aria-expanded={isEditing}
+                        onClick={() => setEditingPrayer((cur) => (cur === p.key ? null : p.key))}
+                        style={{
+                          background: isEditing ? 'rgba(34, 197, 94, 0.14)' : 'transparent',
+                          border: isEditing ? '1px solid rgba(74, 222, 128, 0.42)' : '1px solid transparent',
+                          borderRadius: 10,
+                          padding: '6px 8px',
+                          minHeight: 40,
+                          cursor: 'pointer',
+                          color: isEditing ? '#4ade80' : undefined,
+                        }}
+                      >
+                        {p.adjustedTimeFormatted}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSunrise}
+                        className={`masjid-prayer-check ${isDone ? 'checked' : ''} ${isSunrise ? 'disabled' : ''}`}
+                        aria-label={isSunrise ? 'Sunrise time' : `Mark ${p.label} as prayed`}
+                        aria-pressed={isDone}
+                        onClick={() => togglePrayer(p.key)}
+                      >
+                        {isDone && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="masjid-prayer-right">
-                    <span className="masjid-prayer-time mono">{p.adjustedTimeFormatted}</span>
-                    <button
-                      type="button"
-                      disabled={isSunrise}
-                      className={`masjid-prayer-check ${isDone ? 'checked' : ''} ${isSunrise ? 'disabled' : ''}`}
-                      aria-label={isSunrise ? 'Sunrise time' : `Mark ${p.label} as prayed`}
-                      aria-pressed={isDone}
-                      onClick={() => togglePrayer(p.key)}
+                  {isEditing && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        padding: '10px 12px',
+                        borderRadius: 12,
+                        background: '#0f1612',
+                        border: '1px solid rgba(74, 222, 128, 0.25)',
+                      }}
                     >
-                      {isDone && <Check size={13} strokeWidth={3} aria-hidden="true" />}
-                    </button>
-                  </div>
+                      <input
+                        type="time"
+                        aria-label={`Set ${p.label} time`}
+                        value={formatDateToHHMM(p.adjustedTime)}
+                        onChange={(e) => handleManualTimeChange(p.key, e.target.value, p.baseTime)}
+                        style={{
+                          minHeight: 44,
+                          padding: '6px 10px',
+                          borderRadius: 10,
+                          background: '#080c0a',
+                          border: '1px solid rgba(255, 255, 255, 0.12)',
+                          color: '#f3f5f8',
+                          fontSize: 15,
+                          fontWeight: 700,
+                          fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                        }}
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="cal-soft-pill-btn"
+                          style={{ minWidth: 44, minHeight: 44 }}
+                          aria-label={`Decrease ${p.label} by 1 minute`}
+                          onClick={() => nudgePrayerOffset(p.key, -1)}
+                        >
+                          −1m
+                        </button>
+                        <button
+                          type="button"
+                          className="cal-soft-pill-btn"
+                          style={{ minWidth: 44, minHeight: 44 }}
+                          aria-label={`Increase ${p.label} by 1 minute`}
+                          onClick={() => nudgePrayerOffset(p.key, 1)}
+                        >
+                          +1m
+                        </button>
+                        {p.offsetMinutes !== 0 && (
+                          <button
+                            type="button"
+                            className="cal-text-btn"
+                            style={{ minHeight: 44, padding: '0 8px', color: 'var(--cal-muted)', fontSize: 12.5 }}
+                            onClick={() =>
+                              updateState((prev) => ({
+                                ...prev,
+                                prayerSettings: {
+                                  ...prev.prayerSettings,
+                                  offsets: { ...prev.prayerSettings.offsets, [p.key]: 0 },
+                                },
+                              }))
+                            }
+                          >
+                            Reset
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="cal-text-btn"
+                          style={{ minHeight: 44, padding: '0 8px', color: '#4ade80', fontWeight: 700, fontSize: 13 }}
+                          onClick={() => setEditingPrayer(null)}
+                        >
+                          Done
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
