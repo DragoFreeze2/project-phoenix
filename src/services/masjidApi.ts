@@ -1625,21 +1625,42 @@ export async function fetchHadithSections(
 }
 
 const HADITH_DIAC_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u200E\u200F]/;
+const HADITH_DIAC_GLOBAL_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640\u200E\u200F]/g;
 const AR_BASE_LETTER_RE = /[\u0621-\u064A]/;
 const AR_DIAC_CHECK_RE = /[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/;
 const isArabicWordChar = (ch: string): boolean =>
   AR_BASE_LETTER_RE.test(ch) || AR_DIAC_CHECK_RE.test(ch);
+
 const ISNAD_VERB_RE =
-  /(?:^|[\s،,:\-ـ])(?:و?(?:حدثنا|حدثني|اخبرنا|اخبرني|انبانا|انباني)|عن|عني)(?=\s)/g;
+  /(?:^|[\s،,:\-ـ])(?:و?(?:حدث(?:نا|ني|تنا|تني|ه|هم|ها)(?:ه|ها)?|اخبر(?:نا|ني|تنا|تني|ه|هم|ها|ته)(?:ه|ها)?|انبا(?:نا|ني|ه|هم)(?:ه|ها)?|عن|عني)|سمع(?:ت|ا|وا)?)(?=\s)/g;
+
+const PROPHET_END_FOLLOW_RE = /^(?:النبي|رسول\s+الله|نبي\s+الله)(?=$|[\s،,:\-ـ.])/;
+
 const PROPHET_MATN_RE =
-  /(?:^|[\s،,:\-ـ])((?:ان|عن|قال|قالت|سمعت|سمع|سالت|سال|كان|كانت|رايت|اتى|جاء|سئل|نهى|امر|خطب|صلى|دخل|خرج|بعث|فرض|توضا)\s+(?:رسول\s+الله|النبي|نبي\s+الله)\s+صلى\s+الله\s+عليه\s+وسلم)/;
+  /(?:^|[\s،,:\-ـ])((?:ان|عن|قال|قالت|سمعت|سمع|سالت|سال|كان|كانت|رايت|راى|اتى|جاء|سئل|نهى|امر|خطب|صلى|دخل|خرج|بعث|فرض|توضا|ذكرت|شبك)\s+(?:رسول\s+الله|النبي|نبي\s+الله)[\s،,:\-ـ]+صلى\s+الله\s+عليه\s+وسلم)/;
+
 const STORY_START_RE =
-  /(?:^|[\s،,:\-ـ])(?:(?:و|ف)?(?:قال|قالت|قالا|قالوا|يقول|تقول)\s+(?:لما|بينا|بينما|كنت|كنا|لقينا|ان|انه|انها|سالت|سال|سمعت|سمع|رايت|راى|جاء|جاءت|اتى|اتت|اقبل|اقبلت|خرج|دخل|صليت|توضات|استحييت|شهدت)(?=[\s،,])|(?:سالت|سال|يسال|تسال|انه[،,]?\s+سال|انها[،,]?\s+سالت|انه\s+سمع\s+(?:النبي|رسول)|انها\s+سمعت\s+(?:النبي|رسول)|انه\s+شهد|ان\s+رجلا[،,]?\s+(?:ساله?|اتى|جاء)|ان\s+امراة[،,]?\s+(?:سالت|اتت|جاءت)|جاء\s+رجل|اتى\s+رجل|كنا\s+مع|كنت\s+مع|خرج\s+النبي|دخل\s+النبي|امر\s+عمار)(?=[\s،,]))/;
+  /(?:^|[\s،,:\-ـ])(?:(?:و|ف)?(?:قال|قالت|قالا|قالوا|يقول|تقول)\s+(?:لما|بينا|بينما|كنت|كنا|لقينا|ان|انه|انها|انهم|سالت|سال|سمعت|سمع|رايت|راى|جاء|جاءت|اتى|اتت|اقبل|اقبلت|خرج|دخل|صليت|توضات|استحييت|شهدت|اتينا|كان|كانت)(?=[\s،,])|(?:سالت|سال|يسال|تسال|شهدت|اتينا|رايت|انه[،,]?\s+(?:سال|راى|توضا|صلى|سلم|كان|دخل|خرج|سمع)|انها[،,]?\s+(?:سالت|رات|كانت|اغتسلت|استعارت|اخبرته)|انهم[،,]?\s+(?:خرجوا|كانوا|صلوا|اتوا)|انه\s+سمع\s+(?:النبي|رسول)|انها\s+سمعت\s+(?:النبي|رسول)|انه\s+شهد|ان\s+رجلا[،,]?\s+(?:ساله?|اتى|جاء)|ان\s+امراة[،,]?\s+(?:سالت|اتت|جاءت)|جاء\s+رجل|اتى\s+رجل|كنا\s+مع|كنت\s+مع|خرج\s+النبي|دخل\s+النبي|امر\s+عمار)(?=[\s،,]))/;
+
+const QALA_OPENED_MATN_RE =
+  /(?:^|[\s،,:\-ـ])(?:و|ف)?(?:قالوا|قالا|قالت|قال|يقول|تقول)[،,:\s]*\s+(?!و?(?:حدث|اخبر|انبا|سمع|عن\s|عني\s|قال))\S+/;
+
 const COMPANION_CONTEXT_RE =
-  /(?:^|[\s،,:\-ـ])((?:سالت|سالته|انه[،,]?\s+سال|انها[،,]?\s+سالت|جاء\s+رجل|اتى\s+رجل|كنا\s+مع|كنت\s+مع|خرج\s+النبي|دخل\s+النبي|سمع\s+النبي|سمع\s+رسول\s+الله)(?=[\s،,]))/;
+  /(?:^|[\s،,:\-ـ])((?:سالت|سالته|سالتها|شهدت|اتينا|حين|انه[،,]?\s+(?:سال|راى|توضا|صلى|سلم|كان|دخل|خرج)|انها[،,]?\s+(?:سالت|رات|كانت|اغتسلت|استعارت|اخبرته)|انهم[،,]?\s+(?:خرجوا|كانوا|صلوا|اتوا)|جاء\s+رجل|اتى\s+رجل|كنا\s+مع|كنت\s+مع|خرج\s+النبي|دخل\s+النبي|سمع\s+النبي|سمع\s+رسول\s+الله)(?=[\s،,]))/;
+
 const MATN_AFTER_NARR_RE =
-  /(?:(?:^|[\s،,:\-ـ])(?:و|ف)?(?:قالوا|قالا|قالت|قال|يقول|تقول)\s*:?\s+|(?:^|[\s،,:\-ـ])(ان(?=\s+)))/;
-const RADIYALLAHU_RE = /رض[ىي]\s+الله\s+عن(?:ه|ها|هما|هم)\s*[ـ\-،,]*\s*/;
+  /(?:(?:^|[\s،,:\-ـ])(?:و|ف)?(?:قالوا|قالا|قالت|قال|يقول|تقول)[،,:]?\s+|(?:^|[\s،,:\-ـ])((?:ان|انه|انها|انهم|انهما)(?=[\s،,]+)))/g;
+
+const FOLLOW_BY_TRANSMISSION_RE =
+  /^\s*[,،:\-ـ]*\s*(?:و?\s*)?(?:حدث(?:نا|ني|تنا|تني|ه|هم)(?:ه|ها)?|اخبر(?:نا|ني|تنا|تني|ه|هم|ته)(?:ه|ها)?|انبا(?:نا|ني|ه)(?:ه|ها)?|سمع(?:ت|ا|وا)?|عن)\s+(?!النبي(?=$|[\s،,:\-ـ.])|رسول\s+الله(?=$|[\s،,:\-ـ.])|نبي\s+الله(?=$|[\s،,:\-ـ.]))/;
+
+function stripHadithForAnalysis(s: string): string {
+  return s
+    .replace(HADITH_DIAC_GLOBAL_RE, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 /**
  * Splits an authentic Arabic Hadith verbatim into its chain of narrators (الإسناد)
@@ -1658,7 +1679,7 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
     idxMap.push(i);
   }
   const clean = cleanChars.join('');
-  if (clean.length < 55) return { isnad: null, matn: raw };
+  if (clean.length < 40) return { isnad: null, matn: raw };
 
   ISNAD_VERB_RE.lastIndex = 0;
   const firstMatch = ISNAD_VERB_RE.exec(clean.slice(0, 95));
@@ -1669,19 +1690,29 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
   let m: RegExpExecArray | null;
   while ((m = ISNAD_VERB_RE.exec(clean)) !== null) {
     const gap = m.index - lastVerbEnd;
-    if (gap > 95) break;
+    if (gap > 260) break;
     const between = clean.slice(lastVerbEnd, m.index);
-    if (between.includes('"')) break;
+    if (between.includes('"') || between.includes('.') || between.includes('{')) break;
+    if (
+      between.includes('صلى الله عليه وسلم') &&
+      !/(?:صاحب|زوج|مولاة|مولى|بنت|ابن)\s+النبي\s+صلى الله عليه وسلم\s*$/.test(between.trim())
+    ) {
+      break;
+    }
     if (PROPHET_MATN_RE.test(between)) break;
     if (STORY_START_RE.test(between)) break;
+    if (QALA_OPENED_MATN_RE.test(between)) break;
+    if (gap > 95 && !/(?:قال|قالا|قالوا|قالت|ح|جميعا|كلاهما|كلهم)\s*[،,\-ـ]*\s*$/.test(between)) {
+      break;
+    }
     const after = clean.slice(m.index + m[0].length, m.index + m[0].length + 28).trim();
-    if (after.startsWith('النبي') || after.startsWith('رسول الله') || after.startsWith('نبي الله')) {
+    if (PROPHET_END_FOLLOW_RE.test(after)) {
       break;
     }
     lastVerbEnd = m.index + m[0].length;
   }
 
-  const windowEnd = Math.min(clean.length, lastVerbEnd + 135);
+  const windowEnd = Math.min(clean.length, lastVerbEnd + 180);
   const windowStr = clean.slice(lastVerbEnd, windowEnd);
   const qRel = windowStr.indexOf('"');
   const qPos = qRel !== -1 ? lastVerbEnd + qRel : -1;
@@ -1704,20 +1735,22 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
 
   // Priority 2: Narrative opening right after the final narrator's 'قال / قالت / يقول' or before 'أن ...'
   if (splitClean === null) {
-    let searchFrom = lastVerbEnd;
-    const raMatch = RADIYALLAHU_RE.exec(windowStr);
-    if (raMatch) {
-      searchFrom = lastVerbEnd + raMatch.index + raMatch[0].length;
-    }
-    const tail = clean.slice(searchFrom, windowEnd);
-    const nm = MATN_AFTER_NARR_RE.exec(tail);
-    if (nm) {
+    MATN_AFTER_NARR_RE.lastIndex = 0;
+    let nm: RegExpExecArray | null;
+    while ((nm = MATN_AFTER_NARR_RE.exec(windowStr)) !== null) {
       const cand =
         nm[1] !== undefined
-          ? searchFrom + nm.index + nm[0].indexOf(nm[1])
-          : searchFrom + nm.index + nm[0].length;
+          ? lastVerbEnd + nm.index + nm[0].indexOf(nm[1])
+          : lastVerbEnd + nm.index + nm[0].length;
+      const afterCand = clean.slice(cand, cand + 55);
+      // Never split at قال / أن when it is followed by another narrator transmission verb
+      if (FOLLOW_BY_TRANSMISSION_RE.test(afterCand)) {
+        continue;
+      }
       splitClean = qPos !== -1 && qPos < cand ? qPos : cand;
-    } else if (qPos !== -1) {
+      break;
+    }
+    if (splitClean === null && qPos !== -1) {
       splitClean = qPos;
     }
   }
@@ -1726,33 +1759,114 @@ export function splitHadithIsnadAndMatn(rawText: string): { isnad: string | null
     return { isnad: null, matn: raw };
   }
 
-  const rawIdx = idxMap[splitClean];
-  // Hard safety guard: never split inside an Arabic word
-  if (rawIdx > 0 && isArabicWordChar(raw[rawIdx - 1]) && isArabicWordChar(raw[rawIdx])) {
+  let rawIdx = idxMap[splitClean];
+  // Step back past directional marks (\u200E / \u200F) so quotes like ‏"‏ stay intact in matn
+  while (rawIdx > 0 && /[\u200E\u200F]/.test(raw[rawIdx - 1])) {
+    rawIdx -= 1;
+  }
+
+  // Hard safety guard: never split inside an Arabic word and require whitespace boundary for lossless join
+  if (rawIdx <= 0 || isArabicWordChar(raw[rawIdx - 1]) || !/\s/.test(raw[rawIdx - 1])) {
     return { isnad: null, matn: raw };
   }
 
   const isnad = raw.slice(0, rawIdx).trim();
   const matn = raw.slice(rawIdx).trim();
-  if (isnad.length < 16 || matn.length < 15) {
+  if (isnad.length < 16 || matn.length < 12) {
     return { isnad: null, matn: raw };
   }
   return { isnad, matn };
 }
 
-export function mapHadithGradeAr(
-  editionAr: string,
-  grades?: Array<{ name?: string; grade?: string }>
-): { gradeAr?: string; gradeTone?: 'sahih' | 'hasan' | 'daif' } {
-  if (editionAr === 'ara-bukhari' || editionAr === 'ara-muslim') {
-    return { gradeAr: 'صحيح', gradeTone: 'sahih' };
+const CROSS_REF_PHRASE_RE =
+  /(?:^|\s)(?:بمثله|مثله|نحوه|بنحوه|بهذا الاسناد|في هذا الاسناد|باسناده|باسنادهما|باسنادهم|بهذا الحديث|بمثل هذا الحديث|مثل هذا الحديث|نحو هذا الحديث|بنحو هذا الحديث|مثل حديث|نحو حديث|بنحو حديث|بنحو حديثهم|مثل حديثهم|مثل ذلك|بمعناه|بذلك|بهذا|وساق الحديث|فذكر الحديث|وذكر الحديث)(?=\s|$)/;
+
+const CHAIN_START_MATN_RE =
+  /^(?:و\s*)?(?:قال\s+\S+\s+)?(?:و\s*)?(?:حدث(?:نا|ني|تنا|تني)(?:ه|ها)?|اخبر(?:نا|ني|تنا|تني)(?:ه|ها)?|انبا(?:نا|ني)(?:ه|ها)?)\s+(?!رسول\s+الله|النبي|نبي\s+الله)/;
+
+/**
+ * Returns true when an API entry is purely a chain-of-narrators cross-reference stub
+ * (e.g. "وحدثني فلان... بهذا الإسناد مثله") with NO standalone prophetic Matn.
+ */
+export function isChainOnlyCrossRefHadith(rawText: string): boolean {
+  const raw = rawText.trim();
+  if (!raw) return true;
+
+  const { isnad, matn } = splitHadithIsnadAndMatn(raw);
+  const cleanMatn = stripHadithForAnalysis(matn);
+
+  const strippedMatn = cleanMatn
+    .replace(/صلى الله عليه وسلم|رضى? الله عن(?:ه|ها|هما|هم)|عليه السلام/g, ' ')
+    .replace(/[.,،؛:ـ\-"'()[\]{}]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const quoteMatches = cleanMatn.match(/"([^"]+)"/g) ?? [];
+  const hasSubstantialQuote = quoteMatches.some((q) => q.replace(/["\s.،]/g, '').length >= 12);
+
+  // If the Matn still begins with a narrator transmission verb and ends as a cross-ref without quotes
+  if (
+    CHAIN_START_MATN_RE.test(cleanMatn) &&
+    !hasSubstantialQuote &&
+    /(?:بمثله|مثله|نحوه|بنحوه|بهذا الاسناد|باسناده|بذلك|بهذا|مثل ذلك|بمعناه|مثل حديث|نحو حديث|بنحو حديثهم|وساق الحديث|فذكر الحديث|سواء)[.،؛\s]*$/.test(
+      cleanMatn
+    )
+  ) {
+    return true;
   }
-  const preferred =
-    grades?.find((g) => /albani/i.test(g.name ?? '')) ??
-    grades?.find((g) => /arnaut|shakir|zubair/i.test(g.name ?? '')) ??
-    grades?.[0];
-  const raw = (preferred?.grade ?? '').toLowerCase().trim();
-  if (!raw) return {};
+
+  const crossRefMatch = CROSS_REF_PHRASE_RE.exec(strippedMatn);
+  if (!crossRefMatch) {
+    return false;
+  }
+
+  // Case 1: Split succeeded, and Matn itself begins with "بهذا الإسناد ..." without full prophetic text
+  if (
+    isnad !== null &&
+    /^(?:بهذا الاسناد|في هذا الاسناد|باسناده|باسنادهما)(?:\s|$)/.test(strippedMatn) &&
+    (!hasSubstantialQuote ||
+      /^(?:بهذا الاسناد|في هذا الاسناد|باسناده|باسنادهما)\s+(?:مثله|بمثله|نحوه|بنحوه)\b/.test(strippedMatn))
+  ) {
+    return true;
+  }
+
+  // Case 2: Split returned isnad === null (e.g. chain ends with "بهذا الإسناد مثله" + optional editorial note)
+  if (isnad === null && CHAIN_START_MATN_RE.test(cleanMatn)) {
+    const afterCrossRef = strippedMatn.slice(crossRefMatch.index + crossRefMatch[0].length).trim();
+    if (
+      !hasSubstantialQuote &&
+      (afterCrossRef.length < 180 ||
+        /^(?:غير ان|الا ان|ولم يذكر|وليس في|وفي حديث|وزاد|وهذا اصح)/.test(afterCrossRef))
+    ) {
+      return true;
+    }
+  }
+
+  if (hasSubstantialQuote) {
+    return false;
+  }
+
+  // Case 3: Split succeeded, check if meaningful prophetic text precedes the cross-reference marker
+  if (isnad !== null) {
+    const preCross = strippedMatn.slice(0, crossRefMatch.index).trim();
+    const preClean = preCross
+      .replace(
+        /^(?:(?:و|ف)?(?:قال|قالت|سئل|سمعت|سمع|عن|ان|انه|انها)\s+)?(?:رسول الله|النبي|نبي الله)?\s*(?:يقول|تقول|قال|قالت)?\s*/g,
+        ''
+      )
+      .trim();
+
+    if (preClean.length < 22) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function classifySingleGrade(rawInput: string): { gradeAr?: string; gradeTone?: 'sahih' | 'hasan' | 'daif' } {
+  const raw = rawInput.toLowerCase().trim();
+  if (!raw || raw === '-') return {};
 
   if (/\b(?:mawdu|fabricated)\b/.test(raw)) {
     return { gradeAr: 'موضوع', gradeTone: 'daif' };
@@ -1775,10 +1889,10 @@ export function mapHadithGradeAr(
   if (/\bhasan\s+sahih\b(?!\s+(?:bukhari|muslim))/.test(raw)) {
     return { gradeAr: 'حسن صحيح', gradeTone: 'sahih' };
   }
-  if (/\b(?:isnaad\s+sahih|isnad\s+sahih|sahih\s+isnaad|sahih\s+isnad)\b/.test(raw)) {
+  if (/\b(?:isnaad\s+sahih|isnad\s+sahih|sanad\s+sahih|sahih\s+isnaad|sahih\s+isnad)\b/.test(raw)) {
     return { gradeAr: 'إسناده صحيح', gradeTone: 'sahih' };
   }
-  if (/\b(?:isnaad\s+hasan|isnad\s+hasan|hasan\s+isnaad|hasan\s+isnad)\b/.test(raw)) {
+  if (/\b(?:isnaad\s+hasan|isnad\s+hasan|sanad\s+hasan|hasan\s+isnaad|hasan\s+isnad)\b/.test(raw)) {
     return { gradeAr: 'إسناده حسن', gradeTone: 'hasan' };
   }
   if (/\bsahih\s+lighairihi\b/.test(raw)) {
@@ -1796,6 +1910,32 @@ export function mapHadithGradeAr(
   return {};
 }
 
+export function mapHadithGradeAr(
+  editionAr: string,
+  grades?: Array<{ name?: string; grade?: string }>
+): { gradeAr?: string; gradeTone?: 'sahih' | 'hasan' | 'daif' } {
+  if (editionAr === 'ara-bukhari' || editionAr === 'ara-muslim') {
+    return { gradeAr: 'صحيح', gradeTone: 'sahih' };
+  }
+  const ordered = [
+    ...(grades?.filter((g) => /albani/i.test(g.name ?? '')) ?? []),
+    ...(grades?.filter((g) => /arnaut|shakir|zubair/i.test(g.name ?? '')) ?? []),
+    ...(grades ?? []),
+  ];
+  for (const g of ordered) {
+    const classified = classifySingleGrade(g.grade ?? '');
+    if (classified.gradeTone) return classified;
+  }
+  const firstNonEmpty = ordered.find((g) => (g.grade ?? '').trim() && (g.grade ?? '').trim() !== '-')?.grade?.toLowerCase().trim() ?? '';
+  if (/\bmaqtu\b/.test(firstNonEmpty)) {
+    return { gradeAr: 'مقطوع' };
+  }
+  if (/\b(?:mauquf|mawquf|muquf)\b/.test(firstNonEmpty)) {
+    return { gradeAr: 'موقوف' };
+  }
+  return {};
+}
+
 const hadithSectionCache = new Map<string, ArabicHadithItem[]>();
 
 export async function fetchHadithSectionArabic(
@@ -1806,12 +1946,28 @@ export async function fetchHadithSectionArabic(
   const cached = hadithSectionCache.get(key);
   if (cached) return cached;
 
-  const res = await fetch(
-    `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/${editionAr}/sections/${sectionNum}.json`
-  );
-  if (!res.ok) {
+  const urls = [
+    `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/${editionAr}/sections/${sectionNum}.json`,
+    `https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/${editionAr}/sections/${sectionNum}.min.json`,
+    `https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/${editionAr}/sections/${sectionNum}.json`,
+  ];
+
+  let res: Response | null = null;
+  for (const url of urls) {
+    try {
+      const candidate = await fetch(url);
+      if (candidate.ok) {
+        res = candidate;
+        break;
+      }
+    } catch {
+      // try next mirror
+    }
+  }
+  if (!res || !res.ok) {
     throw new Error('تعذّر تحميل أحاديث هذا الباب حالياً.');
   }
+
   const json = (await res.json()) as {
     hadiths?: Array<{
       hadithnumber?: number;
@@ -1822,6 +1978,7 @@ export async function fetchHadithSectionArabic(
   };
   const items: ArabicHadithItem[] = (json.hadiths ?? [])
     .filter((h) => typeof h.text === 'string' && h.text.trim().length > 0)
+    .filter((h) => !isChainOnlyCrossRefHadith(h.text ?? ''))
     .map((h, i) => {
       const { gradeAr, gradeTone } = mapHadithGradeAr(editionAr, h.grades);
       return {

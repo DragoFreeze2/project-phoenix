@@ -43,6 +43,8 @@ import {
   SURAH_LIST,
   computeQuranStreak,
   getAyahAudioUrl,
+  isChainOnlyCrossRefHadith,
+  mapHadithGradeAr,
   matchSpokenWordsProgress,
   parseQuranComTajweedHtml,
   splitHadithIsnadAndMatn,
@@ -628,6 +630,61 @@ async function runChecks() {
       `${split1.isnad} ${split1.matn}`.replace(/\s+/g, ' '),
       bukhari1.replace(/\s+/g, ' '),
       'Isnad/Matn split must be 100% verbatim lossless'
+    );
+
+    // Multi-shaykh (>95 char gap) + directional mark ‏"‏ lossless split
+    const abudawud827 =
+      'حَدَّثَنَا مُسَدَّدٌ، وَأَحْمَدُ بْنُ مُحَمَّدٍ الْمَرْوَزِيُّ، وَمُحَمَّدُ بْنُ أَحْمَدَ بْنِ أَبِي خَلَفٍ، وَعَبْدُ اللَّهِ بْنُ مُحَمَّدٍ الزُّهْرِيُّ، وَابْنُ السَّرْحِ، قَالُوا حَدَّثَنَا سُفْيَانُ، عَنِ الزُّهْرِيِّ، سَمِعْتُ ابْنَ أُكَيْمَةَ، يُحَدِّثُ سَعِيدَ بْنَ الْمُسَيَّبِ قَالَ سَمِعْتُ أَبَا هُرَيْرَةَ، يَقُولُ صَلَّى بِنَا رَسُولُ اللَّهِ صلى الله عليه وسلم صَلاَةً نَظُنُّ أَنَّهَا الْعَصْرُ ‏"‏ إِنْ كُنْتُمْ صَلَّيْتُمْ ‏"‏ ‏.‏';
+    const split827 = splitHadithIsnadAndMatn(abudawud827);
+    assert.ok(split827.isnad && split827.isnad.includes('أَبَا هُرَيْرَةَ'), 'Multi-shaykh Isnad must include the full chain up to Abu Hurayrah');
+    assert.ok(split827.matn.startsWith('صَلَّى بِنَا رَسُولُ اللَّهِ'), 'Matn must start cleanly after the full chain of narrators');
+    assert.equal(
+      `${split827.isnad} ${split827.matn}`.replace(/\s+/g, ' ').trim(),
+      abudawud827.replace(/\s+/g, ' ').trim(),
+      'Multi-shaykh split must be 100% verbatim lossless'
+    );
+
+    const rtlQuoteHadith =
+      'حَدَّثَنَا أَبُو بَكْرِ بْنُ أَبِي شَيْبَةَ، حَدَّثَنَا إِسْمَاعِيلُ ابْنُ عُلَيَّةَ، عَنْ حُمَيْدٍ، عَنْ بَكْرِ بْنِ عَبْدِ اللَّهِ، عَنْ أَبِي رَافِعٍ، عَنْ أَبِي هُرَيْرَةَ، أَنَّهُ لَقِيَهُ النَّبِيُّ ـ صلى الله عليه وسلم ـ فِي طَرِيقٍ مِنْ طُرُقِ الْمَدِينَةِ وَهُوَ جُنُبٌ فَانْسَلَّ فَفَقَدَهُ النَّبِيُّ ـ صلى الله عليه وسلم ـ فَلَمَّا جَاءَ قَالَ \u200F"\u200F أَيْنَ كُنْتَ يَا أَبَا هُرَيْرَةَ \u200F"\u200F ‏.‏';
+    const splitRtl = splitHadithIsnadAndMatn(rtlQuoteHadith);
+    assert.ok(splitRtl.isnad !== null, 'RTL-quote hadith must split cleanly');
+    assert.equal(
+      `${splitRtl.isnad} ${splitRtl.matn}`.replace(/\s+/g, ' ').trim(),
+      rtlQuoteHadith.replace(/\s+/g, ' ').trim(),
+      'RTL mark before quote must not break 100% lossless reconstruction'
+    );
+
+    // Chain-only cross-reference stub vs complete hadith with trailing mutaba'ah
+    assert.equal(
+      isChainOnlyCrossRefHadith(
+        'وَحَدَّثَنِي مُحَمَّدُ بْنُ حَاتِمٍ، حَدَّثَنَا بَهْزٌ، عَنْ أَبِي أَيُّوبَ، عَنِ النَّبِيِّ صلى الله عليه وسلم بِمِثْلِ هَذَا الْحَدِيثِ ‏.‏'
+      ),
+      true,
+      'Chain-only cross-reference stub must be detected'
+    );
+    assert.equal(
+      isChainOnlyCrossRefHadith(
+        'حَدَّثَنَا مُحَمَّدُ بْنُ بَشَّارٍ، حَدَّثَنَا مُحَمَّدُ بْنُ جَعْفَرٍ، حَدَّثَنَا شُعْبَةُ، بِهَذَا الإِسْنَادِ مِثْلَهُ ‏.‏'
+      ),
+      true,
+      'Isnad-only بهذا الإسناد مثله stub must be detected'
+    );
+    assert.equal(
+      isChainOnlyCrossRefHadith(
+        'حَدَّثَنَا أَبُو الْوَلِيدِ، قَالَ حَدَّثَنَا شُعْبَةُ، عَنْ عُرْوَةَ، عَنْ عَائِشَةَ، قَالَتْ كُنْتُ أَغْتَسِلُ أَنَا وَالنَّبِيُّ، صلى الله عليه وسلم مِنْ إِنَاءٍ وَاحِدٍ مِنْ جَنَابَةٍ‏.‏ وَعَنْ عَبْدِ الرَّحْمَنِ بْنِ الْقَاسِمِ عَنْ أَبِيهِ عَنْ عَائِشَةَ مِثْلَهُ‏.‏'
+      ),
+      false,
+      'Complete hadith with trailing mutabaah must NOT be filtered as a stub'
+    );
+    assert.equal(
+      mapHadithGradeAr('ara-abudawud', [{ name: 'Al-Albani', grade: 'Daif' }]).gradeTone,
+      'daif',
+      'Daif Sunan narration must classify as daif'
+    );
+    assert.equal(
+      mapHadithGradeAr('ara-tirmidhi', [{ name: 'Al-Albani', grade: 'Hasan Sahih' }]).gradeTone,
+      'sahih',
+      'Hasan Sahih must classify as sahih'
     );
 
     passedGroups += 1;

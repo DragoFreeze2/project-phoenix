@@ -5456,6 +5456,32 @@ button.cal-ex-card:hover {
   background: rgba(34, 197, 94, 0.08);
 }
 
+.hd-grade-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.hd-filter-chip {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: #141414;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #a3a3a3;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hd-filter-chip.active {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(74, 222, 128, 0.45);
+  color: #86efac;
+}
+
 /* ==========================================================================
    AUTHENTIC TARTEEL MEDINA MUSHAF (KFGQPC Uthmanic HAFS + OLED Pitch Black)
    ========================================================================== */

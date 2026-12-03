@@ -27,7 +27,8 @@ interface HadithCardProps {
   gradeAr?: string;
   gradeTone?: 'sahih' | 'hasan' | 'daif';
   isFav: boolean;
-  globalShowIsnad: boolean;
+  isExpanded: boolean;
+  onToggleIsnad: () => void;
   onToggleFav: () => void;
 }
 
@@ -38,14 +39,15 @@ const HadithCard: React.FC<HadithCardProps> = ({
   gradeAr,
   gradeTone,
   isFav,
-  globalShowIsnad,
+  isExpanded,
+  onToggleIsnad,
   onToggleFav,
 }) => {
-  const [localOverride, setLocalOverride] = useState<boolean | null>(null);
   const [copied, setCopied] = useState(false);
 
   const { isnad, matn } = useMemo(() => splitHadithIsnadAndMatn(textAr), [textAr]);
-  const showIsnad = localOverride !== null ? localOverride : globalShowIsnad;
+  const hasIsnadAndMatn = Boolean(isnad && isnad.trim().length > 0 && matn && matn.trim().length > 0);
+  const showIsnad = hasIsnadAndMatn && isExpanded;
 
   const handleCopy = () => {
     const payload = `${textAr}\n— ${bookTitleAr} (${toArabicDigits(arabicNumber)})`;
@@ -90,7 +92,7 @@ const HadithCard: React.FC<HadithCardProps> = ({
       </div>
 
       {/* Expanded verbatim Isnad appears naturally before the Matn when toggled open */}
-      {isnad && showIsnad && (
+      {showIsnad && isnad && (
         <div className="hd-isnad-box">
           <span className="hd-isnad-label">السند</span>
           <p className="hd-isnad-text">{isnad}</p>
@@ -98,17 +100,17 @@ const HadithCard: React.FC<HadithCardProps> = ({
       )}
 
       {/* Main Hadith Text (المتن) — front and center with zero fluff */}
-      <p className="hd-matn-text">{matn}</p>
+      <p className="hd-matn-text">{matn.trim() || textAr}</p>
 
       {/* Collapsible Chain of Narrators (السند) toggle pill */}
-      {isnad && (
+      {hasIsnadAndMatn && (
         <button
           type="button"
           className={`hd-isnad-toggle ${showIsnad ? 'open' : ''}`}
           aria-expanded={showIsnad}
-          onClick={() => setLocalOverride((prev) => (prev !== null ? !prev : !globalShowIsnad))}
+          onClick={onToggleIsnad}
         >
-          <span>{showIsnad ? 'إخفاء السند' : 'عرض السند (سلسلة الرواة)'}</span>
+          <span>{showIsnad ? 'إخفاء السند' : 'عرض الإسناد (سلسلة الرواة)'}</span>
           {showIsnad ? (
             <ChevronUp size={14} aria-hidden="true" />
           ) : (
@@ -137,13 +139,19 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   const [hadithsError, setHadithsError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState(80);
-  const [showAllIsnads, setShowAllIsnads] = useState(false);
+  const [expandedIsnads, setExpandedIsnads] = useState<Set<number>>(() => new Set());
+  const [authenticOnly, setAuthenticOnly] = useState(true);
+
+  const isSunanBook =
+    selectedBook !== null && selectedBook.slug !== 'bukhari' && selectedBook.slug !== 'muslim';
 
   const openBook = (col: HadithCollectionMeta) => {
     setSelectedBook(col);
     setSelectedSection(null);
     setBookTab('list');
     setVisibleCount(80);
+    setAuthenticOnly(true);
+    setExpandedIsnads(new Set());
     setSections([]);
     setSectionsLoading(true);
     setSectionsError(null);
@@ -159,7 +167,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
     setSelectedSection(sec);
     setSearchQuery('');
     setVisibleCount(80);
-    setShowAllIsnads(false);
+    setExpandedIsnads(new Set());
     setHadiths([]);
     setHadithsLoading(true);
     setHadithsError(null);
@@ -171,11 +179,32 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
       .finally(() => setHadithsLoading(false));
   };
 
+  const toggleSingleIsnad = (hadithNumber: number) => {
+    setExpandedIsnads((prev) => {
+      const next = new Set(prev);
+      if (next.has(hadithNumber)) {
+        next.delete(hadithNumber);
+      } else {
+        next.add(hadithNumber);
+      }
+      return next;
+    });
+  };
+
+  const authenticCount = useMemo(
+    () => hadiths.filter((h) => h.gradeTone === 'sahih' || h.gradeTone === 'hasan').length,
+    [hadiths]
+  );
+
   const filteredHadiths = useMemo(() => {
+    const base =
+      isSunanBook && authenticOnly
+        ? hadiths.filter((h) => h.gradeTone === 'sahih' || h.gradeTone === 'hasan')
+        : hadiths;
     const rawQ = searchQuery.trim();
-    if (!rawQ) return hadiths;
+    if (!rawQ) return base;
     const normQ = normalizeArabicForMatch(rawQ);
-    return hadiths.filter((h) => {
+    return base.filter((h) => {
       if (String(h.arabicNumber).includes(rawQ) || toArabicDigits(h.arabicNumber).includes(rawQ)) {
         return true;
       }
@@ -184,7 +213,19 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
       }
       return h.text.includes(rawQ);
     });
-  }, [hadiths, searchQuery]);
+  }, [hadiths, searchQuery, isSunanBook, authenticOnly]);
+
+  const allVisibleExpanded =
+    filteredHadiths.length > 0 &&
+    filteredHadiths.slice(0, visibleCount).every((h) => expandedIsnads.has(h.hadithNumber));
+
+  const toggleAllVisibleIsnads = () => {
+    if (allVisibleExpanded) {
+      setExpandedIsnads(new Set());
+    } else {
+      setExpandedIsnads(new Set(filteredHadiths.map((h) => h.hadithNumber)));
+    }
+  };
 
   const bookFavorites = useMemo(
     () => (selectedBook ? favorites.filter((f) => f.bookSlug === selectedBook.slug) : favorites),
@@ -207,6 +248,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
               setSelectedSection(null);
               setSearchQuery('');
               setVisibleCount(80);
+              setExpandedIsnads(new Set());
             }}
           >
             <ArrowLeft size={18} aria-hidden="true" />
@@ -221,11 +263,11 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
 
           <button
             type="button"
-            className={`hd-isnad-master-btn ${showAllIsnads ? 'active' : ''}`}
-            aria-pressed={showAllIsnads}
-            onClick={() => setShowAllIsnads((v) => !v)}
+            className={`hd-isnad-master-btn ${allVisibleExpanded ? 'active' : ''}`}
+            aria-pressed={allVisibleExpanded}
+            onClick={toggleAllVisibleIsnads}
           >
-            {showAllIsnads ? 'إخفاء السند' : 'السند'}
+            {allVisibleExpanded ? 'إخفاء السند' : 'السند'}
           </button>
         </header>
 
@@ -248,6 +290,33 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
             />
           </div>
 
+          {isSunanBook && !hadithsLoading && !hadithsError && hadiths.length > 0 && (
+            <div className="hd-grade-filter-row" role="group" aria-label="تصفية درجة الحديث">
+              <button
+                type="button"
+                className={`hd-filter-chip ${authenticOnly ? 'active' : ''}`}
+                aria-pressed={authenticOnly}
+                onClick={() => {
+                  setAuthenticOnly(true);
+                  setVisibleCount(80);
+                }}
+              >
+                صحيح وحسن فقط ({toArabicDigits(authenticCount)})
+              </button>
+              <button
+                type="button"
+                className={`hd-filter-chip ${!authenticOnly ? 'active' : ''}`}
+                aria-pressed={!authenticOnly}
+                onClick={() => {
+                  setAuthenticOnly(false);
+                  setVisibleCount(80);
+                }}
+              >
+                الكل ({toArabicDigits(hadiths.length)})
+              </button>
+            </div>
+          )}
+
           {hadithsLoading ? (
             <div className="tr-loading-box">
               <span>جاري تحميل الأحاديث الموثّقة…</span>
@@ -265,13 +334,26 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
             </div>
           ) : filteredHadiths.length === 0 ? (
             <div className="tr-loading-box">
-              <span>لا توجد أحاديث مطابقة للبحث في هذا الباب.</span>
+              <span>
+                {!searchQuery.trim() && isSunanBook && authenticOnly && hadiths.length > 0
+                  ? 'لا توجد أحاديث مصنّفة صحيحاً أو حسناً في هذا الباب.'
+                  : 'لا توجد أحاديث مطابقة للبحث في هذا الباب.'}
+              </span>
+              {!searchQuery.trim() && isSunanBook && authenticOnly && hadiths.length > 0 && (
+                <button
+                  type="button"
+                  className="masjid-primary-btn"
+                  onClick={() => setAuthenticOnly(false)}
+                >
+                  عرض الكل ({toArabicDigits(hadiths.length)})
+                </button>
+              )}
             </div>
           ) : (
             <div className="cal-stack" style={{ gap: 10 }}>
               {filteredHadiths.slice(0, visibleCount).map((h) => (
                 <HadithCard
-                  key={`${h.hadithNumber}-${h.arabicNumber}-${showAllIsnads ? 'open' : 'closed'}`}
+                  key={`${h.hadithNumber}-${h.arabicNumber}`}
                   hadithNumber={h.hadithNumber}
                   arabicNumber={h.arabicNumber}
                   bookTitleAr={selectedBook.titleAr}
@@ -279,7 +361,8 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
                   gradeAr={h.gradeAr}
                   gradeTone={h.gradeTone}
                   isFav={isFav(selectedBook.slug, h.hadithNumber)}
-                  globalShowIsnad={showAllIsnads}
+                  isExpanded={expandedIsnads.has(h.hadithNumber)}
+                  onToggleIsnad={() => toggleSingleIsnad(h.hadithNumber)}
                   onToggleFav={() =>
                     onToggleFavorite({
                       id: `${selectedBook.slug}-${h.hadithNumber}`,
@@ -416,7 +499,8 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
                   bookTitleAr={fav.bookTitleAr}
                   textAr={fav.textAr}
                   isFav
-                  globalShowIsnad={false}
+                  isExpanded={expandedIsnads.has(fav.hadithNumber)}
+                  onToggleIsnad={() => toggleSingleIsnad(fav.hadithNumber)}
                   onToggleFav={() => onToggleFavorite(fav)}
                 />
               ))}
