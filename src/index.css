@@ -619,9 +619,11 @@ button {
 }
 
 .stage-ctrl-btn {
-  min-width: 38px;
-  min-height: 38px;
-  padding: 4px 6px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
   border-radius: var(--rad-pill);
   color: var(--ink-primary);
   display: inline-flex;
@@ -683,8 +685,8 @@ button {
   }
 
   .stage-ctrl-btn {
-    min-width: 40px;
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .stage-ctrl-divider {
@@ -2183,6 +2185,14 @@ button {
 
 .building-sheet.masjid-sheet .cal-drag-zone {
   background: #0b5d33;
+}
+
+.building-sheet[data-building='university'] .cal-drag-zone {
+  background: #0b0e16;
+}
+
+.building-sheet[data-building='neural'] .cal-drag-zone {
+  background: #090c12;
 }
 
 .cal-drag-pill {
@@ -7012,6 +7022,12 @@ button.hud-flame-pill:active {
   font-size: 11.5px;
   color: var(--cal-muted);
   flex-shrink: 0;
+}
+
+@media (max-height: 560px) {
+  .neural-xray-stage {
+    position: static !important;
+  }
 }
 
 

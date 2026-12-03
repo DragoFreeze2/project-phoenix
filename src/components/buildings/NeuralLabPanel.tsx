@@ -15,6 +15,7 @@ import {
   Terminal,
   Trash2,
   Wand2,
+  X,
 } from 'lucide-react';
 import {
   XOR_CURRICULUM_STEPS,
@@ -40,6 +41,7 @@ import type { NeuralLabState } from '../../types/phoenix';
 export interface NeuralLabPanelProps {
   neural: NeuralLabState;
   onUpdateNeural: (updater: (prev: NeuralLabState) => NeuralLabState) => void;
+  onClose?: () => void;
 }
 
 const XOR_INPUT_PRESETS: ReadonlyArray<{ x: [number, number]; y: 0 | 1; label: string }> = [
@@ -1123,10 +1125,12 @@ const CodeSymbolBar: React.FC<CodeSymbolBarProps> = ({
         gap: 6,
         overflowX: 'auto',
         WebkitOverflowScrolling: 'touch',
-        scrollbarWidth: 'thin',
-        padding: '2px 0',
+        scrollbarWidth: 'none',
+        padding: '2px 14px 2px 0',
         minWidth: 0,
         maxWidth: '100%',
+        maskImage: 'linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)',
+        WebkitMaskImage: 'linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)',
       }}
     >
       {keys.map((keyDef) => {
@@ -1149,7 +1153,7 @@ const CodeSymbolBar: React.FC<CodeSymbolBarProps> = ({
             onClick={() => handlePressKey(keyDef)}
             style={{
               minHeight: 44,
-              minWidth: 40,
+              minWidth: 44,
               flexShrink: 0,
               padding: keyDef.sandboxOnly ? '0 11px' : '0 10px',
               borderRadius: 9,
@@ -1178,7 +1182,11 @@ const CodeSymbolBar: React.FC<CodeSymbolBarProps> = ({
   );
 };
 
-export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdateNeural }) => {
+export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({
+  neural,
+  onUpdateNeural,
+  onClose,
+}) => {
   const safeStepIdx = Math.max(
     0,
     Math.min(XOR_CURRICULUM_STEPS.length - 1, neural.currentStepIndex || 0)
@@ -1225,6 +1233,14 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
     [typed, step.targetCode]
   );
   const { matchedLen, mismatchPart, pendingClosers, hasMismatch } = guidedMatch;
+  const ghostRemainder = !hasMismatch
+    ? step.targetCode.slice(
+        matchedLen,
+        pendingClosers.length > 0 && step.targetCode.endsWith(pendingClosers)
+          ? step.targetCode.length - pendingClosers.length
+          : step.targetCode.length
+      )
+    : step.targetCode.slice(matchedLen + mismatchPart.length);
   const progress =
     step.targetCode.length > 0 ? clamp01(matchedLen / step.targetCode.length) : 0;
   const isStepExactMatch = typed.trim() === step.targetCode;
@@ -1596,7 +1612,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
   const isTrainerHighlighted = safeStepIdx >= 5;
 
   // Stage-specific visual intensities (live in BOTH Guided Steps and Python Sandbox!)
-  const blueprintOpacity = stage === 'import' ? 0.22 + 0.72 * stageProgress : 1;
+  const blueprintOpacity = stage === 'import' ? 0.58 + 0.42 * stageProgress : 1;
   const inputLit =
     stage === 'import'
       ? stageProgress * 0.45
@@ -1676,76 +1692,106 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
           boxSizing: 'border-box',
         }}
       >
-        {/* 0. COMPACT 2-MODE SEGMENTED TOGGLE */}
+        {/* 0. COMPACT 2-MODE SEGMENTED TOGGLE + 44x44 CLOSE BUTTON */}
         <div
-          role="tablist"
-          aria-label="Neural Lab mode"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-            gap: 5,
-            padding: 3,
-            borderRadius: 11,
-            background: PALETTE.elevated,
-            border: `1px solid ${PALETTE.hairline}`,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
             minWidth: 0,
           }}
         >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={!isSandbox}
-            onClick={() => setLabMode('guided')}
+          <div
+            role="tablist"
+            aria-label="Neural Lab mode"
             style={{
-              minHeight: 38,
+              flex: 1,
+              display: 'grid',
+              gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+              gap: 5,
+              padding: 3,
+              borderRadius: 11,
+              background: PALETTE.elevated,
+              border: `1px solid ${PALETTE.hairline}`,
               minWidth: 0,
-              padding: '0 8px',
-              borderRadius: 8,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              fontSize: 12.5,
-              fontWeight: !isSandbox ? 700 : 500,
-              color: !isSandbox ? '#eff6ff' : PALETTE.slate,
-              background: !isSandbox ? PALETTE.sapphireSoft : 'transparent',
-              border: `1px solid ${!isSandbox ? PALETTE.sapphireBorder : 'transparent'}`,
-              transition: 'all 140ms ease',
-              whiteSpace: 'nowrap',
             }}
           >
-            <BookOpen size={14} aria-hidden="true" />
-            <span>Guided Steps</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!isSandbox}
+              onClick={() => setLabMode('guided')}
+              style={{
+                minHeight: 44,
+                minWidth: 0,
+                padding: '0 8px',
+                borderRadius: 8,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                fontSize: 12.5,
+                fontWeight: !isSandbox ? 700 : 500,
+                color: !isSandbox ? '#eff6ff' : PALETTE.slate,
+                background: !isSandbox ? PALETTE.sapphireSoft : 'transparent',
+                border: `1px solid ${!isSandbox ? PALETTE.sapphireBorder : 'transparent'}`,
+                transition: 'all 140ms ease',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <BookOpen size={14} aria-hidden="true" />
+              <span>Guided Steps</span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isSandbox}
-            onClick={() => setLabMode('sandbox')}
-            style={{
-              minHeight: 38,
-              minWidth: 0,
-              padding: '0 8px',
-              borderRadius: 8,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-              fontSize: 12.5,
-              fontWeight: isSandbox ? 700 : 500,
-              color: isSandbox ? '#ecfdf5' : PALETTE.slate,
-              background: isSandbox ? PALETTE.emeraldSoft : 'transparent',
-              border: `1px solid ${isSandbox ? PALETTE.emeraldBorder : 'transparent'}`,
-              transition: 'all 140ms ease',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Code2 size={14} aria-hidden="true" />
-            <span>Python Sandbox</span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isSandbox}
+              onClick={() => setLabMode('sandbox')}
+              style={{
+                minHeight: 44,
+                minWidth: 0,
+                padding: '0 8px',
+                borderRadius: 8,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                fontSize: 12.5,
+                fontWeight: isSandbox ? 700 : 500,
+                color: isSandbox ? '#ecfdf5' : PALETTE.slate,
+                background: isSandbox ? PALETTE.emeraldSoft : 'transparent',
+                border: `1px solid ${isSandbox ? PALETTE.emeraldBorder : 'transparent'}`,
+                transition: 'all 140ms ease',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <Code2 size={14} aria-hidden="true" />
+              <span>Python Sandbox</span>
+            </button>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              className="cal-circle-btn th-close-btn"
+              aria-label="Close Neural Lab"
+              onClick={onClose}
+              style={{
+                width: 44,
+                height: 44,
+                minWidth: 44,
+                minHeight: 44,
+                background: PALETTE.elevated,
+                border: `1px solid ${PALETTE.hairlineStrong}`,
+                color: PALETTE.ivory,
+              }}
+            >
+              <X size={17} aria-hidden="true" />
+            </button>
+          )}
         </div>
 
         {/* 1. COMPACT STEP PILLS IN GUIDED MODE (above sticky stage so they scroll out cleanly when typing) */}
@@ -1773,7 +1819,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                   aria-selected={isActive}
                   onClick={() => handleSelectStep(idx)}
                   style={{
-                    minHeight: 34,
+                    minHeight: 44,
                     minWidth: 0,
                     flexShrink: 0,
                     display: 'inline-flex',
@@ -1826,6 +1872,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
 
         {/* 2. COMPACT STICKY 3-IN-1 LIVE X-RAY STAGE (~168-185px, always pinned above editor) */}
         <section
+          className="neural-xray-stage"
           aria-label="Live Neural X-Ray Stage"
           style={{
             position: 'sticky',
@@ -1896,13 +1943,21 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                   color: '#dbeafe',
                   background: 'rgba(59, 130, 246, 0.12)',
                   border: '1px solid rgba(59, 130, 246, 0.28)',
-                  whiteSpace: 'nowrap',
                   overflow: 'hidden',
-                  textOverflow: 'ellipsis',
                   minWidth: 0,
+                  maxWidth: '100%',
                 }}
               >
-                {activeTokenPill}
+                <span
+                  style={{
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    minWidth: 0,
+                  }}
+                >
+                  {activeTokenPill}
+                </span>
               </span>
             </div>
 
@@ -1932,7 +1987,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
           <div
             className="phoenix-hide-scroll"
             style={{
-              padding: '2px 8px 4px',
+              padding: '2px 16px 4px 8px',
               borderBottom: `1px solid ${PALETTE.hairline}`,
               display: 'flex',
               flexWrap: 'nowrap',
@@ -1942,6 +1997,9 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
               scrollbarWidth: 'none',
               background: 'rgba(255, 255, 255, 0.015)',
               minWidth: 0,
+              maskImage: 'linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)',
             }}
           >
             {activeStepSpec.ramBlocks.map((block) => {
@@ -2098,7 +2156,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                           y1={inNode.y}
                           x2={hidNode.x - 11}
                           y2={hidNode.y}
-                          stroke="rgba(148, 163, 184, 0.16)"
+                          stroke="rgba(148, 163, 184, 0.28)"
                           strokeWidth={0.9}
                           strokeDasharray="3 3"
                           opacity={blueprintOpacity}
@@ -2171,7 +2229,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                         y1={hidNode.y}
                         x2={OUTPUT_POS.x - 15}
                         y2={OUTPUT_POS.y}
-                        stroke="rgba(148, 163, 184, 0.16)"
+                        stroke="rgba(148, 163, 184, 0.28)"
                         strokeWidth={0.9}
                         strokeDasharray="3 3"
                         opacity={blueprintOpacity}
@@ -2594,6 +2652,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                   viewBox="0 0 140 140"
                   width="70"
                   height="70"
+                  shapeRendering="crispEdges"
                   role="img"
                   aria-label="2D XOR decision boundary heatmap"
                   style={{
@@ -2686,6 +2745,10 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                 fontSize: 11,
                 fontFamily: MONO_FONT,
                 lineHeight: 1.35,
+                paddingRight: 14,
+                maskImage: 'linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(to right, #000 calc(100% - 20px), transparent 100%)',
               }}
             >
               {stageProgress <= 0 ? (
@@ -2724,16 +2787,19 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
               onClick={() => setActiveInputIdx((idx) => (idx + 1) % XOR_INPUT_PRESETS.length)}
               aria-label={`Cycle active XOR input (current ${activePreset.label})`}
               style={{
-                minHeight: 24,
-                padding: '0 7px',
-                borderRadius: 6,
+                minHeight: 44,
+                padding: '0 10px',
+                borderRadius: 8,
                 background: PALETTE.sapphireSoft,
                 border: `1px solid ${PALETTE.sapphireBorder}`,
                 color: '#93c5fd',
                 fontFamily: MONO_FONT,
-                fontSize: 10,
+                fontSize: 10.5,
                 fontWeight: 700,
                 cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
                 flexShrink: 0,
                 whiteSpace: 'nowrap',
               }}
@@ -2793,9 +2859,9 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                       type="button"
                       onClick={() => setShowPriorLines((v) => !v)}
                       style={{
-                        minHeight: 28,
-                        padding: '0 8px',
-                        borderRadius: 7,
+                        minHeight: 44,
+                        padding: '0 10px',
+                        borderRadius: 8,
                         background: 'transparent',
                         border: `1px solid ${PALETTE.hairline}`,
                         color: PALETTE.slate,
@@ -2923,7 +2989,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                       </span>
                     )}
                     <span style={{ color: 'rgba(148, 163, 184, 0.36)' }}>
-                      {step.targetCode.slice(typed.length)}
+                      {ghostRemainder}
                     </span>
                   </div>
 
@@ -3583,7 +3649,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                       type="button"
                       onClick={() => setActiveInputIdx(idx)}
                       style={{
-                        minHeight: 40,
+                        minHeight: 44,
                         minWidth: 0,
                         padding: '0 4px',
                         borderRadius: 8,
@@ -3781,7 +3847,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                 spellCheck={false}
                 style={{
                   width: '100%',
-                  minHeight: 132,
+                  minHeight: 148,
                   boxSizing: 'border-box',
                   padding: '10px',
                   borderRadius: 10,
@@ -3796,7 +3862,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                   whiteSpace: 'pre',
                   overflowX: 'auto',
                   overflowY: 'auto',
-                  resize: 'vertical',
+                  resize: 'none',
                   outline: 'none',
                 }}
               />
@@ -3907,7 +3973,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
                       type="button"
                       onClick={() => handleSelectSandboxPreset(preset.id)}
                       style={{
-                        minHeight: 38,
+                        minHeight: 44,
                         minWidth: 0,
                         padding: '0 10px',
                         borderRadius: 9,
@@ -4326,11 +4392,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({ neural, onUpdate
           border-color: rgba(96, 165, 250, 0.48) !important;
         }
         .phoenix-symbol-bar::-webkit-scrollbar {
-          height: 4px;
-        }
-        .phoenix-symbol-bar::-webkit-scrollbar-thumb {
-          background: rgba(255, 255, 255, 0.14);
-          border-radius: 999px;
+          display: none;
         }
         .phoenix-hide-scroll::-webkit-scrollbar {
           display: none;

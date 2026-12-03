@@ -957,6 +957,7 @@ const PhoenixAppShell: React.FC = () => {
             </div>
             <UniversityPanel
               university={state.university}
+              onClose={() => navigateToBuilding(null)}
               onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
                 updateState((prev) => ({
                   ...prev,
@@ -979,6 +980,7 @@ const PhoenixAppShell: React.FC = () => {
             </div>
             <NeuralLabPanel
               neural={state.neural}
+              onClose={() => navigateToBuilding(null)}
               onUpdateNeural={(updater: NeuralLabState | ((prev: NeuralLabState) => NeuralLabState)) =>
                 updateState((prev) => ({
                   ...prev,

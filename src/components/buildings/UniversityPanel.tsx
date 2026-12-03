@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   AI_SECOPS_PORTFOLIO_PROJECTS,
@@ -44,6 +45,7 @@ import { clampNumber, newId, sanitizeHttpUrl } from '../../utils/safety';
 export interface UniversityPanelProps {
   university: UniversityState;
   onUpdateUniversity: (updater: (prev: UniversityState) => UniversityState) => void;
+  onClose?: () => void;
 }
 
 type UniTab = 'schedule' | 'calendar' | 'grades' | 'beyond';
@@ -457,6 +459,7 @@ function computeNextClassInfo(
 export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   university,
   onUpdateUniversity,
+  onClose,
 }) => {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
 
@@ -1144,30 +1147,52 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setTab('grades')}
-            aria-label={`Current term ${university.currentYear} Semester ${university.currentSemester}. Tap to view grades.`}
-            style={{
-              minHeight: 44,
-              padding: '0 12px',
-              borderRadius: 999,
-              background: UNI.card,
-              border: `1px solid ${UNI.goldBorder}`,
-              color: UNI.goldBright,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              fontSize: 12,
-              fontWeight: 700,
-              flexShrink: 0,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <span className="mono">
-              {university.currentYear} · S{university.currentSemester}
-            </span>
-          </button>
+          <div className="th-header-right">
+            <button
+              type="button"
+              onClick={() => setTab('grades')}
+              aria-label={`Current term ${university.currentYear} Semester ${university.currentSemester}. Tap to view grades.`}
+              style={{
+                minHeight: 44,
+                padding: '0 12px',
+                borderRadius: 999,
+                background: UNI.card,
+                border: `1px solid ${UNI.goldBorder}`,
+                color: UNI.goldBright,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+                fontWeight: 700,
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              <span className="mono">
+                {university.currentYear} · S{university.currentSemester}
+              </span>
+            </button>
+
+            {onClose && (
+              <button
+                type="button"
+                className="cal-circle-btn th-close-btn"
+                aria-label="Close University Hub"
+                onClick={onClose}
+                style={{
+                  width: 44,
+                  height: 44,
+                  minWidth: 44,
+                  minHeight: 44,
+                  background: UNI.card,
+                  border: `1px solid ${UNI.lineStrong}`,
+                  color: UNI.ink,
+                }}
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </header>
 
         {/* 4-Tab Segmented Switcher */}
@@ -2024,7 +2049,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
         {tab === 'calendar' && (
           <>
             {/* Interactive Visual Month Calendar */}
-            <section style={cardStyle} aria-label="UKH and personal academic calendar">
+            <section
+              style={{ ...cardStyle, padding: 12 }}
+              aria-label="UKH and personal academic calendar"
+            >
               <div
                 style={{
                   display: 'flex',
@@ -2124,7 +2152,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-                  gap: 3,
+                  gap: 2,
                   textAlign: 'center',
                 }}
               >
@@ -2149,7 +2177,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 style={{
                   display: 'grid',
                   gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
-                  gap: 4,
+                  gap: 2,
                 }}
               >
                 {calendarGridDays.map((cell, idx) => {
