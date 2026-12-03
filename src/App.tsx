@@ -191,7 +191,8 @@ const PhoenixAppShell: React.FC = () => {
     startY: number;
     startTime: number;
     inTopZone: boolean;
-    mode: 'undecided' | 'swipe-back' | 'pull-up' | 'ignore';
+    canScrollDown: boolean;
+    mode: 'undecided' | 'swipe-back' | 'pull-up' | 'rubber-up' | 'ignore';
   } | null>(null);
 
   const focusedBuildingRef = useRef<BuildingId | null>(null);
@@ -548,8 +549,24 @@ const PhoenixAppShell: React.FC = () => {
   };
 
   // Sheet-wide touch gesture:
-  // 1) In peek mode: pulling UP from the top header zone expands to full-screen.
-  // 2) In full-screen mode: swiping LEFT -> RIGHT exits full-screen back to peek.
+  // 1) In peek mode: swiping UP (from top zone, or anywhere when no content remains below) expands to full-screen.
+  // 2) In full-screen mode: swiping LEFT -> RIGHT exits full-screen back to peek;
+  //    swiping UP when at the bottom (nothing further below) applies iOS rubber-band resistance & springs back on release.
+  const canScrollFurtherDown = (target: HTMLElement | null, sheetRoot: HTMLElement): boolean => {
+    let el: HTMLElement | null = target;
+    while (el && el !== sheetRoot) {
+      const style = window.getComputedStyle(el);
+      const oy = style.overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && el.scrollHeight > el.clientHeight + 2) {
+        if (el.scrollTop + el.clientHeight < el.scrollHeight - 2) {
+          return true;
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
+  };
+
   const handleSheetTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     if (isDesktop || !isSheetOpen || e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
@@ -557,11 +574,13 @@ const PhoenixAppShell: React.FC = () => {
     const t = e.touches[0];
     const rect = e.currentTarget.getBoundingClientRect();
     const inTopZone = t.clientY - rect.top <= 125;
+    const canScrollDown = canScrollFurtherDown(target, e.currentTarget);
     sheetGestureRef.current = {
       startX: t.clientX,
       startY: t.clientY,
       startTime: performance.now(),
       inTopZone,
+      canScrollDown,
       mode: 'undecided',
     };
   };
@@ -574,16 +593,19 @@ const PhoenixAppShell: React.FC = () => {
     const dy = t.clientY - g.startY;
 
     if (g.mode === 'undecided') {
-      if (Math.hypot(dx, dy) < 12) return;
+      if (Math.hypot(dx, dy) < 10) return;
       if (isSheetExpanded) {
         if (dx > 12 && dx > Math.abs(dy) * 1.35) {
           g.mode = 'swipe-back';
           setIsSwipingBack(true);
+        } else if (!g.canScrollDown && dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+          g.mode = 'rubber-up';
+          setIsDraggingSheet(true);
         } else {
           g.mode = 'ignore';
           return;
         }
-      } else if (g.inTopZone && dy < -12 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+      } else if ((g.inTopZone || !g.canScrollDown) && dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
         g.mode = 'pull-up';
         setIsDraggingSheet(true);
       } else {
@@ -596,6 +618,10 @@ const PhoenixAppShell: React.FC = () => {
       setSwipeBackX(Math.max(0, Math.min(220, dx)));
     } else if (g.mode === 'pull-up') {
       setDragOffsetY(Math.max(-180, Math.min(0, dy)));
+    } else if (g.mode === 'rubber-up') {
+      const pull = Math.max(0, -dy);
+      const damped = -Math.min(54, Math.round(Math.pow(pull, 0.72) * 1.6));
+      setDragOffsetY(damped);
     }
   };
 
@@ -638,6 +664,11 @@ const PhoenixAppShell: React.FC = () => {
       return {
         height: `min(100dvh, calc(85dvh + ${Math.abs(dragOffsetY)}px))`,
         maxHeight: '100dvh',
+      };
+    }
+    if (isDraggingSheet && dragOffsetY < 0 && isSheetExpanded) {
+      return {
+        transform: `translateY(${dragOffsetY}px)`,
       };
     }
     return undefined;
