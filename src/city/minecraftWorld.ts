@@ -691,7 +691,8 @@ transformed.z += cos(uWindTime * 1.7 + mcLeafWPos.z * 0.8) * 0.025;`
 
 function attachBlockLightShader(
   mat: THREE.MeshLambertMaterial,
-  uStrength: { value: number }
+  uStrength: { value: number },
+  uLightVol: { value: THREE.Data3DTexture }
 ): void {
   const prevCacheKey =
     mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
@@ -699,7 +700,7 @@ function attachBlockLightShader(
       : null;
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return base ? `${base}|phoenix-mc-blocklight-v2` : 'phoenix-mc-blocklight-v2';
+    return base ? `${base}|phoenix-mc-blocklight-v3` : 'phoenix-mc-blocklight-v3';
   };
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
@@ -708,35 +709,50 @@ function attachBlockLightShader(
       prevOnBeforeCompile.call(mat, shader, renderer);
     }
     shader.uniforms.uBlockLightStrength = uStrength;
+    shader.uniforms.uLightVol = uLightVol;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
-#ifdef USE_INSTANCING
-attribute float aBlockLight;
-#endif
-varying float vBlockLight;`
+varying vec3 vBlockWorldPos;
+varying vec3 vBlockWorldNormal;`
       )
       .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+        '#include <project_vertex>',
+        `#include <project_vertex>
+vec4 mcBlockWorldPos = vec4(transformed, 1.0);
+vec3 mcBlockWorldNorm = normal;
 #ifdef USE_INSTANCING
-vBlockLight = aBlockLight;
-#else
-vBlockLight = 0.0;
-#endif`
+  mcBlockWorldPos = instanceMatrix * mcBlockWorldPos;
+  mcBlockWorldNorm = mat3(instanceMatrix) * mcBlockWorldNorm;
+#endif
+mcBlockWorldPos = modelMatrix * mcBlockWorldPos;
+vBlockWorldPos = mcBlockWorldPos.xyz;
+vBlockWorldNormal = normalize(mat3(modelMatrix) * mcBlockWorldNorm);`
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
+uniform sampler3D uLightVol;
 uniform float uBlockLightStrength;
-varying float vBlockLight;`
+varying vec3 vBlockWorldPos;
+varying vec3 vBlockWorldNormal;`
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.30) * vBlockLight * uBlockLightStrength;`
+vec3 lightSamplePos = vBlockWorldPos + normalize(vBlockWorldNormal) * (0.48 * 0.45);
+vec3 lightUvw = vec3(
+  (lightSamplePos.x / 0.45 + 64.5) / 128.0,
+  (lightSamplePos.y / 0.45 + 4.0) / 32.0,
+  (lightSamplePos.z / 0.45 + 64.5) / 128.0
+);
+float inVol = step(0.0, lightUvw.x) * step(lightUvw.x, 1.0)
+            * step(0.0, lightUvw.y) * step(lightUvw.y, 1.0)
+            * step(0.0, lightUvw.z) * step(lightUvw.z, 1.0);
+float smoothBlockLight = inVol * texture(uLightVol, clamp(lightUvw, 0.0, 1.0)).r;
+totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.30) * smoothBlockLight * uBlockLightStrength;`
       );
   };
 }
@@ -791,6 +807,31 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const oceanShallowColor = new THREE.Color(initPalette.waterShallowHex);
   const currentOrbDir = new THREE.Vector3(...initPalette.orbPos).normalize();
   const uBlockLightStrength = { value: initPalette.blockLightStrength };
+
+  // ---- 3D Smooth Lightmap Volume (128x32x128 hardware-trilinear Data3DTexture) ----
+  const LIGHT_VOL_W = 128;
+  const LIGHT_VOL_H = 32;
+  const LIGHT_VOL_D = 128;
+  const LIGHT_MIN_X = -64;
+  const LIGHT_MIN_Y = -4;
+  const LIGHT_MIN_Z = -64;
+  const LIGHT_VOL_SIZE = LIGHT_VOL_W * LIGHT_VOL_H * LIGHT_VOL_D;
+  const LIGHT_STRIDE_Y = LIGHT_VOL_W;
+  const LIGHT_STRIDE_Z = LIGHT_VOL_W * LIGHT_VOL_H;
+
+  const lightVolData = new Uint8Array(LIGHT_VOL_SIZE);
+  const lightRawBuf = new Float32Array(LIGHT_VOL_SIZE);
+  const lightVolTex = new THREE.Data3DTexture(lightVolData, LIGHT_VOL_W, LIGHT_VOL_H, LIGHT_VOL_D);
+  lightVolTex.format = THREE.RedFormat;
+  lightVolTex.type = THREE.UnsignedByteType;
+  lightVolTex.minFilter = THREE.LinearFilter;
+  lightVolTex.magFilter = THREE.LinearFilter;
+  lightVolTex.wrapS = THREE.ClampToEdgeWrapping;
+  lightVolTex.wrapT = THREE.ClampToEdgeWrapping;
+  lightVolTex.wrapR = THREE.ClampToEdgeWrapping;
+  lightVolTex.unpackAlignment = 1;
+  lightVolTex.needsUpdate = true;
+  const uLightVol = { value: lightVolTex };
 
   const oceanUniforms = {
     uTime: { value: 0 },
@@ -862,7 +903,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         !patchedBlockLightMats.has(mat)
       ) {
         patchedBlockLightMats.add(mat);
-        attachBlockLightShader(mat, uBlockLightStrength);
+        attachBlockLightShader(mat, uBlockLightStrength, uLightVol);
       }
     }
   }
@@ -1414,20 +1455,41 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     return v === undefined || v.type === 'glass' || v.type === 'water';
   };
 
+  const isInLightVol = (gx: number, gy: number, gz: number): boolean =>
+    gx >= LIGHT_MIN_X &&
+    gx < LIGHT_MIN_X + LIGHT_VOL_W &&
+    gy >= LIGHT_MIN_Y &&
+    gy < LIGHT_MIN_Y + LIGHT_VOL_H &&
+    gz >= LIGHT_MIN_Z &&
+    gz < LIGHT_MIN_Z + LIGHT_VOL_D;
+
+  const getLightVolIdx = (gx: number, gy: number, gz: number): number =>
+    gx - LIGHT_MIN_X + (gy - LIGHT_MIN_Y) * LIGHT_STRIDE_Y + (gz - LIGHT_MIN_Z) * LIGHT_STRIDE_Z;
+
   const recomputeBlockLight = (): void => {
     airLightMap.clear();
-    if (glowstoneCells.size === 0) return;
+    lightRawBuf.fill(0);
+    lightVolData.fill(0);
+
+    if (glowstoneCells.size === 0) {
+      lightVolTex.needsUpdate = true;
+      return;
+    }
 
     const qx: number[] = [];
     const qy: number[] = [];
     const qz: number[] = [];
     const ql: number[] = [];
 
-    for (const cell of glowstoneCells.values()) {
+    for (const [key, cell] of glowstoneCells.entries()) {
+      airLightMap.set(key, 15);
       qx.push(cell.gx);
       qy.push(cell.gy);
       qz.push(cell.gz);
       ql.push(15);
+      if (isInLightVol(cell.gx, cell.gy, cell.gz)) {
+        lightRawBuf[getLightVolIdx(cell.gx, cell.gy, cell.gz)] = 1.0;
+      }
     }
 
     let head = 0;
@@ -1456,29 +1518,55 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         }
       }
     }
-  };
 
-  const getVoxelBlockLight = (gx: number, gy: number, gz: number): number => {
-    let exposed = false;
-    let maxLvl = 0;
-    for (let d = 0; d < 6; d++) {
-      const nx = gx + LIGHT_DIRS[d][0];
-      const ny = gy + LIGHT_DIRS[d][1];
-      const nz = gz + LIGHT_DIRS[d][2];
-      const nKey = `${nx},${ny},${nz}`;
-      if (isLightPassable(nx, ny, nz)) {
-        exposed = true;
+    // 1. Fill raw light values for lit passable cells and propagate 0.65 * max(6 orthogonal air neighbors)
+    //    into adjacent solid non-glowstone cells to prevent dark edge/corner seams during trilinear filtering.
+    for (let i = glowstoneCells.size; i < qx.length; i++) {
+      const gx = qx[i];
+      const gy = qy[i];
+      const gz = qz[i];
+      const raw = Math.pow(ql[i] / 15, 1.85);
+      if (isInLightVol(gx, gy, gz)) {
+        lightRawBuf[getLightVolIdx(gx, gy, gz)] = raw;
       }
-      if (glowstoneCells.has(nKey)) {
-        maxLvl = 15;
-      } else {
-        const lvl = airLightMap.get(nKey) ?? 0;
-        if (lvl > maxLvl) maxLvl = lvl;
+      const wallBleed = 0.65 * raw;
+      for (let d = 0; d < 6; d++) {
+        const nx = gx + LIGHT_DIRS[d][0];
+        const ny = gy + LIGHT_DIRS[d][1];
+        const nz = gz + LIGHT_DIRS[d][2];
+        if (!isInLightVol(nx, ny, nz)) continue;
+        if (isLightPassable(nx, ny, nz)) continue;
+        if (glowstoneCells.has(`${nx},${ny},${nz}`)) continue;
+        const nIdx = getLightVolIdx(nx, ny, nz);
+        if (wallBleed > lightRawBuf[nIdx]) {
+          lightRawBuf[nIdx] = wallBleed;
+        }
       }
     }
-    if (!exposed || maxLvl <= 0) return 0;
-    const norm = maxLvl / 15;
-    return norm * norm;
+
+    // 2. Run 1 fast 3D smoothing pass: smoothed = 0.52 * center + 0.48 * avg(6 neighbors)
+    for (let iz = 0; iz < LIGHT_VOL_D; iz++) {
+      const zOff = iz * LIGHT_STRIDE_Z;
+      for (let iy = 0; iy < LIGHT_VOL_H; iy++) {
+        const yzOff = zOff + iy * LIGHT_STRIDE_Y;
+        for (let ix = 0; ix < LIGHT_VOL_W; ix++) {
+          const idx = yzOff + ix;
+          const center = lightRawBuf[idx];
+          const nx0 = ix > 0 ? lightRawBuf[idx - 1] : 0;
+          const nx1 = ix + 1 < LIGHT_VOL_W ? lightRawBuf[idx + 1] : 0;
+          const ny0 = iy > 0 ? lightRawBuf[idx - LIGHT_STRIDE_Y] : 0;
+          const ny1 = iy + 1 < LIGHT_VOL_H ? lightRawBuf[idx + LIGHT_STRIDE_Y] : 0;
+          const nz0 = iz > 0 ? lightRawBuf[idx - LIGHT_STRIDE_Z] : 0;
+          const nz1 = iz + 1 < LIGHT_VOL_D ? lightRawBuf[idx + LIGHT_STRIDE_Z] : 0;
+          const neighborSum = nx0 + nx1 + ny0 + ny1 + nz0 + nz1;
+          if (center === 0 && neighborSum === 0) continue;
+          const smoothed = 0.52 * center + 0.48 * (neighborSum / 6);
+          lightVolData[idx] = Math.min(255, Math.round(smoothed * 255));
+        }
+      }
+    }
+
+    lightVolTex.needsUpdate = true;
   };
 
   const setBaseVoxel = (gx: number, gy: number, gz: number, type: BlockType, owner: VoxelOwner) => {
@@ -1575,7 +1663,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const existing = ownerMeshes.get(bucketKey);
     if (existing) {
       parent.remove(existing);
-      existing.geometry.dispose();
       existing.dispose();
       ownerMeshes.delete(bucketKey);
     }
@@ -1583,11 +1670,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const bucket = ownerTypeBuckets.get(bucketKey);
     if (!bucket || bucket.size === 0) return;
 
-    const geo = sharedBoxGeo.clone();
-    const lightArr = new Float32Array(bucket.size);
-    geo.setAttribute('aBlockLight', new THREE.InstancedBufferAttribute(lightArr, 1));
-
-    const inst = new THREE.InstancedMesh(geo, blockMaterials[blockType], bucket.size);
+    const inst = new THREE.InstancedMesh(sharedBoxGeo, blockMaterials[blockType], bucket.size);
     const ox = owner === 'island' ? 0 : buildingTransforms[owner].offsetX;
     const oz = owner === 'island' ? 0 : buildingTransforms[owner].offsetZ;
     let hasActivePop = false;
@@ -1614,7 +1697,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       meshDummy.scale.setScalar(popHidden ? 0.0001 : 1);
       meshDummy.updateMatrix();
       inst.setMatrixAt(idx, meshDummy.matrix);
-      lightArr[idx] = getVoxelBlockLight(c.gx, c.gy, c.gz);
       idx++;
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -1629,23 +1711,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
     parent.add(inst);
     ownerMeshes.set(bucketKey, inst);
-  };
-
-  const refreshAllBlockLightAttributes = (): void => {
-    for (const [bucketKey, inst] of ownerMeshes.entries()) {
-      const bucket = ownerTypeBuckets.get(bucketKey);
-      const attr = inst.geometry.getAttribute('aBlockLight');
-      if (!bucket || !(attr instanceof THREE.InstancedBufferAttribute)) continue;
-      const arr = attr.array as Float32Array;
-      let idx = 0;
-      for (const c of bucket.values()) {
-        if (idx < arr.length) {
-          arr[idx] = getVoxelBlockLight(c.gx, c.gy, c.gz);
-        }
-        idx++;
-      }
-      attr.needsUpdate = true;
-    }
   };
 
   // ---- Pre-allocated Zero-GC Break Shatter & Place Pop/Dust Pools ----
@@ -2630,7 +2695,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     recomputeBlockLight();
     spawnPlacePop(x, y, z, owner, type, key);
     rebuildOwnerMesh(owner, type);
-    refreshAllBlockLightAttributes();
     saveVoxelEdits(edits);
     return true;
   };
@@ -2681,7 +2745,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     recomputeBlockLight();
     spawnBreakDebris(x, y, z, existing.type);
     rebuildOwnerMesh(existing.owner, existing.type);
-    refreshAllBlockLightAttributes();
     if (hasAdjacentWater(x, y, z)) {
       rebuildWaterMesh();
     }
@@ -2751,7 +2814,6 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       const blockType = bucketKey.slice(sep + 1) as BlockType;
       rebuildOwnerMesh(owner, blockType);
     }
-    refreshAllBlockLightAttributes();
 
     waterSources.clear();
     waterCells.clear();
@@ -3038,12 +3100,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     buildingSigns.dispose();
     phoenixMob.dispose();
     for (const inst of ownerMeshes.values()) {
-      inst.geometry.dispose();
       inst.dispose();
     }
     ownerMeshes.clear();
     glowstoneCells.clear();
     airLightMap.clear();
+    lightVolTex.dispose();
     waterGeo.dispose();
     splashInst.dispose();
     cloudInst.dispose();
