@@ -7,6 +7,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { createAtmosphereSystem, type AtmosphereMood } from '../city/atmosphere';
 import { buildAllCityLandmarks } from '../city/buildings';
+import { createCitadelPhoenix, type CitadelPhoenixHandle } from '../city/citadelPhoenix';
 import { BUILDING_LAYOUT, createCitadelEnvironment } from '../city/environment';
 import {
   createMinecraftWorld,
@@ -507,6 +508,12 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
     // ---- 3-Tier Erbil Citadel Oasis World, GLSL Reflective Sea/Canal, Zagros Mountains & Instanced Nature ----
     const environment = atmosphere ? createCitadelEnvironment(scene, atmosphere.current) : null;
+
+    // ---- Soaring Sculpted 3D Phoenix above Classic Town Hall HQ ----
+    const citadelPhoenix: CitadelPhoenixHandle | null = !isMinecraft ? createCitadelPhoenix() : null;
+    if (citadelPhoenix) {
+      scene.add(citadelPhoenix.group);
+    }
 
     // ---- Universal Camera-Dome Per-Pixel Bayer Dither Fade (applied once to entire scene) ----
     const domeEnabledUniform = { value: fpsModeRef.current ? 0.0 : 1.0 };
@@ -1742,6 +1749,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       if (environment && atmosphere) {
         environment.update(elapsed, atmosphere.current, reducedMotion);
       }
+      if (citadelPhoenix) {
+        citadelPhoenix.update(elapsed, dt, reducedMotion);
+      }
       if (mcWorld) {
         const mcMode: 'day' | 'dusk' | 'night' = targetMood === 'dawn' ? 'dusk' : targetMood;
         mcWorld.update(elapsed, dt, mcMode, camera.position, controls.target, reducedMotion);
@@ -2034,6 +2044,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         camera.remove(heldBlockMesh);
       }
       heldBlockGeo?.dispose();
+      citadelPhoenix?.dispose();
       mcWorld?.dispose();
       disposeSceneResources(scene);
       atmosphere?.dispose();
