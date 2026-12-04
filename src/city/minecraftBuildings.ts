@@ -51,6 +51,13 @@ export class VoxelBatch {
     this.cells.delete(`${x},${y},${z}`);
   }
 
+  get(gx: number, gy: number, gz: number): BuildingBlockType | undefined {
+    const x = Math.round(gx);
+    const y = Math.round(gy);
+    const z = Math.round(gz);
+    return this.cells.get(`${x},${y},${z}`)?.type;
+  }
+
   fill(
     type: BuildingBlockType,
     x0: number,
@@ -188,6 +195,179 @@ function clearDiagonalPortal(
       }
     }
   }
+}
+
+interface ConstructionScaffoldingTower {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  baseY?: number;
+  topY: number;
+  catwalkYs: readonly number[];
+  poleXs?: readonly number[];
+  poleZs?: readonly number[];
+  ladderPos?: readonly [number, number];
+  lampPoles?: ReadonlyArray<readonly [number, number]>;
+  bridges?: ReadonlyArray<{
+    x0: number;
+    z0: number;
+    x1: number;
+    z1: number;
+    y: number;
+  }>;
+}
+
+interface ConstructionBarricadeRun {
+  cells: ReadonlyArray<readonly [number, number]>;
+}
+
+interface ConstructionSupplyStack {
+  x0: number;
+  z0: number;
+  baseLayout: ReadonlyArray<readonly [number, number, BuildingBlockType]>;
+  topLayout?: ReadonlyArray<readonly [number, number, BuildingBlockType]>;
+}
+
+interface ConstructionHoistCrane {
+  mastX: number;
+  mastZ: number;
+  baseY?: number;
+  topY: number;
+  boomDx: number;
+  boomDz: number;
+  boomLength: number;
+  cableDrop: number;
+  crateMaterial?: BuildingBlockType;
+  counterweightMaterial?: BuildingBlockType;
+}
+
+interface ConstructionSiteOptions {
+  scaffoldingTowers: readonly ConstructionScaffoldingTower[];
+  barricades: readonly ConstructionBarricadeRun[];
+  supplyStacks: readonly ConstructionSupplyStack[];
+  crane: ConstructionHoistCrane;
+}
+
+function applyMinecraftConstructionSite(batch: VoxelBatch, opts: ConstructionSiteOptions): void {
+  // 1. Multi-level timber scaffolding towers (oakLog poles + oakPlanks catwalks + ladders + glowstone lamps)
+  for (const tower of opts.scaffoldingTowers) {
+    const minX = Math.min(tower.x0, tower.x1);
+    const maxX = Math.max(tower.x0, tower.x1);
+    const minZ = Math.min(tower.z0, tower.z1);
+    const maxZ = Math.max(tower.z0, tower.z1);
+    const baseY = tower.baseY ?? 0;
+
+    const poleXs =
+      tower.poleXs ??
+      (maxX - minX >= 4
+        ? [minX, Math.round((minX + maxX) / 2), maxX]
+        : minX === maxX
+          ? [minX]
+          : [minX, maxX]);
+    const poleZs =
+      tower.poleZs ??
+      (maxZ - minZ >= 4
+        ? [minZ, Math.round((minZ + maxZ) / 2), maxZ]
+        : minZ === maxZ
+          ? [minZ]
+          : [minZ, maxZ]);
+
+    // Catwalk decks
+    for (const cy of tower.catwalkYs) {
+      batch.fill('oakPlanks', minX, cy, minZ, maxX, cy, maxZ);
+    }
+
+    // Vertical oakLog support poles
+    for (const px of poleXs) {
+      for (const pz of poleZs) {
+        for (let y = baseY; y <= tower.topY; y++) {
+          batch.set('oakLog', px, y, pz);
+        }
+      }
+    }
+
+    // Climbable ladder rungs along specified pole bay
+    if (tower.ladderPos && tower.catwalkYs.length > 0) {
+      const [lx, lz] = tower.ladderPos;
+      const topCatwalk = Math.max(...tower.catwalkYs);
+      for (let y = baseY; y <= topCatwalk; y++) {
+        if (!tower.catwalkYs.includes(y)) {
+          batch.set('oakPlanks', lx, y, lz);
+        }
+      }
+    }
+
+    // Optional catwalk bridges stepping onto roof work zones
+    if (tower.bridges) {
+      for (const br of tower.bridges) {
+        batch.fill('oakPlanks', br.x0, br.y, br.z0, br.x1, br.y, br.z1);
+      }
+    }
+
+    // Warm glowstone work-lamps atop corner poles
+    if (tower.lampPoles) {
+      for (const [lx, lz] of tower.lampPoles) {
+        batch.set('glowstone', lx, tower.topY + 1, lz);
+      }
+    }
+  }
+
+  // 2. Yellow-and-black hazard caution barricades (goldBlock + obsidian at gy = 0)
+  for (const run of opts.barricades) {
+    for (let i = 0; i < run.cells.length; i++) {
+      const [bx, bz] = run.cells[i];
+      batch.set(i % 2 === 0 ? 'goldBlock' : 'obsidian', bx, 0, bz);
+    }
+  }
+
+  // 3. Neat raw material supply stacks near scaffolding
+  for (const stack of opts.supplyStacks) {
+    for (const [dx, dz, mat] of stack.baseLayout) {
+      batch.set(mat, stack.x0 + dx, 0, stack.z0 + dz);
+    }
+    if (stack.topLayout) {
+      for (const [dx, dz, mat] of stack.topLayout) {
+        batch.set(mat, stack.x0 + dx, 1, stack.z0 + dz);
+      }
+    }
+  }
+
+  // 4. L-shaped wooden/iron hoist crane rising above scaffolding corner with dangling supply crate
+  const { crane } = opts;
+  const craneBaseY = crane.baseY ?? 0;
+  const cwMat: BuildingBlockType = crane.counterweightMaterial ?? 'ironBlock';
+  const crateMat: BuildingBlockType = crane.crateMaterial ?? 'oakPlanks';
+
+  for (let y = craneBaseY; y <= crane.topY; y++) {
+    const isCollar = y === crane.topY - 1 || (y > craneBaseY && (y - craneBaseY) % 4 === 0);
+    batch.set(isCollar ? 'ironBlock' : 'oakLog', crane.mastX, y, crane.mastZ);
+  }
+  batch.set('glowstone', crane.mastX, crane.topY + 1, crane.mastZ);
+
+  // Rear counterweight block
+  batch.set(cwMat, crane.mastX - crane.boomDx, crane.topY - 1, crane.mastZ - crane.boomDz);
+  batch.set(cwMat, crane.mastX - crane.boomDx, crane.topY, crane.mastZ - crane.boomDz);
+
+  // Diagonal knee-brace under jib boom
+  batch.set('oakLog', crane.mastX + crane.boomDx, crane.topY - 1, crane.mastZ + crane.boomDz);
+
+  // Horizontal jib boom
+  for (let i = 1; i <= crane.boomLength; i++) {
+    const bx = crane.mastX + crane.boomDx * i;
+    const bz = crane.mastZ + crane.boomDz * i;
+    batch.set(i === crane.boomLength || i % 3 === 0 ? 'ironBlock' : 'oakLog', bx, crane.topY, bz);
+  }
+
+  // Hoist cable & dangling 2-block supply crate
+  const tipX = crane.mastX + crane.boomDx * crane.boomLength;
+  const tipZ = crane.mastZ + crane.boomDz * crane.boomLength;
+  for (let d = 1; d <= crane.cableDrop; d++) {
+    batch.set('ironBlock', tipX, crane.topY - d, tipZ);
+  }
+  const crateY = crane.topY - crane.cableDrop - 1;
+  batch.set(crateMat, tipX, crateY, tipZ);
+  batch.set(crateMat, tipX - crane.boomDx, crateY, tipZ - crane.boomDz);
 }
 
 // =============================================================================
@@ -1164,6 +1344,149 @@ function buildRestaurantVoxels(batch: VoxelBatch): void {
   batch.set('glowstone', 0, 6, -1);
   batch.set('glowstone', 2, 6, -4);
   batch.set('glowstone', -3, 6, 2);
+
+  // Unfinished Smokehouse Roof Framing: Carve East-North & South-West roof bays while keeping chimney (-6, 16, -6) intact
+  for (let y = 7; y <= 11; y++) {
+    for (let z = -7; z <= 0; z++) {
+      for (let x = 1; x <= 7; x++) {
+        batch.clear(x, y, z);
+      }
+    }
+  }
+  for (let y = 7; y <= 9; y++) {
+    for (let z = 1; z <= 6; z++) {
+      for (let x = -7; x <= -2; x++) {
+        if (x + z <= 7) {
+          batch.clear(x, y, z);
+        }
+      }
+    }
+  }
+  // Partial peak cutout on +X side
+  for (let y = 10; y <= 11; y++) {
+    for (let z = -2; z <= 1; z++) {
+      for (let x = 0; x <= 2; x++) {
+        batch.clear(x, y, z);
+      }
+    }
+  }
+
+  // Exposed oakLog rafters & darkOakPlanks purlins across the carved roof bays
+  batch.fill('oakLog', 0, 10, -4, 0, 10, 1);
+  batch.fill('oakLog', -1, 11, -2, -1, 11, 1);
+  for (const rz of [-6, -4, -1]) {
+    batch.fill('oakLog', 1, 7, rz, 6, 7, rz);
+    batch.fill('oakLog', 1, 8, rz, 4, 8, rz);
+    batch.fill('oakLog', 1, 9, rz, 2, 9, rz);
+  }
+  batch.fill('darkOakPlanks', 3, 8, -6, 3, 8, -1);
+  for (const rz of [2, 5]) {
+    batch.fill('oakLog', -6, 7, rz, -2, 7, rz);
+  }
+  batch.fill('oakLog', -4, 8, 1, -2, 8, 1);
+  batch.fill('oakLog', -4, 8, 2, -2, 8, 2);
+  batch.fill('darkOakPlanks', -4, 7, 1, -4, 7, 5);
+
+  // Construction scaffolding, caution barricades, material stacks & hoist crane (clear of entrance, sign & chimney)
+  applyMinecraftConstructionSite(batch, {
+    scaffoldingTowers: [
+      {
+        x0: -11,
+        z0: -3,
+        x1: -10,
+        z1: 3,
+        topY: 8,
+        catwalkYs: [3, 7],
+        ladderPos: [-10, 0],
+        lampPoles: [
+          [-11, -3],
+          [-11, 3],
+        ],
+        bridges: [{ x0: -9, z0: 2, x1: -7, z1: 3, y: 7 }],
+      },
+      {
+        x0: 1,
+        z0: -11,
+        x1: 6,
+        z1: -10,
+        topY: 9,
+        catwalkYs: [4, 8],
+        poleXs: [1, 3, 6],
+        ladderPos: [3, -10],
+        lampPoles: [[1, -11]],
+        bridges: [{ x0: 3, z0: -9, x1: 4, z1: -7, y: 8 }],
+      },
+    ],
+    barricades: [
+      {
+        cells: [
+          [10, -7],
+          [10, -8],
+          [10, -9],
+          [9, -9],
+          [8, -9],
+        ],
+      },
+      {
+        cells: [
+          [-7, 10],
+          [-8, 10],
+          [-9, 10],
+          [-9, 9],
+          [-9, 8],
+        ],
+      },
+      {
+        cells: [
+          [-10, -8],
+          [-10, -9],
+          [-9, -10],
+          [-8, -10],
+        ],
+      },
+    ],
+    supplyStacks: [
+      {
+        x0: -11,
+        z0: 5,
+        baseLayout: [
+          [0, 0, 'oakPlanks'],
+          [1, 0, 'oakPlanks'],
+          [0, 1, 'cobblestone'],
+          [1, 1, 'netherBrick'],
+        ],
+        topLayout: [
+          [0, 0, 'oakPlanks'],
+          [1, 1, 'ironBlock'],
+        ],
+      },
+      {
+        x0: -2,
+        z0: -11,
+        baseLayout: [
+          [0, 0, 'cobblestone'],
+          [1, 0, 'netherBrick'],
+          [0, 1, 'netherBrick'],
+          [1, 1, 'oakPlanks'],
+        ],
+        topLayout: [
+          [0, 0, 'cobblestone'],
+          [1, 1, 'oakPlanks'],
+        ],
+      },
+    ],
+    crane: {
+      mastX: 6,
+      mastZ: -10,
+      topY: 14,
+      boomDx: 0,
+      boomDz: 1,
+      boomLength: 5,
+      cableDrop: 2,
+      crateMaterial: 'oakPlanks',
+      counterweightMaterial: 'ironBlock',
+    },
+  });
 }
 
 // =============================================================================
@@ -1397,6 +1720,157 @@ function buildDojoVoxels(batch: VoxelBatch): void {
   // Torii pillar lanterns (outside walk-in path)
   batch.set('glowstone', 9, 4, 4);
   batch.set('glowstone', 4, 4, 9);
+
+  // Unfinished Upper Pagoda Roof Framing (Tier 3 & Tier 2 carved bays with exposed oakLog cantilever rafters)
+  for (let y = 16; y <= 17; y++) {
+    for (let z = -5; z <= 1; z++) {
+      for (let x = 1; x <= 5; x++) {
+        if (x + z <= 6) {
+          batch.clear(x, y, z);
+        }
+      }
+    }
+    for (let z = -3; z <= 2; z++) {
+      for (let x = -5; x <= -4; x++) {
+        batch.clear(x, y, z);
+      }
+    }
+  }
+  for (const rz of [-4, -1, 1]) {
+    for (let x = 1; x <= 5; x++) {
+      if (x + rz <= 6) {
+        batch.set('oakLog', x, 16, rz);
+      }
+    }
+  }
+  batch.fill('darkOakPlanks', 3, 16, -4, 3, 16, 1);
+  batch.fill('oakLog', -5, 16, -2, -4, 16, -2);
+  batch.fill('oakLog', -5, 16, 1, -4, 16, 1);
+
+  for (let y = 11; y <= 12; y++) {
+    for (let z = -4; z <= 3; z++) {
+      for (let x = -7; x <= -5; x++) {
+        batch.clear(x, y, z);
+      }
+    }
+    for (let z = -7; z <= -5; z++) {
+      for (let x = -2; x <= 5; x++) {
+        batch.clear(x, y, z);
+      }
+    }
+  }
+  for (const rz of [-3, 0, 3]) {
+    batch.fill('oakLog', -7, 11, rz, -5, 11, rz);
+  }
+  batch.fill('darkOakPlanks', -6, 11, -3, -6, 11, 3);
+  for (const rx of [-1, 2, 5]) {
+    batch.fill('oakLog', rx, 11, -7, rx, 11, -5);
+  }
+  batch.fill('darkOakPlanks', -1, 11, -6, 5, 11, -6);
+
+  // Construction scaffolding, caution barricades, material stacks & hoist crane (clear of Torii, sakura & sign)
+  applyMinecraftConstructionSite(batch, {
+    scaffoldingTowers: [
+      {
+        x0: -10,
+        z0: -4,
+        x1: -9,
+        z1: 3,
+        topY: 13,
+        catwalkYs: [4, 8, 12],
+        ladderPos: [-10, 0],
+        lampPoles: [
+          [-10, -4],
+          [-10, 3],
+        ],
+        bridges: [{ x0: -8, z0: -1, x1: -6, z1: 0, y: 12 }],
+      },
+      {
+        x0: -2,
+        z0: -10,
+        x1: 4,
+        z1: -9,
+        topY: 14,
+        catwalkYs: [4, 8, 12],
+        poleXs: [-2, 1, 4],
+        ladderPos: [1, -10],
+        lampPoles: [[-2, -10]],
+        bridges: [{ x0: 1, z0: -8, x1: 2, z1: -6, y: 12 }],
+      },
+    ],
+    barricades: [
+      {
+        cells: [
+          [9, -5],
+          [9, -6],
+          [9, -7],
+          [9, -8],
+          [8, -9],
+          [7, -9],
+        ],
+      },
+      {
+        cells: [
+          [-5, 9],
+          [-6, 9],
+          [-7, 9],
+          [-8, 9],
+          [-9, 8],
+          [-9, 7],
+        ],
+      },
+      {
+        cells: [
+          [-9, -7],
+          [-9, -8],
+          [-9, -9],
+          [-8, -9],
+          [-7, -9],
+        ],
+      },
+    ],
+    supplyStacks: [
+      {
+        x0: -10,
+        z0: 4,
+        baseLayout: [
+          [0, 0, 'oakPlanks'],
+          [1, 0, 'oakPlanks'],
+          [0, 1, 'netherBrick'],
+          [1, 1, 'cobblestone'],
+        ],
+        topLayout: [
+          [0, 0, 'netherBrick'],
+          [1, 1, 'oakPlanks'],
+        ],
+      },
+      {
+        x0: -5,
+        z0: -10,
+        baseLayout: [
+          [0, 0, 'cobblestone'],
+          [1, 0, 'cobblestone'],
+          [0, 1, 'oakPlanks'],
+          [1, 1, 'ironBlock'],
+        ],
+        topLayout: [
+          [0, 0, 'oakPlanks'],
+          [1, 1, 'netherBrick'],
+        ],
+      },
+    ],
+    crane: {
+      mastX: 4,
+      mastZ: -10,
+      topY: 19,
+      boomDx: 0,
+      boomDz: 1,
+      boomLength: 7,
+      cableDrop: 2,
+      crateMaterial: 'oakPlanks',
+      counterweightMaterial: 'ironBlock',
+    },
+  });
 }
 
 // =============================================================================
@@ -2096,6 +2570,137 @@ function buildNeuralLabVoxels(batch: VoxelBatch): void {
     batch.set('glass', x, 2, -7);
     batch.set(x === 0 ? 'goldBlock' : 'ironBlock', x, 3, -7);
   }
+
+  // Unfinished Observatory Dome Framing: Carve glass infill bays while keeping exposed ironBlock/goldBlock ribs
+  for (let y = 11; y <= 16; y++) {
+    for (let z = -6; z <= 0; z++) {
+      for (let x = 1; x <= 6; x++) {
+        if (batch.get(x, y, z) === 'glass') {
+          batch.clear(x, y, z);
+        }
+      }
+    }
+  }
+  for (let y = 11; y <= 15; y++) {
+    for (let z = -2; z <= 5; z++) {
+      for (let x = -7; x <= -2; x++) {
+        if (batch.get(x, y, z) === 'glass') {
+          batch.clear(x, y, z);
+        }
+      }
+    }
+  }
+  // Exposed oakLog & ironBlock temporary dome framing beams across open bays (clear of interior neural core)
+  batch.fill('oakLog', 2, 12, -5, 5, 12, -5);
+  batch.fill('ironBlock', 4, 13, -3, 4, 13, -1);
+  batch.fill('oakLog', -5, 12, 1, -5, 12, 3);
+  batch.fill('ironBlock', -4, 13, 1, -4, 13, 3);
+
+  // Construction scaffolding, caution barricades, material stacks & hoist crane (clear of +Z portal & sign)
+  applyMinecraftConstructionSite(batch, {
+    scaffoldingTowers: [
+      {
+        x0: -12,
+        z0: -4,
+        x1: -11,
+        z1: 4,
+        topY: 12,
+        catwalkYs: [4, 8, 12],
+        ladderPos: [-12, 0],
+        lampPoles: [
+          [-12, -4],
+          [-12, 4],
+        ],
+        bridges: [{ x0: -10, z0: 0, x1: -7, z1: 1, y: 11 }],
+      },
+      {
+        x0: 11,
+        z0: -4,
+        x1: 12,
+        z1: 4,
+        topY: 13,
+        catwalkYs: [4, 8, 12],
+        ladderPos: [12, 0],
+        lampPoles: [[12, 4]],
+        bridges: [{ x0: 7, z0: -1, x1: 10, z1: 0, y: 11 }],
+      },
+    ],
+    barricades: [
+      {
+        cells: [
+          [6, 10],
+          [7, 10],
+          [8, 9],
+          [9, 8],
+          [10, 7],
+        ],
+      },
+      {
+        cells: [
+          [-6, 10],
+          [-7, 10],
+          [-8, 9],
+          [-9, 8],
+          [-10, 7],
+        ],
+      },
+      {
+        cells: [
+          [8, -9],
+          [9, -8],
+          [10, -7],
+        ],
+      },
+      {
+        cells: [
+          [-8, -9],
+          [-9, -8],
+          [-10, -7],
+        ],
+      },
+    ],
+    supplyStacks: [
+      {
+        x0: -12,
+        z0: 5,
+        baseLayout: [
+          [0, 0, 'ironBlock'],
+          [1, 0, 'oakPlanks'],
+          [0, 1, 'cobblestone'],
+          [1, 1, 'ironBlock'],
+        ],
+        topLayout: [
+          [0, 0, 'ironBlock'],
+          [1, 1, 'oakPlanks'],
+        ],
+      },
+      {
+        x0: 11,
+        z0: 5,
+        baseLayout: [
+          [0, 0, 'cobblestone'],
+          [1, 0, 'netherBrick'],
+          [0, 1, 'oakPlanks'],
+          [1, 1, 'ironBlock'],
+        ],
+        topLayout: [
+          [0, 0, 'oakPlanks'],
+          [1, 1, 'cobblestone'],
+        ],
+      },
+    ],
+    crane: {
+      mastX: 11,
+      mastZ: -4,
+      topY: 18,
+      boomDx: -1,
+      boomDz: 0,
+      boomLength: 7,
+      cableDrop: 2,
+      crateMaterial: 'ironBlock',
+      counterweightMaterial: 'ironBlock',
+    },
+  });
 }
 
 // =============================================================================

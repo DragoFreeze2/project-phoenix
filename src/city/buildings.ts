@@ -360,6 +360,39 @@ function createCurvedKasagiGeometry(width: number, height: number, depth: number
   return geo;
 }
 
+/** Crisp diagonal yellow-and-black (#f59e0b / #18181b) hazard caution stripe texture. */
+function createHazardStripeTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f59e0b';
+  ctx.fillRect(0, 0, size, size);
+
+  ctx.fillStyle = '#18181b';
+  const stripeW = 22;
+  for (let x = -size; x < size * 2; x += stripeW * 2) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + stripeW, 0);
+    ctx.lineTo(x + stripeW - size, size);
+    ctx.lineTo(x - size, size);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2.5, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   // Paired procedural PBR texture sets
   const travertineMaps = createTravertineMaps(2, 2);
@@ -489,6 +522,588 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
         maxOpacity,
       });
     }
+  };
+
+  // Shared construction-site materials (disposed cleanly with building groups)
+  const hazardStripeTex = createHazardStripeTexture();
+  const scaffSteelMat = new THREE.MeshStandardMaterial({
+    color: 0x8e99a4,
+    roughness: 0.42,
+    metalness: 0.74,
+  });
+  const scaffPlankMat = new THREE.MeshStandardMaterial({
+    map: woodDeckMaps.map,
+    bumpMap: woodDeckMaps.bumpMap,
+    bumpScale: 0.02,
+    color: 0xd4a46a,
+    roughness: 0.84,
+    metalness: 0.04,
+  });
+  const craneYellowMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    roughness: 0.36,
+    metalness: 0.34,
+  });
+  const hazardStripeMat = new THREE.MeshStandardMaterial({
+    map: hazardStripeTex,
+    roughness: 0.48,
+    metalness: 0.14,
+  });
+  const coneOrangeMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.44,
+    metalness: 0.06,
+  });
+  const coneReflectiveMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.32,
+    metalness: 0.14,
+  });
+  const steelBeamMat = new THREE.MeshStandardMaterial({
+    color: 0x4b5563,
+    roughness: 0.46,
+    metalness: 0.78,
+  });
+  const workLampGlowMat = new THREE.MeshStandardMaterial({
+    color: 0xffe49e,
+    emissive: 0xffc857,
+    emissiveIntensity: 1.9,
+    roughness: 0.18,
+    metalness: 0.05,
+  });
+
+  const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
+  /**
+   * Adds authentic under-construction scaffolding, hazard barricades & cones,
+   * a miniature lattice tower crane with suspended supply crate, grounded
+   * material stacks, and warm emissive work lamps to a Citadel landmark group.
+   */
+  const addCitadelConstructionSite = (
+    group: THREE.Group,
+    opts: { radius: number; height: number; craneSide: 1 | -1 }
+  ) => {
+    const innerR = opts.radius - 0.16;
+    const outerR = opts.radius + 0.18;
+    const midR = (innerR + outerR) * 0.5;
+    const catwalkW = outerR - innerR - 0.04;
+
+    const tierCount = opts.height > 3.0 ? 3 : 2;
+    const tierStep = opts.height > 3.0 ? 0.96 : 0.88;
+    const topDeckY = tierCount * tierStep;
+    const poleHeight = topDeckY + 0.42;
+
+    const addStrut = (
+      parent: THREE.Group,
+      p1: THREE.Vector3,
+      p2: THREE.Vector3,
+      rad: number,
+      material: THREE.Material,
+      castShadow = false
+    ) => {
+      const dir = p2.clone().sub(p1);
+      const len = dir.length();
+      if (len < 0.001) return;
+      const mesh = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad, len, 6), material);
+      mesh.position.copy(p1).addScaledVector(dir, 0.5);
+      mesh.quaternion.setFromUnitVectors(UP_AXIS, dir.normalize());
+      mesh.castShadow = castShadow;
+      parent.add(mesh);
+    };
+
+    const addPole = (x: number, z: number, h: number) => {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.03, 0.11), darkIronMat);
+      base.position.set(x, 0.015, z);
+      group.add(base);
+
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, h, 6), scaffSteelMat);
+      pole.position.set(x, h * 0.5, z);
+      pole.castShadow = true;
+      group.add(pole);
+    };
+
+    // ---------------------------------------------------------------------
+    // 1. MULTI-TIER STEEL/TIMBER SCAFFOLDING & CATWALKS (-X & -Z sides)
+    //    Front entrance (+Z) remains 100% unobstructed!
+    // ---------------------------------------------------------------------
+    const sideZStops = [-innerR, -innerR * 0.38, innerR * 0.1, 0.55];
+    for (const sz of sideZStops) {
+      addPole(-innerR, sz, poleHeight);
+      addPole(-outerR, sz, poleHeight);
+    }
+
+    const backXStops = [-innerR, -innerR * 0.38, innerR * 0.24, innerR * 0.84];
+    for (let i = 1; i < backXStops.length; i++) {
+      const bx = backXStops[i];
+      addPole(bx, -innerR, poleHeight);
+      addPole(bx, -outerR, poleHeight);
+    }
+
+    // Outer L-corner junction pole
+    addPole(-outerR, -outerR, poleHeight);
+
+    for (let t = 1; t <= tierCount; t++) {
+      const yDeck = t * tierStep;
+      const yPrev = (t - 1) * tierStep + 0.06;
+
+      // Side Wing (-X) ledgers, transoms, planks & X cross-braces
+      for (let b = 0; b < sideZStops.length - 1; b++) {
+        const z0 = sideZStops[b];
+        const z1 = sideZStops[b + 1];
+        const bayLen = z1 - z0;
+        const zMid = (z0 + z1) * 0.5;
+
+        addStrut(group, new THREE.Vector3(-innerR, yDeck, z0), new THREE.Vector3(-innerR, yDeck, z1), 0.02, scaffSteelMat);
+        addStrut(group, new THREE.Vector3(-outerR, yDeck, z0), new THREE.Vector3(-outerR, yDeck, z1), 0.02, scaffSteelMat);
+        addStrut(group, new THREE.Vector3(-innerR, yDeck, z1), new THREE.Vector3(-outerR, yDeck, z1), 0.02, scaffSteelMat);
+
+        for (const pxOff of [-catwalkW * 0.24, catwalkW * 0.24]) {
+          const plank = new THREE.Mesh(new THREE.BoxGeometry(catwalkW * 0.44, 0.045, bayLen - 0.04), scaffPlankMat);
+          plank.position.set(-midR + pxOff, yDeck + 0.025, zMid);
+          plank.castShadow = true;
+          plank.receiveShadow = true;
+          group.add(plank);
+        }
+
+        addStrut(group, new THREE.Vector3(-outerR, yPrev, z0), new THREE.Vector3(-outerR, yDeck, z1), 0.015, scaffSteelMat);
+        addStrut(group, new THREE.Vector3(-outerR, yDeck, z0), new THREE.Vector3(-outerR, yPrev, z1), 0.015, scaffSteelMat);
+
+        if (t === tierCount) {
+          addStrut(
+            group,
+            new THREE.Vector3(-outerR, yDeck + 0.36, z0),
+            new THREE.Vector3(-outerR, yDeck + 0.36, z1),
+            0.018,
+            craneYellowMat
+          );
+          addStrut(
+            group,
+            new THREE.Vector3(-outerR, yDeck + 0.19, z0),
+            new THREE.Vector3(-outerR, yDeck + 0.19, z1),
+            0.014,
+            scaffSteelMat
+          );
+        }
+      }
+      addStrut(
+        group,
+        new THREE.Vector3(-innerR, yDeck, -innerR),
+        new THREE.Vector3(-outerR, yDeck, -innerR),
+        0.02,
+        scaffSteelMat
+      );
+
+      // Back Wing (-Z) ledgers, transoms, planks & X cross-braces
+      for (let b = 0; b < backXStops.length - 1; b++) {
+        const x0 = backXStops[b];
+        const x1 = backXStops[b + 1];
+        const bayLen = x1 - x0;
+        const xMid = (x0 + x1) * 0.5;
+
+        addStrut(group, new THREE.Vector3(x0, yDeck, -innerR), new THREE.Vector3(x1, yDeck, -innerR), 0.02, scaffSteelMat);
+        addStrut(group, new THREE.Vector3(x0, yDeck, -outerR), new THREE.Vector3(x1, yDeck, -outerR), 0.02, scaffSteelMat);
+        addStrut(group, new THREE.Vector3(x1, yDeck, -innerR), new THREE.Vector3(x1, yDeck, -outerR), 0.02, scaffSteelMat);
+
+        for (const pzOff of [-catwalkW * 0.24, catwalkW * 0.24]) {
+          const plank = new THREE.Mesh(new THREE.BoxGeometry(bayLen - 0.04, 0.045, catwalkW * 0.44), scaffPlankMat);
+          plank.position.set(xMid, yDeck + 0.025, -midR + pzOff);
+          plank.castShadow = true;
+          plank.receiveShadow = true;
+          group.add(plank);
+        }
+
+        addStrut(group, new THREE.Vector3(x0, yPrev, -outerR), new THREE.Vector3(x1, yDeck, -outerR), 0.015, scaffSteelMat);
+        addStrut(group, new THREE.Vector3(x0, yDeck, -outerR), new THREE.Vector3(x1, yPrev, -outerR), 0.015, scaffSteelMat);
+
+        if (t === tierCount) {
+          addStrut(
+            group,
+            new THREE.Vector3(x0, yDeck + 0.36, -outerR),
+            new THREE.Vector3(x1, yDeck + 0.36, -outerR),
+            0.018,
+            craneYellowMat
+          );
+          addStrut(
+            group,
+            new THREE.Vector3(x0, yDeck + 0.19, -outerR),
+            new THREE.Vector3(x1, yDeck + 0.19, -outerR),
+            0.014,
+            scaffSteelMat
+          );
+        }
+      }
+
+      // L-Corner junction deck & rails
+      const cornerPlank = new THREE.Mesh(new THREE.BoxGeometry(catwalkW, 0.045, catwalkW), scaffPlankMat);
+      cornerPlank.position.set(-midR, yDeck + 0.025, -midR);
+      cornerPlank.castShadow = true;
+      cornerPlank.receiveShadow = true;
+      group.add(cornerPlank);
+
+      addStrut(group, new THREE.Vector3(-outerR, yDeck, -innerR), new THREE.Vector3(-outerR, yDeck, -outerR), 0.02, scaffSteelMat);
+      addStrut(group, new THREE.Vector3(-innerR, yDeck, -outerR), new THREE.Vector3(-outerR, yDeck, -outerR), 0.02, scaffSteelMat);
+      if (t === tierCount) {
+        addStrut(
+          group,
+          new THREE.Vector3(-outerR, yDeck + 0.36, -innerR),
+          new THREE.Vector3(-outerR, yDeck + 0.36, -outerR),
+          0.018,
+          craneYellowMat
+        );
+        addStrut(
+          group,
+          new THREE.Vector3(-innerR, yDeck + 0.36, -outerR),
+          new THREE.Vector3(-outerR, yDeck + 0.36, -outerR),
+          0.018,
+          craneYellowMat
+        );
+      }
+    }
+
+    // Access ladder leaning cleanly onto the Side Wing
+    const ladderZ = 0.28;
+    const ladderTopY = topDeckY + 0.25;
+    for (const dz of [-0.14, 0.14]) {
+      addStrut(
+        group,
+        new THREE.Vector3(-outerR - 0.14, 0.02, ladderZ + dz),
+        new THREE.Vector3(-outerR - 0.02, ladderTopY, ladderZ + dz),
+        0.016,
+        scaffSteelMat
+      );
+    }
+    const rungCount = Math.floor(ladderTopY / 0.26);
+    for (let r = 1; r <= rungCount; r++) {
+      const f = r / (rungCount + 0.4);
+      const ry = 0.02 + f * (ladderTopY - 0.02);
+      const rx = THREE.MathUtils.lerp(-outerR - 0.14, -outerR - 0.02, f);
+      addStrut(
+        group,
+        new THREE.Vector3(rx, ry, ladderZ - 0.14),
+        new THREE.Vector3(rx, ry, ladderZ + 0.14),
+        0.011,
+        scaffSteelMat
+      );
+    }
+
+    // ---------------------------------------------------------------------
+    // 2. YELLOW-AND-BLACK HAZARD BARRICADES & ORANGE TRAFFIC CONES
+    // ---------------------------------------------------------------------
+    const addHazardBarricade = (bx: number, bz: number, rotY: number) => {
+      const barGroup = new THREE.Group();
+      barGroup.position.set(bx, 0, bz);
+      barGroup.rotation.y = rotY;
+
+      for (const lx of [-0.36, 0.36]) {
+        const foot = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.04, 0.32), darkIronMat);
+        foot.position.set(lx, 0.02, 0);
+        barGroup.add(foot);
+
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.52, 0.055), craneYellowMat);
+        leg.position.set(lx, 0.28, 0);
+        leg.castShadow = true;
+        barGroup.add(leg);
+      }
+
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.18, 0.05), hazardStripeMat);
+      topRail.position.set(0, 0.43, 0);
+      topRail.castShadow = true;
+      barGroup.add(topRail);
+
+      const lowerRail = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.09, 0.04), hazardStripeMat);
+      lowerRail.position.set(0, 0.21, 0);
+      lowerRail.castShadow = true;
+      barGroup.add(lowerRail);
+
+      group.add(barGroup);
+    };
+
+    const addTrafficCone = (cx: number, cz: number) => {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.03, 0.22), darkIronMat);
+      base.position.set(cx, 0.015, cz);
+      group.add(base);
+
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(0.088, 0.3, 12), coneOrangeMat);
+      cone.position.set(cx, 0.17, cz);
+      cone.castShadow = true;
+      group.add(cone);
+
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.051, 0.066, 0.06, 12), coneReflectiveMat);
+      band.position.set(cx, 0.16, cz);
+      group.add(band);
+    };
+
+    const cornerFrontZ = opts.radius * 0.96;
+    addHazardBarricade(-outerR - 0.06, cornerFrontZ * 0.72, -0.58);
+    addHazardBarricade(outerR + 0.16, cornerFrontZ, 0.62);
+    addHazardBarricade(-opts.craneSide * innerR * 0.78, -outerR - 0.22, opts.craneSide * 0.45);
+
+    const conePositions: Array<[number, number]> = [
+      [-outerR - 0.18, cornerFrontZ * 0.98],
+      [-outerR + 0.24, cornerFrontZ * 0.56],
+      [outerR + 0.28, cornerFrontZ + 0.24],
+      [outerR + 0.02, cornerFrontZ - 0.24],
+      [-outerR - 0.24, -outerR + 0.32],
+      [-opts.craneSide * innerR * 1.02, -outerR - 0.06],
+    ];
+    for (const [cx, cz] of conePositions) {
+      addTrafficCone(cx, cz);
+    }
+
+    // ---------------------------------------------------------------------
+    // 3. MINIATURE LATTICE TOWER CRANE (Mast + Jib + Counterweight + Crate)
+    // ---------------------------------------------------------------------
+    const craneX = opts.craneSide * (outerR + 0.26);
+    const craneZ = -(outerR + 0.24);
+    const craneGroup = new THREE.Group();
+    craneGroup.position.set(craneX, 0, craneZ);
+    craneGroup.rotation.y = Math.atan2(-craneX, -craneZ);
+
+    const mastPad = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.14, 0.54), basaltMat);
+    mastPad.position.y = 0.07;
+    mastPad.castShadow = true;
+    mastPad.receiveShadow = true;
+    craneGroup.add(mastPad);
+
+    const mastBaseCollar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 0.36), darkIronMat);
+    mastBaseCollar.position.y = 0.19;
+    craneGroup.add(mastBaseCollar);
+
+    const mastTopY = opts.height + 0.74;
+    const mastHalf = 0.12;
+    const mastH = mastTopY - 0.22;
+
+    for (const cx of [-mastHalf, mastHalf]) {
+      for (const cz of [-mastHalf, mastHalf]) {
+        const chord = new THREE.Mesh(new THREE.BoxGeometry(0.036, mastH, 0.036), craneYellowMat);
+        chord.position.set(cx, 0.22 + mastH * 0.5, cz);
+        chord.castShadow = true;
+        craneGroup.add(chord);
+      }
+    }
+
+    const mastBays = Math.max(5, Math.round(mastH / 0.44));
+    for (let m = 0; m < mastBays; m++) {
+      const y0 = 0.24 + (m / mastBays) * (mastTopY - 0.28);
+      const y1 = 0.24 + ((m + 1) / mastBays) * (mastTopY - 0.28);
+      const corners: Array<[number, number]> = [
+        [-mastHalf, -mastHalf],
+        [mastHalf, -mastHalf],
+        [mastHalf, mastHalf],
+        [-mastHalf, mastHalf],
+      ];
+      for (let c = 0; c < 4; c++) {
+        const [ax, az] = corners[c];
+        const [bx, bz] = corners[(c + 1) % 4];
+        addStrut(craneGroup, new THREE.Vector3(ax, y1, az), new THREE.Vector3(bx, y1, bz), 0.012, scaffSteelMat);
+        addStrut(
+          craneGroup,
+          new THREE.Vector3(ax, m % 2 === 0 ? y0 : y1, az),
+          new THREE.Vector3(bx, m % 2 === 0 ? y1 : y0, bz),
+          0.011,
+          scaffSteelMat
+        );
+      }
+    }
+
+    const slewRing = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.1, 12), darkIronMat);
+    slewRing.position.y = mastTopY + 0.05;
+    craneGroup.add(slewRing);
+
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.28, 0.28), craneYellowMat);
+    cab.position.set(0.18, mastTopY + 0.18, 0.06);
+    cab.castShadow = true;
+    craneGroup.add(cab);
+
+    const cabWindow = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.16, 0.04), steelBeamMat);
+    cabWindow.position.set(0.18, mastTopY + 0.2, 0.2);
+    craneGroup.add(cabWindow);
+
+    const peakY = mastTopY + 0.68;
+    for (const [cx, cz] of [
+      [-mastHalf, -mastHalf],
+      [mastHalf, -mastHalf],
+      [mastHalf, mastHalf],
+      [-mastHalf, mastHalf],
+    ] as const) {
+      addStrut(
+        craneGroup,
+        new THREE.Vector3(cx, mastTopY + 0.1, cz),
+        new THREE.Vector3(0, peakY, 0),
+        0.016,
+        craneYellowMat,
+        true
+      );
+    }
+
+    const jibY = mastTopY + 0.16;
+    const jibLen = opts.radius * 1.18;
+    const counterLen = 0.98;
+    const jibHalfW = 0.11;
+    const jibTopH = 0.2;
+
+    for (const jx of [-jibHalfW, jibHalfW]) {
+      addStrut(
+        craneGroup,
+        new THREE.Vector3(jx, jibY, -counterLen),
+        new THREE.Vector3(jx, jibY, jibLen),
+        0.018,
+        craneYellowMat,
+        true
+      );
+    }
+    addStrut(
+      craneGroup,
+      new THREE.Vector3(0, jibY + jibTopH, -counterLen * 0.92),
+      new THREE.Vector3(0, jibY + jibTopH, jibLen * 0.95),
+      0.018,
+      craneYellowMat,
+      true
+    );
+
+    const jibSegs = 8;
+    for (let s = 0; s <= jibSegs; s++) {
+      const f = s / jibSegs;
+      const z = THREE.MathUtils.lerp(-counterLen * 0.9, jibLen * 0.94, f);
+      addStrut(craneGroup, new THREE.Vector3(-jibHalfW, jibY, z), new THREE.Vector3(jibHalfW, jibY, z), 0.01, scaffSteelMat);
+      addStrut(
+        craneGroup,
+        new THREE.Vector3(-jibHalfW, jibY, z),
+        new THREE.Vector3(0, jibY + jibTopH, z),
+        0.01,
+        scaffSteelMat
+      );
+      addStrut(
+        craneGroup,
+        new THREE.Vector3(jibHalfW, jibY, z),
+        new THREE.Vector3(0, jibY + jibTopH, z),
+        0.01,
+        scaffSteelMat
+      );
+    }
+
+    addStrut(craneGroup, new THREE.Vector3(0, peakY, 0), new THREE.Vector3(0, jibY + jibTopH, jibLen * 0.84), 0.009, darkIronMat);
+    addStrut(craneGroup, new THREE.Vector3(0, peakY, 0), new THREE.Vector3(0, jibY + jibTopH, -counterLen * 0.85), 0.009, darkIronMat);
+
+    const counterweight = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.3, 0.34), basaltMat);
+    counterweight.position.set(0, jibY - 0.08, -counterLen + 0.16);
+    counterweight.castShadow = true;
+    craneGroup.add(counterweight);
+
+    const cwTrim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.08, 0.36), hazardStripeMat);
+    cwTrim.position.set(0, jibY + 0.02, -counterLen + 0.16);
+    craneGroup.add(cwTrim);
+
+    const trolleyZ = 0.72;
+    const trolley = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.07, 0.2), darkIronMat);
+    trolley.position.set(0, jibY - 0.04, trolleyZ);
+    craneGroup.add(trolley);
+
+    const crateY = Math.max(1.35, mastTopY - 1.25);
+    const hookY = crateY + 0.34;
+    addStrut(craneGroup, new THREE.Vector3(0, jibY - 0.06, trolleyZ), new THREE.Vector3(0, hookY, trolleyZ), 0.01, darkIronMat);
+
+    const hookBlock = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), craneYellowMat);
+    hookBlock.position.set(0, hookY, trolleyZ);
+    craneGroup.add(hookBlock);
+
+    const crateHalf = 0.17;
+    for (const sx of [-crateHalf, crateHalf]) {
+      for (const sz of [-crateHalf, crateHalf]) {
+        addStrut(
+          craneGroup,
+          new THREE.Vector3(0, hookY - 0.03, trolleyZ),
+          new THREE.Vector3(sx, crateY + 0.13, trolleyZ + sz),
+          0.007,
+          darkIronMat
+        );
+      }
+    }
+
+    const suspendedCrate = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.26, 0.36), scaffPlankMat);
+    suspendedCrate.position.set(0, crateY, trolleyZ);
+    suspendedCrate.castShadow = true;
+    craneGroup.add(suspendedCrate);
+
+    const crateBand = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.045, 0.38), darkIronMat);
+    crateBand.position.set(0, crateY, trolleyZ);
+    craneGroup.add(crateBand);
+
+    group.add(craneGroup);
+
+    // ---------------------------------------------------------------------
+    // 4. STACKED MATERIAL CRATES / TIMBER / STEEL BEAMS & 2 WARM WORK LAMPS
+    // ---------------------------------------------------------------------
+    // Timber plank stack beside Side Wing (-X)
+    const timberX = -outerR - 0.34;
+    const timberZ = -0.18;
+    for (const sz of [-0.26, 0.26]) {
+      const skid = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.04, 0.06), darkIronMat);
+      skid.position.set(timberX, 0.02, timberZ + sz);
+      group.add(skid);
+    }
+    for (let layer = 0; layer < 2; layer++) {
+      for (let p = -1; p <= 1; p += 2) {
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.055, 0.78), scaffPlankMat);
+        plank.position.set(timberX + p * 0.085, 0.068 + layer * 0.058, timberZ);
+        plank.castShadow = true;
+        plank.receiveShadow = true;
+        group.add(plank);
+      }
+    }
+
+    // Steel I-beam stack + grounded supply crate beside Back Wing (-Z)
+    const beamX = -0.42;
+    const beamZ = -outerR - 0.36;
+    for (const dx of [-0.22, 0.22]) {
+      const dunnage = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.04, 0.26), scaffPlankMat);
+      dunnage.position.set(beamX + dx, 0.02, beamZ);
+      group.add(dunnage);
+    }
+    for (const [bzOff, by] of [
+      [-0.07, 0.075],
+      [0.07, 0.075],
+      [0, 0.145],
+    ] as const) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.065, 0.085), steelBeamMat);
+      beam.position.set(beamX, by, beamZ + bzOff);
+      beam.castShadow = true;
+      group.add(beam);
+    }
+
+    const groundCrate = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.28, 0.38), scaffPlankMat);
+    groundCrate.position.set(0.24, 0.14, beamZ);
+    groundCrate.castShadow = true;
+    groundCrate.receiveShadow = true;
+    group.add(groundCrate);
+
+    const groundCrateBand = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.045, 0.4), darkIronMat);
+    groundCrateBand.position.set(0.24, 0.14, beamZ);
+    group.add(groundCrateBand);
+
+    // 2 Warm Glowing Work Lamps (emissive: 0xffc857) perched on top scaffolding guardrails
+    const addWorkLamp = (lx: number, ly: number, lz: number, rotY: number) => {
+      const lamp = new THREE.Group();
+      lamp.position.set(lx, ly, lz);
+      lamp.rotation.y = rotY;
+
+      const mount = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.12, 6), darkIronMat);
+      mount.position.y = 0.06;
+      lamp.add(mount);
+
+      const hood = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.12, 0.07), darkIronMat);
+      hood.position.y = 0.14;
+      lamp.add(hood);
+
+      const glowFace = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.09, 0.088), workLampGlowMat);
+      glowFace.position.y = 0.14;
+      lamp.add(glowFace);
+
+      group.add(lamp);
+    };
+
+    addWorkLamp(-outerR, topDeckY + 0.36, 0.14, Math.PI / 2 - 0.35);
+    addWorkLamp(-0.22, topDeckY + 0.36, -outerR, 0.25);
   };
 
   const dummy = new THREE.Object3D();
@@ -1480,6 +2095,8 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     woodRackRoof.rotation.x = -0.14;
     g.add(woodRackRoof);
 
+    addCitadelConstructionSite(g, { radius: 1.98, height: 2.55, craneSide: -1 });
+
     g.position.set(...place.pos);
     g.rotation.y = place.rotY;
     tagGroup(g, 'restaurant');
@@ -1754,6 +2371,8 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
       })
     );
     g.add(sakuraPetals);
+
+    addCitadelConstructionSite(g, { radius: 2.1, height: 3.55, craneSide: -1 });
 
     g.position.set(...place.pos);
     g.rotation.y = place.rotY;
@@ -2273,6 +2892,8 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     const portalVisor = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.08, 0.28), neuralBlueGlowMat);
     portalVisor.position.set(0, 2.04, 1.48);
     g.add(portalVisor);
+
+    addCitadelConstructionSite(g, { radius: 2.1, height: 4.15, craneSide: 1 });
 
     g.position.set(...place.pos);
     g.rotation.y = place.rotY;
