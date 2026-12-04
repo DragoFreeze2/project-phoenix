@@ -757,6 +757,107 @@ totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.72, 0.30) * smoothBlockL
   };
 }
 
+interface GlassFaceDef {
+  nx: number;
+  ny: number;
+  nz: number;
+  ux: number;
+  uy: number;
+  uz: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+const GLASS_FACES: ReadonlyArray<GlassFaceDef> = [
+  // +X: U = -Z, V = +Y
+  { nx: 1, ny: 0, nz: 0, ux: 0, uy: 0, uz: -1, vx: 0, vy: 1, vz: 0 },
+  // -X: U = +Z, V = +Y
+  { nx: -1, ny: 0, nz: 0, ux: 0, uy: 0, uz: 1, vx: 0, vy: 1, vz: 0 },
+  // +Y: U = +X, V = -Z
+  { nx: 0, ny: 1, nz: 0, ux: 1, uy: 0, uz: 0, vx: 0, vy: 0, vz: -1 },
+  // -Y: U = +X, V = +Z
+  { nx: 0, ny: -1, nz: 0, ux: 1, uy: 0, uz: 0, vx: 0, vy: 0, vz: 1 },
+  // +Z: U = +X, V = +Y
+  { nx: 0, ny: 0, nz: 1, ux: 1, uy: 0, uz: 0, vx: 0, vy: 1, vz: 0 },
+  // -Z: U = -X, V = +Y
+  { nx: 0, ny: 0, nz: -1, ux: -1, uy: 0, uz: 0, vx: 0, vy: 1, vz: 0 },
+];
+
+function attachConnectedGlassShader(mat: THREE.MeshLambertMaterial): void {
+  const prevCacheKey =
+    mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey
+      ? mat.customProgramCacheKey.bind(mat)
+      : null;
+  mat.customProgramCacheKey = () => {
+    const base = prevCacheKey ? prevCacheKey() : '';
+    return base ? `${base}|phoenix-mc-connected-glass-v1` : 'phoenix-mc-connected-glass-v1';
+  };
+
+  const prevOnBeforeCompile = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    if (prevOnBeforeCompile) {
+      prevOnBeforeCompile.call(mat, shader, renderer);
+    }
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec4 aGlassEdge;
+varying vec4 vGlassEdge;
+varying vec2 vGlassUv;`
+      )
+      .replace(
+        '#include <uv_vertex>',
+        `#include <uv_vertex>
+vGlassEdge = aGlassEdge;
+vGlassUv = uv;`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec4 vGlassEdge;
+varying vec2 vGlassUv;`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+float edge = 1.0 / 16.0;
+bool onBorder = (vGlassEdge.x > 0.5 && vGlassUv.x < edge) ||
+                (vGlassEdge.y > 0.5 && vGlassUv.x > 1.0 - edge) ||
+                (vGlassEdge.z > 0.5 && vGlassUv.y < edge) ||
+                (vGlassEdge.w > 0.5 && vGlassUv.y > 1.0 - edge);
+if (onBorder) {
+  diffuseColor = vec4(0.92, 0.97, 1.0, 0.88);
+} else {
+  vec2 px = floor(clamp(vGlassUv, 0.0, 0.9999) * 16.0);
+  bool hasLeft = vGlassEdge.x > 0.5;
+  bool hasRight = vGlassEdge.y > 0.5;
+  bool hasBottom = vGlassEdge.z > 0.5;
+  bool hasTop = vGlassEdge.w > 0.5;
+  bool tlGlint = hasLeft && hasTop && (
+    (px.x == 3.0 && px.y == 10.0) ||
+    (px.x == 4.0 && px.y == 11.0) ||
+    (px.x == 5.0 && px.y == 12.0) ||
+    (px.x == 4.0 && px.y == 10.0) ||
+    (px.x == 5.0 && px.y == 11.0)
+  );
+  bool brGlint = hasRight && hasBottom && (
+    (px.x == 10.0 && px.y == 3.0) ||
+    (px.x == 11.0 && px.y == 4.0) ||
+    (px.x == 12.0 && px.y == 5.0)
+  );
+  if (tlGlint || brGlint) {
+    diffuseColor = vec4(0.97, 0.99, 1.0, 0.72);
+  } else {
+    diffuseColor = vec4(0.84, 0.94, 0.99, 0.24);
+  }
+}`
+      );
+  };
+}
+
 export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const root = new THREE.Group();
   root.name = 'MinecraftWorldRoot';
@@ -892,6 +993,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     glowstone: glowstoneMat,
     water: fountainWaterMat,
   };
+
+  const glassMeshMat = trackMat(
+    new THREE.MeshLambertMaterial({
+      map: textures.glass,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  attachConnectedGlassShader(glassMeshMat);
+  attachBlockLightShader(glassMeshMat, uBlockLightStrength, uLightVol);
 
   const patchedBlockLightMats = new Set<THREE.MeshLambertMaterial>();
   for (const entry of Object.values(blockMaterials)) {
@@ -1438,7 +1550,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const worldVoxels = new Map<string, WorldVoxel>();
   const glowstoneCells = new Map<string, CoordEntry>();
   const ownerTypeBuckets = new Map<string, Map<string, CoordEntry>>();
-  const ownerMeshes = new Map<string, THREE.InstancedMesh>();
+  const ownerMeshes = new Map<string, THREE.InstancedMesh | THREE.Mesh>();
 
   const LIGHT_DIRS: ReadonlyArray<readonly [number, number, number]> = [
     [1, 0, 0],
@@ -1663,14 +1775,17 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     const existing = ownerMeshes.get(bucketKey);
     if (existing) {
       parent.remove(existing);
-      existing.dispose();
+      if (existing instanceof THREE.InstancedMesh) {
+        existing.dispose();
+      } else {
+        existing.geometry.dispose();
+      }
       ownerMeshes.delete(bucketKey);
     }
 
     const bucket = ownerTypeBuckets.get(bucketKey);
     if (!bucket || bucket.size === 0) return;
 
-    const inst = new THREE.InstancedMesh(sharedBoxGeo, blockMaterials[blockType], bucket.size);
     const ox = owner === 'island' ? 0 : buildingTransforms[owner].offsetX;
     const oz = owner === 'island' ? 0 : buildingTransforms[owner].offsetZ;
     let hasActivePop = false;
@@ -1680,6 +1795,118 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         break;
       }
     }
+
+    if (blockType === 'glass') {
+      const positions: number[] = [];
+      const normals: number[] = [];
+      const uvs: number[] = [];
+      const glassEdges: number[] = [];
+      const indices: number[] = [];
+      const half = S * 0.5;
+      let vertBase = 0;
+
+      const isGlassCell = (gx: number, gy: number, gz: number): boolean =>
+        worldVoxels.get(`${gx},${gy},${gz}`)?.type === 'glass';
+
+      for (const c of bucket.values()) {
+        if (hasActivePop) {
+          const cellKey = `${c.gx},${c.gy},${c.gz}`;
+          let popHidden = false;
+          for (let i = 0; i < popPool.length; i++) {
+            if (popPool[i].active && popPool[i].key === cellKey) {
+              popHidden = true;
+              break;
+            }
+          }
+          if (popHidden) continue;
+        }
+
+        const cx = (c.gx - ox) * S;
+        const cy = (c.gy + 0.5) * S;
+        const cz = (c.gz - oz) * S;
+
+        for (let fIdx = 0; fIdx < 6; fIdx++) {
+          const f = GLASS_FACES[fIdx];
+          if (isGlassCell(c.gx + f.nx, c.gy + f.ny, c.gz + f.nz)) {
+            continue;
+          }
+
+          const drawLeft = isGlassCell(c.gx - f.ux, c.gy - f.uy, c.gz - f.uz) ? 0 : 1;
+          const drawRight = isGlassCell(c.gx + f.ux, c.gy + f.uy, c.gz + f.uz) ? 0 : 1;
+          const drawBottom = isGlassCell(c.gx - f.vx, c.gy - f.vy, c.gz - f.vz) ? 0 : 1;
+          const drawTop = isGlassCell(c.gx + f.vx, c.gy + f.vy, c.gz + f.vz) ? 0 : 1;
+
+          const fx = cx + f.nx * half;
+          const fy = cy + f.ny * half;
+          const fz = cz + f.nz * half;
+
+          // v0: uv(0,0) = -U - V
+          positions.push(
+            fx + (-f.ux - f.vx) * half,
+            fy + (-f.uy - f.vy) * half,
+            fz + (-f.uz - f.vz) * half
+          );
+          // v1: uv(1,0) = +U - V
+          positions.push(
+            fx + (f.ux - f.vx) * half,
+            fy + (f.uy - f.vy) * half,
+            fz + (f.uz - f.vz) * half
+          );
+          // v2: uv(1,1) = +U + V
+          positions.push(
+            fx + (f.ux + f.vx) * half,
+            fy + (f.uy + f.vy) * half,
+            fz + (f.uz + f.vz) * half
+          );
+          // v3: uv(0,1) = -U + V
+          positions.push(
+            fx + (-f.ux + f.vx) * half,
+            fy + (-f.uy + f.vy) * half,
+            fz + (-f.uz + f.vz) * half
+          );
+
+          normals.push(
+            f.nx, f.ny, f.nz,
+            f.nx, f.ny, f.nz,
+            f.nx, f.ny, f.nz,
+            f.nx, f.ny, f.nz
+          );
+          uvs.push(0, 0, 1, 0, 1, 1, 0, 1);
+          glassEdges.push(
+            drawLeft, drawRight, drawBottom, drawTop,
+            drawLeft, drawRight, drawBottom, drawTop,
+            drawLeft, drawRight, drawBottom, drawTop,
+            drawLeft, drawRight, drawBottom, drawTop
+          );
+          indices.push(vertBase, vertBase + 1, vertBase + 2, vertBase, vertBase + 2, vertBase + 3);
+          vertBase += 4;
+        }
+      }
+
+      if (positions.length === 0) return;
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setAttribute('aGlassEdge', new THREE.Float32BufferAttribute(glassEdges, 4));
+      geo.setIndex(indices);
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+
+      const glassMesh = new THREE.Mesh(geo, glassMeshMat);
+      glassMesh.castShadow = false;
+      glassMesh.receiveShadow = true;
+      glassMesh.renderOrder = 2;
+      if (owner !== 'island') {
+        glassMesh.userData.buildingId = owner;
+      }
+      parent.add(glassMesh);
+      ownerMeshes.set(bucketKey, glassMesh);
+      return;
+    }
+
+    const inst = new THREE.InstancedMesh(sharedBoxGeo, blockMaterials[blockType], bucket.size);
     let idx = 0;
     for (const c of bucket.values()) {
       let popHidden = false;
@@ -1703,7 +1930,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     inst.computeBoundingBox();
     inst.computeBoundingSphere();
 
-    const isTranslucent = blockType === 'glass' || blockType === 'water';
+    const isTranslucent = blockType === 'water';
     inst.castShadow = !isTranslucent && blockType !== 'glowstone';
     inst.receiveShadow = true;
     if (owner !== 'island') {
@@ -2695,6 +2922,18 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     recomputeBlockLight();
     spawnPlacePop(x, y, z, owner, type, key);
     rebuildOwnerMesh(owner, type);
+    if (type === 'glass') {
+      const rebuiltGlassOwners = new Set<VoxelOwner>([owner]);
+      for (let d = 0; d < 6; d++) {
+        const nv = worldVoxels.get(
+          `${x + LIGHT_DIRS[d][0]},${y + LIGHT_DIRS[d][1]},${z + LIGHT_DIRS[d][2]}`
+        );
+        if (nv && nv.type === 'glass' && !rebuiltGlassOwners.has(nv.owner)) {
+          rebuiltGlassOwners.add(nv.owner);
+          rebuildOwnerMesh(nv.owner, 'glass');
+        }
+      }
+    }
     saveVoxelEdits(edits);
     return true;
   };
@@ -2745,6 +2984,18 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     recomputeBlockLight();
     spawnBreakDebris(x, y, z, existing.type);
     rebuildOwnerMesh(existing.owner, existing.type);
+    if (existing.type === 'glass') {
+      const rebuiltGlassOwners = new Set<VoxelOwner>([existing.owner]);
+      for (let d = 0; d < 6; d++) {
+        const nv = worldVoxels.get(
+          `${x + LIGHT_DIRS[d][0]},${y + LIGHT_DIRS[d][1]},${z + LIGHT_DIRS[d][2]}`
+        );
+        if (nv && nv.type === 'glass' && !rebuiltGlassOwners.has(nv.owner)) {
+          rebuiltGlassOwners.add(nv.owner);
+          rebuildOwnerMesh(nv.owner, 'glass');
+        }
+      }
+    }
     if (hasAdjacentWater(x, y, z)) {
       rebuildWaterMesh();
     }
@@ -3099,8 +3350,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     scene.remove(root);
     buildingSigns.dispose();
     phoenixMob.dispose();
-    for (const inst of ownerMeshes.values()) {
-      inst.dispose();
+    for (const mesh of ownerMeshes.values()) {
+      if (mesh instanceof THREE.InstancedMesh) {
+        mesh.dispose();
+      } else {
+        mesh.geometry.dispose();
+      }
     }
     ownerMeshes.clear();
     glowstoneCells.clear();
