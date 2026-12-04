@@ -791,7 +791,7 @@ function attachConnectedGlassShader(mat: THREE.MeshLambertMaterial): void {
       : null;
   mat.customProgramCacheKey = () => {
     const base = prevCacheKey ? prevCacheKey() : '';
-    return base ? `${base}|phoenix-mc-connected-glass-v1` : 'phoenix-mc-connected-glass-v1';
+    return base ? `${base}|phoenix-mc-connected-glass-v2` : 'phoenix-mc-connected-glass-v2';
   };
 
   const prevOnBeforeCompile = mat.onBeforeCompile;
@@ -836,6 +836,8 @@ if (onBorder) {
   bool hasRight = vGlassEdge.y > 0.5;
   bool hasBottom = vGlassEdge.z > 0.5;
   bool hasTop = vGlassEdge.w > 0.5;
+
+  // Classic Minecraft outer-corner diagonal glints
   bool tlGlint = hasLeft && hasTop && (
     (px.x == 3.0 && px.y == 10.0) ||
     (px.x == 4.0 && px.y == 11.0) ||
@@ -848,10 +850,38 @@ if (onBorder) {
     (px.x == 11.0 && px.y == 4.0) ||
     (px.x == 12.0 && px.y == 5.0)
   );
+
+  // Subtle staggered Minecraft diagonal pixel reflection marks across interior panes
+  vec3 gCell = floor(vBlockWorldPos / 0.45 + 0.01);
+  float cellHash = fract(sin(dot(gCell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+  bool streakA = cellHash < 0.36 && (
+    (px.x == 3.0 && px.y == 9.0) ||
+    (px.x == 4.0 && px.y == 10.0) ||
+    (px.x == 5.0 && px.y == 11.0) ||
+    (px.x == 6.0 && px.y == 12.0) ||
+    (px.x == 5.0 && px.y == 10.0)
+  );
+  bool streakB = cellHash >= 0.36 && cellHash < 0.68 && (
+    (px.x == 9.0 && px.y == 4.0) ||
+    (px.x == 10.0 && px.y == 5.0) ||
+    (px.x == 11.0 && px.y == 6.0)
+  );
+  bool streakC = cellHash >= 0.68 && cellHash < 0.86 && (
+    (px.x == 6.0 && px.y == 6.0) ||
+    (px.x == 7.0 && px.y == 7.0) ||
+    (px.x == 8.0 && px.y == 8.0)
+  );
+
+  // Subtle Fresnel sky reflection sheen across the connected pane
+  vec3 gViewDir = normalize(cameraPosition - vBlockWorldPos);
+  float gFresnel = pow(clamp(1.0 - abs(dot(normalize(vBlockWorldNormal), gViewDir)), 0.0, 1.0), 2.4);
+
   if (tlGlint || brGlint) {
-    diffuseColor = vec4(0.97, 0.99, 1.0, 0.72);
+    diffuseColor = vec4(0.97, 0.99, 1.0, 0.74);
+  } else if (streakA || streakB || streakC) {
+    diffuseColor = vec4(0.95, 0.98, 1.0, 0.56 + gFresnel * 0.18);
   } else {
-    diffuseColor = vec4(0.84, 0.94, 0.99, 0.24);
+    diffuseColor = vec4(mix(vec3(0.82, 0.93, 0.99), vec3(0.95, 0.99, 1.0), gFresnel * 0.65), 0.22 + gFresnel * 0.24);
   }
 }`
       );
