@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v30';
+const CACHE_NAME = 'project-phoenix-v31';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -60,5 +60,77 @@ self.addEventListener('fetch', (event) => {
           return Response.error();
         })
       )
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let title = 'Project Phoenix · Prayer Time';
+  let body = '';
+  let tag = 'phoenix-prayer';
+  let url = './';
+
+  if (event.data) {
+    try {
+      const payload = event.data.json();
+      if (payload && typeof payload === 'object') {
+        if (typeof payload.title === 'string' && payload.title.trim()) {
+          title = payload.title.trim();
+        }
+        if (typeof payload.body === 'string') {
+          body = payload.body;
+        }
+        if (typeof payload.tag === 'string' && payload.tag.trim()) {
+          tag = payload.tag.trim();
+        }
+        if (typeof payload.url === 'string' && payload.url.trim()) {
+          url = payload.url.trim();
+        }
+      }
+    } catch {
+      try {
+        const text = event.data.text();
+        if (typeof text === 'string' && text.trim()) {
+          body = text.trim();
+        }
+      } catch {
+        // Keep default fallback title/body
+      }
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      icon: './icons/icon-192.png',
+      badge: './icons/icon-192.png',
+      tag: tag || 'phoenix-prayer',
+      renotify: true,
+      data: { url: url || './' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl =
+    (event.notification.data && typeof event.notification.data.url === 'string' && event.notification.data.url) ||
+    './';
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        try {
+          if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
+            return client.focus();
+          }
+        } catch {
+          // Ignore malformed client URL
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });

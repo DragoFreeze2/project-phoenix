@@ -313,6 +313,8 @@ export function createInitialState(): PhoenixState {
       soundEnabled: true,
       autoOrbit: false,
       visualMode: 'citadel',
+      pushWorkerUrl: '',
+      pushEnabled: false,
     },
   };
 }
@@ -727,6 +729,14 @@ export function mergePhoenixState(
       geminiApiKey: finalApiKey,
       geminiModel: migratedGeminiModel,
       visualMode: incomingSettings.visualMode === 'minecraft' ? 'minecraft' : 'citadel',
+      pushWorkerUrl:
+        typeof incomingSettings.pushWorkerUrl === 'string'
+          ? incomingSettings.pushWorkerUrl.trim()
+          : base.settings.pushWorkerUrl,
+      pushEnabled:
+        typeof incomingSettings.pushEnabled === 'boolean'
+          ? incomingSettings.pushEnabled
+          : base.settings.pushEnabled,
     },
   };
 }

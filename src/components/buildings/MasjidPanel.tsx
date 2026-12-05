@@ -25,6 +25,7 @@ import {
   scanPrayerClockPhoto,
   type ScannedPrayerClock,
 } from '../../services/prayerClockScanner';
+import { syncPrayerPushSchedule } from '../../services/pushNotifications';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { PrayerName, PrayerSettings } from '../../types/phoenix';
 import { playWarmChime } from '../../utils/sound';
@@ -192,6 +193,8 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     return () => window.clearInterval(id);
   }, []);
 
+  const pushSyncSignatureRef = useRef<string | null>(null);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
@@ -199,6 +202,22 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
       }
     };
   }, []);
+
+  const prayerOffsetsKey = JSON.stringify(state.prayerSettings.offsets);
+  const { pushEnabled, pushWorkerUrl } = state.settings;
+  const { method: prayerMethod, madhab: prayerMadhab } = state.prayerSettings;
+
+  useEffect(() => {
+    const cleanWorkerUrl = pushWorkerUrl.trim();
+    if (!pushEnabled || !cleanWorkerUrl) {
+      pushSyncSignatureRef.current = null;
+      return;
+    }
+    const signature = `${cleanWorkerUrl}|${prayerOffsetsKey}|${prayerMethod}|${prayerMadhab}`;
+    if (pushSyncSignatureRef.current === signature) return;
+    pushSyncSignatureRef.current = signature;
+    void syncPrayerPushSchedule(cleanWorkerUrl, state.prayerSettings);
+  }, [pushEnabled, pushWorkerUrl, prayerOffsetsKey, prayerMethod, prayerMadhab, state.prayerSettings]);
 
   const viewedDate = useMemo(() => {
     const d = new Date(liveNow);

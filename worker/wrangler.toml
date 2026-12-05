@@ -1,0 +1,24 @@
+# Project Phoenix — Cloudflare Worker Configuration for Web Push Prayer Notifications
+#
+# Deployment setup:
+#   1. Create a KV namespace:
+#        npx wrangler kv namespace create PHOENIX_KV
+#      Replace <YOUR_KV_NAMESPACE_ID> below with the returned namespace ID.
+#   2. Set VAPID secrets (NEVER commit private keys to git!):
+#        npx wrangler secret put VAPID_PUBLIC_KEY
+#        npx wrangler secret put VAPID_PRIVATE_KEY
+#      Optional contact URI (defaults to mailto:phoenix@dragofreeze2.github.io):
+#        npx wrangler secret put VAPID_SUBJECT
+#   3. Deploy:
+#        npx wrangler deploy
+
+name = "phoenix-push"
+main = "phoenix-push-worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[kv_namespaces]]
+binding = "PHOENIX_KV"
+id = "<YOUR_KV_NAMESPACE_ID>"

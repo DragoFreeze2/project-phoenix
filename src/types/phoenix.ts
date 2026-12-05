@@ -498,6 +498,8 @@ export interface AppSettings {
   soundEnabled: boolean;
   autoOrbit: boolean;
   visualMode: VisualMode;
+  pushWorkerUrl: string;
+  pushEnabled: boolean;
 }
 
 /* ---- Root Persisted State ---- */

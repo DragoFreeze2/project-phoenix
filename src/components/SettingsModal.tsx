@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, ExternalLink, KeyRound, RotateCcw, Settings, Upload, X } from 'lucide-react';
+import { Bell, Download, ExternalLink, KeyRound, RotateCcw, Send, Settings, Upload, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import {
   clearCustomMcPack,
@@ -8,6 +8,11 @@ import {
   type McPackMeta,
 } from '../services/mcResourcePack';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini';
+import {
+  getPushSupportStatus,
+  sendTestPrayerPush,
+  subscribeAndSyncPrayerPush,
+} from '../services/pushNotifications';
 import { usePhoenix } from '../store/phoenixContext';
 import type { TimeOfDayMode } from '../types/phoenix';
 import { clampNumber } from '../utils/safety';
@@ -26,6 +31,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   const [mcPackMeta, setMcPackMeta] = useState<McPackMeta | null>(null);
   const [mcPackStatus, setMcPackStatus] = useState('');
   const [mcImporting, setMcImporting] = useState(false);
+  const [pushBusy, setPushBusy] = useState<'enable' | 'test' | null>(null);
+  const [pushFeedback, setPushFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useModalFocusTrap(dialogRef, open);
@@ -44,6 +51,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   }, [open]);
 
   if (!open) return null;
+
+  const pushSupportStatus = getPushSupportStatus();
+
+  const handleEnablePush = async () => {
+    if (pushBusy) return;
+    setPushBusy('enable');
+    setPushFeedback(null);
+    const res = await subscribeAndSyncPrayerPush(state.settings.pushWorkerUrl, state.prayerSettings);
+    if (res.ok) {
+      updateState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, pushEnabled: true },
+      }));
+    }
+    setPushFeedback({ ok: res.ok, text: res.message });
+    setPushBusy(null);
+  };
+
+  const handleSendTestPush = async () => {
+    if (pushBusy) return;
+    setPushBusy('test');
+    setPushFeedback(null);
+    const res = await sendTestPrayerPush(state.settings.pushWorkerUrl);
+    setPushFeedback({ ok: res.ok, text: res.message });
+    setPushBusy(null);
+  };
 
   const commitStepGoal = (raw: string) => {
     const parsed = parseInt(raw, 10);
@@ -197,6 +230,117 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
               </select>
             </label>
+          </div>
+
+          <div className="panel-section">
+            <div className="row-between">
+              <div className="settings-key-title">
+                <Bell size={16} className="settings-key-icon" aria-hidden="true" />
+                <span>Prayer Push Notifications (iPhone)</span>
+              </div>
+              {state.settings.pushEnabled && state.settings.pushWorkerUrl.trim() && (
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(34, 197, 94, 0.14)',
+                    border: '1px solid rgba(74, 222, 128, 0.35)',
+                    color: '#4ade80',
+                  }}
+                >
+                  Active
+                </span>
+              )}
+            </div>
+            <p className="modal-help-copy">
+              Sends 10-minute heads-up and exact Adhan lock-screen alerts via your Cloudflare Push Worker (14-day auto-sync).
+            </p>
+
+            {pushSupportStatus === 'needs-homescreen' && (
+              <div
+                role="status"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: '#0b0e16',
+                  border: '1px solid rgba(251, 191, 36, 0.38)',
+                  color: '#fde68a',
+                  fontSize: 12.5,
+                  lineHeight: 1.45,
+                }}
+              >
+                Open Project Phoenix from your iPhone Home Screen (Safari Share → Add to Home Screen) to enable Push alerts.
+              </div>
+            )}
+
+            <label className="field-group">
+              <span className="field-label">Push Worker URL</span>
+              <input
+                type="url"
+                inputMode="url"
+                name="push_worker_url"
+                autoComplete="off"
+                spellCheck={false}
+                className="input mono"
+                placeholder="https://phoenix-push.your-name.workers.dev"
+                value={state.settings.pushWorkerUrl}
+                onChange={(e) =>
+                  updateState((prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, pushWorkerUrl: e.target.value.trim() },
+                  }))
+                }
+              />
+            </label>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 44, flex: '1 1 190px' }}
+                disabled={pushBusy !== null}
+                onClick={() => void handleEnablePush()}
+              >
+                <Bell size={15} aria-hidden="true" />
+                <span>{pushBusy === 'enable' ? 'Syncing…' : 'Enable Push Notifications'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{
+                  minHeight: 44,
+                  flex: '1 1 170px',
+                  background: '#0b0e16',
+                  borderColor: 'var(--line-subtle)',
+                }}
+                disabled={pushBusy !== null}
+                onClick={() => void handleSendTestPush()}
+              >
+                <Send size={15} aria-hidden="true" />
+                <span>{pushBusy === 'test' ? 'Sending…' : 'Send Test Notification'}</span>
+              </button>
+            </div>
+
+            {pushFeedback ? (
+              <div
+                className="list-item-meta"
+                role="status"
+                aria-live="polite"
+                style={{ color: pushFeedback.ok ? '#4ade80' : '#fca5a5' }}
+              >
+                {pushFeedback.text}
+              </div>
+            ) : pushSupportStatus === 'unsupported' ? (
+              <div className="list-item-meta" role="status" aria-live="polite" style={{ color: '#fde68a' }}>
+                Web Push notifications are not supported in this browser.
+              </div>
+            ) : state.settings.pushEnabled && state.settings.pushWorkerUrl.trim() ? (
+              <div className="list-item-meta" role="status" aria-live="polite" style={{ color: '#4ade80' }}>
+                Synced · 14 days of prayer alerts active
+              </div>
+            ) : null}
           </div>
 
           <div className="panel-section">

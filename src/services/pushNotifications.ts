@@ -1,0 +1,298 @@
+import type { PrayerSettings } from '../types/phoenix';
+import { sanitizeHttpUrl } from '../utils/safety.ts';
+import { computePrayerSchedule } from './prayers.ts';
+
+export const PHOENIX_VAPID_PUBLIC_KEY =
+  'BDVsdiQp3qYQ8b8YGeC_smoWtXt-VLtAYYsYIJYcYdCRgJ6sElL8jSPqnn1xeROyoglhVkKdDU-bJnFC6VgAwQk';
+
+export type PushSupportStatus = 'supported' | 'needs-homescreen' | 'unsupported';
+
+export interface PrayerPushEvent {
+  id: string;
+  fireAtMs: number;
+  title: string;
+  body: string;
+  tag: string;
+  url: string;
+}
+
+function normalizeWorkerUrl(workerUrl: string): string {
+  const safe = sanitizeHttpUrl(workerUrl);
+  return safe ? safe.replace(/\/+$/, '') : '';
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const text = (await response.text()).trim();
+    if (!text) return fallback;
+    try {
+      const parsed = JSON.parse(text) as { error?: unknown; message?: unknown; statusText?: unknown };
+      if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+      if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+      if (typeof parsed.statusText === 'string' && parsed.statusText.trim()) return parsed.statusText.trim();
+    } catch {
+      // Plain text error body
+    }
+    return text.slice(0, 140);
+  } catch {
+    return fallback;
+  }
+}
+
+export function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+export function getPushSupportStatus(): PushSupportStatus {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return 'unsupported';
+  }
+
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const navWithStandalone = navigator as Navigator & { standalone?: boolean };
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    navWithStandalone.standalone === true;
+
+  if (isIos && !isStandalone) {
+    return 'needs-homescreen';
+  }
+
+  if (
+    !('Notification' in window) ||
+    !('serviceWorker' in navigator) ||
+    !('PushManager' in window)
+  ) {
+    return 'unsupported';
+  }
+
+  return 'supported';
+}
+
+export function buildUpcomingPrayerPushEvents(
+  prayerSettings: PrayerSettings,
+  days = 14
+): PrayerPushEvent[] {
+  const now = Date.now();
+  const baseDay = new Date(now);
+  const city = prayerSettings.cityLabel.split(',')[0].trim() || 'Erbil';
+  const totalDays = Math.max(1, Math.floor(days));
+  const events: PrayerPushEvent[] = [];
+
+  for (let i = 0; i < totalDays; i += 1) {
+    const dayDate = new Date(baseDay);
+    dayDate.setDate(dayDate.getDate() + i);
+    const schedule = computePrayerSchedule(prayerSettings, dayDate);
+    const obligatory = schedule.prayers.filter((p) => p.isObligatory);
+
+    for (const p of obligatory) {
+      const prayerMs = p.adjustedTime.getTime();
+      const headsUpMs = prayerMs - 10 * 60_000;
+      const dateStamp = p.adjustedTime.toISOString().slice(0, 10);
+
+      if (headsUpMs > now) {
+        events.push({
+          id: `phoenix-${p.key}-10m-${dateStamp}`,
+          fireAtMs: headsUpMs,
+          title: `${p.label} in 10 min`,
+          body: `${p.adjustedTimeFormatted} · ${city}`,
+          tag: `phoenix-prayer-${p.key}-pre`,
+          url: './',
+        });
+      }
+
+      if (prayerMs > now) {
+        events.push({
+          id: `phoenix-${p.key}-at-${dateStamp}`,
+          fireAtMs: prayerMs,
+          title: `${p.label} · ${p.adjustedTimeFormatted}`,
+          body: `Time for ${p.label} prayer (${city})`,
+          tag: `phoenix-prayer-${p.key}`,
+          url: './',
+        });
+      }
+    }
+  }
+
+  events.sort((a, b) => a.fireAtMs - b.fireAtMs);
+  return events;
+}
+
+export async function subscribeAndSyncPrayerPush(
+  workerUrl: string,
+  prayerSettings: PrayerSettings
+): Promise<{ ok: boolean; message: string; eventCount?: number }> {
+  const status = getPushSupportStatus();
+  if (status === 'needs-homescreen') {
+    return {
+      ok: false,
+      message: 'Open Project Phoenix from your iPhone Home Screen (Share → Add to Home Screen) to enable Push.',
+    };
+  }
+  if (status === 'unsupported') {
+    return {
+      ok: false,
+      message: 'Web Push notifications are not supported in this browser.',
+    };
+  }
+
+  const cleanUrl = normalizeWorkerUrl(workerUrl);
+  if (!cleanUrl) {
+    return {
+      ok: false,
+      message: 'Enter a valid Push Worker URL (https://…).',
+    };
+  }
+
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      return {
+        ok: false,
+        message:
+          permission === 'denied'
+            ? 'Notification permission denied. Enable notifications in iOS/browser Settings.'
+            : 'Notification permission was dismissed.',
+      };
+    }
+
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(PHOENIX_VAPID_PUBLIC_KEY),
+      });
+    }
+
+    const events = buildUpcomingPrayerPushEvents(prayerSettings, 14);
+    const response = await fetch(`${cleanUrl}/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON(), events }),
+    });
+
+    if (!response.ok) {
+      const errMsg = await readErrorMessage(
+        response,
+        `Push Worker returned HTTP ${response.status}.`
+      );
+      return { ok: false, message: errMsg };
+    }
+
+    return {
+      ok: true,
+      message: 'Synced · 14 days of prayer alerts active',
+      eventCount: events.length,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Failed to subscribe for push notifications.',
+    };
+  }
+}
+
+export async function syncPrayerPushSchedule(
+  workerUrl: string,
+  prayerSettings: PrayerSettings
+): Promise<boolean> {
+  if (getPushSupportStatus() !== 'supported') return false;
+  if (Notification.permission !== 'granted') return false;
+
+  const cleanUrl = normalizeWorkerUrl(workerUrl);
+  if (!cleanUrl) return false;
+
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return false;
+
+    const events = buildUpcomingPrayerPushEvents(prayerSettings, 14);
+    const response = await fetch(`${cleanUrl}/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON(), events }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function sendTestPrayerPush(
+  workerUrl: string
+): Promise<{ ok: boolean; message: string }> {
+  const cleanUrl = normalizeWorkerUrl(workerUrl);
+  if (!cleanUrl) {
+    return {
+      ok: false,
+      message: 'Enter a valid Push Worker URL (https://…).',
+    };
+  }
+
+  try {
+    let sub: PushSubscription | null = null;
+    if (getPushSupportStatus() === 'supported') {
+      const reg = await navigator.serviceWorker.ready;
+      sub = await reg.pushManager.getSubscription();
+    }
+
+    const response = await fetch(`${cleanUrl}/test`, {
+      method: 'POST',
+      ...(sub
+        ? {
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subscription: sub.toJSON() }),
+          }
+        : {}),
+    });
+
+    if (!response.ok) {
+      const errMsg = await readErrorMessage(
+        response,
+        `Push Worker returned HTTP ${response.status}.`
+      );
+      return { ok: false, message: errMsg };
+    }
+
+    try {
+      const data = (await response.json()) as {
+        ok?: unknown;
+        status?: unknown;
+        statusText?: unknown;
+        error?: unknown;
+      };
+      if (data && data.ok === false) {
+        const detail =
+          (typeof data.error === 'string' && data.error.trim()) ||
+          (typeof data.statusText === 'string' && data.statusText.trim()) ||
+          `Push delivery failed (status ${String(data.status ?? 'unknown')}).`;
+        return { ok: false, message: detail };
+      }
+    } catch {
+      // Non-JSON 200 response
+    }
+
+    return {
+      ok: true,
+      message: 'Test notification sent — check your iPhone lock screen.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: err instanceof Error ? err.message : 'Failed to send test push notification.',
+    };
+  }
+}
