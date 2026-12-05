@@ -25,7 +25,13 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
   return (
     <div className="cal-screen masjid-screen">
       <header className="cal-topbar">
-        <button type="button" className="cal-circle-btn" aria-label="Back to Masjid" onClick={onBack}>
+        <button
+          type="button"
+          className="cal-circle-btn"
+          aria-label="Back to Masjid"
+          onClick={onBack}
+          style={{ minWidth: 44, minHeight: 44 }}
+        >
           <ArrowLeft size={18} aria-hidden="true" />
         </button>
         <h2 className="cal-topbar-title">الأذكار</h2>
@@ -34,34 +40,57 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           className="cal-circle-btn"
           aria-label="Reset category counts"
           onClick={() => onResetCategory(category.items.map((i) => i.id))}
+          style={{ minWidth: 44, minHeight: 44 }}
         >
           <RotateCcw size={16} aria-hidden="true" />
         </button>
       </header>
 
+      {/* Category pills — pinned directly below header so flex column overflow never clips them */}
+      <div
+        className="masjid-chip-row"
+        role="tablist"
+        aria-label="Azkar categories"
+        dir="rtl"
+        style={{
+          flexShrink: 0,
+          padding: '10px 16px 12px',
+          gap: 8,
+          background: 'var(--cal-surface)',
+          borderBottom: '1px solid var(--cal-line)',
+          alignItems: 'center',
+          overflowX: 'auto',
+          overflowY: 'hidden',
+          WebkitOverflowScrolling: 'touch',
+        }}
+      >
+        {AZKAR_CATEGORIES.map((c) => {
+          const doneCount = c.items.filter((i) => (todayProgress[i.id] ?? 0) >= i.targetCount).length;
+          const active = c.id === catId;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`masjid-pill-tab ${active ? 'active' : ''}`}
+              onClick={() => setCatId(c.id)}
+              style={{
+                flexShrink: 0,
+                minHeight: 44,
+                padding: '8px 14px',
+              }}
+            >
+              <span>{c.titleAr}</span>
+              <span className="masjid-pill-count">
+                {toArabicDigits(doneCount)}/{toArabicDigits(c.items.length)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
       <div className="cal-scroll-body">
-        {/* Category pills */}
-        <div className="masjid-chip-row" role="tablist" aria-label="Azkar categories">
-          {AZKAR_CATEGORIES.map((c) => {
-            const doneCount = c.items.filter((i) => (todayProgress[i.id] ?? 0) >= i.targetCount).length;
-            const active = c.id === catId;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={`masjid-pill-tab ${active ? 'active' : ''}`}
-                onClick={() => setCatId(c.id)}
-              >
-                <span>{c.titleAr}</span>
-                <span className="masjid-pill-count">
-                  {toArabicDigits(doneCount)}/{toArabicDigits(c.items.length)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
 
         <div className="cal-row-between" dir="rtl" style={{ padding: '0 2px' }}>
           <div>

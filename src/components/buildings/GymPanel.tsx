@@ -26,7 +26,6 @@ import {
   Trash2,
   User,
   Utensils,
-  WifiOff,
   X,
 } from 'lucide-react';
 import {
@@ -76,6 +75,7 @@ type GymNavTab = 'home' | 'plans' | 'progress' | 'menu';
 type PlansSubTab = 'workouts' | 'nutrition';
 type WorkoutDetailTab = 'exercises' | 'overview' | 'notes';
 type MenuSubScreen = 'root' | 'photos' | 'connected';
+type CalendarSubMode = 'month' | 'day' | null;
 
 interface ActiveWorkoutSession {
   editingWorkoutId?: string;
@@ -110,11 +110,51 @@ function getMondayOfWeek(dateKey: string, weekOffset: number): Date {
   return base;
 }
 
+function getWeekOffsetForDate(todayKey: string, targetKey: string): number {
+  const todayMon = getMondayOfWeek(todayKey, 0);
+  const targetMon = getMondayOfWeek(targetKey, 0);
+  return Math.round((targetMon.getTime() - todayMon.getTime()) / (7 * 86400000));
+}
+
+const MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+const WEEKDAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function formatFriendlyDate(dateKey: string): string {
+  const d = parseDateKey(dateKey);
+  return `${WEEKDAY_NAMES[d.getDay()]}, ${MONTH_NAMES[d.getMonth()].slice(0, 3)} ${d.getDate()}, ${d.getFullYear()}`;
+}
+
 function formatDurationSeconds(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   if (m === 0) return `${s} sec`;
   return s > 0 ? `${m} min ${s} sec` : `${m} min`;
+}
+
+function getWorkoutStartedAt(durationMinutes: number): number {
+  return Date.now() - durationMinutes * 60000;
 }
 
 const WEEKDAY_INITIALS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -144,11 +184,13 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
   const [navTab, setNavTab] = useState<GymNavTab>('home');
   const [plansSubTab, setPlansSubTab] = useState<PlansSubTab>('workouts');
   const [menuScreen, setMenuScreen] = useState<MenuSubScreen>('root');
-  const [offlinePreferred, setOfflinePreferred] = useState(true);
 
-  // Home calendar state
+  // Home calendar & Full Month Calendar / Day Activity View state
   const [weekOffset, setWeekOffset] = useState(0);
   const [selectedDate, setSelectedDate] = useState(todayKey);
+  const [calendarMode, setCalendarMode] = useState<CalendarSubMode>(null);
+  const [calYear, setCalYear] = useState(() => parseDateKey(todayKey).getFullYear());
+  const [calMonth, setCalMonth] = useState(() => parseDateKey(todayKey).getMonth());
   const [showFabMenu, setShowFabMenu] = useState(false);
   const [showStartPicker, setShowStartPicker] = useState(false);
 
@@ -247,6 +289,74 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
       };
     });
   }, [todayKey, weekOffset, state.workouts, state.cardioEntries, state.foodEntries, state.measurements, state.dailySteps]);
+
+  const workoutDateSet = useMemo(() => new Set(state.workouts.map((w) => w.date)), [state.workouts]);
+  const nutritionDateSet = useMemo(() => new Set(state.foodEntries.map((f) => f.date)), [state.foodEntries]);
+  const cardioDateSet = useMemo(() => new Set(state.cardioEntries.map((c) => c.date)), [state.cardioEntries]);
+  const bodyDateSet = useMemo(() => new Set(state.measurements.map((m) => m.date)), [state.measurements]);
+
+  const calendarMonthCells = useMemo(() => {
+    const firstDay = new Date(calYear, calMonth, 1);
+    const leadingBlanks = (firstDay.getDay() + 6) % 7;
+    const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
+    const cells: Array<{
+      key: string;
+      dayNum: number;
+      isToday: boolean;
+      isSelected: boolean;
+      hasWorkout: boolean;
+      hasNutrition: boolean;
+      hasStepsOrCardio: boolean;
+      hasBody: boolean;
+      hasAny: boolean;
+    } | null> = Array.from({ length: leadingBlanks }, () => null);
+
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum += 1) {
+      const key = toDateKey(new Date(calYear, calMonth, dayNum));
+      const hasWorkout = workoutDateSet.has(key);
+      const hasNutrition = nutritionDateSet.has(key);
+      const hasStepsOrCardio = cardioDateSet.has(key) || (state.dailySteps[key] ?? 0) > 0;
+      const hasBody = bodyDateSet.has(key);
+      const hasAny = hasWorkout || hasNutrition || hasStepsOrCardio || hasBody;
+      cells.push({
+        key,
+        dayNum,
+        isToday: key === todayKey,
+        isSelected: key === selectedDate,
+        hasWorkout,
+        hasNutrition,
+        hasStepsOrCardio,
+        hasBody,
+        hasAny,
+      });
+    }
+    return cells;
+  }, [calYear, calMonth, todayKey, selectedDate, workoutDateSet, nutritionDateSet, cardioDateSet, bodyDateSet, state.dailySteps]);
+
+  const dayViewWeekDays = useMemo(() => {
+    const monday = getMondayOfWeek(selectedDate, 0);
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(monday);
+      d.setDate(monday.getDate() + i);
+      const key = toDateKey(d);
+      const hasWorkout = workoutDateSet.has(key);
+      const hasNutrition = nutritionDateSet.has(key);
+      const hasStepsOrCardio = cardioDateSet.has(key) || (state.dailySteps[key] ?? 0) > 0;
+      const hasBody = bodyDateSet.has(key);
+      const hasAny = hasWorkout || hasNutrition || hasStepsOrCardio || hasBody;
+      return {
+        key,
+        initial: WEEKDAY_INITIALS[i],
+        dayNum: d.getDate(),
+        isToday: key === todayKey,
+        hasWorkout,
+        hasNutrition,
+        hasStepsOrCardio,
+        hasBody,
+        hasAny,
+      };
+    });
+  }, [selectedDate, todayKey, workoutDateSet, nutritionDateSet, cardioDateSet, bodyDateSet, state.dailySteps]);
 
   const dayWorkouts = useMemo(
     () => state.workouts.filter((w) => w.date === selectedDate),
@@ -522,14 +632,15 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
     setShowQuickAddSessionEx(true);
   };
 
-  const openExistingWorkoutForEdit = (wo: WorkoutLog) => {
+  const handleOpenExistingWorkoutForEdit = (wo: WorkoutLog) => {
+    const startedAt = getWorkoutStartedAt(wo.durationMinutes);
     setActiveSession({
       editingWorkoutId: wo.id,
       date: wo.date,
       title: wo.title,
       planId: wo.planId,
       planWorkoutId: wo.planWorkoutId,
-      startedAt: Date.now() - wo.durationMinutes * 60000,
+      startedAt,
       exercises: wo.exercises.map((e) => ({
         ...e,
         sets: e.sets.map((s) => ({ ...s })),
@@ -731,6 +842,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
             className={`cal-bottom-tab ${active ? 'active' : ''}`}
             onClick={() => {
               setNavTab(t.id);
+              setCalendarMode(null);
               if (t.id === 'menu') setMenuScreen('root');
               setShowFabMenu(false);
             }}
@@ -962,7 +1074,568 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
       {/* ============================================================
           HOME TAB (IMG_3205, IMG_3232, IMG_3195)
          ============================================================ */}
-      {navTab === 'home' && (
+      {navTab === 'home' && calendarMode === 'month' && (() => {
+        const todayParsed = parseDateKey(todayKey);
+        const isCurrentMonth =
+          calYear === todayParsed.getFullYear() && calMonth === todayParsed.getMonth();
+        const loggedDaysInMonth = calendarMonthCells.filter((c) => c !== null && c.hasAny).length;
+
+        return (
+          <div className="cal-screen" style={{ background: '#0b0e16' }}>
+            <header
+              className="cal-topbar"
+              style={{
+                background: '#131824',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.075)',
+                padding: '8px 12px',
+              }}
+            >
+              <button
+                type="button"
+                className="cal-circle-btn"
+                aria-label="Back to Gym home"
+                style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+                onClick={() => {
+                  setWeekOffset(getWeekOffsetForDate(todayKey, selectedDate));
+                  setCalendarMode(null);
+                }}
+              >
+                <ArrowLeft size={18} aria-hidden="true" />
+              </button>
+              <h2 className="cal-topbar-title">{calYear}</h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                <button
+                  type="button"
+                  className="cal-icon-quiet"
+                  aria-label="Previous month"
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+                  onClick={() => {
+                    if (calMonth === 0) {
+                      setCalMonth(11);
+                      setCalYear((y) => y - 1);
+                    } else {
+                      setCalMonth((m) => m - 1);
+                    }
+                  }}
+                >
+                  <ChevronLeft size={20} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="cal-icon-quiet"
+                  aria-label="Next month"
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+                  onClick={() => {
+                    if (calMonth === 11) {
+                      setCalMonth(0);
+                      setCalYear((y) => y + 1);
+                    } else {
+                      setCalMonth((m) => m + 1);
+                    }
+                  }}
+                >
+                  <ChevronRight size={20} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+
+            <div className="cal-scroll-body" style={{ background: '#0b0e16', gap: 12 }}>
+              <div className="cal-row-between" style={{ padding: '2px 4px' }}>
+                <strong style={{ fontSize: 22, fontWeight: 800, color: '#f2f5fc', letterSpacing: '-0.01em' }}>
+                  {MONTH_NAMES[calMonth]}
+                </strong>
+                {!isCurrentMonth ? (
+                  <button
+                    type="button"
+                    className="cal-text-btn"
+                    style={{ minHeight: 44, padding: '0 8px' }}
+                    onClick={() => {
+                      setCalYear(todayParsed.getFullYear());
+                      setCalMonth(todayParsed.getMonth());
+                      setSelectedDate(todayKey);
+                    }}
+                  >
+                    Today
+                  </button>
+                ) : (
+                  <span className="cal-tiny-date" style={{ fontWeight: 600 }}>
+                    {loggedDaysInMonth} active {loggedDaysInMonth === 1 ? 'day' : 'days'}
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="cal-card"
+                style={{
+                  background: '#131824',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: 18,
+                  padding: '14px 8px 16px',
+                  gap: 10,
+                }}
+              >
+                <div
+                  aria-hidden="true"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                    textAlign: 'center',
+                    paddingBottom: 4,
+                  }}
+                >
+                  {WEEKDAY_INITIALS.map((letter, idx) => (
+                    <span
+                      key={idx}
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 700,
+                        color: '#8693b0',
+                      }}
+                    >
+                      {letter}
+                    </span>
+                  ))}
+                </div>
+
+                <div
+                  role="grid"
+                  aria-label={`${MONTH_NAMES[calMonth]} ${calYear} activity calendar`}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(7, minmax(0, 1fr))',
+                    rowGap: 6,
+                    columnGap: 2,
+                  }}
+                >
+                  {calendarMonthCells.map((cell, idx) => {
+                    if (!cell) {
+                      return <div key={`blank-${idx}`} aria-hidden="true" style={{ minHeight: 62 }} />;
+                    }
+                    const highlighted = cell.isSelected || cell.isToday;
+                    return (
+                      <button
+                        key={cell.key}
+                        type="button"
+                        aria-label={`${cell.key}${cell.hasAny ? ', activity logged' : ''}`}
+                        aria-pressed={cell.isSelected}
+                        onClick={() => {
+                          setSelectedDate(cell.key);
+                          setCalendarMode('day');
+                        }}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'flex-start',
+                          gap: 5,
+                          minHeight: 62,
+                          padding: '6px 2px',
+                          borderRadius: 12,
+                          border: cell.isSelected
+                            ? '1px solid rgba(94, 160, 255, 0.4)'
+                            : '1px solid transparent',
+                          background: cell.isSelected ? 'rgba(94, 160, 255, 0.12)' : 'transparent',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <span
+                          style={{
+                            fontSize: 12.5,
+                            fontWeight: highlighted ? 700 : 600,
+                            color: highlighted ? '#5ea0ff' : '#c7d1e6',
+                            lineHeight: 1,
+                          }}
+                        >
+                          {cell.dayNum}
+                        </span>
+                        <span
+                          style={{
+                            width: 30,
+                            height: 30,
+                            borderRadius: '50%',
+                            border: cell.hasAny
+                              ? '1.5px solid rgba(94, 160, 255, 0.55)'
+                              : '1.5px solid rgba(255, 255, 255, 0.12)',
+                            background: cell.hasAny
+                              ? 'rgba(47, 111, 237, 0.24)'
+                              : 'rgba(255, 255, 255, 0.02)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: '#5ea0ff',
+                          }}
+                        >
+                          {cell.hasAny && <Check size={14} strokeWidth={2.7} aria-hidden="true" />}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 3,
+                            minHeight: 6,
+                          }}
+                        >
+                          {cell.hasWorkout && (
+                            <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#f44348' }} />
+                          )}
+                          {cell.hasNutrition && (
+                            <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#34d399' }} />
+                          )}
+                          {cell.hasStepsOrCardio && (
+                            <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#fbbf24' }} />
+                          )}
+                          {cell.hasBody && (
+                            <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#c084fc' }} />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div
+                className="cal-card"
+                style={{
+                  background: '#131824',
+                  border: '1px solid rgba(255, 255, 255, 0.075)',
+                  borderRadius: 14,
+                  padding: '10px 14px',
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                {[
+                  { label: 'Workout', color: '#f44348' },
+                  { label: 'Nutrition', color: '#34d399' },
+                  { label: 'Steps / Cardio', color: '#fbbf24' },
+                  { label: 'Weight / Body Fat', color: '#c084fc' },
+                ].map((item) => (
+                  <span
+                    key={item.label}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: '#8693b0',
+                    }}
+                  >
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: item.color }} />
+                    {item.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {navTab === 'home' && calendarMode === 'day' && (() => {
+        const selectedDateObj = parseDateKey(selectedDate);
+        const monthTitle = MONTH_NAMES[selectedDateObj.getMonth()];
+
+        return (
+          <div className="cal-screen" style={{ background: '#0b0e16' }}>
+            <header
+              className="cal-topbar"
+              style={{
+                background: '#131824',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.075)',
+                padding: '8px 12px',
+              }}
+            >
+              <button
+                type="button"
+                className="cal-circle-btn"
+                aria-label="Back to month calendar"
+                style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+                onClick={() => {
+                  setCalYear(selectedDateObj.getFullYear());
+                  setCalMonth(selectedDateObj.getMonth());
+                  setCalendarMode('month');
+                }}
+              >
+                <ArrowLeft size={18} aria-hidden="true" />
+              </button>
+              <h2 className="cal-topbar-title">{monthTitle}</h2>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                <button
+                  type="button"
+                  className="cal-icon-quiet"
+                  aria-label="Jump to month view"
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44, color: '#5ea0ff' }}
+                  onClick={() => {
+                    setCalYear(selectedDateObj.getFullYear());
+                    setCalMonth(selectedDateObj.getMonth());
+                    setCalendarMode('month');
+                  }}
+                >
+                  <Calendar size={19} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="cal-circle-btn"
+                  aria-label="Quick log activity"
+                  style={{
+                    width: 44,
+                    height: 44,
+                    minWidth: 44,
+                    minHeight: 44,
+                    background: 'rgba(47, 111, 237, 0.22)',
+                    borderColor: 'rgba(94, 160, 255, 0.4)',
+                    color: '#5ea0ff',
+                  }}
+                  onClick={() => setShowFabMenu(true)}
+                >
+                  <Plus size={20} aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+
+            {/* Horizontal 7-Day Week Strip */}
+            <div
+              style={{
+                background: '#131824',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.075)',
+                padding: '8px 10px 10px',
+                flexShrink: 0,
+              }}
+            >
+              <div className="cal-week-grid" role="listbox" aria-label="Select day of week">
+                {dayViewWeekDays.map((d) => {
+                  const isSelected = d.key === selectedDate;
+                  return (
+                    <button
+                      key={d.key}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`cal-day-col ${isSelected ? 'selected' : ''} ${d.isToday ? 'today' : ''}`}
+                      onClick={() => {
+                        setSelectedDate(d.key);
+                        const parsed = parseDateKey(d.key);
+                        setCalYear(parsed.getFullYear());
+                        setCalMonth(parsed.getMonth());
+                      }}
+                    >
+                      <span className="cal-day-letter">{d.initial}</span>
+                      <span className="cal-day-num">{d.dayNum}</span>
+                      <span className={`cal-day-ring ${d.hasAny ? 'filled' : ''}`}>
+                        {d.hasAny && <Check size={15} strokeWidth={2.7} aria-hidden="true" />}
+                      </span>
+                      <span className="cal-day-dots" aria-hidden="true">
+                        {d.hasWorkout && (
+                          <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#f44348' }} />
+                        )}
+                        {d.hasNutrition && (
+                          <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#34d399' }} />
+                        )}
+                        {d.hasStepsOrCardio && (
+                          <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#fbbf24' }} />
+                        )}
+                        {d.hasBody && (
+                          <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#c084fc' }} />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="cal-scroll-body" style={{ background: '#0b0e16', gap: 12 }}>
+              <div className="cal-row-between" style={{ padding: '2px 4px' }}>
+                <strong style={{ fontSize: 15, fontWeight: 700, color: '#f2f5fc' }}>
+                  {formatFriendlyDate(selectedDate)}
+                </strong>
+                {selectedDate === todayKey && (
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: '#5ea0ff',
+                      background: 'rgba(94, 160, 255, 0.14)',
+                      padding: '3px 9px',
+                      borderRadius: 999,
+                    }}
+                  >
+                    Today
+                  </span>
+                )}
+              </div>
+
+              <div
+                className="cal-card"
+                style={{
+                  background: '#131824',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: 16,
+                  padding: hasTimelineItems ? '6px 14px' : '26px 16px',
+                  gap: 0,
+                }}
+              >
+                {!hasTimelineItems ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      textAlign: 'center',
+                      gap: 14,
+                    }}
+                  >
+                    <p className="cal-muted-text" style={{ margin: 0 }}>
+                      Nothing logged on this day
+                    </p>
+                    <button
+                      type="button"
+                      className="cal-blue-btn"
+                      style={{ minHeight: 44, padding: '0 20px', gap: 6 }}
+                      onClick={() => setShowFabMenu(true)}
+                    >
+                      <Plus size={16} aria-hidden="true" />
+                      <span>Log</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="cal-feed-list">
+                    {/* Workouts Completed */}
+                    {dayWorkouts.map((wo) => (
+                      <div key={wo.id} className="cal-feed-row">
+                        <button
+                          type="button"
+                          className="cal-feed-main"
+                          onClick={() => handleOpenExistingWorkoutForEdit(wo)}
+                        >
+                          <span
+                            className="cal-feed-check"
+                            style={{ background: 'rgba(244, 67, 72, 0.18)', color: '#f44348' }}
+                          >
+                            <Check size={14} strokeWidth={2.7} aria-hidden="true" />
+                          </span>
+                          <strong className="cal-feed-title">{wo.title}</strong>
+                        </button>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span className="cal-feed-val">{wo.durationMinutes} min</span>
+                          <button
+                            type="button"
+                            className="cal-icon-quiet"
+                            aria-label={`More options for ${wo.title}`}
+                            onClick={() => setWorkoutMenuTarget(wo)}
+                          >
+                            <MoreHorizontal size={18} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Cardio / Walking */}
+                    {dayCardio.map((c) => (
+                      <div key={c.id} className="cal-feed-row">
+                        <div className="cal-feed-main">
+                          <span
+                            className="cal-feed-check"
+                            style={{ background: 'rgba(251, 191, 36, 0.18)', color: '#fbbf24' }}
+                          >
+                            <Check size={14} strokeWidth={2.7} aria-hidden="true" />
+                          </span>
+                          <strong className="cal-feed-title">{c.activity}</strong>
+                        </div>
+                        <span className="cal-feed-val">
+                          {formatDurationSeconds(c.durationSeconds)}
+                          {c.distanceKm !== undefined ? ` · ${c.distanceKm} km` : ''}
+                        </span>
+                      </div>
+                    ))}
+
+                    {/* Nutrition Calories */}
+                    {dayFoods.length > 0 && (
+                      <button
+                        type="button"
+                        className="cal-feed-row cal-feed-btn-row"
+                        onClick={() => {
+                          setCalendarMode(null);
+                          setNavTab('plans');
+                          setPlansSubTab('nutrition');
+                        }}
+                      >
+                        <div className="cal-feed-main">
+                          <span
+                            className="cal-feed-check"
+                            style={{ background: 'rgba(52, 211, 153, 0.18)', color: '#34d399' }}
+                          >
+                            <Check size={14} strokeWidth={2.7} aria-hidden="true" />
+                          </span>
+                          <strong className="cal-feed-title">Nutrition</strong>
+                        </div>
+                        <span className="cal-feed-val">
+                          {dayNutritionTotals.calories.toLocaleString()} cal
+                        </span>
+                      </button>
+                    )}
+
+                    {/* Steps */}
+                    {daySteps > 0 && (
+                      <div className="cal-feed-row">
+                        <div className="cal-feed-main">
+                          <span
+                            className="cal-feed-check"
+                            style={{ background: 'rgba(251, 191, 36, 0.18)', color: '#fbbf24' }}
+                          >
+                            <Check size={14} strokeWidth={2.7} aria-hidden="true" />
+                          </span>
+                          <strong className="cal-feed-title">Steps</strong>
+                        </div>
+                        <span className="cal-feed-val">{daySteps.toLocaleString()} steps</span>
+                      </div>
+                    )}
+
+                    {/* Weight (kg) */}
+                    {dayMeasurement?.weightKg !== undefined && (
+                      <div className="cal-feed-row">
+                        <div className="cal-feed-main">
+                          <span
+                            className="cal-feed-check"
+                            style={{ background: 'rgba(192, 132, 252, 0.18)', color: '#c084fc' }}
+                          >
+                            <Check size={14} strokeWidth={2.7} aria-hidden="true" />
+                          </span>
+                          <strong className="cal-feed-title">Weight</strong>
+                        </div>
+                        <span className="cal-feed-val">{dayMeasurement.weightKg} kg</span>
+                      </div>
+                    )}
+
+                    {/* Body Fat (%) */}
+                    {dayMeasurement?.bodyFatPct !== undefined && (
+                      <div className="cal-feed-row">
+                        <div className="cal-feed-main">
+                          <span
+                            className="cal-feed-check"
+                            style={{ background: 'rgba(192, 132, 252, 0.18)', color: '#c084fc' }}
+                          >
+                            <Check size={14} strokeWidth={2.7} aria-hidden="true" />
+                          </span>
+                          <strong className="cal-feed-title">Body Fat</strong>
+                        </div>
+                        <span className="cal-feed-val">{dayMeasurement.bodyFatPct} %</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {navTab === 'home' && calendarMode === null && (
         <div className="cal-screen cal-home-screen">
           <div className="cal-scroll-body cal-home-scroll">
             {/* Deep Midnight Navy Caliber Hero Banner */}
@@ -1060,9 +1733,29 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                     >
                       <ChevronRight size={17} aria-hidden="true" />
                     </button>
-                    <span className="cal-cal-icon" aria-hidden="true">
-                      <Calendar size={17} />
-                    </span>
+                    <button
+                      type="button"
+                      className="cal-cal-icon"
+                      aria-label="Open full month calendar"
+                      style={{
+                        width: 44,
+                        height: 44,
+                        minWidth: 44,
+                        minHeight: 44,
+                        background: 'transparent',
+                        border: 'none',
+                        borderRadius: '50%',
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => {
+                        const d = parseDateKey(selectedDate);
+                        setCalYear(d.getFullYear());
+                        setCalMonth(d.getMonth());
+                        setCalendarMode('month');
+                      }}
+                    >
+                      <Calendar size={17} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
@@ -1111,7 +1804,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                         <button
                           type="button"
                           className="cal-feed-main"
-                          onClick={() => openExistingWorkoutForEdit(wo)}
+                          onClick={() => handleOpenExistingWorkoutForEdit(wo)}
                         >
                           <span className="cal-feed-check workout">
                             <Check size={14} strokeWidth={2.7} aria-hidden="true" />
@@ -2025,27 +2718,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                   </button>
                 </div>
 
-                {/* Group 2: Offline Toggle (IMG_3199 green item) */}
-                <div className="cal-card cal-menu-card">
-                  <div className="cal-menu-row">
-                    <span className="cal-menu-icon">
-                      <WifiOff size={18} aria-hidden="true" />
-                    </span>
-                    <span className="cal-menu-label">Offline</span>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={offlinePreferred}
-                      aria-label="Offline local-first storage"
-                      className={`cal-switch ${offlinePreferred ? 'on' : ''}`}
-                      onClick={() => setOfflinePreferred((v) => !v)}
-                    >
-                      <span className="cal-switch-thumb" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Group 3: Settings -> Connected Apps (Apple Health / Eufy / Casio / Strava / MCP) */}
+                {/* Group 2: Settings -> Connected Apps (Apple Health / Eufy / Casio / Strava / MCP) */}
                 <div className="cal-section-eyebrow">Settings</div>
                 <div className="cal-card cal-menu-card">
                   <button
@@ -2115,6 +2788,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                 className="cal-sheet-row-btn"
                 onClick={() => {
                   setShowFabMenu(false);
+                  setCalendarMode(null);
                   setNutritionInitMode('scanner');
                   setNavTab('plans');
                   setPlansSubTab('nutrition');
@@ -2128,6 +2802,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                 className="cal-sheet-row-btn"
                 onClick={() => {
                   setShowFabMenu(false);
+                  setCalendarMode(null);
                   setNutritionInitMode('builder');
                   setNavTab('plans');
                   setPlansSubTab('nutrition');
@@ -2141,6 +2816,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                 className="cal-sheet-row-btn"
                 onClick={() => {
                   setShowFabMenu(false);
+                  setCalendarMode(null);
                   setNavTab('menu');
                   setMenuScreen('photos');
                 }}
@@ -2240,7 +2916,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
               <button
                 type="button"
                 className="cal-sheet-row-btn"
-                onClick={() => openExistingWorkoutForEdit(workoutMenuTarget)}
+                onClick={() => handleOpenExistingWorkoutForEdit(workoutMenuTarget)}
               >
                 <Edit3 size={16} aria-hidden="true" />
                 <span>View / Edit Workout</span>

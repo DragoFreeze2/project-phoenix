@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  Bell,
   BookOpen,
   BookText,
   Camera,
@@ -18,14 +19,14 @@ import {
   X,
 } from 'lucide-react';
 import { formatHijriDate } from '../../services/masjidApi';
-import { computePrayerSchedule } from '../../services/prayers';
+import { computePrayerSchedule, resolvePrayerTimeZone } from '../../services/prayers';
 import {
   computeCalibratedOffsets,
   scanPrayerClockPhoto,
   type ScannedPrayerClock,
 } from '../../services/prayerClockScanner';
 import { usePhoenix } from '../../store/phoenixContext';
-import type { PrayerName } from '../../types/phoenix';
+import type { PrayerName, PrayerSettings } from '../../types/phoenix';
 import { playWarmChime } from '../../utils/sound';
 import { AzkarView } from '../masjid/AzkarView';
 import { HadithLibraryView } from '../masjid/HadithLibraryView';
@@ -78,6 +79,97 @@ function formatHmsCountdown(msRemaining: number): string {
   return `${pad(h)}:${pad(m)}:${pad(s)}`;
 }
 
+function formatIcsUtc(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${date.getUTCFullYear()}` +
+    `${pad(date.getUTCMonth() + 1)}` +
+    `${pad(date.getUTCDate())}T` +
+    `${pad(date.getUTCHours())}` +
+    `${pad(date.getUTCMinutes())}` +
+    `${pad(date.getUTCSeconds())}Z`
+  );
+}
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function foldIcsLine(line: string): string {
+  if (line.length <= 75) return line;
+  const chunks: string[] = [line.slice(0, 75)];
+  let idx = 75;
+  while (idx < line.length) {
+    chunks.push(` ${line.slice(idx, idx + 74)}`);
+    idx += 74;
+  }
+  return chunks.join('\r\n');
+}
+
+function buildPrayerAlertsIcs(settings: PrayerSettings, startDate: Date, days = 30): string {
+  const timeZone = resolvePrayerTimeZone(settings.timeZone);
+  const cityShort = settings.cityLabel.split(',')[0].trim() || 'Erbil';
+  const dtStamp = formatIcsUtc(new Date());
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Project Phoenix//Masjid Prayer Alerts//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    foldIcsLine(`X-WR-CALNAME:${escapeIcsText(`Phoenix Prayer Times (${cityShort})`)}`),
+    foldIcsLine(`X-WR-TIMEZONE:${timeZone}`),
+  ];
+
+  for (let i = 0; i < days; i++) {
+    const dayDate = new Date(startDate);
+    dayDate.setDate(dayDate.getDate() + i);
+    const dayKey = toDateKey(dayDate);
+    const schedule = computePrayerSchedule(settings, dayDate);
+    const obligatory = schedule.prayers.filter((p) => p.isObligatory);
+
+    for (const prayer of obligatory) {
+      const startUtc = formatIcsUtc(prayer.adjustedTime);
+      const endUtc = formatIcsUtc(new Date(prayer.adjustedTime.getTime() + 15 * 60_000));
+      const offsetNote =
+        prayer.offsetMinutes !== 0 ? ` (offset ${formatOffsetBadge(prayer.offsetMinutes)})` : '';
+      const summary = `${prayer.label} Prayer (${cityShort})`;
+      const description = `${prayer.label} (${prayer.arabic}) at ${prayer.adjustedTimeFormatted}${offsetNote} — ${settings.cityLabel}`;
+
+      lines.push(
+        'BEGIN:VEVENT',
+        foldIcsLine(`UID:phoenix-prayer-${dayKey}-${prayer.key}@project-phoenix.app`),
+        `DTSTAMP:${dtStamp}`,
+        `DTSTART:${startUtc}`,
+        `DTEND:${endUtc}`,
+        foldIcsLine(`SUMMARY:${escapeIcsText(summary)}`),
+        foldIcsLine(`DESCRIPTION:${escapeIcsText(description)}`),
+        foldIcsLine(`LOCATION:${escapeIcsText(settings.cityLabel)}`),
+        'STATUS:CONFIRMED',
+        'TRANSP:TRANSPARENT',
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        foldIcsLine(`DESCRIPTION:${escapeIcsText(`${prayer.label} in 10 minutes`)}`),
+        'TRIGGER:-PT10M',
+        'END:VALARM',
+        'BEGIN:VALARM',
+        'ACTION:DISPLAY',
+        foldIcsLine(`DESCRIPTION:${escapeIcsText(`${prayer.label} prayer time`)}`),
+        'TRIGGER:-PT0M',
+        'END:VALARM',
+        'END:VEVENT'
+      );
+    }
+  }
+
+  lines.push('END:VCALENDAR', '');
+  return lines.join('\r\n');
+}
+
 export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const { state, todayKey, updateState } = usePhoenix();
   const [screen, setScreen] = useState<MasjidScreen>('home');
@@ -116,6 +208,23 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
   const viewedDateKey = toDateKey(viewedDate);
   const hijriLabel = useMemo(() => formatHijriDate(viewedDate), [viewedDate]);
+  const resolvedTz = resolvePrayerTimeZone(state.prayerSettings.timeZone);
+  const gregorianShortLabel = useMemo(() => {
+    try {
+      return viewedDate.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        timeZone: resolvedTz,
+      });
+    } catch {
+      return viewedDate.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      });
+    }
+  }, [viewedDate, resolvedTz]);
 
   const todaySchedule = useMemo(
     () => computePrayerSchedule(state.prayerSettings, liveNow),
@@ -141,6 +250,32 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
   const completedForDay = state.prayersCompleted[viewedDateKey] ?? [];
   const cityShort = state.prayerSettings.cityLabel.split(',')[0].trim() || 'Erbil';
+
+  const showToast = (message: string, durationMs = 4500) => {
+    setCalibrationToast(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setCalibrationToast(null);
+      toastTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const handleDownloadPrayerAlerts = () => {
+    playWarmChime(state.settings.soundEnabled);
+    const icsContent = buildPrayerAlertsIcs(state.prayerSettings, liveNow, 30);
+    const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'phoenix-prayer-alerts-30d.ics';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('30-day prayer alerts ready — tap Open to add to iPhone Calendar', 5500);
+  };
 
   const togglePrayer = (key: PrayerName) => {
     if (key === 'sunrise') return;
@@ -270,14 +405,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     }));
     setScannedClock(null);
     setScanError(null);
-    setCalibrationToast('Prayer times calibrated to your masjid clock!');
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setCalibrationToast(null);
-      toastTimerRef.current = null;
-    }, 4500);
+    showToast('Prayer times calibrated to your masjid clock!');
   };
 
   /* ---------------- Sub-Screens (ONLY the 4 GREEN items from IMG_3259!) ---------------- */
@@ -403,45 +531,94 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
         {/* Main Obsidian Content Body */}
         <div className="masjid-home-body">
-          {/* Hijri Date Navigator Bar (IMG_3259) */}
+          {/* Hijri + Gregorian Date Navigator Bar */}
           <div className="masjid-hijri-bar">
             <button
               type="button"
               className="masjid-hijri-nav"
               aria-label="Previous day"
               onClick={() => setDayOffset((d) => d - 1)}
+              style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 11 }}
             >
               <ChevronLeft size={16} aria-hidden="true" />
             </button>
-            <span className="masjid-hijri-text">{hijriLabel}</span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              {dayOffset !== 0 && (
-                <button
-                  type="button"
-                  className="masjid-today-pill"
-                  onClick={() => setDayOffset(0)}
-                >
-                  Today
-                </button>
-              )}
-              <button
-                type="button"
-                className="masjid-hijri-nav"
-                aria-label="Next day"
-                onClick={() => setDayOffset((d) => d + 1)}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (dayOffset !== 0) setDayOffset(0);
+              }}
+              aria-label={
+                dayOffset === 0
+                  ? `${hijriLabel}, Today ${gregorianShortLabel}`
+                  : `${hijriLabel}, ${gregorianShortLabel}. Tap to return to Today`
+              }
+              style={{
+                flex: 1,
+                minWidth: 0,
+                minHeight: 44,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 2,
+                padding: '5px 10px',
+                borderRadius: 12,
+                background: dayOffset !== 0 ? 'rgba(34, 197, 94, 0.08)' : 'var(--cal-card)',
+                border:
+                  dayOffset !== 0
+                    ? '1px solid rgba(74, 222, 128, 0.3)'
+                    : '1px solid var(--cal-line)',
+                cursor: dayOffset !== 0 ? 'pointer' : 'default',
+                textAlign: 'center',
+              }}
+            >
+              <span
+                className="masjid-hijri-text"
+                style={{
+                  fontSize: 13.5,
+                  lineHeight: 1.2,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  maxWidth: '100%',
+                }}
               >
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
-            </div>
+                {hijriLabel}
+              </span>
+              <span
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: dayOffset !== 0 ? 700 : 500,
+                  color: dayOffset !== 0 ? '#4ade80' : 'var(--cal-muted)',
+                  lineHeight: 1.2,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {dayOffset === 0
+                  ? `Today · ${gregorianShortLabel}`
+                  : `${gregorianShortLabel} · Tap for Today`}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              className="masjid-hijri-nav"
+              aria-label="Next day"
+              onClick={() => setDayOffset((d) => d + 1)}
+              style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 11 }}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </button>
           </div>
 
-          {/* Prayer Times Header + Scan Masjid Clock CTA */}
+          {/* Prayer Times Header + 30-Day Alerts (.ics) + Scan Masjid Clock CTA */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              gap: 10,
+              gap: 8,
             }}
           >
             <span
@@ -451,6 +628,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                 letterSpacing: '0.06em',
                 textTransform: 'uppercase',
                 color: 'var(--cal-muted)',
+                flexShrink: 0,
               }}
             >
               Prayer Times
@@ -465,30 +643,58 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
               onChange={handleClockPhotoChange}
             />
 
-            <button
-              type="button"
-              onClick={handleScanButtonClick}
-              disabled={isScanning}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 7,
-                minHeight: 44,
-                padding: '0 14px',
-                borderRadius: 12,
-                background: 'rgba(34, 197, 94, 0.14)',
-                border: '1px solid rgba(74, 222, 128, 0.36)',
-                color: '#4ade80',
-                fontSize: 13.5,
-                fontWeight: 700,
-                cursor: isScanning ? 'wait' : 'pointer',
-                opacity: isScanning ? 0.7 : 1,
-              }}
-            >
-              <Camera size={16} aria-hidden="true" />
-              <span>Scan Clock</span>
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={handleDownloadPrayerAlerts}
+                aria-label="Download 30-day iPhone Calendar prayer alerts"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  minHeight: 42,
+                  padding: '0 12px',
+                  borderRadius: 12,
+                  background: 'var(--cal-card)',
+                  border: '1px solid rgba(74, 222, 128, 0.3)',
+                  color: '#d1fae5',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                }}
+              >
+                <Bell size={15} style={{ color: '#4ade80' }} aria-hidden="true" />
+                <span>Alerts</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleScanButtonClick}
+                disabled={isScanning}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  minHeight: 42,
+                  padding: '0 12px',
+                  borderRadius: 12,
+                  background: 'rgba(34, 197, 94, 0.14)',
+                  border: '1px solid rgba(74, 222, 128, 0.36)',
+                  color: '#4ade80',
+                  fontSize: 13,
+                  fontWeight: 700,
+                  whiteSpace: 'nowrap',
+                  cursor: isScanning ? 'wait' : 'pointer',
+                  opacity: isScanning ? 0.7 : 1,
+                }}
+              >
+                <Camera size={15} aria-hidden="true" />
+                <span>Scan Clock</span>
+              </button>
+            </div>
           </div>
 
           {/* Missing Gemini API Key Banner */}
