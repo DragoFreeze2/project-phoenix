@@ -15,6 +15,8 @@
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:phoenix@dragofreeze2.github.io';
 const SUBSCRIPTION_KV_KEY = 'phoenix:sub:default';
+const HEALTH_KV_KEY = 'phoenix:health:v1';
+const HEALTH_MAX_DAYS = 30;
 const SENT_TTL_SECONDS = 300;
 const VAPID_EXPIRY_SECONDS = 12 * 3600;
 const RECORD_SIZE = 4096;
@@ -376,6 +378,127 @@ async function handleTest(request, env) {
   }
 }
 
+function parseHealthNumber(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'string') {
+    const cleaned = value.replace(/,/g, '').trim();
+    if (!cleaned) return undefined;
+    const parsed = Number.parseFloat(cleaned);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+}
+
+function normalizeHealthDate(rawDate) {
+  if (typeof rawDate === 'string') {
+    const trimmed = rawDate.trim();
+    const match = /^(\d{4})[-/](\d{2})[-/](\d{2})/.exec(trimmed);
+    if (match) {
+      return `${match[1]}-${match[2]}-${match[3]}`;
+    }
+  }
+  return new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+}
+
+async function readStoredHealth(kv) {
+  const raw = await kv.get(HEALTH_KV_KEY);
+  if (!raw) return { updatedAt: 0, days: {} };
+  try {
+    const parsed = JSON.parse(raw);
+    const days = parsed && typeof parsed.days === 'object' && !Array.isArray(parsed.days) ? parsed.days : {};
+    const updatedAt =
+      parsed && typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+        ? parsed.updatedAt
+        : 0;
+    return { updatedAt, days };
+  } catch {
+    return { updatedAt: 0, days: {} };
+  }
+}
+
+async function handleHealthPost(request, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonResponse({ ok: false, error: 'Body must be a JSON object' }, 400);
+  }
+
+  const date = normalizeHealthDate(body.date);
+  const rawSteps = parseHealthNumber(body.steps);
+  const rawWeight = parseHealthNumber(body.weightKg) ?? parseHealthNumber(body.weight);
+  const rawBodyFat = parseHealthNumber(body.bodyFatPct) ?? parseHealthNumber(body.bodyFat);
+  const rawActiveKcal = parseHealthNumber(body.activeKcal) ?? parseHealthNumber(body.calories);
+
+  const steps = rawSteps !== undefined && rawSteps >= 0 ? Math.round(rawSteps) : undefined;
+  const weightKg = rawWeight !== undefined && rawWeight > 0 ? Math.round(rawWeight * 100) / 100 : undefined;
+  const bodyFatPct = rawBodyFat !== undefined && rawBodyFat > 0 ? Math.round(rawBodyFat * 100) / 100 : undefined;
+  const activeKcal = rawActiveKcal !== undefined && rawActiveKcal >= 0 ? Math.round(rawActiveKcal) : undefined;
+
+  const existing = await readStoredHealth(env.PHOENIX_KV);
+  const prevDay =
+    existing.days[date] && typeof existing.days[date] === 'object' && !Array.isArray(existing.days[date])
+      ? existing.days[date]
+      : {};
+
+  const now = Date.now();
+  const saved = {
+    ...prevDay,
+    date,
+    ...(steps !== undefined ? { steps } : {}),
+    ...(weightKg !== undefined ? { weightKg } : {}),
+    ...(bodyFatPct !== undefined ? { bodyFatPct } : {}),
+    ...(activeKcal !== undefined ? { activeKcal } : {}),
+    updatedAt: now,
+  };
+
+  const mergedDays = {
+    ...existing.days,
+    [date]: saved,
+  };
+
+  const recentKeys = Object.keys(mergedDays)
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, HEALTH_MAX_DAYS);
+  const trimmedDays = {};
+  for (const key of recentKeys) {
+    trimmedDays[key] = mergedDays[key];
+  }
+
+  await env.PHOENIX_KV.put(
+    HEALTH_KV_KEY,
+    JSON.stringify({
+      updatedAt: now,
+      days: trimmedDays,
+    })
+  );
+
+  return jsonResponse({ ok: true, date, saved });
+}
+
+async function handleHealthGet(env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  const stored = await readStoredHealth(env.PHOENIX_KV);
+  return jsonResponse({
+    ok: true,
+    updatedAt: stored.updatedAt,
+    days: stored.days,
+  });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -399,6 +522,14 @@ export default {
 
     if (request.method === 'POST' && url.pathname === '/test') {
       return handleTest(request, env);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/health') {
+      return handleHealthPost(request, env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/health') {
+      return handleHealthGet(env);
     }
 
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);

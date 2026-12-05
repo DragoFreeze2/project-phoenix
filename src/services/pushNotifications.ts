@@ -296,3 +296,71 @@ export async function sendTestPrayerPush(
     };
   }
 }
+
+export interface WorkerHealthDay {
+  date: string;
+  steps?: number;
+  weightKg?: number;
+  bodyFatPct?: number;
+  activeKcal?: number;
+  updatedAt: number;
+}
+
+const HEALTH_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function readFiniteNumber(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+export async function fetchWorkerHealthData(
+  workerUrl: string
+): Promise<{ ok: boolean; updatedAt: number; days: Record<string, WorkerHealthDay> } | null> {
+  const cleanUrl = normalizeWorkerUrl(workerUrl);
+  if (!cleanUrl) return null;
+
+  try {
+    const response = await fetch(`${cleanUrl}/health`, {
+      headers: { Accept: 'application/json' },
+    });
+    if (!response.ok) return null;
+
+    const raw: unknown = await response.json();
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+
+    const record = raw as { ok?: unknown; updatedAt?: unknown; days?: unknown };
+    if (record.ok !== true || !record.days || typeof record.days !== 'object' || Array.isArray(record.days)) {
+      return null;
+    }
+
+    const days: Record<string, WorkerHealthDay> = {};
+    for (const [key, entry] of Object.entries(record.days as Record<string, unknown>)) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const d = entry as Record<string, unknown>;
+      const dateStr = typeof d.date === 'string' && HEALTH_DATE_RE.test(d.date) ? d.date : key;
+      if (!HEALTH_DATE_RE.test(dateStr)) continue;
+
+      const updatedAt = readFiniteNumber(d.updatedAt) ?? 0;
+      const steps = readFiniteNumber(d.steps);
+      const weightKg = readFiniteNumber(d.weightKg);
+      const bodyFatPct = readFiniteNumber(d.bodyFatPct);
+      const activeKcal = readFiniteNumber(d.activeKcal);
+
+      days[dateStr] = {
+        date: dateStr,
+        ...(steps !== undefined ? { steps } : {}),
+        ...(weightKg !== undefined ? { weightKg } : {}),
+        ...(bodyFatPct !== undefined ? { bodyFatPct } : {}),
+        ...(activeKcal !== undefined ? { activeKcal } : {}),
+        updatedAt,
+      };
+    }
+
+    return {
+      ok: true,
+      updatedAt: readFiniteNumber(record.updatedAt) ?? 0,
+      days,
+    };
+  } catch {
+    return null;
+  }
+}
