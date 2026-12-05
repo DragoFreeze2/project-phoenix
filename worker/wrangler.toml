@@ -21,4 +21,4 @@ crons = ["* * * * *"]
 
 [[kv_namespaces]]
 binding = "PHOENIX_KV"
-id = "<YOUR_KV_NAMESPACE_ID>"
+id = "d379eccc022045c5991087918b103827"
