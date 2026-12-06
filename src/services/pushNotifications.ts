@@ -174,11 +174,25 @@ export async function subscribeAndSyncPrayerPush(
     logDiag('push', 'info', 'Notification permission granted');
 
     const reg = await navigator.serviceWorker.ready;
+    const expectedKey = urlBase64ToUint8Array(PHOENIX_VAPID_PUBLIC_KEY);
     let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const existingKeyBuf = sub.options?.applicationServerKey;
+      let keyMatches = false;
+      if (existingKeyBuf && existingKeyBuf.byteLength === expectedKey.byteLength) {
+        const existingBytes = new Uint8Array(existingKeyBuf);
+        keyMatches = existingBytes.every((b, idx) => b === expectedKey[idx]);
+      }
+      if (!keyMatches) {
+        logDiag('push', 'info', 'Rotating push subscription to match updated VAPID key');
+        await sub.unsubscribe().catch(() => false);
+        sub = null;
+      }
+    }
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(PHOENIX_VAPID_PUBLIC_KEY),
+        applicationServerKey: expectedKey,
       });
     }
 
