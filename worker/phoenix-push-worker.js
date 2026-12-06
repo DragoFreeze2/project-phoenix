@@ -1053,7 +1053,7 @@ export async function triggerCallMeBotCall(env, messageText) {
     `&lang=en-US-Standard-B&rpt=2&cc=yes`;
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  const timeoutId = setTimeout(() => controller.abort(), 25000);
   try {
     const res = await fetch(callUrl, { method: 'GET', signal: controller.signal });
     const bodyText = (await res.text()).slice(0, 300);
@@ -1716,6 +1716,8 @@ export default {
         ok: true,
         service: 'phoenix-prayer-push',
         hasKeys: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
+        hasVapidPublic: Boolean(env.VAPID_PUBLIC_KEY),
+        hasVapidPrivate: Boolean(env.VAPID_PRIVATE_KEY),
         hasKv: Boolean(env.PHOENIX_KV),
         hasMoodle: Boolean(env.MOODLE_ICS_URL),
         hasMoodleApi: Boolean(env.MOODLE_TOKEN),
