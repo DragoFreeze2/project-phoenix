@@ -1035,6 +1035,37 @@ async function storeMoodleAlertInKv(kv, alert) {
   await kv.put(MOODLE_RECENT_ALERTS_KV_KEY, JSON.stringify(nextRecent));
 }
 
+export async function triggerCallMeBotCall(env, messageText) {
+  const rawUser = typeof env.CALLMEBOT_USER === 'string' ? env.CALLMEBOT_USER.trim() : '';
+  if (!rawUser) {
+    return { ok: false, skipped: true, reason: 'CALLMEBOT_USER secret not configured' };
+  }
+
+  const user = rawUser.startsWith('@') || rawUser.startsWith('+') ? rawUser : `@${rawUser}`;
+  const cleanText = String(messageText || 'Project Phoenix alert')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 250);
+
+  const callUrl =
+    `https://api.callmebot.com/start.php?user=${encodeURIComponent(user)}` +
+    `&text=${encodeURIComponent(cleanText)}` +
+    `&lang=en-US-Standard-B&rpt=2&cc=yes`;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch(callUrl, { method: 'GET', signal: controller.signal });
+    const bodyText = (await res.text()).slice(0, 300);
+    return { ok: res.ok, status: res.status, body: bodyText };
+  } catch (err) {
+    console.error('CallMeBot trigger error:', err);
+    return { ok: false, error: err instanceof Error ? err.message : 'CallMeBot request failed' };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 async function sendMoodleAlertPush(subscriptions, alert, env) {
   const payload = {
     title: alert.course ? `UKH · ${alert.course}` : 'UKH Moodle',
@@ -1042,6 +1073,11 @@ async function sendMoodleAlertPush(subscriptions, alert, env) {
     tag: `moodle-${alert.id}`,
     url: `./?building=university&moodleAlert=${encodeURIComponent(alert.id)}`,
   };
+
+  if (env && env.CALLMEBOT_USER) {
+    const spoken = `U K H Moodle alert. ${alert.course ? `${alert.course}. ` : ''}${alert.title}`;
+    await triggerCallMeBotCall(env, spoken);
+  }
 
   let lastStatus = 0;
   let lastStatusText = '';
@@ -1683,6 +1719,7 @@ export default {
         hasKv: Boolean(env.PHOENIX_KV),
         hasMoodle: Boolean(env.MOODLE_ICS_URL),
         hasMoodleApi: Boolean(env.MOODLE_TOKEN),
+        hasCallMeBot: Boolean(env.CALLMEBOT_USER),
       });
     }
 
@@ -1728,6 +1765,20 @@ export default {
 
     if (request.method === 'POST' && url.pathname === '/moodle/test-alert') {
       return handleMoodleTestAlertPost(request, env);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/callmebot/test') {
+      let text = 'Project Phoenix test call. Your Telegram call alerts are working.';
+      try {
+        const body = await request.json();
+        if (body && typeof body.text === 'string' && body.text.trim()) {
+          text = body.text.trim();
+        }
+      } catch {
+        // Optional JSON body
+      }
+      const result = await triggerCallMeBotCall(env, text);
+      return jsonResponse(result, result.skipped ? 400 : result.ok ? 200 : 502);
     }
 
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);
@@ -1781,6 +1832,11 @@ export default {
             await env.PHOENIX_KV.put(sentKey, '1', { expirationTtl: SENT_TTL_SECONDS });
           } else {
             console.error(`Web Push failed for event ${ev.id}: ${res.status} ${res.statusText}`);
+          }
+
+          if (env.CALLMEBOT_USER) {
+            const spoken = `${ev.title || 'Prayer time'}. ${ev.body || ''}`.trim();
+            await triggerCallMeBotCall(env, spoken);
           }
         } catch (err) {
           console.error(`Error sending Web Push for event ${ev.id}:`, err);
