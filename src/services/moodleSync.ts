@@ -335,11 +335,28 @@ export async function syncMoodleCalendarFromWorker(
   }
 }
 
+export function isMoodleAttendanceNoise(title: string, description?: string): boolean {
+  const t = title.trim();
+  if (!t) return false;
+  if (/^attendance\b/i.test(t) || /\battendance\s*[-–:|]/i.test(t) || /\battendance$/i.test(t)) {
+    return true;
+  }
+  if (/\bregular\s+class\s+session\b/i.test(t)) {
+    return true;
+  }
+  if (description && /\bregular\s+class\s+session\b/i.test(description) && /attendance/i.test(t)) {
+    return true;
+  }
+  return false;
+}
+
 export function mergeMoodleDeadlines(
   existing: UniDeadline[],
   moodleEvents: MoodleCalendarEvent[]
 ): { deadlines: UniDeadline[]; added: number; updated: number } {
-  const result = existing.slice();
+  const result = existing.filter(
+    (d) => !(d.id.startsWith('moodle-') && isMoodleAttendanceNoise(d.title, d.notes))
+  );
   const indexById = new Map<string, number>();
   for (let i = 0; i < result.length; i += 1) {
     indexById.set(result[i].id, i);
@@ -358,7 +375,7 @@ export function mergeMoodleDeadlines(
     seenIds.add(stableId);
 
     const cleanTitle = cleanMoodleEventTitle(ev.title);
-    if (!cleanTitle) continue;
+    if (!cleanTitle || isMoodleAttendanceNoise(cleanTitle, ev.description)) continue;
 
     const matchedMod =
       (ev.moduleId ? UKH_CS_AI_CURRICULUM.find((m) => m.id === ev.moduleId) : null) ??

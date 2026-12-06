@@ -41,6 +41,7 @@ import {
 } from '../../services/moodleAiOverview';
 import {
   decodeHtmlEntities,
+  isMoodleAttendanceNoise,
   mergeMoodleApiData,
   mergeMoodleDeadlines,
   syncMoodleApiFromWorker,
@@ -547,8 +548,18 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     }
   };
 
-  /* Timetable state — exact single day, always defaulting to today */
-  const [selectedDay, setSelectedDay] = useState<TimetableWeekday>(() => getTodayWeekday());
+  /* Timetable state — exact single day, skipping off-days to the next scheduled class day */
+  const [selectedDay, setSelectedDay] = useState<TimetableWeekday>(() => {
+    const today = getTodayWeekday();
+    const startIdx = ALL_WEEKDAYS.indexOf(today);
+    for (let offset = 0; offset < ALL_WEEKDAYS.length; offset += 1) {
+      const candidate = ALL_WEEKDAYS[(startIdx + offset) % ALL_WEEKDAYS.length];
+      if (university.timetable.some((s) => s.day === candidate)) {
+        return candidate;
+      }
+    }
+    return CORE_DAYS[0];
+  });
   const [manageTimetable, setManageTimetable] = useState(false);
   const [showAddClass, setShowAddClass] = useState(false);
   const [classDayDraft, setClassDayDraft] = useState<UniDay>('Mon');
@@ -667,16 +678,15 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
 
   const visibleDays = useMemo<TimetableWeekday[]>(() => {
     const daySet = new Set<TimetableWeekday>(CORE_DAYS);
-    daySet.add(todayWeekday);
     for (const slot of university.timetable) {
       daySet.add(slot.day);
     }
     return ALL_WEEKDAYS.filter((d) => daySet.has(d));
-  }, [university.timetable, todayWeekday]);
+  }, [university.timetable]);
 
   const activeDay: TimetableWeekday = visibleDays.includes(selectedDay)
     ? selectedDay
-    : todayWeekday;
+    : (visibleDays[0] ?? CORE_DAYS[0]);
 
   const activeDaySlots = useMemo<UniTimetableSlot[]>(() => {
     return university.timetable
@@ -749,11 +759,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
      ============================================================================ */
 
   const sortedDeadlines = useMemo(() => {
-    return university.deadlines.slice().sort((a, b) => {
-      if (a.completed !== b.completed) return a.completed ? 1 : -1;
-      if (a.date !== b.date) return a.date.localeCompare(b.date);
-      return (a.time ?? '99:99').localeCompare(b.time ?? '99:99');
-    });
+    return university.deadlines
+      .filter((d) => !(d.id.startsWith('moodle-') && isMoodleAttendanceNoise(d.title, d.notes)))
+      .slice()
+      .sort((a, b) => {
+        if (a.completed !== b.completed) return a.completed ? 1 : -1;
+        if (a.date !== b.date) return a.date.localeCompare(b.date);
+        return (a.time ?? '99:99').localeCompare(b.time ?? '99:99');
+      });
   }, [university.deadlines]);
 
   const activeDeadlines = useMemo(

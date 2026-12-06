@@ -702,7 +702,12 @@ export function parseMoodleIcs(icsText) {
         const start = parseIcalDateTime(current.DTSTART);
         const end = parseIcalDateTime(current.DTEND);
         const title = unescapeIcalText(current.SUMMARY || '').trim();
-        if (start && title) {
+        const isAttendanceNoise =
+          /^attendance\b/i.test(title) ||
+          /\battendance\s*[-–:|]/i.test(title) ||
+          /\battendance$/i.test(title) ||
+          /\bregular\s+class\s+session\b/i.test(title);
+        if (start && title && !isAttendanceNoise) {
           const description = unescapeIcalText(current.DESCRIPTION || '').trim();
           const courseHint = unescapeIcalText(current.CATEGORIES || '').trim();
           const uid = (current.UID || '').trim() || `evt-${start.date}-${index}`;
