@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -23,6 +23,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { triggerHaptic } from '../../services/haptics';
 import {
   ARABIC_TAFSIR_BOOKS,
   JUZ_LIST,
@@ -125,22 +126,279 @@ const SurahCartouche: React.FC<{ surahNameAr: string }> = ({ surahNameAr }) => (
   </div>
 );
 
+function buildPageLines(pageData: MushafPageData): MushafRenderedLine[] {
+  const lines: MushafRenderedLine[] = [];
+  const byLineNum = new Map<number, MushafRenderedLine>();
+
+  pageData.ayahs.forEach((ayah, ayahIdx) => {
+    const prevAyah = ayahIdx > 0 ? pageData.ayahs[ayahIdx - 1] : null;
+    const isNewSurah =
+      ayah.numberInSurah === 1 && (!prevAyah || prevAyah.surahNumber !== ayah.surahNumber);
+    let pendingHeader: MushafRenderedLine['surahHeader'] = isNewSurah
+      ? {
+          surahNumber: ayah.surahNumber,
+          surahNameAr: ayah.surahNameAr,
+          showBismillah: ayah.surahNumber !== 1 && ayah.surahNumber !== 9,
+        }
+      : undefined;
+
+    let wordInAyahCounter = 0;
+    for (const word of ayah.words) {
+      const lineNum = word.lineNumber || 1;
+      let line = byLineNum.get(lineNum);
+      if (!line) {
+        line = { lineNumber: lineNum, tokens: [] };
+        byLineNum.set(lineNum, line);
+        lines.push(line);
+      }
+      if (pendingHeader && !line.surahHeader) {
+        line.surahHeader = pendingHeader;
+        pendingHeader = undefined;
+      }
+      const wordInAyahIdx = word.isEnd ? -1 : wordInAyahCounter++;
+      line.tokens.push({ word, ayah, ayahIdx, wordInAyahIdx });
+    }
+  });
+
+  return lines;
+}
+
+interface MushafPageBlockProps {
+  pageNum: number;
+  pageData?: MushafPageData;
+  pageError?: string;
+  fontInfo?: { mode: 'tajweed' | 'plain'; family: string };
+  fontFailed?: boolean;
+  fontScale: 'sm' | 'md' | 'lg';
+  hideMode: boolean;
+  pageHideState: 'none' | 'active' | 'revealed' | 'hidden';
+  recording: boolean;
+  isRecitePage: boolean;
+  recCursor: { ayahIdx: number; wordIdx: number };
+  playingVerseKey: string | null;
+  onRetryPage: (p: number) => void;
+  onRevealAyah: (pageNum: number, ayahIdx: number, ayah: MushafAyah) => void;
+  onSelectAyah: (ayah: MushafAyah) => void;
+  registerPageNode: (pageNum: number, el: HTMLElement | null) => void;
+}
+
+const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
+  ({
+    pageNum,
+    pageData,
+    pageError,
+    fontInfo,
+    fontFailed,
+    fontScale,
+    hideMode,
+    pageHideState,
+    recording,
+    isRecitePage,
+    recCursor,
+    playingVerseKey,
+    onRetryPage,
+    onRevealAyah,
+    onSelectAyah,
+    registerPageNode,
+  }) => {
+    const pageLines = useMemo(() => (pageData ? buildPageLines(pageData) : []), [pageData]);
+    const activeQpcFamily = fontInfo?.family ?? null;
+    const pageFontReady = Boolean(activeQpcFamily) || Boolean(fontFailed);
+
+    return (
+      <section
+        className="tr-mushaf-page-section"
+        data-mushaf-page={pageNum}
+        ref={(el) => registerPageNode(pageNum, el)}
+      >
+        {pageError && !pageData ? (
+          <div className="tr-loading-box">
+            <span style={{ color: '#ff6b70' }}>{pageError}</span>
+            <button
+              type="button"
+              className="masjid-primary-btn"
+              style={{ minHeight: 44 }}
+              onClick={() => onRetryPage(pageNum)}
+            >
+              Retry Page {pageNum}
+            </button>
+          </div>
+        ) : !pageData || !pageFontReady ? (
+          <div className="tr-page-loading-slot" dir="rtl">
+            <span>جاري تحميل صفحة {toArabicDigits(pageNum)}…</span>
+          </div>
+        ) : (
+          <div
+            className={`tr-mushaf-page size-${fontScale} ${pageData.page <= 2 ? 'centered-page' : ''} ${hideMode ? 'hide-mode' : ''}`}
+            dir="rtl"
+          >
+            <div className="tr-mushaf-lines">
+              {pageLines.map((line, lineIdx) => {
+                const nextLine = pageLines[lineIdx + 1];
+                const isShortSurahEnd =
+                  pageData.page > 2 &&
+                  line.tokens.length <= 4 &&
+                  (!nextLine || Boolean(nextLine.surahHeader));
+                const isActiveReciteLine =
+                  recording && isRecitePage && line.tokens.some((t) => t.ayahIdx === recCursor.ayahIdx);
+                const isCurrentWordLine =
+                  recording &&
+                  isRecitePage &&
+                  line.tokens.some(
+                    (t) =>
+                      t.ayahIdx === recCursor.ayahIdx &&
+                      !t.word.isEnd &&
+                      t.wordInAyahIdx === recCursor.wordIdx
+                  );
+                const firstHiddenToken =
+                  pageHideState === 'active'
+                    ? line.tokens.find(
+                        (t) =>
+                          !t.word.isEnd &&
+                          (t.ayahIdx > recCursor.ayahIdx ||
+                            (t.ayahIdx === recCursor.ayahIdx && t.wordInAyahIdx >= recCursor.wordIdx))
+                      )
+                    : pageHideState === 'hidden'
+                      ? line.tokens.find((t) => !t.word.isEnd)
+                      : undefined;
+
+                return (
+                  <React.Fragment key={`${pageData.page}-L${line.lineNumber}`}>
+                    {line.surahHeader && (
+                      <>
+                        <SurahCartouche surahNameAr={line.surahHeader.surahNameAr} />
+                        {line.surahHeader.showBismillah && (
+                          <div className="tr-bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</div>
+                        )}
+                      </>
+                    )}
+                    <div
+                      data-active-recite-line={
+                        isCurrentWordLine || (isActiveReciteLine && recCursor.wordIdx === 0) ? '1' : undefined
+                      }
+                      className={`tr-mushaf-line ${pageData.page <= 2 || isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
+                      style={
+                        activeQpcFamily
+                          ? ({
+                              fontFamily: `'${activeQpcFamily}', 'KFGQPC Uthmanic HAFS', serif`,
+                              fontPalette:
+                                fontInfo?.mode === 'tajweed' ? getQpcDarkPalette(pageNum) : 'normal',
+                            } as React.CSSProperties)
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (hideMode && firstHiddenToken) {
+                          onRevealAyah(pageNum, firstHiddenToken.ayahIdx, firstHiddenToken.ayah);
+                        }
+                      }}
+                    >
+                      {line.tokens.map((tok) => {
+                        const isWordRevealed =
+                          pageHideState === 'none' ||
+                          pageHideState === 'revealed' ||
+                          tok.word.isEnd ||
+                          (pageHideState === 'active' &&
+                            (tok.ayahIdx < recCursor.ayahIdx ||
+                              (tok.ayahIdx === recCursor.ayahIdx && tok.wordInAyahIdx < recCursor.wordIdx)));
+                        const isPlaying = playingVerseKey === tok.ayah.verseKey;
+                        const isRecitingWord =
+                          recording &&
+                          isRecitePage &&
+                          tok.ayahIdx === recCursor.ayahIdx &&
+                          !tok.word.isEnd &&
+                          tok.wordInAyahIdx === recCursor.wordIdx;
+
+                        const glyphText = activeQpcFamily
+                          ? tok.word.codeV2
+                          : tok.word.isEnd
+                            ? `﴿${toArabicDigits(tok.ayah.numberInSurah)}﴾`
+                            : tok.word.textUthmani;
+
+                        return (
+                          <span
+                            key={`${tok.ayah.verseKey}-${tok.word.position}`}
+                            data-verse-key={tok.ayah.verseKey}
+                            role="button"
+                            tabIndex={0}
+                            className={`tr-qpc-word ${tok.word.isEnd ? 'rosette' : ''} ${!isWordRevealed ? 'hidden-word' : ''} ${isPlaying ? 'playing' : ''} ${isRecitingWord ? 'reciting' : ''}`}
+                            aria-label={
+                              tok.word.isEnd
+                                ? `End of verse ${tok.ayah.numberInSurah}`
+                                : isWordRevealed
+                                  ? tok.word.textUthmani
+                                  : `Hidden word in verse ${tok.ayah.numberInSurah}`
+                            }
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (
+                                hideMode &&
+                                (!isWordRevealed || (pageHideState === 'active' && tok.ayahIdx >= recCursor.ayahIdx))
+                              ) {
+                                onRevealAyah(pageNum, tok.ayahIdx, tok.ayah);
+                              } else {
+                                onSelectAyah(tok.ayah);
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (
+                                  hideMode &&
+                                  (!isWordRevealed || (pageHideState === 'active' && tok.ayahIdx >= recCursor.ayahIdx))
+                                ) {
+                                  onRevealAyah(pageNum, tok.ayahIdx, tok.ayah);
+                                } else {
+                                  onSelectAyah(tok.ayah);
+                                }
+                              }
+                            }}
+                          >
+                            {glyphText}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+            </div>
+
+            {/* Subtle, minimal Mushaf page divider (no prev/next arrows) */}
+            <div
+              className="tr-page-divider"
+              dir="rtl"
+              aria-label={`صفحة ${toArabicDigits(pageData.page)}، الجزء ${toArabicDigits(pageData.juz)}`}
+            >
+              <span className="tr-page-divider-line" aria-hidden="true" />
+              <span className="tr-page-divider-label">
+                صفحة {toArabicDigits(pageData.page)} · الجزء {toArabicDigits(pageData.juz)}
+              </span>
+              <span className="tr-page-divider-line" aria-hidden="true" />
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
+);
+
 export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   todayKey,
   progress,
   onUpdateProgress,
   onBack,
 }) => {
-  const [pageNum, setPageNum] = useState(progress.lastPage || 1);
-  const [pageData, setPageData] = useState<MushafPageData | null>(null);
-  const [pageStatus, setPageStatus] = useState<'loading' | 'ready' | 'error'>('loading');
-  const [pageError, setPageError] = useState<string | null>(null);
-  const [loadedQpcFont, setLoadedQpcFont] = useState<{
-    page: number;
-    mode: 'tajweed' | 'plain';
-    family: string;
-  } | null>(null);
-  const [qpcFontFailed, setQpcFontFailed] = useState(false);
+  const initialPage = Math.max(1, Math.min(604, progress.lastPage || 1));
+  const [pageStart, setPageStart] = useState(initialPage);
+  const [pageEnd, setPageEnd] = useState(Math.min(604, initialPage + 2));
+  const [activePage, setActivePage] = useState(initialPage);
+  const [pagesData, setPagesData] = useState<Record<number, MushafPageData>>({});
+  const [pageErrors, setPageErrors] = useState<Record<number, string>>({});
+  const [pageFonts, setPageFonts] = useState<
+    Record<number, { mode: 'tajweed' | 'plain'; family: string }>
+  >({});
+  const [pageFontFailed, setPageFontFailed] = useState<Record<number, boolean>>({});
 
   // Reader preferences (persisted in component state)
   const [tajweedEnabled, setTajweedEnabled] = useState(true);
@@ -172,7 +430,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
   // Hide-Verses Memorization & Live Arabic Mic Recitation (IMG_3271)
   const [hideMode, setHideMode] = useState(false);
-  // Recitation cursor: ayahIdx (0..ayahs.length) and wordIdx within that ayah
+  // Recitation cursor: ayahIdx (0..ayahs.length) and wordIdx within activePage
   const [recCursor, setRecCursor] = useState<{ ayahIdx: number; wordIdx: number }>({ ayahIdx: 0, wordIdx: 0 });
   const [recording, setRecording] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
@@ -184,12 +442,27 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
   const recordingRef = useRef(false);
   const recRef = useRef<SpeechRecInstance | null>(null);
-  const pageNumRef = useRef(pageNum);
+  const activePageRef = useRef(activePage);
+  const pageStartRef = useRef(pageStart);
+  const pageEndRef = useRef(pageEnd);
+  const pagesDataRef = useRef<Record<number, MushafPageData>>({});
+  const pageFontsRef = useRef<Record<number, { mode: 'tajweed' | 'plain'; family: string }>>({});
   const pageDataRef = useRef<MushafPageData | null>(null);
   const cursorRef = useRef<{ ayahIdx: number; wordIdx: number }>({ ayahIdx: 0, wordIdx: 0 });
   const flatWordsRef = useRef<PageWordItem[]>([]);
   const flatCoordsRef = useRef<Array<{ ayahIdx: number; wordIdx: number; verseKey: string }>>([]);
   const mushafScrollRef = useRef<HTMLDivElement | null>(null);
+  const bottomSentinelRef = useRef<HTMLDivElement | null>(null);
+  const pageNodesRef = useRef<Map<number, HTMLElement>>(new Map());
+  const visibilityMapRef = useRef<Map<number, number>>(new Map());
+  const fetchingPagesRef = useRef<Set<number>>(new Set());
+  const fetchingFontsRef = useRef<Set<string>>(new Set());
+  const prependAnchorRef = useRef<{ page: number; prevTop: number; targetPrevPage: number } | null>(null);
+  const lastScrollTopRef = useRef(0);
+  const lastAutoPrependAtRef = useRef(0);
+  const suppressObserverUntilRef = useRef(0);
+  const lastPersistedPageRef = useRef<number | null>(null);
+  const pendingScrollTargetRef = useRef<{ page: number; verseKey?: string; smooth?: boolean } | null>(null);
   const lastScrolledKeyRef = useRef<string>('');
   const lastMatchedWordCountRef = useRef(0);
   const heardTextRef = useRef('');
@@ -204,17 +477,49 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const lastGlobalQueryRef = useRef('');
   const globalSearchInFlightRef = useRef(false);
 
-  useEffect(() => {
-    pageNumRef.current = pageNum;
-  }, [pageNum]);
+  const pageData = pagesData[activePage] ?? null;
+
+  const renderedPages = useMemo(() => {
+    const arr: number[] = [];
+    for (let p = pageStart; p <= pageEnd; p += 1) {
+      arr.push(p);
+    }
+    return arr;
+  }, [pageStart, pageEnd]);
 
   useEffect(() => {
-    pageDataRef.current = pageData;
-  }, [pageData]);
+    activePageRef.current = activePage;
+  }, [activePage]);
+
+  useEffect(() => {
+    pageStartRef.current = pageStart;
+  }, [pageStart]);
+
+  useEffect(() => {
+    pageEndRef.current = pageEnd;
+  }, [pageEnd]);
+
+  useEffect(() => {
+    pagesDataRef.current = pagesData;
+    pageDataRef.current = pagesData[activePage] ?? null;
+  }, [pagesData, activePage]);
+
+  useEffect(() => {
+    pageFontsRef.current = pageFonts;
+  }, [pageFonts]);
 
   useEffect(() => {
     cursorRef.current = recCursor;
   }, [recCursor]);
+
+  const registerPageNode = useCallback((p: number, el: HTMLElement | null) => {
+    if (el) {
+      pageNodesRef.current.set(p, el);
+    } else {
+      pageNodesRef.current.delete(p);
+      visibilityMapRef.current.delete(p);
+    }
+  }, []);
 
   const flatPageWords = useMemo<PageWordItem[]>(() => {
     if (!pageData) return [];
@@ -253,135 +558,321 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     flatCoordsRef.current = flatPageCoords;
   }, [flatPageWords, flatPageCoords]);
 
-  // Fetch verified Quran.com v4 Medina Mushaf page
-  useEffect(() => {
-    let cancelled = false;
-    fetchMushafPage(pageNum)
+  const fetchSinglePage = useCallback((p: number) => {
+    if (pagesDataRef.current[p] || fetchingPagesRef.current.has(p)) return;
+    fetchingPagesRef.current.add(p);
+    fetchMushafPage(p)
       .then((data) => {
-        if (cancelled) return;
-        setPageData(data);
-        setPageStatus('ready');
-        setPageError(null);
-        const pendingKey = pendingJumpVerseKeyRef.current;
-        const pendingSpoken = pendingJumpSpokenRef.current;
-        if (pendingKey) {
-          pendingJumpVerseKeyRef.current = null;
-          pendingJumpSpokenRef.current = '';
-          const targetIdx = data.ayahs.findIndex((a) => a.verseKey === pendingKey);
-          if (targetIdx >= 0) {
-            let nextCur = { ayahIdx: targetIdx, wordIdx: 0 };
-            if (pendingSpoken) {
-              const matched = matchSpokenWordsProgress(pendingSpoken, [data.ayahs[targetIdx]], 0, 0);
-              if (matched.ayahIdx > 0 && targetIdx + 1 < data.ayahs.length) {
-                nextCur = { ayahIdx: targetIdx + 1, wordIdx: 0 };
-              } else if (matched.ayahIdx === 0 && matched.wordIdx > 0) {
-                nextCur = { ayahIdx: targetIdx, wordIdx: matched.wordIdx };
-              }
-            }
-            setRecCursor(nextCur);
-          } else {
-            setRecCursor({ ayahIdx: 0, wordIdx: 0 });
-          }
-        } else {
-          setRecCursor({ ayahIdx: 0, wordIdx: 0 });
-        }
-        const first = data.ayahs[0];
-        if (first) {
-          onUpdateProgress((prev) => {
-            const hasToday = prev.readingDays.includes(todayKey);
-            return {
-              ...prev,
-              lastPage: data.page,
-              lastSurah: first.surahNumber,
-              lastAyah: first.numberInSurah,
-              readingDays: hasToday ? prev.readingDays : [...prev.readingDays, todayKey],
-            };
-          });
-        }
+        fetchingPagesRef.current.delete(p);
+        setPagesData((prev) => (prev[p] ? prev : { ...prev, [p]: data }));
+        setPageErrors((prev) => {
+          if (!prev[p]) return prev;
+          const next = { ...prev };
+          delete next[p];
+          return next;
+        });
       })
       .catch((err) => {
-        if (cancelled) return;
-        setPageStatus('error');
-        setPageError(err instanceof Error ? err.message : 'Could not load Quran page from Quran.com.');
+        fetchingPagesRef.current.delete(p);
+        setPageErrors((prev) => ({
+          ...prev,
+          [p]: err instanceof Error ? err.message : `Could not load Quran page ${p} from Quran.com.`,
+        }));
       });
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageNum]);
+  }, []);
 
-  // Load official King Fahd Complex QPC v4 COLRv1 (Color Tajweed) or QPC v2 (Monochrome) WOFF2 font for current page
+  // Fetch all pages in the active continuous window [pageStart..pageEnd]
+  useEffect(() => {
+    for (let p = pageStart; p <= pageEnd; p += 1) {
+      fetchSinglePage(p);
+    }
+  }, [pageStart, pageEnd, fetchSinglePage]);
+
+  // Load official King Fahd Complex QPC v4 COLRv1 (Color Tajweed) or QPC v2 (Monochrome) WOFF2 fonts for all pages in window
   useEffect(() => {
     let cancelled = false;
     const mode: 'tajweed' | 'plain' = tajweedEnabled ? 'tajweed' : 'plain';
-    loadQpcPageFont(pageNum, mode)
-      .then((family) => {
-        if (cancelled) return;
-        setLoadedQpcFont({ page: pageNum, mode, family });
-        setQpcFontFailed(false);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        setQpcFontFailed(true);
-      });
+    for (let p = pageStart; p <= pageEnd; p += 1) {
+      const existing = pageFontsRef.current[p];
+      const key = `${p}:${mode}`;
+      if (existing?.mode === mode || fetchingFontsRef.current.has(key)) continue;
+      fetchingFontsRef.current.add(key);
+      loadQpcPageFont(p, mode)
+        .then((family) => {
+          fetchingFontsRef.current.delete(key);
+          if (cancelled) return;
+          setPageFonts((prev) => ({ ...prev, [p]: { mode, family } }));
+          setPageFontFailed((prev) => {
+            if (!prev[p]) return prev;
+            const next = { ...prev };
+            delete next[p];
+            return next;
+          });
+        })
+        .catch(() => {
+          fetchingFontsRef.current.delete(key);
+          if (cancelled) return;
+          setPageFontFailed((prev) => ({ ...prev, [p]: true }));
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [pageNum, tajweedEnabled]);
+  }, [pageStart, pageEnd, tajweedEnabled]);
 
-  const activeQpcFamily = loadedQpcFont?.page === pageNum ? loadedQpcFont.family : null;
-  const pageFontReady = Boolean(activeQpcFamily) || qpcFontFailed;
+  const retryPage = useCallback(
+    (p: number) => {
+      triggerHaptic('light');
+      setPageErrors((prev) => {
+        const next = { ...prev };
+        delete next[p];
+        return next;
+      });
+      fetchingPagesRef.current.delete(p);
+      fetchSinglePage(p);
+      const mode: 'tajweed' | 'plain' = tajweedEnabled ? 'tajweed' : 'plain';
+      const key = `${p}:${mode}`;
+      fetchingFontsRef.current.delete(key);
+      void loadQpcPageFont(p, mode)
+        .then((family) => {
+          setPageFonts((prev) => ({ ...prev, [p]: { mode, family } }));
+        })
+        .catch(() => {
+          setPageFontFailed((prev) => ({ ...prev, [p]: true }));
+        });
+    },
+    [fetchSinglePage, tajweedEnabled]
+  );
 
-  // Smoothly scroll the matched line into center view when jumping to a new ayah
+  // Apply pending voice-jump cursor when target activePage finishes loading
   useEffect(() => {
-    if (!recording || pageStatus !== 'ready' || !pageFontReady) return;
-    const scrollKey = `${pageNum}:${recCursor.ayahIdx}`;
+    const data = pagesData[activePage];
+    if (!data) return;
+    const pendingKey = pendingJumpVerseKeyRef.current;
+    const pendingSpoken = pendingJumpSpokenRef.current;
+    if (!pendingKey) return;
+    const targetIdx = data.ayahs.findIndex((a) => a.verseKey === pendingKey);
+    if (targetIdx >= 0) {
+      pendingJumpVerseKeyRef.current = null;
+      pendingJumpSpokenRef.current = '';
+      let nextCur = { ayahIdx: targetIdx, wordIdx: 0 };
+      if (pendingSpoken) {
+        const matched = matchSpokenWordsProgress(pendingSpoken, [data.ayahs[targetIdx]], 0, 0);
+        if (matched.ayahIdx > 0 && targetIdx + 1 < data.ayahs.length) {
+          nextCur = { ayahIdx: targetIdx + 1, wordIdx: 0 };
+        } else if (matched.ayahIdx === 0 && matched.wordIdx > 0) {
+          nextCur = { ayahIdx: targetIdx, wordIdx: matched.wordIdx };
+        }
+      }
+      setRecCursor(nextCur);
+    }
+  }, [pagesData, activePage]);
+
+  // Persist reading progress whenever the visible activePage changes & its data is ready
+  useEffect(() => {
+    const data = pagesData[activePage];
+    if (!data || lastPersistedPageRef.current === activePage) return;
+    const first = data.ayahs[0];
+    if (!first) return;
+    lastPersistedPageRef.current = activePage;
+    onUpdateProgress((prev) => {
+      const hasToday = prev.readingDays.includes(todayKey);
+      if (
+        prev.lastPage === data.page &&
+        prev.lastSurah === first.surahNumber &&
+        prev.lastAyah === first.numberInSurah &&
+        hasToday
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        lastPage: data.page,
+        lastSurah: first.surahNumber,
+        lastAyah: first.numberInSurah,
+        readingDays: hasToday ? prev.readingDays : [...prev.readingDays, todayKey],
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePage, pagesData, todayKey]);
+
+  // Preserve exact scroll position when prepending earlier pages at the top
+  useLayoutEffect(() => {
+    const anchor = prependAnchorRef.current;
+    const scrollEl = mushafScrollRef.current;
+    if (!anchor || !scrollEl) return;
+    const anchorEl = pageNodesRef.current.get(anchor.page);
+    if (anchorEl) {
+      const newTop = anchorEl.getBoundingClientRect().top;
+      const delta = newTop - anchor.prevTop;
+      if (Math.abs(delta) > 0.5) {
+        scrollEl.scrollTop += delta;
+      }
+      anchor.prevTop = anchorEl.getBoundingClientRect().top;
+    }
+    const prevLoaded =
+      Boolean(pagesData[anchor.targetPrevPage]) &&
+      (Boolean(pageFonts[anchor.targetPrevPage]) || Boolean(pageFontFailed[anchor.targetPrevPage]));
+    if (prevLoaded) {
+      prependAnchorRef.current = null;
+    }
+  }, [pageStart, pagesData, pageFonts, pageFontFailed]);
+
+  const loadPreviousPage = useCallback((withHaptic = false) => {
+    const curStart = pageStartRef.current;
+    if (curStart <= 1) return;
+    if (withHaptic) triggerHaptic('light');
+    const anchorEl = pageNodesRef.current.get(curStart);
+    if (anchorEl) {
+      prependAnchorRef.current = {
+        page: curStart,
+        prevTop: anchorEl.getBoundingClientRect().top,
+        targetPrevPage: curStart - 1,
+      };
+    }
+    lastAutoPrependAtRef.current = Date.now();
+    setPageStart((prev) => Math.max(1, prev - 1));
+  }, []);
+
+  // Auto-prepend previous page when the user scrolls upward to the top edge
+  const handleStreamScroll = useCallback(() => {
+    const el = mushafScrollRef.current;
+    if (!el) return;
+    const st = el.scrollTop;
+    const scrollingUp = st < lastScrollTopRef.current;
+    lastScrollTopRef.current = st;
+
+    if (
+      scrollingUp &&
+      st <= 80 &&
+      pageStartRef.current > 1 &&
+      !prependAnchorRef.current &&
+      Boolean(pagesDataRef.current[pageStartRef.current]) &&
+      Date.now() - lastAutoPrependAtRef.current > 500
+    ) {
+      loadPreviousPage(false);
+    }
+  }, [loadPreviousPage]);
+
+  // Bottom sentinel IntersectionObserver (600px prefetch margin) for seamless infinite scroll to page 604
+  useEffect(() => {
+    const root = mushafScrollRef.current;
+    const sentinel = bottomSentinelRef.current;
+    if (!root || !sentinel || pageEnd >= 604) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        const curEnd = pageEndRef.current;
+        if (curEnd >= 604) return;
+        if (!pagesDataRef.current[curEnd]) return;
+        setPageEnd((prev) => Math.min(604, prev + 2));
+      },
+      { root, rootMargin: '600px 0px 600px 0px', threshold: 0 }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [pageEnd, showDashboard]);
+
+  // If the current tail page just finished loading while still near the bottom sentinel, prefetch the next page
+  useEffect(() => {
+    const root = mushafScrollRef.current;
+    const sentinel = bottomSentinelRef.current;
+    if (!root || !sentinel || pageEnd >= 604 || !pagesData[pageEnd]) return;
+    const rootRect = root.getBoundingClientRect();
+    const sentRect = sentinel.getBoundingClientRect();
+    if (sentRect.top - rootRect.bottom <= 600) {
+      setPageEnd((prev) => Math.min(604, prev + 1));
+    }
+  }, [pagesData, pageEnd]);
+
+  // Viewport IntersectionObserver across all rendered [data-mushaf-page] containers to live-track activePage
+  useEffect(() => {
+    const root = mushafScrollRef.current;
+    if (!root || showDashboard) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const raw = (entry.target as HTMLElement).dataset.mushafPage;
+          const p = Number(raw);
+          if (!Number.isFinite(p)) continue;
+          if (entry.isIntersecting) {
+            visibilityMapRef.current.set(p, entry.intersectionRatio);
+          } else {
+            visibilityMapRef.current.delete(p);
+          }
+        }
+        if (Date.now() < suppressObserverUntilRef.current) return;
+        let bestPage = activePageRef.current;
+        let bestRatio = -1;
+        visibilityMapRef.current.forEach((ratio, p) => {
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestPage = p;
+          }
+        });
+        if (bestRatio > 0 && bestPage !== activePageRef.current) {
+          setActivePage(bestPage);
+        }
+      },
+      {
+        root,
+        rootMargin: '-12% 0px -48% 0px',
+        threshold: [0, 0.1, 0.25, 0.5, 0.75, 1],
+      }
+    );
+
+    pageNodesRef.current.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [pageStart, pageEnd, showDashboard]);
+
+  // Fulfill programmatic scroll-to-page or scroll-to-ayah target once page data & font are ready
+  useEffect(() => {
+    const target = pendingScrollTargetRef.current;
+    if (!target) return;
+    const scrollEl = mushafScrollRef.current;
+    if (!scrollEl) return;
+
+    const ready =
+      Boolean(pagesData[target.page]) &&
+      (Boolean(pageFonts[target.page]) || Boolean(pageFontFailed[target.page]));
+
+    if (target.verseKey) {
+      if (!ready) return;
+      const verseEl = scrollEl.querySelector<HTMLElement>(`[data-verse-key="${target.verseKey}"]`);
+      if (verseEl) {
+        pendingScrollTargetRef.current = null;
+        verseEl.scrollIntoView({ block: 'center', behavior: target.smooth === false ? 'auto' : 'smooth' });
+      }
+      return;
+    }
+
+    const pageEl = pageNodesRef.current.get(target.page);
+    if (pageEl) {
+      pendingScrollTargetRef.current = null;
+      if (target.page === pageStartRef.current) {
+        scrollEl.scrollTo({ top: 0, behavior: target.smooth ? 'smooth' : 'auto' });
+      } else {
+        pageEl.scrollIntoView({ block: 'start', behavior: target.smooth === false ? 'auto' : 'smooth' });
+      }
+    }
+  }, [pagesData, pageFonts, pageFontFailed, pageStart, pageEnd, activePage]);
+
+  const activePageFont = pageFonts[activePage];
+  const activePageFontReady = Boolean(activePageFont) || Boolean(pageFontFailed[activePage]);
+
+  // Smoothly scroll the matched line into center view when reciting
+  useEffect(() => {
+    if (!recording || !pageData || !activePageFontReady) return;
+    const scrollKey = `${activePage}:${recCursor.ayahIdx}`;
     if (lastScrolledKeyRef.current === scrollKey) return;
     const el = mushafScrollRef.current?.querySelector<HTMLElement>('[data-active-recite-line="1"]');
     if (el) {
       lastScrolledKeyRef.current = scrollKey;
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     }
-  }, [pageNum, recCursor.ayahIdx, recording, pageStatus, pageFontReady]);
-
-  // Group all words on this page into exact 15-line King Fahd Medina Mushaf rows
-  const pageLines = useMemo<MushafRenderedLine[]>(() => {
-    if (!pageData) return [];
-    const lines: MushafRenderedLine[] = [];
-    const byLineNum = new Map<number, MushafRenderedLine>();
-
-    pageData.ayahs.forEach((ayah, ayahIdx) => {
-      const prevAyah = ayahIdx > 0 ? pageData.ayahs[ayahIdx - 1] : null;
-      const isNewSurah =
-        ayah.numberInSurah === 1 && (!prevAyah || prevAyah.surahNumber !== ayah.surahNumber);
-      let pendingHeader: MushafRenderedLine['surahHeader'] = isNewSurah
-        ? {
-            surahNumber: ayah.surahNumber,
-            surahNameAr: ayah.surahNameAr,
-            showBismillah: ayah.surahNumber !== 1 && ayah.surahNumber !== 9,
-          }
-        : undefined;
-
-      let wordInAyahCounter = 0;
-      for (const word of ayah.words) {
-        const lineNum = word.lineNumber || 1;
-        let line = byLineNum.get(lineNum);
-        if (!line) {
-          line = { lineNumber: lineNum, tokens: [] };
-          byLineNum.set(lineNum, line);
-          lines.push(line);
-        }
-        if (pendingHeader && !line.surahHeader) {
-          line.surahHeader = pendingHeader;
-          pendingHeader = undefined;
-        }
-        const wordInAyahIdx = word.isEnd ? -1 : wordInAyahCounter++;
-        line.tokens.push({ word, ayah, ayahIdx, wordInAyahIdx });
-      }
-    });
-
-    return lines;
-  }, [pageData]);
+  }, [activePage, recCursor.ayahIdx, recording, pageData, activePageFontReady]);
 
   // Live recitation timer
   useEffect(() => {
@@ -471,29 +962,45 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     };
   }, []);
 
-  const recordRecitedAyah = (ayah: MushafAyah) => {
-    const letters = countArabicLetters(ayah.plainArabic);
-    onUpdateProgress((prev) => {
-      const cur = prev.dailyStats[todayKey] ?? { seconds: 0, verses: 0, letters: 0 };
-      const hasToday = prev.readingDays.includes(todayKey);
-      return {
-        ...prev,
-        readingDays: hasToday ? prev.readingDays : [...prev.readingDays, todayKey],
-        dailyStats: {
-          ...prev.dailyStats,
-          [todayKey]: {
-            seconds: cur.seconds,
-            verses: cur.verses + 1,
-            letters: cur.letters + letters,
+  const recordRecitedAyah = useCallback(
+    (ayah: MushafAyah) => {
+      const letters = countArabicLetters(ayah.plainArabic);
+      onUpdateProgress((prev) => {
+        const cur = prev.dailyStats[todayKey] ?? { seconds: 0, verses: 0, letters: 0 };
+        const hasToday = prev.readingDays.includes(todayKey);
+        return {
+          ...prev,
+          readingDays: hasToday ? prev.readingDays : [...prev.readingDays, todayKey],
+          dailyStats: {
+            ...prev.dailyStats,
+            [todayKey]: {
+              seconds: cur.seconds,
+              verses: cur.verses + 1,
+              letters: cur.letters + letters,
+            },
           },
-        },
-      };
-    });
-  };
+        };
+      });
+    },
+    [onUpdateProgress, todayKey]
+  );
+
+  const handleRevealAyah = useCallback(
+    (targetPage: number, ayahIdx: number, ayah: MushafAyah) => {
+      triggerHaptic('light');
+      if (targetPage !== activePageRef.current) {
+        setActivePage(targetPage);
+      }
+      setRecCursor({ ayahIdx: ayahIdx + 1, wordIdx: 0 });
+      recordRecitedAyah(ayah);
+    },
+    [recordRecitedAyah]
+  );
 
   const revealNextAyah = () => {
     const ayahs = pageDataRef.current?.ayahs ?? [];
     if (ayahs.length === 0) return;
+    triggerHaptic('light');
     const cur = cursorRef.current;
     if (cur.ayahIdx < ayahs.length) {
       recordRecitedAyah(ayahs[cur.ayahIdx]);
@@ -502,6 +1009,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   };
 
   const stopRecitationSession = () => {
+    triggerHaptic('light');
     const elapsed = recSeconds;
     cleanupMicResources();
     if (elapsed > 0) {
@@ -529,16 +1037,22 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     pendingJumpSpokenRef.current = '';
   };
 
-  const goToPage = (nextPage: number) => {
+  const goToPage = (nextPage: number, targetVerseKey?: string) => {
     const clamped = Math.max(1, Math.min(604, nextPage));
+    triggerHaptic('light');
     stopAudioPlayback();
     setShowDrawer(false);
     setShowSearch(false);
     setSelectedAyah(null);
-    if (clamped === pageNumRef.current) return;
     lastScrolledKeyRef.current = '';
-    setPageStatus('loading');
-    setPageNum(clamped);
+    prependAnchorRef.current = null;
+    suppressObserverUntilRef.current = Date.now() + 500;
+    visibilityMapRef.current.clear();
+    setPageStart(clamped);
+    setPageEnd(Math.min(604, clamped + 2));
+    setActivePage(clamped);
+    setRecCursor({ ayahIdx: 0, wordIdx: 0 });
+    pendingScrollTargetRef.current = { page: clamped, verseKey: targetVerseKey, smooth: true };
   };
 
   const spawnSpeechRecognizer = () => {
@@ -636,7 +1150,12 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           }
 
           if (matched.cursor >= coords.length && page.page < 604) {
-            goToPage(page.page + 1);
+            const nextP = page.page + 1;
+            suppressObserverUntilRef.current = Date.now() + 500;
+            setPageEnd((prev) => Math.max(prev, Math.min(604, nextP + 1)));
+            setActivePage(nextP);
+            setRecCursor({ ayahIdx: 0, wordIdx: 0 });
+            pendingScrollTargetRef.current = { page: nextP, smooth: true };
           }
           return;
         }
@@ -666,7 +1185,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               .then((hit) => {
                 if (!hit || !recordingRef.current) return;
                 const surahMeta = getSurahMeta(hit.surah);
-                const curPage = pageNumRef.current;
+                const curPage = activePageRef.current;
 
                 if (hit.pageNumber === curPage) {
                   const ayahs = pageDataRef.current?.ayahs ?? [];
@@ -700,7 +1219,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                   lastMatchedWordCountRef.current,
                   snapshotLen
                 );
-                goToPage(hit.pageNumber);
+                goToPage(hit.pageNumber, hit.verseKey);
               })
               .finally(() => {
                 globalSearchInFlightRef.current = false;
@@ -742,6 +1261,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   };
 
   const startRecitationSession = () => {
+    triggerHaptic('light');
     stopAudioPlayback();
     updateMicStatus('Listening in Arabic (ar-SA)…');
     updateHeardText('');
@@ -756,21 +1276,62 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
   const playAyahAudio = (ayah: MushafAyah, autoAdvancePage = false) => {
     if (playingVerseKey === ayah.verseKey) {
+      triggerHaptic('light');
       stopAudioPlayback();
       return;
     }
+    triggerHaptic('light');
     stopAudioPlayback();
     const url = getAyahAudioUrl(ayah.surahNumber, ayah.numberInSurah, reciterId);
     const audio = new Audio(url);
     audioRef.current = audio;
     setPlayingVerseKey(ayah.verseKey);
     audio.onended = () => {
-      if (autoAdvancePage && pageDataRef.current) {
-        const list = pageDataRef.current.ayahs;
-        const idx = list.findIndex((a) => a.verseKey === ayah.verseKey);
-        if (idx >= 0 && idx + 1 < list.length) {
-          playAyahAudio(list[idx + 1], true);
-          return;
+      if (autoAdvancePage) {
+        const curPageData = pagesDataRef.current[ayah.page] ?? pageDataRef.current;
+        if (curPageData) {
+          const list = curPageData.ayahs;
+          const idx = list.findIndex((a) => a.verseKey === ayah.verseKey);
+          if (idx >= 0 && idx + 1 < list.length) {
+            const nextAyah = list[idx + 1];
+            const el = mushafScrollRef.current?.querySelector<HTMLElement>(
+              `[data-verse-key="${nextAyah.verseKey}"]`
+            );
+            el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            playAyahAudio(nextAyah, true);
+            return;
+          }
+          if (curPageData.page < 604) {
+            const nextPageNum = curPageData.page + 1;
+            setPageEnd((prev) => Math.max(prev, Math.min(604, nextPageNum + 1)));
+            const cachedNext = pagesDataRef.current[nextPageNum];
+            const advanceToPage = (nextData: MushafPageData) => {
+              const firstNext = nextData.ayahs[0];
+              if (!firstNext) {
+                setPlayingVerseKey(null);
+                return;
+              }
+              pendingScrollTargetRef.current = {
+                page: nextPageNum,
+                verseKey: firstNext.verseKey,
+                smooth: true,
+              };
+              playAyahAudio(firstNext, true);
+            };
+            if (cachedNext) {
+              advanceToPage(cachedNext);
+            } else {
+              void fetchMushafPage(nextPageNum)
+                .then((nextData) => {
+                  setPagesData((prev) => (prev[nextPageNum] ? prev : { ...prev, [nextPageNum]: nextData }));
+                  advanceToPage(nextData);
+                })
+                .catch(() => {
+                  setPlayingVerseKey(null);
+                });
+            }
+            return;
+          }
         }
       }
       setPlayingVerseKey(null);
@@ -783,16 +1344,21 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     });
   };
 
-  const openTafsirForAyah = (ayah: MushafAyah, slug = activeTafsirSlug) => {
-    setSelectedAyah(ayah);
-    setActiveTafsirSlug(slug);
-    setTafsirLoading(true);
-    setTafsirText('');
-    void fetchAyahTafsir(ayah.surahNumber, ayah.numberInSurah, slug)
-      .then((txt) => setTafsirText(txt))
-      .catch(() => setTafsirText('تعذّر تحميل التفسير — تأكد من الاتصال بالإنترنت.'))
-      .finally(() => setTafsirLoading(false));
-  };
+  const openTafsirForAyah = useCallback(
+    (ayah: MushafAyah, slug?: string) => {
+      triggerHaptic('light');
+      const resolvedSlug = slug ?? activeTafsirSlug;
+      setSelectedAyah(ayah);
+      setActiveTafsirSlug(resolvedSlug);
+      setTafsirLoading(true);
+      setTafsirText('');
+      void fetchAyahTafsir(ayah.surahNumber, ayah.numberInSurah, resolvedSlug)
+        .then((txt) => setTafsirText(txt))
+        .catch(() => setTafsirText('تعذّر تحميل التفسير — تأكد من الاتصال بالإنترنت.'))
+        .finally(() => setTafsirLoading(false));
+    },
+    [activeTafsirSlug]
+  );
 
   const handleRunSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -808,15 +1374,16 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
   const handleJumpSearchHit = async (hit: QuranSearchHit) => {
     const exactPage = await fetchVersePageNumber(hit.verseKey);
-    goToPage(exactPage ?? hit.page);
+    goToPage(exactPage ?? hit.page, hit.verseKey);
   };
 
-  const isPageBookmarked = progress.bookmarks.some((b) => b.page === pageNum);
+  const isPageBookmarked = progress.bookmarks.some((b) => b.page === activePage);
 
   const togglePageBookmark = () => {
     if (!pageData) return;
     const first = pageData.ayahs[0];
     if (!first) return;
+    triggerHaptic('light');
     onUpdateProgress((prev) => {
       const exists = prev.bookmarks.some((b) => b.page === pageData.page);
       if (exists) {
@@ -1155,7 +1722,10 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           type="button"
           className="tr-icon-btn"
           aria-label="Open Surahs and Juz index"
-          onClick={() => setShowDrawer(true)}
+          onClick={() => {
+            triggerHaptic('light');
+            setShowDrawer(true);
+          }}
         >
           <Menu size={20} aria-hidden="true" />
         </button>
@@ -1164,11 +1734,14 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           <button
             type="button"
             className="tr-header-pill-main"
-            onClick={() => setShowDrawer(true)}
+            onClick={() => {
+              triggerHaptic('light');
+              setShowDrawer(true);
+            }}
           >
             <strong className="tr-header-surah">{currentSurahName}</strong>
             <span className="tr-header-meta">
-              Page {pageNum} | Juz {currentJuz} | Hizb {currentHizb}
+              Page {activePage} | Juz {currentJuz} | Hizb {currentHizb}
             </span>
           </button>
           <button
@@ -1190,7 +1763,10 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           type="button"
           className="tr-icon-btn"
           aria-label="Search Quran"
-          onClick={() => setShowSearch(true)}
+          onClick={() => {
+            triggerHaptic('light');
+            setShowSearch(true);
+          }}
         >
           <Search size={19} aria-hidden="true" />
         </button>
@@ -1199,7 +1775,10 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           type="button"
           className="tr-icon-btn"
           aria-label="Mushaf settings and Tafsir"
-          onClick={() => setShowSettings(true)}
+          onClick={() => {
+            triggerHaptic('light');
+            setShowSettings(true);
+          }}
         >
           <Settings size={19} aria-hidden="true" />
         </button>
@@ -1239,181 +1818,58 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
         </div>
       )}
 
-      {/* Authentic King Fahd Complex Medina Mushaf Scroll Area */}
-      <div className="tr-mushaf-scroll" ref={mushafScrollRef}>
-        {pageStatus === 'loading' || (pageStatus === 'ready' && !pageFontReady) ? (
-          <div className="tr-loading-box">
-            <span>Loading King Fahd Medina Mushaf (Page {pageNum})…</span>
-          </div>
-        ) : pageStatus === 'error' || !pageData ? (
-          <div className="tr-loading-box">
-            <span style={{ color: '#ff6b70' }}>{pageError ?? 'Could not load Quran page.'}</span>
-            <button
-              type="button"
-              className="masjid-primary-btn"
-              onClick={() => {
-                setPageStatus('loading');
-                void fetchMushafPage(pageNum)
-                  .then((d) => {
-                    setPageData(d);
-                    setPageStatus('ready');
-                  })
-                  .catch(() => setPageStatus('error'));
-              }}
-            >
-              Retry Page {pageNum}
-            </button>
-          </div>
-        ) : (
-          <div
-            className={`tr-mushaf-page size-${fontScale} ${pageData.page <= 2 ? 'centered-page' : ''} ${hideMode ? 'hide-mode' : ''}`}
-            dir="rtl"
-          >
-            <div className="tr-mushaf-lines">
-              {pageLines.map((line, lineIdx) => {
-                const nextLine = pageLines[lineIdx + 1];
-                const isShortSurahEnd =
-                  pageData.page > 2 &&
-                  line.tokens.length <= 4 &&
-                  (!nextLine || Boolean(nextLine.surahHeader));
-                const isActiveReciteLine =
-                  recording && line.tokens.some((t) => t.ayahIdx === recCursor.ayahIdx);
-                const isCurrentWordLine =
-                  recording &&
-                  line.tokens.some(
-                    (t) =>
-                      t.ayahIdx === recCursor.ayahIdx &&
-                      !t.word.isEnd &&
-                      t.wordInAyahIdx === recCursor.wordIdx
-                  );
-                const firstHiddenToken = hideMode
-                  ? line.tokens.find(
-                      (t) =>
-                        !t.word.isEnd &&
-                        (t.ayahIdx > recCursor.ayahIdx ||
-                          (t.ayahIdx === recCursor.ayahIdx && t.wordInAyahIdx >= recCursor.wordIdx))
-                    )
-                  : undefined;
-
-                return (
-                  <React.Fragment key={`${pageData.page}-L${line.lineNumber}`}>
-                    {line.surahHeader && (
-                      <>
-                        <SurahCartouche surahNameAr={line.surahHeader.surahNameAr} />
-                        {line.surahHeader.showBismillah && (
-                          <div className="tr-bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</div>
-                        )}
-                      </>
-                    )}
-                    <div
-                      data-active-recite-line={
-                        isCurrentWordLine || (isActiveReciteLine && recCursor.wordIdx === 0) ? '1' : undefined
-                      }
-                      className={`tr-mushaf-line ${pageData.page <= 2 || isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
-                      style={
-                        activeQpcFamily
-                          ? ({
-                              fontFamily: `'${activeQpcFamily}', 'KFGQPC Uthmanic HAFS', serif`,
-                              fontPalette:
-                                loadedQpcFont?.mode === 'tajweed' ? getQpcDarkPalette(pageNum) : 'normal',
-                            } as React.CSSProperties)
-                          : undefined
-                      }
-                      onClick={() => {
-                        if (hideMode && firstHiddenToken) {
-                          setRecCursor({ ayahIdx: firstHiddenToken.ayahIdx + 1, wordIdx: 0 });
-                          recordRecitedAyah(firstHiddenToken.ayah);
-                        }
-                      }}
-                    >
-                      {line.tokens.map((tok) => {
-                        const isWordRevealed =
-                          !hideMode ||
-                          tok.word.isEnd ||
-                          tok.ayahIdx < recCursor.ayahIdx ||
-                          (tok.ayahIdx === recCursor.ayahIdx && tok.wordInAyahIdx < recCursor.wordIdx);
-                        const isPlaying = playingVerseKey === tok.ayah.verseKey;
-                        const isRecitingWord =
-                          recording &&
-                          tok.ayahIdx === recCursor.ayahIdx &&
-                          !tok.word.isEnd &&
-                          tok.wordInAyahIdx === recCursor.wordIdx;
-
-                        const glyphText = activeQpcFamily
-                          ? tok.word.codeV2
-                          : tok.word.isEnd
-                            ? `﴿${toArabicDigits(tok.ayah.numberInSurah)}﴾`
-                            : tok.word.textUthmani;
-
-                        return (
-                          <span
-                            key={`${tok.ayah.verseKey}-${tok.word.position}`}
-                            role="button"
-                            tabIndex={0}
-                            className={`tr-qpc-word ${tok.word.isEnd ? 'rosette' : ''} ${!isWordRevealed ? 'hidden-word' : ''} ${isPlaying ? 'playing' : ''} ${isRecitingWord ? 'reciting' : ''}`}
-                            aria-label={
-                              tok.word.isEnd
-                                ? `End of verse ${tok.ayah.numberInSurah}`
-                                : isWordRevealed
-                                  ? tok.word.textUthmani
-                                  : `Hidden word in verse ${tok.ayah.numberInSurah}`
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (hideMode && (!isWordRevealed || tok.ayahIdx >= recCursor.ayahIdx)) {
-                                setRecCursor({ ayahIdx: tok.ayahIdx + 1, wordIdx: 0 });
-                                recordRecitedAyah(tok.ayah);
-                              } else {
-                                openTafsirForAyah(tok.ayah);
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (hideMode && (!isWordRevealed || tok.ayahIdx >= recCursor.ayahIdx)) {
-                                  setRecCursor({ ayahIdx: tok.ayahIdx + 1, wordIdx: 0 });
-                                  recordRecitedAyah(tok.ayah);
-                                } else {
-                                  openTafsirForAyah(tok.ayah);
-                                }
-                              }
-                            }}
-                          >
-                            {glyphText}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </React.Fragment>
-                );
-              })}
-            </div>
-
-            {/* Subtle Medina Page Number + Prev/Next Page Controls */}
-            <div className="tr-page-footer" dir="ltr">
+      {/* Authentic King Fahd Complex Medina Mushaf — Continuous Vertical Scroll Stream */}
+      <div className="tr-mushaf-scroll" ref={mushafScrollRef} onScroll={handleStreamScroll}>
+        <div className="tr-mushaf-stream">
+          {pageStart > 1 && (
+            <div className="tr-prev-loader-wrap" dir="rtl">
               <button
                 type="button"
-                className="tr-page-nav-btn"
-                disabled={pageNum >= 604}
-                onClick={() => goToPage(pageNum + 1)}
+                className="tr-prev-loader-btn"
+                onClick={() => loadPreviousPage(true)}
               >
-                <ChevronLeft size={15} aria-hidden="true" />
-                <span>Page {Math.min(604, pageNum + 1)}</span>
-              </button>
-              <span className="tr-page-num">{pageNum}</span>
-              <button
-                type="button"
-                className="tr-page-nav-btn"
-                disabled={pageNum <= 1}
-                onClick={() => goToPage(pageNum - 1)}
-              >
-                <span>Page {Math.max(1, pageNum - 1)}</span>
-                <ChevronRight size={15} aria-hidden="true" />
+                تحميل الصفحة السابقة · صفحة {toArabicDigits(pageStart - 1)}
               </button>
             </div>
-          </div>
-        )}
+          )}
+
+          {renderedPages.map((p) => {
+            const pageHideState: 'none' | 'active' | 'revealed' | 'hidden' = !hideMode
+              ? 'none'
+              : p === activePage
+                ? 'active'
+                : p < activePage
+                  ? 'revealed'
+                  : 'hidden';
+            return (
+              <MushafPageBlock
+                key={p}
+                pageNum={p}
+                pageData={pagesData[p]}
+                pageError={pageErrors[p]}
+                fontInfo={pageFonts[p]}
+                fontFailed={pageFontFailed[p]}
+                fontScale={fontScale}
+                hideMode={hideMode}
+                pageHideState={pageHideState}
+                recording={recording}
+                isRecitePage={p === activePage}
+                recCursor={recCursor}
+                playingVerseKey={playingVerseKey}
+                onRetryPage={retryPage}
+                onRevealAyah={handleRevealAyah}
+                onSelectAyah={openTafsirForAyah}
+                registerPageNode={registerPageNode}
+              />
+            );
+          })}
+
+          {pageEnd < 604 && (
+            <div ref={bottomSentinelRef} className="tr-stream-sentinel" dir="rtl" aria-hidden="true">
+              <span>جاري تحميل الصفحة التالية…</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Exact Tarteel Floating Bottom Overlay Bar (IMG_3260 & IMG_3271) */}
@@ -1439,7 +1895,10 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               <button
                 type="button"
                 className="tr-pill-btn"
-                onClick={() => setShowMistakes(true)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setShowMistakes(true);
+                }}
               >
                 <span>Mistakes</span>
                 {progress.mistakes.length > 0 && (
@@ -1464,6 +1923,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                   className="tr-circle-btn"
                   aria-label={hideMode ? 'Show all verses' : 'Hide verses for memorization'}
                   onClick={() => {
+                    triggerHaptic('light');
                     setHideMode((v) => !v);
                     setRecCursor({ ayahIdx: 0, wordIdx: 0 });
                   }}
@@ -1906,23 +2366,29 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               </button>
             </div>
 
-            <div
-              className="masjid-tafsir-ayah-box tr-uthmani tr-qpc-tafsir-ayah"
-              dir="rtl"
-              style={
-                activeQpcFamily && selectedAyah.page === pageNum && selectedAyah.words.length > 0
-                  ? ({
-                      fontFamily: `'${activeQpcFamily}', 'KFGQPC Uthmanic HAFS', serif`,
-                      fontPalette:
-                        loadedQpcFont?.mode === 'tajweed' ? getQpcDarkPalette(pageNum) : 'normal',
-                    } as React.CSSProperties)
-                  : undefined
-              }
-            >
-              {activeQpcFamily && selectedAyah.page === pageNum && selectedAyah.words.length > 0
-                ? selectedAyah.words.map((w) => w.codeV2).join(' ')
-                : selectedAyah.plainArabic}
-            </div>
+            {(() => {
+              const ayahFont = pageFonts[selectedAyah.page];
+              const useQpc = Boolean(ayahFont?.family) && selectedAyah.words.length > 0;
+              return (
+                <div
+                  className="masjid-tafsir-ayah-box tr-uthmani tr-qpc-tafsir-ayah"
+                  dir="rtl"
+                  style={
+                    useQpc && ayahFont
+                      ? ({
+                          fontFamily: `'${ayahFont.family}', 'KFGQPC Uthmanic HAFS', serif`,
+                          fontPalette:
+                            ayahFont.mode === 'tajweed' ? getQpcDarkPalette(selectedAyah.page) : 'normal',
+                        } as React.CSSProperties)
+                      : undefined
+                  }
+                >
+                  {useQpc
+                    ? selectedAyah.words.map((w) => w.codeV2).join(' ')
+                    : selectedAyah.plainArabic}
+                </div>
+              );
+            })()}
 
             {/* Play Qari Audio Bar */}
             <div className="cal-seg-row">
