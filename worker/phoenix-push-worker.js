@@ -855,6 +855,17 @@ export function extractMoodleToken(raw) {
   return trimmed;
 }
 
+export function decodeHtmlEntities(str) {
+  if (typeof str !== 'string' || !str.includes('&')) return typeof str === 'string' ? str : '';
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
+
 function stripMoodleTokenFromUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
@@ -1012,7 +1023,7 @@ export async function handleMoodleSyncGet(env) {
               id: item.id,
               name:
                 typeof item.itemname === 'string' && item.itemname.trim()
-                  ? item.itemname.trim()
+                  ? decodeHtmlEntities(item.itemname.trim())
                   : 'Assessment',
               scorePct,
               raw: item.graderaw,
@@ -1026,12 +1037,14 @@ export async function handleMoodleSyncGet(env) {
         if (contentsRes.status === 'fulfilled' && Array.isArray(contentsRes.value)) {
           for (const section of contentsRes.value) {
             if (!section || !Array.isArray(section.modules)) continue;
-            const sectionName = typeof section.name === 'string' ? section.name.trim() : '';
+            const sectionName =
+              typeof section.name === 'string' ? decodeHtmlEntities(section.name.trim()) : '';
 
             for (const mod of section.modules) {
               if (!mod) continue;
               const modId = String(mod.id ?? '');
-              const modName = typeof mod.name === 'string' ? mod.name.trim() : '';
+              const modName =
+                typeof mod.name === 'string' ? decodeHtmlEntities(mod.name.trim()) : '';
               const contents = Array.isArray(mod.contents) ? mod.contents : [];
 
               if (contents.length > 0) {
@@ -1042,14 +1055,16 @@ export async function handleMoodleSyncGet(env) {
                   if (!isFile && !isUrlMod) return;
 
                   const fileUrl = stripMoodleTokenFromUrl(item.fileurl.trim());
-                  const fileName = typeof item.filename === 'string' ? item.filename.trim() : '';
+                  const fileName =
+                    typeof item.filename === 'string' ? decodeHtmlEntities(item.filename.trim()) : '';
                   const mimeType = typeof item.mimetype === 'string' ? item.mimetype.trim() : '';
-                  const title =
+                  const title = decodeHtmlEntities(
                     isUrlMod
                       ? modName || fileName || 'Link'
                       : contents.length === 1 && modName
                         ? modName
-                        : fileName || modName || 'File';
+                        : fileName || modName || 'File'
+                  );
 
                   materials.push({
                     id: `${modId}-${idx}`,
@@ -1081,8 +1096,10 @@ export async function handleMoodleSyncGet(env) {
 
         return {
           id: courseid,
-          shortname: typeof course.shortname === 'string' ? course.shortname.trim() : '',
-          fullname: typeof course.fullname === 'string' ? course.fullname.trim() : '',
+          shortname:
+            typeof course.shortname === 'string' ? decodeHtmlEntities(course.shortname.trim()) : '',
+          fullname:
+            typeof course.fullname === 'string' ? decodeHtmlEntities(course.fullname.trim()) : '',
           grades,
           materials,
         };

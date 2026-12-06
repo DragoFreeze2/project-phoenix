@@ -47,7 +47,7 @@ const EXPLICIT_MODULE_MATCHERS: Array<{ moduleId: string; patterns: RegExp[] }> 
   {
     moduleId: 'ukh-ug1-s1-cfdl',
     patterns: [
-      /\bcse\s*-?\s*109\b/i,
+      /\bcse\s*-?\s*109[a-z]?\b/i,
       /\bcomputer\s+fundamentals\b/i,
       /\bdigital\s+logic\b/i,
       /\bcfdl\b/i,
@@ -56,7 +56,7 @@ const EXPLICIT_MODULE_MATCHERS: Array<{ moduleId: string; patterns: RegExp[] }> 
   {
     moduleId: 'ukh-ug1-s1-pst',
     patterns: [
-      /\bcse\s*-?\s*102\b/i,
+      /\bcse\s*-?\s*102[a-z]?\b/i,
       /\bproblem\s+solving\b/i,
       /\bpst\b/i,
     ],
@@ -64,7 +64,7 @@ const EXPLICIT_MODULE_MATCHERS: Array<{ moduleId: string; patterns: RegExp[] }> 
   {
     moduleId: 'ukh-ug1-s1-emai',
     patterns: [
-      /\bmat\s*-?\s*119\b/i,
+      /\bmat\s*-?\s*119[a-z]?\b/i,
       /\bmathematics\s+for\s+ai\b/i,
       /\bmath\s+for\s+ai\b/i,
       /\bemai\b/i,
@@ -73,11 +73,22 @@ const EXPLICIT_MODULE_MATCHERS: Array<{ moduleId: string; patterns: RegExp[] }> 
   {
     moduleId: 'ukh-ug1-s1-eng1',
     patterns: [
-      /\beng\s*-?\s*103\b/i,
+      /\beng\s*-?\s*103[a-z]?\b/i,
       /\bpublic\s+speaking\b/i,
     ],
   },
 ];
+
+export function decodeHtmlEntities(str: string): string {
+  if (!str || !str.includes('&')) return str;
+  return str
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&');
+}
 
 function normalizeWorkerUrl(workerUrl: string): string {
   const safe = sanitizeHttpUrl(workerUrl);
@@ -85,7 +96,7 @@ function normalizeWorkerUrl(workerUrl: string): string {
 }
 
 function normalizeMatchText(text: string): string {
-  return text
+  return decodeHtmlEntities(text)
     .toLowerCase()
     .replace(/[_/]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -93,11 +104,12 @@ function normalizeMatchText(text: string): string {
 }
 
 export function cleanMoodleEventTitle(rawTitle: string): string {
-  const cleaned = rawTitle
+  const decoded = decodeHtmlEntities(rawTitle);
+  const cleaned = decoded
     .replace(/\s+is\s+due\.?$/i, '')
     .replace(/\s+/g, ' ')
     .trim();
-  return cleaned || rawTitle.trim();
+  return cleaned || decoded.trim();
 }
 
 export function matchMoodleCourseModule(
@@ -165,8 +177,10 @@ function parseWorkerMoodleEvents(rawEvents: unknown): MoodleCalendarEvent[] {
     const dueDate = typeof obj.dueDate === 'string' ? obj.dueDate.trim() : '';
     if (!uid || !rawTitle || !/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) continue;
 
-    const courseHint = typeof obj.courseHint === 'string' ? obj.courseHint.trim() : '';
-    const description = typeof obj.description === 'string' ? obj.description.trim() : '';
+    const courseHint =
+      typeof obj.courseHint === 'string' ? decodeHtmlEntities(obj.courseHint.trim()) : '';
+    const description =
+      typeof obj.description === 'string' ? decodeHtmlEntities(obj.description.trim()) : '';
     const dueTime =
       typeof obj.dueTime === 'string' && /^\d{2}:\d{2}$/.test(obj.dueTime.trim())
         ? obj.dueTime.trim()
@@ -454,8 +468,10 @@ function parseWorkerMoodleCourses(rawCourses: unknown): MoodleSyncedCourse[] {
     const id = typeof obj.id === 'number' && Number.isFinite(obj.id) ? obj.id : null;
     if (id === null) continue;
 
-    const shortname = typeof obj.shortname === 'string' ? obj.shortname.trim() : '';
-    const fullname = typeof obj.fullname === 'string' ? obj.fullname.trim() : '';
+    const shortname =
+      typeof obj.shortname === 'string' ? decodeHtmlEntities(obj.shortname.trim()) : '';
+    const fullname =
+      typeof obj.fullname === 'string' ? decodeHtmlEntities(obj.fullname.trim()) : '';
 
     const grades: MoodleSyncedGrade[] = [];
     if (Array.isArray(obj.grades)) {
@@ -464,7 +480,7 @@ function parseWorkerMoodleCourses(rawCourses: unknown): MoodleSyncedCourse[] {
         const g = rawG as Record<string, unknown>;
         const gId =
           typeof g.id === 'number' || typeof g.id === 'string' ? g.id : null;
-        const name = typeof g.name === 'string' ? g.name.trim() : '';
+        const name = typeof g.name === 'string' ? decodeHtmlEntities(g.name.trim()) : '';
         const scorePct =
           typeof g.scorePct === 'number' && Number.isFinite(g.scorePct) ? g.scorePct : null;
         if (gId === null || !name || scorePct === null) continue;
@@ -493,14 +509,14 @@ function parseWorkerMoodleCourses(rawCourses: unknown): MoodleSyncedCourse[] {
         const rawM = obj.materials[i];
         if (!rawM || typeof rawM !== 'object' || Array.isArray(rawM)) continue;
         const m = rawM as Record<string, unknown>;
-        const title = typeof m.title === 'string' ? m.title.trim() : '';
+        const title = typeof m.title === 'string' ? decodeHtmlEntities(m.title.trim()) : '';
         const safeUrl = typeof m.fileUrl === 'string' ? sanitizeHttpUrl(m.fileUrl) : '';
         if (!title || !safeUrl) continue;
 
         materials.push({
           id: typeof m.id === 'string' && m.id.trim() ? m.id.trim() : `${id}-mat-${i}`,
           title,
-          section: typeof m.section === 'string' ? m.section.trim() : '',
+          section: typeof m.section === 'string' ? decodeHtmlEntities(m.section.trim()) : '',
           type: normalizeMaterialType(m.type),
           fileUrl: safeUrl,
           isPluginFile:

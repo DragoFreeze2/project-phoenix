@@ -857,8 +857,8 @@ export const AI_SECOPS_PORTFOLIO_PROJECTS: AiSecOpsPortfolioProject[] = [
 ];
 
 /* ============================================================================
-   OFFICIAL UKH 2025–2026 UG STUDENT HANDBOOK RULES
-   Verified from Student-Handbook-2025-2026-UG.pdf
+   OFFICIAL UKH 2026–2027 UG STUDENT HANDBOOK RULES
+   Verified from Student Handbook 2026-2027 UG.pdf
    ============================================================================ */
 
 export interface UkhHandbookBullet {
@@ -882,6 +882,11 @@ export const UKH_HANDBOOK_RULES: UkhHandbookSection[] = [
     accent: '#fbbf24',
     bullets: [
       { key: 'Transcript', detail: 'Recorded on transcript (2025–26+ intake).' },
+      {
+        key: 'Late / Tardy',
+        detail:
+          'Minute cutoffs for Late/Tardy vs. Absent are set per-lecturer in Moodle Attendance (only Exams enforce the strict 30-min rule).',
+      },
       { key: '<50%', detail: 'Auto Fail & NO re-sit.' },
       { key: '50–79% + Pass', detail: '−25% grade deduction.' },
       { key: '50–79% + Fail', detail: 'Re-sit capped at 50%.' },
@@ -894,7 +899,10 @@ export const UKH_HANDBOOK_RULES: UkhHandbookSection[] = [
     title: 'Grades & Progression',
     accent: '#34d399',
     bullets: [
-      { key: 'Pass Mark', detail: '60% pass (SSE/SME/SSS).' },
+      {
+        key: 'Pass Mark',
+        detail: '60% passing mark for AY 2026–2027 intake (all modules, all programmes).',
+      },
       { key: 'Degree Weights', detail: 'UG-1 10% · UG-2 20% · UG-3 30% · UG-4 40%.' },
       { key: 'Rounding', detail: '.5 rounds up on module marks (averages not rounded).' },
       {
@@ -905,6 +913,10 @@ export const UKH_HANDBOOK_RULES: UkhHandbookSection[] = [
       {
         key: 'Trailed Modules',
         detail: 'Max 2 trailed modules (Board discretion, not for prerequisites).',
+      },
+      {
+        key: 'Tuition Late Fee',
+        detail: '10% immediately after deadline, even 1 day late.',
       },
     ],
   },
@@ -952,13 +964,16 @@ export const UKH_HANDBOOK_RULES: UkhHandbookSection[] = [
   {
     id: 'ukh-rule-appeals',
     sectionRef: '4.3',
-    title: 'Appeals & Scripts',
+    title: 'Appeals & Review',
     accent: '#60a5fa',
     bullets: [
-      { key: 'Deadline', detail: 'Strict 1–2 working day deadline after results email.' },
+      {
+        key: 'Review Window',
+        detail: '2–3 working days after results email (Academic Decision Review Request).',
+      },
       {
         key: 'View Paper',
-        detail: 'On campus only during appeal window (no photos/copies).',
+        detail: 'On campus only during review window (no photos/copies).',
       },
       {
         key: 'Re-mark',
@@ -991,6 +1006,122 @@ export const UKH_HANDBOOK_RULES: UkhHandbookSection[] = [
 ];
 
 /* ============================================================================
+   OFFICIAL UKH MODULE DESCRIPTOR HANDBOOK (MDH) WEEKLY SYLLABI & ASSESSMENTS
+   Verified from July 2026 MDHs (CSE102, CSE109, ENG103) & Moodle MAT119
+   ============================================================================ */
+
+export interface UkhMdhAssessmentSummary {
+  title: string;
+  weightPct: number;
+  dueWeek: string;
+}
+
+export interface UkhMdhWeekEntry {
+  week: number;
+  topic: string;
+  assessment?: string;
+}
+
+export interface UkhMdhWeeklyPlan {
+  assessmentsSummary: UkhMdhAssessmentSummary[];
+  weeks: UkhMdhWeekEntry[];
+}
+
+export const UKH_MDH_WEEKLY_PLAN: Record<string, UkhMdhWeeklyPlan> = {
+  'ukh-ug1-s1-pst': {
+    assessmentsSummary: [
+      { title: 'Tutorials', weightPct: 20, dueWeek: 'W2–12' },
+      { title: 'Quizzes', weightPct: 10, dueWeek: 'W5–9' },
+      { title: 'Assignment', weightPct: 20, dueWeek: 'W13' },
+      { title: 'Final', weightPct: 50, dueWeek: 'Exam' },
+    ],
+    weeks: [
+      { week: 1, topic: 'Problem-Solving Process & Decomposition' },
+      { week: 2, topic: 'Algorithms, Pseudocode & Variables', assessment: 'Tutorials · 20%' },
+      { week: 3, topic: 'Dependencies, Tracing & RAPTOR Flowcharts' },
+      { week: 4, topic: 'Sequence, I/O & Python Comparison' },
+      { week: 5, topic: 'Selection: Booleans & IF–ELSE', assessment: 'Quiz 1 · 10%' },
+      { week: 6, topic: 'Nested Decisions, Tables & Validation' },
+      { week: 7, topic: 'Repetition: Counters & Accumulators' },
+      { week: 8, topic: 'Repetition: Stopping Conditions & Loops' },
+      { week: 9, topic: 'Functions & Modular Solutions', assessment: 'Quiz 2 · 10%' },
+      { week: 10, topic: 'Full Program: Testing & Debugging' },
+      { week: 11, topic: 'Java Practice with NetBeans (Basics)' },
+      { week: 12, topic: 'Java Practice: Problem-Solving Structures' },
+      { week: 13, topic: 'Assignment Presentation', assessment: 'Assignment · 20%' },
+    ],
+  },
+  'ukh-ug1-s1-cfdl': {
+    assessmentsSummary: [
+      { title: 'Mini Project & Labs', weightPct: 30, dueWeek: 'W7' },
+      { title: 'Quizzes', weightPct: 20, dueWeek: 'W2, 4, 6, 10' },
+      { title: 'Final', weightPct: 50, dueWeek: 'Exam' },
+    ],
+    weeks: [
+      { week: 1, topic: 'Introduction to Digital Systems' },
+      { week: 2, topic: 'Number Systems & Data Representation', assessment: 'Quiz 1 · 20%' },
+      { week: 3, topic: 'Boolean Algebra & Logic Simplification' },
+      { week: 4, topic: 'Logic Gates & Circuit Simulation', assessment: 'Quiz 2 · 20%' },
+      { week: 5, topic: 'Combinational & Sequential Logic (K-Map)' },
+      { week: 6, topic: 'Registers & Counters', assessment: 'Quiz 3 · 20%' },
+      { week: 7, topic: 'Digital Logic Design & Mini Project', assessment: 'Mini Project · 30%' },
+      { week: 8, topic: 'Computer & CPU Organization, Instruction Set' },
+      { week: 9, topic: 'Memory Organization & Addressing' },
+      { week: 10, topic: 'I/O, Data Transfer & Performance', assessment: 'Quiz 4 · 20%' },
+      { week: 11, topic: 'Fetch–Decode–Execute & Bus Tracing' },
+      { week: 12, topic: 'RISC vs. CISC & System Integration' },
+      { week: 13, topic: 'Digital Logic & Architecture Review' },
+    ],
+  },
+  'ukh-ug1-s1-eng1': {
+    assessmentsSummary: [
+      { title: 'Personal Narrative', weightPct: 10, dueWeek: 'W6' },
+      { title: 'Speech Analysis', weightPct: 20, dueWeek: 'W8' },
+      { title: 'Outline & Bib', weightPct: 10, dueWeek: 'W11' },
+      { title: 'Persuasive Speech', weightPct: 20, dueWeek: 'W13' },
+      { title: 'Final', weightPct: 40, dueWeek: 'Exam' },
+    ],
+    weeks: [
+      { week: 1, topic: 'Pre-Term Orientation & Prep' },
+      { week: 2, topic: 'Registration & Module Onboarding' },
+      { week: 3, topic: 'UG-1 Induction & Speaking Foundations' },
+      { week: 4, topic: 'Intro to Public Speaking & Anxiety' },
+      { week: 5, topic: 'Developing Your First Speech' },
+      { week: 6, topic: 'Pathos in Public Speaking', assessment: 'Personal Narrative · 10%' },
+      { week: 7, topic: 'Analyzing Lectures & Speeches' },
+      { week: 8, topic: 'Speech Analysis Presentations', assessment: 'Speech Analysis · 20%' },
+      { week: 9, topic: 'Audience Analysis' },
+      { week: 10, topic: 'Persuasive Speaking & Bibliography Prep' },
+      { week: 11, topic: 'Brainstorming & Outlining a Presentation', assessment: 'Outline & Bib · 10%' },
+      { week: 12, topic: 'Speech Openings, Conclusions & Slides' },
+      { week: 13, topic: 'Individual Persuasive Presentations', assessment: 'Persuasive Speech · 20%' },
+    ],
+  },
+  'ukh-ug1-s1-emai': {
+    assessmentsSummary: [
+      { title: 'Quizzes', weightPct: 30, dueWeek: 'W7, W11' },
+      { title: 'Coursework', weightPct: 20, dueWeek: 'W2–13' },
+      { title: 'Final', weightPct: 50, dueWeek: 'Exam' },
+    ],
+    weeks: [
+      { week: 1, topic: 'Functions, Limits & Continuity' },
+      { week: 2, topic: 'Ch 1 · Derivatives & Differentiation Rules' },
+      { week: 3, topic: 'Ch 1 · Chain Rule & Implicit Derivatives' },
+      { week: 4, topic: 'Ch 1 · Applications of Derivatives & Extrema' },
+      { week: 5, topic: 'Ch 2 · Integration & Definite Integrals' },
+      { week: 6, topic: 'Ch 2 · Applications of Integration' },
+      { week: 7, topic: 'Practice Worksheets & First Quiz', assessment: 'Quiz 1 · 15%' },
+      { week: 8, topic: 'Ch 3 · Integration by Substitution & Parts' },
+      { week: 9, topic: 'Ch 3 · Trig & Partial Fraction Integrals' },
+      { week: 10, topic: 'Ch 3 · Improper Integrals & Techniques' },
+      { week: 11, topic: 'Multivariable Functions & Partial Derivatives', assessment: 'Quiz 2 · 15%' },
+      { week: 12, topic: 'Gradients & Optimization Foundations' },
+      { week: 13, topic: 'Applied Calculus for AI & Synthesis', assessment: 'Coursework · 20%' },
+    ],
+  },
+};
+
+/* ============================================================================
    MODULE LEARNING PATHWAY BUILDER (UKH 2026–2027)
    ============================================================================ */
 
@@ -1005,6 +1136,7 @@ export interface ModulePathwayNode {
   classCount: number;
   status: 'done' | 'current' | 'upcoming';
   isMilestone?: 'review' | 'exam';
+  mdhAssessment?: string;
   materials: UniMoodleMaterial[];
   deadlines: UniDeadline[];
 }
@@ -1185,12 +1317,12 @@ export function buildModulePathway({
 
   const rawSpans: RawSpan[] = [];
   if (module.semester === 1) {
-    // UKH 2026–2027 Sem 1: 2026-09-27 start, skip Winter Block Leave (2026-12-20..2027-01-01)
+    // UKH 2026–2027 Sem 1: 2026-09-27 start (13 teaching weeks through Dec 20–24), skip Winter Block Leave (2026-12-27..2027-01-01)
     let cursor = '2026-09-27';
     let weekNum = 1;
     while (cursor < '2027-01-03' && weekNum <= 20) {
       const weekEnd = addDaysIso(cursor, 6);
-      const overlapsWinterBreak = cursor <= '2027-01-01' && weekEnd >= '2026-12-20';
+      const overlapsWinterBreak = cursor <= '2027-01-01' && weekEnd >= '2026-12-27';
       if (!overlapsWinterBreak) {
         rawSpans.push({
           id: `${module.id}-w${weekNum}`,
@@ -1343,6 +1475,11 @@ export function buildModulePathway({
     currentNodeIndex = Math.max(0, rawSpans.length - 1);
   }
 
+  const mdhPlan = UKH_MDH_WEEKLY_PLAN[module.id];
+  const mdhFinalSummary = mdhPlan?.assessmentsSummary.find((a) =>
+    /\bfinal\b/i.test(a.title)
+  );
+
   let totalClasses = 0;
   let classesCompleted = 0;
   let classesRemaining = 0;
@@ -1383,16 +1520,23 @@ export function buildModulePathway({
     }
 
     let title: string;
+    let mdhAssessment: string | undefined;
     if (span.isMilestone === 'review') {
       title = 'Review Week';
     } else if (span.isMilestone === 'exam') {
       title = 'Final Exams';
+      if (mdhFinalSummary) {
+        mdhAssessment = `Final Exam · ${mdhFinalSummary.weightPct}%`;
+      }
     } else {
       const weekIdx = span.weekIndex ?? idx;
+      const weekNumber = weekIdx + 1;
+      const mdhWeek = mdhPlan?.weeks.find((w) => w.week === weekNumber);
       const moodleTitle = mats
         .map((m) => cleanMoodleSectionTitle(m.section))
         .find((t): t is string => Boolean(t));
-      title = moodleTitle ?? module.topics[weekIdx] ?? `Week ${weekIdx + 1}`;
+      title = mdhWeek?.topic ?? moodleTitle ?? module.topics[weekIdx] ?? `Week ${weekNumber}`;
+      mdhAssessment = mdhWeek?.assessment;
     }
 
     return {
@@ -1406,6 +1550,7 @@ export function buildModulePathway({
       classCount,
       status,
       ...(span.isMilestone ? { isMilestone: span.isMilestone } : {}),
+      ...(mdhAssessment ? { mdhAssessment } : {}),
       materials: mats,
       deadlines: dls,
     };

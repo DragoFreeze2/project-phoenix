@@ -20,6 +20,7 @@ import {
   UKH_ACADEMIC_CALENDAR_2026_2027,
   UKH_CS_AI_CURRICULUM,
   UKH_HANDBOOK_RULES,
+  UKH_MDH_WEEKLY_PLAN,
   UKH_YEAR_ORDER,
   UKH_YEAR_WEIGHTS,
   UNI_SUBJECT_BOOSTERS,
@@ -31,6 +32,7 @@ import {
   type UkhModule,
 } from '../../data/universityData';
 import {
+  decodeHtmlEntities,
   mergeMoodleApiData,
   mergeMoodleDeadlines,
   syncMoodleApiFromWorker,
@@ -1219,7 +1221,12 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       b.matchedTopics.some((t) => matchesModuleTitle(t, mod))
     );
 
-    const moduleMaterials = university.moodleMaterials?.[mod.id] ?? [];
+    const moduleMaterials = (university.moodleMaterials?.[mod.id] ?? []).map((mat) => ({
+      ...mat,
+      title: decodeHtmlEntities(mat.title),
+      section: decodeHtmlEntities(mat.section),
+    }));
+    const mdhPlan = UKH_MDH_WEEKLY_PLAN[mod.id];
     const pathway = buildModulePathway({
       module: mod,
       timetableSlots: university.timetable,
@@ -1412,6 +1419,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
 
                       <div className="uni-pathway-caption">
                         <span className="uni-pathway-caption-title">{node.title}</span>
+                        {node.mdhAssessment && (
+                          <span className="uni-pathway-assessment-pill">
+                            {node.mdhAssessment}
+                          </span>
+                        )}
                         <span className="uni-pathway-caption-meta">
                           {node.dateRange}
                           {node.classCount > 0 ? ` · ${node.classCount}×` : ''}
@@ -1436,6 +1448,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                                 : ''}
                             </span>
                             <span className="uni-pathway-drawer-name">{node.title}</span>
+                            {node.mdhAssessment && (
+                              <span className="uni-pathway-assessment-pill uni-pathway-drawer-pill">
+                                {node.mdhAssessment}
+                              </span>
+                            )}
                           </div>
                         </div>
 
@@ -1677,6 +1694,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 )}
               </div>
             </div>
+
+            {mdhPlan && mdhPlan.assessmentsSummary.length > 0 && (
+              <div className="uni-grading-split" aria-label="Module grading breakdown">
+                {mdhPlan.assessmentsSummary
+                  .map((a) => `${a.title} ${a.weightPct}%`)
+                  .join(' · ')}
+              </div>
+            )}
 
             {showAddGrade && (
               <form
@@ -2325,7 +2350,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   }
 
   /* ============================================================================
-     RENDER: UKH RULES (STUDENT HANDBOOK 2025–2026 UG) SUB-VIEW
+     RENDER: UKH RULES (STUDENT HANDBOOK 2026–2027 UG) SUB-VIEW
      ============================================================================ */
 
   if (view.kind === 'handbook') {
@@ -2344,7 +2369,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
 
           <div className="uni-sub-title-wrap">
             <div className="uni-sub-title-text">
-              <span className="uni-mono-code">2025–2026 UG</span>
+              <span className="uni-mono-code">2026–2027 UG Student Handbook</span>
               <h2 className="uni-sub-title">UKH Rules</h2>
             </div>
           </div>
