@@ -8,6 +8,7 @@ import {
   Minus,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
   type UkhCalendarEntry,
   type UkhModule,
 } from '../../data/universityData';
+import { mergeMoodleDeadlines, syncMoodleCalendarFromWorker } from '../../services/moodleSync';
 import type {
   UniDay,
   UniDeadline,
@@ -40,6 +42,7 @@ import { clampNumber, newId, sanitizeHttpUrl } from '../../utils/safety';
 export interface UniversityPanelProps {
   university: UniversityState;
   onUpdateUniversity: (updater: (prev: UniversityState) => UniversityState) => void;
+  pushWorkerUrl?: string;
   onClose?: () => void;
 }
 
@@ -328,6 +331,7 @@ function computeModuleStats(record: UniModuleRecord): {
 export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   university,
   onUpdateUniversity,
+  pushWorkerUrl,
   onClose,
 }) => {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
@@ -336,6 +340,43 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [view, setView] = useState<UniView>({ kind: 'home' });
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [termPickerOpen, setTermPickerOpen] = useState(false);
+
+  /* Moodle Calendar Sync state */
+  const trimmedWorkerUrl = (pushWorkerUrl ?? '').trim();
+  const [moodleSyncing, setMoodleSyncing] = useState(false);
+  const [moodleStatus, setMoodleStatus] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  useEffect(() => {
+    if (!moodleStatus) return;
+    const t = window.setTimeout(() => setMoodleStatus(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [moodleStatus]);
+
+  const handleSyncMoodle = async () => {
+    if (!trimmedWorkerUrl || moodleSyncing) return;
+    setMoodleSyncing(true);
+    try {
+      const res = await syncMoodleCalendarFromWorker(trimmedWorkerUrl);
+      if (!res.ok) {
+        setMoodleStatus({ text: res.error || 'Moodle sync failed', isError: true });
+        return;
+      }
+      onUpdateUniversity((prev) => {
+        const merged = mergeMoodleDeadlines(prev.deadlines, res.events);
+        return {
+          ...prev,
+          deadlines: merged.deadlines,
+        };
+      });
+      setMoodleStatus({
+        text: `Synced ${res.events.length} Moodle ${res.events.length === 1 ? 'event' : 'events'}`,
+      });
+    } catch {
+      setMoodleStatus({ text: 'Moodle sync failed', isError: true });
+    } finally {
+      setMoodleSyncing(false);
+    }
+  };
 
   /* Timetable state — exact single day, always defaulting to today */
   const [selectedDay, setSelectedDay] = useState<TimetableWeekday>(() => getTodayWeekday());
@@ -1913,6 +1954,18 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
         </div>
 
         <div className="uni-header-actions">
+          {trimmedWorkerUrl && (
+            <button
+              type="button"
+              className={`uni-icon-btn ${moodleSyncing ? 'uni-syncing' : ''}`}
+              onClick={handleSyncMoodle}
+              disabled={moodleSyncing}
+              aria-label="Sync Moodle calendar"
+              title="Sync Moodle calendar"
+            >
+              <RefreshCw size={17} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             className="uni-icon-btn"
@@ -1933,6 +1986,17 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
           )}
         </div>
       </header>
+
+      {/* Tiny 1-line Moodle sync status flash (auto-clears after 3s) */}
+      {moodleStatus && (
+        <div
+          className={`uni-sync-flash ${moodleStatus.isError ? 'error' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          {moodleStatus.text}
+        </div>
+      )}
 
       {/* Inline Term Switcher */}
       {termPickerOpen && (

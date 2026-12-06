@@ -11,6 +11,7 @@
  *   - env.VAPID_PRIVATE_KEY : 32-byte P-256 private scalar `d` (base64url, store as secret!)
  *   - env.VAPID_SUBJECT     : Optional mailto:/https: contact URI
  *   - env.PHOENIX_KV        : Cloudflare KV Namespace binding
+ *   - env.MOODLE_ICS_URL    : Optional private Moodle iCalendar (.ics) subscription URL secret
  */
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:phoenix@dragofreeze2.github.io';
@@ -595,6 +596,222 @@ async function handleHealthGet(env) {
   });
 }
 
+const BAGHDAD_OFFSET_MS = 3 * 3600_000;
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+function unescapeIcalText(value) {
+  if (!value) return '';
+  return value.replace(/\\([nN,;\\])/g, (_, ch) => (ch === 'n' || ch === 'N' ? '\n' : ch));
+}
+
+function parseIcalDateTime(rawValue) {
+  if (!rawValue) return null;
+  const trimmed = rawValue.trim();
+
+  const dateOnly = /^(\d{4})(\d{2})(\d{2})$/.exec(trimmed);
+  if (dateOnly) {
+    return {
+      date: `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}`,
+      time: undefined,
+    };
+  }
+
+  const dateTime = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i.exec(trimmed);
+  if (!dateTime) return null;
+
+  const year = Number(dateTime[1]);
+  const month = Number(dateTime[2]);
+  const day = Number(dateTime[3]);
+  const hour = Number(dateTime[4]);
+  const minute = Number(dateTime[5]);
+  const second = dateTime[6] ? Number(dateTime[6]) : 0;
+  const isUtc = Boolean(dateTime[7]);
+
+  if (isUtc) {
+    const shifted = new Date(Date.UTC(year, month - 1, day, hour, minute, second) + BAGHDAD_OFFSET_MS);
+    return {
+      date: `${shifted.getUTCFullYear()}-${pad2(shifted.getUTCMonth() + 1)}-${pad2(shifted.getUTCDate())}`,
+      time: `${pad2(shifted.getUTCHours())}:${pad2(shifted.getUTCMinutes())}`,
+    };
+  }
+
+  return {
+    date: `${dateTime[1]}-${dateTime[2]}-${dateTime[3]}`,
+    time: `${dateTime[4]}:${dateTime[5]}`,
+  };
+}
+
+function matchMoodleKindText(text) {
+  if (!text) return null;
+  if (/\b(exam|midterm|final|quiz|test)\b/i.test(text)) return 'exam';
+  if (/\b(worksheet|lab|tutorial)\b/i.test(text)) return 'worksheet';
+  if (/\b(project|presentation|report)\b/i.test(text)) return 'project';
+  if (/\b(homework|assignment|hw|submission|due)\b|\bis due\b/i.test(text)) return 'homework';
+  return null;
+}
+
+export function inferMoodleEventKind(summary, description = '') {
+  return matchMoodleKindText(summary) || matchMoodleKindText(description) || 'event';
+}
+
+export function parseMoodleIcs(icsText) {
+  if (typeof icsText !== 'string' || !icsText.trim()) return [];
+
+  const unfolded = icsText.replace(/\r?\n[ \t]/g, '');
+  const lines = unfolded.split(/\r?\n/);
+
+  const events = [];
+  let inEvent = false;
+  let inAlarm = false;
+  let current = null;
+  let index = 0;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const upper = line.toUpperCase();
+    if (upper === 'BEGIN:VEVENT') {
+      inEvent = true;
+      inAlarm = false;
+      current = {};
+      continue;
+    }
+    if (upper === 'END:VEVENT') {
+      if (inEvent && current) {
+        const start = parseIcalDateTime(current.DTSTART);
+        const end = parseIcalDateTime(current.DTEND);
+        const title = unescapeIcalText(current.SUMMARY || '').trim();
+        if (start && title) {
+          const description = unescapeIcalText(current.DESCRIPTION || '').trim();
+          const courseHint = unescapeIcalText(current.CATEGORIES || '').trim();
+          const uid = (current.UID || '').trim() || `evt-${start.date}-${index}`;
+          const ev = {
+            uid,
+            title,
+            description,
+            courseHint,
+            dueDate: start.date,
+            ...(start.time ? { dueTime: start.time } : {}),
+            ...(end ? { endDate: end.date } : {}),
+            ...(end && end.time ? { endTime: end.time } : {}),
+            kind: inferMoodleEventKind(title, description),
+          };
+          events.push(ev);
+          index += 1;
+        }
+      }
+      inEvent = false;
+      inAlarm = false;
+      current = null;
+      continue;
+    }
+
+    if (!inEvent || !current) continue;
+
+    if (upper === 'BEGIN:VALARM') {
+      inAlarm = true;
+      continue;
+    }
+    if (upper === 'END:VALARM') {
+      inAlarm = false;
+      continue;
+    }
+    if (inAlarm) continue;
+
+    const colonIdx = rawLine.indexOf(':');
+    if (colonIdx <= 0) continue;
+
+    const propSpec = rawLine.slice(0, colonIdx);
+    const propValue = rawLine.slice(colonIdx + 1);
+    const semiIdx = propSpec.indexOf(';');
+    const propName = (semiIdx >= 0 ? propSpec.slice(0, semiIdx) : propSpec).trim().toUpperCase();
+
+    if (
+      propName === 'UID' ||
+      propName === 'SUMMARY' ||
+      propName === 'DESCRIPTION' ||
+      propName === 'CATEGORIES' ||
+      propName === 'DTSTART' ||
+      propName === 'DTEND'
+    ) {
+      if (propName === 'CATEGORIES' && current.CATEGORIES) {
+        current.CATEGORIES = `${current.CATEGORIES}, ${propValue}`;
+      } else {
+        current[propName] = propValue;
+      }
+    }
+  }
+
+  events.sort((a, b) => {
+    if (a.dueDate !== b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+    return (a.dueTime || '99:99').localeCompare(b.dueTime || '99:99');
+  });
+
+  return events;
+}
+
+export async function handleMoodleCalendarGet(env) {
+  const icsUrl = typeof env.MOODLE_ICS_URL === 'string' ? env.MOODLE_ICS_URL.trim() : '';
+  if (!icsUrl) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: false,
+        error: 'MOODLE_ICS_URL secret not configured',
+        events: [],
+      },
+      200
+    );
+  }
+
+  try {
+    const res = await fetch(icsUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'text/calendar, text/plain;q=0.9, */*;q=0.8',
+      },
+    });
+    if (!res.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          configured: true,
+          error: `Moodle ICS upstream returned HTTP ${res.status}`,
+          events: [],
+        },
+        502
+      );
+    }
+
+    const icsText = await res.text();
+    const events = parseMoodleIcs(icsText);
+    return jsonResponse(
+      {
+        ok: true,
+        configured: true,
+        fetchedAt: new Date().toISOString(),
+        count: events.length,
+        events,
+      },
+      200
+    );
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: true,
+        error: err instanceof Error ? err.message : 'Failed to fetch Moodle calendar',
+        events: [],
+      },
+      502
+    );
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -609,6 +826,7 @@ export default {
         service: 'phoenix-prayer-push',
         hasKeys: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
         hasKv: Boolean(env.PHOENIX_KV),
+        hasMoodle: Boolean(env.MOODLE_ICS_URL),
       });
     }
 
@@ -626,6 +844,10 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/health') {
       return handleHealthGet(env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/moodle/calendar') {
+      return handleMoodleCalendarGet(env);
     }
 
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);

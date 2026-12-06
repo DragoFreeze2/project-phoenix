@@ -35,6 +35,7 @@ import { ProgressModal } from './components/ProgressModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareRouterModal } from './components/ShareRouterModal';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
+import { mergeMoodleDeadlines, syncMoodleCalendarFromWorker } from './services/moodleSync';
 import { fetchWorkerHealthData } from './services/pushNotifications';
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
@@ -136,6 +137,8 @@ const TIME_LABELS: Record<TimeOfDayMode, string> = {
   dusk: 'Dusk',
   night: 'Night',
 };
+
+const MOODLE_SYNC_THROTTLE_MS = 5 * 60_000;
 
 const PhoenixCrestSvg: React.FC = () => (
   <img
@@ -411,20 +414,70 @@ const PhoenixAppShell: React.FC = () => {
     [updateState]
   );
 
-  // Auto-sync Apple Health metrics from Cloudflare Push Worker (/health) on launch & iPhone app resume
+  const moodlePullInFlightRef = useRef(false);
+  const lastMoodleSyncMsRef = useRef(0);
+
+  const pullWorkerMoodle = useCallback(
+    async (force = false) => {
+      const workerUrl = stateRef.current.settings.pushWorkerUrl.trim();
+      if (!workerUrl) return;
+      if (moodlePullInFlightRef.current) return;
+      if (!force && Date.now() - lastMoodleSyncMsRef.current < MOODLE_SYNC_THROTTLE_MS) {
+        return;
+      }
+      moodlePullInFlightRef.current = true;
+      try {
+        const res = await syncMoodleCalendarFromWorker(workerUrl);
+        if (!res.ok) return;
+        lastMoodleSyncMsRef.current = Date.now();
+        if (res.events.length === 0) return;
+
+        const preview = mergeMoodleDeadlines(stateRef.current.university.deadlines, res.events);
+        if (preview.added === 0 && preview.updated === 0) return;
+
+        updateState((prev) => {
+          const merged = mergeMoodleDeadlines(prev.university.deadlines, res.events);
+          if (merged.added === 0 && merged.updated === 0) return prev;
+          return {
+            ...prev,
+            university: {
+              ...prev.university,
+              deadlines: merged.deadlines,
+            },
+          };
+        });
+
+        if (preview.added > 0) {
+          setSyncToast(
+            `Synced ${preview.added} new Moodle ${preview.added === 1 ? 'event' : 'events'}`
+          );
+        }
+      } catch {
+        // Silent fallback when offline
+      } finally {
+        moodlePullInFlightRef.current = false;
+      }
+    },
+    [updateState]
+  );
+
+  // Auto-sync Apple Health (/health) and Moodle Calendar (/moodle/calendar) from Cloudflare Push Worker on launch & iPhone app resume
   useEffect(() => {
     const workerUrl = state.settings.pushWorkerUrl.trim();
     if (!workerUrl) return;
 
     void pullWorkerHealth(false);
+    void pullWorkerMoodle(false);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         void pullWorkerHealth(false);
+        void pullWorkerMoodle(false);
       }
     };
     const onFocus = () => {
       void pullWorkerHealth(false);
+      void pullWorkerMoodle(false);
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -433,7 +486,7 @@ const PhoenixAppShell: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', onFocus);
     };
-  }, [state.settings.pushWorkerUrl, pullWorkerHealth]);
+  }, [state.settings.pushWorkerUrl, pullWorkerHealth, pullWorkerMoodle]);
 
   // Auto-dismiss sync toast after 5s
   useEffect(() => {
@@ -1138,6 +1191,7 @@ const PhoenixAppShell: React.FC = () => {
             </div>
             <UniversityPanel
               university={state.university}
+              pushWorkerUrl={state.settings.pushWorkerUrl}
               onClose={() => navigateToBuilding(null)}
               onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
                 updateState((prev) => ({
