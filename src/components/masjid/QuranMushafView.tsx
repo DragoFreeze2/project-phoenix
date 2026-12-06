@@ -275,7 +275,7 @@ const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
                       data-active-recite-line={
                         isCurrentWordLine || (isActiveReciteLine && recCursor.wordIdx === 0) ? '1' : undefined
                       }
-                      className={`tr-mushaf-line ${isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
+                      className={`tr-mushaf-line ${pageData.page <= 2 || isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
                       style={
                         activeQpcFamily
                           ? ({
@@ -798,10 +798,16 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           }
         }
         if (Date.now() < suppressObserverUntilRef.current) return;
+        if (root.scrollTop < 24 && visibilityMapRef.current.has(pageStart)) {
+          if (activePageRef.current !== pageStart) {
+            setActivePage(pageStart);
+          }
+          return;
+        }
         let bestPage = activePageRef.current;
         let bestRatio = -1;
         visibilityMapRef.current.forEach((ratio, p) => {
-          if (ratio > bestRatio) {
+          if (ratio > bestRatio || (Math.abs(ratio - bestRatio) < 0.08 && p < bestPage)) {
             bestRatio = ratio;
             bestPage = p;
           }
