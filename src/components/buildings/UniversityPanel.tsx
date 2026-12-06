@@ -336,6 +336,15 @@ function formatDeadlineCountdown(dateKey: string, todayKey: string): string {
   return formatCalendarDate(dateKey);
 }
 
+const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
+function formatShortWeekday(dateKey: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey);
+  if (!m) return '';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return SHORT_WEEKDAYS[dt.getDay()] ?? '';
+}
+
 function computeModuleStats(record: UniModuleRecord): {
   totalWeight: number;
   weightedPct: number | null;
@@ -2907,9 +2916,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   university.currentYear,
                   university.currentSemester
                 );
-                const activeTasks = sortedDeadlines.filter(
-                  (d) => !d.completed && matchesModuleTitle(d.moduleTitle, targetModule)
-                );
+                const activeTasks = sortedDeadlines.filter((d) => {
+                  if (d.completed || !matchesModuleTitle(d.moduleTitle, targetModule)) return false;
+                  const delta = diffDays(todayKey, d.date);
+                  return delta >= -1 && delta <= 7;
+                });
 
                 const cardInner = (
                   <>
@@ -2950,26 +2961,48 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                         {code && <span className="uni-class-card-code">{code}</span>}
                       </div>
 
-                      {/* Line 3: ONLY render when active tasks exist */}
+                      {/* Line 3: ONLY render when tasks due within 7 days exist; colored by urgency */}
                       {activeTasks.length > 0 && (
                         <div className="uni-class-card-tasks">
                           {activeTasks.map((task) => {
-                            const kindColor = DEADLINE_KIND_COLORS[task.kind];
+                            const delta = diffDays(todayKey, task.date);
+                            const isUrgentToday = delta <= 0;
+                            const isTomorrow = delta === 1;
+                            const dayShort = formatShortWeekday(task.date);
+                            const pillLabel = isUrgentToday
+                              ? delta < 0
+                                ? 'Overdue'
+                                : 'Today'
+                              : isTomorrow
+                                ? 'Tomorrow'
+                                : dayShort
+                                  ? `${dayShort} · ${delta}d`
+                                  : `in ${delta}d`;
+                            const pillStyle = isUrgentToday
+                              ? {
+                                  color: '#f87171',
+                                  borderColor: 'rgba(248, 113, 113, 0.36)',
+                                  background: 'rgba(248, 113, 113, 0.12)',
+                                }
+                              : isTomorrow
+                                ? {
+                                    color: '#f59e0b',
+                                    borderColor: 'rgba(245, 158, 11, 0.36)',
+                                    background: 'rgba(245, 158, 11, 0.12)',
+                                  }
+                                : {
+                                    color: 'rgba(255, 255, 255, 0.7)',
+                                    borderColor: 'rgba(255, 255, 255, 0.14)',
+                                    background: 'rgba(255, 255, 255, 0.05)',
+                                  };
                             return (
                               <div key={task.id} className="uni-task-line">
-                                <span
-                                  className="uni-task-kind"
-                                  style={{
-                                    color: kindColor,
-                                    borderColor: `${kindColor}44`,
-                                    background: `${kindColor}14`,
-                                  }}
-                                >
-                                  {DEADLINE_KIND_LABELS[task.kind]}
+                                <span className="uni-task-kind" style={pillStyle}>
+                                  {pillLabel}
                                 </span>
                                 <span className="uni-task-title">{task.title}</span>
                                 <span className="uni-task-due">
-                                  {formatDeadlineCountdown(task.date, todayKey)}
+                                  {DEADLINE_KIND_LABELS[task.kind]}
                                 </span>
                               </div>
                             );
