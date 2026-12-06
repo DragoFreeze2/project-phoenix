@@ -1,4 +1,4 @@
-# Project Phoenix — Cloudflare Worker Configuration for Web Push Prayer Notifications
+# Project Phoenix — Cloudflare Worker Configuration (Web Push + /health Sync)
 #
 # Deployment setup:
 #   1. Create a KV namespace:
