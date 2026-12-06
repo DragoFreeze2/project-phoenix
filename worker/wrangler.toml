@@ -16,6 +16,9 @@ name = "phoenix-push"
 main = "phoenix-push-worker.js"
 compatibility_date = "2026-01-01"
 
+[vars]
+VAPID_PUBLIC_KEY = "BDVsdiQp3qYQ8b8YGeC_smoWtXt-VLtAYYsYIJYcYdCRgJ6sElL8jSPqnn1xeROyoglhVkKdDU-bJnFC6VgAwQk"
+
 [triggers]
 crons = ["* * * * *"]
 
