@@ -71,6 +71,21 @@ function readInitialShareParams(): { hasShare: boolean; url: string; note: strin
   return { hasShare: true, url: detectedUrl, note: combinedNote };
 }
 
+function parseMoodleAlertQuery(input: string): { openUniversity: boolean; alertId: string | null } {
+  try {
+    const search = input.includes('?') ? input.slice(input.indexOf('?')) : input;
+    const params = new URLSearchParams(search);
+    const building = (params.get('building') || '').trim().toLowerCase();
+    const alertId = (params.get('moodleAlert') || '').trim().slice(0, 200) || null;
+    return {
+      openUniversity: building === 'university' || Boolean(alertId),
+      alertId,
+    };
+  } catch {
+    return { openUniversity: false, alertId: null };
+  }
+}
+
 interface BuildingMeta {
   id: BuildingId;
   shortName: string;
@@ -166,6 +181,7 @@ const PhoenixAppShell: React.FC = () => {
   // openedBuilding becomes non-null the instant the camera arrives in front of the building.
   const [focusedBuilding, setFocusedBuilding] = useState<BuildingId | null>(null);
   const [openedBuilding, setOpenedBuilding] = useState<BuildingId | null>(null);
+  const [pendingMoodleAlertId, setPendingMoodleAlertId] = useState<string | null>(null);
   const [initialShare] = useState(readInitialShareParams);
   const [shareOpen, setShareOpen] = useState(initialShare.hasShare);
   const [aiOpen, setAiOpen] = useState(false);
@@ -217,11 +233,50 @@ const PhoenixAppShell: React.FC = () => {
     setFocusedBuilding(id);
   }, []);
 
+  const openUniversityForMoodleAlert = useCallback((alertId: string | null) => {
+    focusedBuildingRef.current = 'university';
+    setFocusedBuilding('university');
+    setOpenedBuilding('university');
+    setIsSheetExpanded(true);
+    setDragOffsetY(0);
+    setIsDraggingSheet(false);
+    setSwipeBackX(0);
+    setIsSwipingBack(false);
+    if (alertId) {
+      setPendingMoodleAlertId(alertId);
+    }
+  }, []);
+
   const handleCameraArrived = useCallback((id: BuildingId) => {
     if (focusedBuildingRef.current === id) {
       setOpenedBuilding(id);
     }
   }, []);
+
+  // Consume ?building=university&moodleAlert=<id> on launch & listen for SW PHOENIX_OPEN_URL messages
+  useEffect(() => {
+    const initial = parseMoodleAlertQuery(window.location.search);
+    if (initial.openUniversity) {
+      queueMicrotask(() => {
+        openUniversityForMoodleAlert(initial.alertId);
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
+    if (!('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; url?: string } | null;
+      if (!data || data.type !== 'PHOENIX_OPEN_URL' || typeof data.url !== 'string') return;
+      const parsed = parseMoodleAlertQuery(data.url);
+      if (parsed.openUniversity) {
+        openUniversityForMoodleAlert(parsed.alertId);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [openUniversityForMoodleAlert]);
 
   // Track desktop breakpoint reactively for 3D camera drawer framing & drag gating
   useEffect(() => {
@@ -1236,6 +1291,9 @@ const PhoenixAppShell: React.FC = () => {
             <UniversityPanel
               university={state.university}
               pushWorkerUrl={state.settings.pushWorkerUrl}
+              geminiApiKey={state.settings.geminiApiKey}
+              pendingMoodleAlertId={pendingMoodleAlertId}
+              onConsumeMoodleAlert={() => setPendingMoodleAlertId(null)}
               onClose={() => navigateToBuilding(null)}
               onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
                 updateState((prev) => ({

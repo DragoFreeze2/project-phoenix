@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v41';
+const CACHE_NAME = 'project-phoenix-v42';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -29,9 +29,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never pollute cache with transient Web Share Target query URLs (?share_title, ?share_text, ?share_url)
-  const hasShareParams = Array.from(url.searchParams.keys()).some((k) => k.startsWith('share_'));
-  if (hasShareParams) {
+  // Never pollute cache with transient Web Share Target or Moodle notification deep-link URLs
+  const hasTransientParams = Array.from(url.searchParams.keys()).some(
+    (k) => k.startsWith('share_') || k === 'moodleAlert' || k === 'building'
+  );
+  if (hasTransientParams) {
     event.respondWith(
       fetch(request).catch(() =>
         request.mode === 'navigate'
@@ -112,23 +114,37 @@ self.addEventListener('push', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl =
+  const rawTargetUrl =
     (event.notification.data && typeof event.notification.data.url === 'string' && event.notification.data.url) ||
     './';
+  let resolvedUrl = rawTargetUrl;
+  try {
+    resolvedUrl = new URL(rawTargetUrl, self.location.href).href;
+  } catch {
+    resolvedUrl = './';
+  }
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
         try {
-          if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
-            return client.focus();
+          if (new URL(client.url).origin === self.location.origin) {
+            client.postMessage({ type: 'PHOENIX_OPEN_URL', url: resolvedUrl });
+            const navigatePromise =
+              'navigate' in client && typeof client.navigate === 'function'
+                ? client.navigate(resolvedUrl).catch(() => client)
+                : Promise.resolve(client);
+            return navigatePromise.then((navigatedClient) => {
+              const targetClient = navigatedClient || client;
+              return 'focus' in targetClient ? targetClient.focus() : undefined;
+            });
           }
         } catch {
           // Ignore malformed client URL
         }
       }
       if (self.clients.openWindow) {
-        return self.clients.openWindow(targetUrl);
+        return self.clients.openWindow(resolvedUrl);
       }
       return undefined;
     })

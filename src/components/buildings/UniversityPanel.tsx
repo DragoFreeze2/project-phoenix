@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -31,6 +32,13 @@ import {
   type UkhCalendarEntry,
   type UkhModule,
 } from '../../data/universityData';
+import {
+  buildMdhContextForAlert,
+  fetchMoodleAlertFromWorker,
+  generateMoodleAlertOverview,
+  type MoodleAlert,
+  type MoodleAlertOverview,
+} from '../../services/moodleAiOverview';
 import {
   decodeHtmlEntities,
   mergeMoodleApiData,
@@ -56,6 +64,9 @@ export interface UniversityPanelProps {
   university: UniversityState;
   onUpdateUniversity: (updater: (prev: UniversityState) => UniversityState) => void;
   pushWorkerUrl?: string;
+  geminiApiKey?: string;
+  pendingMoodleAlertId?: string | null;
+  onConsumeMoodleAlert?: () => void;
   onClose?: () => void;
 }
 
@@ -354,6 +365,9 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   university,
   onUpdateUniversity,
   pushWorkerUrl,
+  geminiApiKey,
+  pendingMoodleAlertId,
+  onConsumeMoodleAlert,
   onClose,
 }) => {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
@@ -367,6 +381,100 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const trimmedWorkerUrl = (pushWorkerUrl ?? '').trim().replace(/\/+$/, '');
   const [moodleSyncing, setMoodleSyncing] = useState(false);
   const [moodleStatus, setMoodleStatus] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  /* Moodle Push Alert -> On-Demand Gemini AI Overview state */
+  const activeMoodleAlertId = pendingMoodleAlertId?.trim() || null;
+  const [alertState, setAlertState] = useState<{
+    id: string;
+    alert: MoodleAlert | null;
+    error: string | null;
+    overview: MoodleAlertOverview | null;
+    overviewLoading: boolean;
+  } | null>(null);
+  const [rawSnippetExpandedForId, setRawSnippetExpandedForId] = useState<string | null>(null);
+
+  const isCurrentAlertLoaded = Boolean(
+    activeMoodleAlertId && alertState?.id === activeMoodleAlertId
+  );
+  const moodleAlertLoading = Boolean(activeMoodleAlertId && !isCurrentAlertLoaded);
+  const moodleAlertData = isCurrentAlertLoaded ? (alertState?.alert ?? null) : null;
+  const moodleAlertError = isCurrentAlertLoaded ? (alertState?.error ?? null) : null;
+  const moodleOverviewLoading = isCurrentAlertLoaded ? Boolean(alertState?.overviewLoading) : false;
+  const moodleOverview = isCurrentAlertLoaded ? (alertState?.overview ?? null) : null;
+  const rawSnippetExpanded = Boolean(
+    activeMoodleAlertId && rawSnippetExpandedForId === activeMoodleAlertId
+  );
+
+  const closeMoodleAlertView = () => {
+    setRawSnippetExpandedForId(null);
+    onConsumeMoodleAlert?.();
+  };
+
+  useEffect(() => {
+    if (!activeMoodleAlertId) return;
+    let cancelled = false;
+
+    const loadAlertAndOverview = async () => {
+      if (!trimmedWorkerUrl) {
+        await Promise.resolve();
+        if (!cancelled) {
+          setAlertState({
+            id: activeMoodleAlertId,
+            alert: null,
+            error: 'Configure your Push Worker URL in Settings to load Moodle alerts.',
+            overview: null,
+            overviewLoading: false,
+          });
+        }
+        return;
+      }
+
+      const res = await fetchMoodleAlertFromWorker(trimmedWorkerUrl, activeMoodleAlertId);
+      if (cancelled) return;
+
+      if (!res.ok || !res.alert) {
+        setAlertState({
+          id: activeMoodleAlertId,
+          alert: null,
+          error: res.error || 'Unable to load Moodle alert.',
+          overview: null,
+          overviewLoading: false,
+        });
+        return;
+      }
+
+      const fetchedAlert = res.alert;
+      setAlertState({
+        id: activeMoodleAlertId,
+        alert: fetchedAlert,
+        error: null,
+        overview: null,
+        overviewLoading: true,
+      });
+
+      const mdhContext = buildMdhContextForAlert(fetchedAlert);
+      const overview = await generateMoodleAlertOverview({
+        alert: fetchedAlert,
+        geminiApiKey,
+        mdhContext,
+      });
+
+      if (!cancelled) {
+        setAlertState({
+          id: activeMoodleAlertId,
+          alert: fetchedAlert,
+          error: null,
+          overview,
+          overviewLoading: false,
+        });
+      }
+    };
+
+    void loadAlertAndOverview();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMoodleAlertId, trimmedWorkerUrl, geminiApiKey]);
 
   useEffect(() => {
     if (!moodleStatus) return;
@@ -884,6 +992,189 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       ).length,
     [university.projectStatuses]
   );
+
+  /* ============================================================================
+     RENDER: MOODLE PUSH ALERT -> ON-DEMAND GEMINI AI OVERVIEW (PITCH-BLACK OLED)
+     ============================================================================ */
+
+  if (activeMoodleAlertId !== null) {
+    const safeAlertUrl = moodleAlertData?.url ? sanitizeHttpUrl(moodleAlertData.url) : '';
+    const isPluginFileUrl = Boolean(safeAlertUrl && safeAlertUrl.includes('pluginfile.php'));
+    const resolvedActionUrl =
+      safeAlertUrl && isPluginFileUrl && trimmedWorkerUrl
+        ? `${trimmedWorkerUrl}/moodle/file?url=${encodeURIComponent(safeAlertUrl)}`
+        : safeAlertUrl;
+    const actionLabel = isPluginFileUrl
+      ? 'Open PDF / File'
+      : moodleAlertData?.kind === 'material'
+        ? 'Open Material'
+        : 'Open in Moodle';
+
+    let formattedTimestamp = '';
+    if (moodleAlertData?.createdAt) {
+      const parsedTs = Date.parse(moodleAlertData.createdAt);
+      if (Number.isFinite(parsedTs)) {
+        try {
+          formattedTimestamp = new Intl.DateTimeFormat('en-US', {
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          }).format(new Date(parsedTs));
+        } catch {
+          formattedTimestamp = moodleAlertData.createdAt.slice(0, 16).replace('T', ' ');
+        }
+      }
+    }
+
+    const alertAccent = moodleAlertData?.course
+      ? getModuleAccent(moodleAlertData.course)
+      : '#d4a84b';
+
+    return (
+      <div
+        className="uni-panel uni-alert-view"
+        role="region"
+        aria-label="Moodle Alert AI Overview"
+      >
+        <header className="uni-header uni-alert-header">
+          <div className="uni-header-left">
+            <span className="uni-alert-header-badge">
+              <Sparkles size={13} aria-hidden="true" />
+              <span>AI Overview</span>
+            </span>
+          </div>
+          <div className="uni-header-actions">
+            <button
+              type="button"
+              className="uni-icon-btn"
+              onClick={closeMoodleAlertView}
+              aria-label="Close Moodle Alert Overview"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+
+        <div className="uni-scroll uni-alert-scroll" ref={scrollBodyRef}>
+          {moodleAlertLoading ? (
+            <div className="uni-alert-card" aria-busy="true" aria-live="polite">
+              <div className="uni-alert-shimmer uni-alert-shimmer-sm" />
+              <div className="uni-alert-shimmer uni-alert-shimmer-lg" />
+              <div className="uni-alert-shimmer uni-alert-shimmer-md" />
+            </div>
+          ) : moodleAlertError ? (
+            <div className="uni-alert-card" role="alert">
+              <p className="uni-alert-error-title">Couldn&apos;t load Moodle alert</p>
+              <p className="uni-alert-error-body">{moodleAlertError}</p>
+            </div>
+          ) : moodleAlertData ? (
+            <>
+              <section className="uni-alert-hero">
+                <div className="uni-alert-meta-row">
+                  <span
+                    className="uni-alert-course-pill"
+                    style={{ borderColor: `${alertAccent}55`, color: alertAccent }}
+                  >
+                    {moodleAlertData.course || 'UKH Moodle'}
+                  </span>
+                  {formattedTimestamp && (
+                    <span className="uni-alert-time">{formattedTimestamp}</span>
+                  )}
+                </div>
+                <h2 className="uni-alert-title">{moodleAlertData.title}</h2>
+              </section>
+
+              <section className="uni-alert-card" aria-label="AI Overview">
+                <div className="uni-alert-card-head">
+                  <span className="uni-alert-card-label">
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span>AI Overview</span>
+                  </span>
+                  {!moodleOverviewLoading && moodleOverview && (
+                    <span className="uni-alert-model-tag">
+                      {moodleOverview.usedGemini ? 'Gemini 3.5 Flash-Lite' : 'Quick Overview'}
+                    </span>
+                  )}
+                </div>
+
+                {moodleOverviewLoading || !moodleOverview ? (
+                  <div className="uni-alert-shimmer-stack" aria-busy="true" aria-live="polite">
+                    <div className="uni-alert-shimmer uni-alert-shimmer-md" />
+                    <div className="uni-alert-shimmer uni-alert-shimmer-lg" />
+                    <div className="uni-alert-shimmer uni-alert-shimmer-sm" />
+                  </div>
+                ) : (
+                  <div className="uni-alert-sections">
+                    <div className="uni-alert-section">
+                      <span className="uni-alert-section-kicker">What&apos;s New</span>
+                      <p className="uni-alert-section-text">{moodleOverview.summary}</p>
+                    </div>
+                    <div className="uni-alert-section">
+                      <span className="uni-alert-section-kicker">Impact</span>
+                      <p className="uni-alert-section-text">{moodleOverview.impact}</p>
+                    </div>
+                    <div className="uni-alert-section">
+                      <span className="uni-alert-section-kicker">Next Step</span>
+                      <p className="uni-alert-section-text uni-alert-next-text">
+                        {moodleOverview.nextStep}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {moodleAlertData.body && (
+                <section className="uni-alert-raw-wrap">
+                  <button
+                    type="button"
+                    className="uni-alert-raw-toggle"
+                    onClick={() =>
+                      setRawSnippetExpandedForId((prev) =>
+                        prev === activeMoodleAlertId ? null : activeMoodleAlertId
+                      )
+                    }
+                    aria-expanded={rawSnippetExpanded}
+                  >
+                    <span>Moodle Message</span>
+                    <ChevronDown
+                      size={15}
+                      className={`uni-alert-raw-chev ${rawSnippetExpanded ? 'open' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                  {rawSnippetExpanded && (
+                    <p className="uni-alert-raw-body">{moodleAlertData.body}</p>
+                  )}
+                </section>
+              )}
+            </>
+          ) : null}
+
+          <div className="uni-alert-actions">
+            {resolvedActionUrl && (
+              <a
+                href={resolvedActionUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="uni-alert-btn-primary"
+              >
+                <span>{actionLabel}</span>
+                <ExternalLink size={15} aria-hidden="true" />
+              </a>
+            )}
+            <button
+              type="button"
+              className={resolvedActionUrl ? 'uni-alert-btn-secondary' : 'uni-alert-btn-primary'}
+              onClick={closeMoodleAlertView}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   /* ============================================================================
      RENDER: CLASS DAY OVERVIEW SUB-VIEW (LEVEL 2 → BACK GOES TO SUBJECT HUB)

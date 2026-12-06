@@ -22,6 +22,16 @@ const SENT_TTL_SECONDS = 300;
 const VAPID_EXPIRY_SECONDS = 12 * 3600;
 const RECORD_SIZE = 4096;
 
+const MOODLE_USERID_KV_KEY = 'moodle:userid';
+const MOODLE_SEEN_BELL_KV_KEY = 'moodle:seen_bell';
+const MOODLE_SEEN_ITEMS_KV_KEY = 'moodle:seen_items';
+const MOODLE_RECENT_ALERTS_KV_KEY = 'moodle:recent_alerts';
+const MOODLE_ALERT_TTL_SECONDS = 7 * 24 * 3600;
+const MOODLE_MAX_PUSHES_PER_CYCLE = 3;
+const MOODLE_MAX_SEEN_BELL = 100;
+const MOODLE_MAX_SEEN_ITEMS = 500;
+const MOODLE_MAX_RECENT_ALERTS = 20;
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
@@ -943,6 +953,575 @@ async function callMoodleWs(baseUrl, wstoken, wsfunction, params = {}) {
   return data;
 }
 
+function stripHtml(str) {
+  if (typeof str !== 'string' || !str) return '';
+  return str
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n')
+    .trim();
+}
+
+function getErbilTimeParts(nowMs = Date.now()) {
+  const d = new Date(nowMs + BAGHDAD_OFFSET_MS);
+  const hour = d.getUTCHours();
+  const minute = d.getUTCMinutes();
+  const totalMinutes = hour * 60 + minute;
+  return {
+    hour,
+    minute,
+    inActiveWindow: totalMinutes >= 6 * 60 && totalMinutes <= 23 * 60 + 55,
+  };
+}
+
+async function getActiveSubscriptions(kv) {
+  const stored = await readStoredState(kv);
+  if (!stored) return [];
+  const subs = [];
+  if (stored.subscription && typeof stored.subscription.endpoint === 'string') {
+    subs.push(stored.subscription);
+  }
+  if (Array.isArray(stored.subscriptions)) {
+    for (const s of stored.subscriptions) {
+      if (s && typeof s.endpoint === 'string' && !subs.some((x) => x.endpoint === s.endpoint)) {
+        subs.push(s);
+      }
+    }
+  }
+  return subs;
+}
+
+async function getCachedMoodleUserId(env, baseUrl, wstoken) {
+  if (env.PHOENIX_KV) {
+    const cached = await env.PHOENIX_KV.get(MOODLE_USERID_KV_KEY);
+    if (cached) {
+      const parsed = Number(cached);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  }
+  const siteInfo = await callMoodleWs(baseUrl, wstoken, 'core_webservice_get_site_info');
+  const userid = siteInfo && typeof siteInfo.userid === 'number' ? siteInfo.userid : null;
+  if (userid && env.PHOENIX_KV) {
+    await env.PHOENIX_KV.put(MOODLE_USERID_KV_KEY, String(userid));
+  }
+  return userid;
+}
+
+async function readJsonArrayFromKv(kv, key) {
+  const raw = await kv.get(key);
+  if (raw === null) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function storeMoodleAlertInKv(kv, alert) {
+  await kv.put(`moodle:alert:${alert.id}`, JSON.stringify(alert), {
+    expirationTtl: MOODLE_ALERT_TTL_SECONDS,
+  });
+
+  const existingRecent = (await readJsonArrayFromKv(kv, MOODLE_RECENT_ALERTS_KV_KEY)) || [];
+  const nextRecent = [alert, ...existingRecent.filter((a) => a && a.id !== alert.id)].slice(
+    0,
+    MOODLE_MAX_RECENT_ALERTS
+  );
+  await kv.put(MOODLE_RECENT_ALERTS_KV_KEY, JSON.stringify(nextRecent));
+}
+
+async function sendMoodleAlertPush(subscriptions, alert, env) {
+  const payload = {
+    title: alert.course ? `UKH · ${alert.course}` : 'UKH Moodle',
+    body: alert.title,
+    tag: `moodle-${alert.id}`,
+    url: `./?building=university&moodleAlert=${encodeURIComponent(alert.id)}`,
+  };
+
+  let lastStatus = 0;
+  let lastStatusText = '';
+  let anyOk = false;
+
+  for (const sub of subscriptions) {
+    try {
+      const res = await sendWebPush(sub, payload, env);
+      lastStatus = res.status;
+      lastStatusText = res.statusText;
+      if (res.ok) {
+        anyOk = true;
+      } else {
+        console.error(`Moodle Web Push failed for alert ${alert.id}: ${res.status} ${res.statusText}`);
+      }
+    } catch (err) {
+      lastStatus = 500;
+      lastStatusText = err instanceof Error ? err.message : 'Push delivery failed';
+      console.error(`Error sending Moodle Web Push for alert ${alert.id}:`, err);
+    }
+  }
+
+  return { ok: anyOk, status: lastStatus, statusText: lastStatusText };
+}
+
+async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
+  const rawCourses = await callMoodleWs(baseUrl, wstoken, 'core_enrol_get_users_courses', {
+    userid,
+  });
+  const courseList = Array.isArray(rawCourses) ? rawCourses : [];
+
+  const settledCourses = await Promise.allSettled(
+    courseList.map(async (course) => {
+      const courseid = course.id;
+      const [gradesRes, contentsRes] = await Promise.allSettled([
+        callMoodleWs(baseUrl, wstoken, 'gradereport_user_get_grade_items', { courseid, userid }),
+        callMoodleWs(baseUrl, wstoken, 'core_course_get_contents', { courseid }),
+      ]);
+
+      const grades = [];
+      if (gradesRes.status === 'fulfilled' && gradesRes.value) {
+        const userGrades = Array.isArray(gradesRes.value.usergrades)
+          ? gradesRes.value.usergrades
+          : [];
+        const gradeItems =
+          userGrades[0] && Array.isArray(userGrades[0].gradeitems)
+            ? userGrades[0].gradeitems
+            : [];
+
+        for (const item of gradeItems) {
+          if (!item || item.itemtype === 'course') continue;
+          if (typeof item.graderaw !== 'number' || !Number.isFinite(item.graderaw)) continue;
+          if (typeof item.grademax !== 'number' || !Number.isFinite(item.grademax) || item.grademax <= 0) {
+            continue;
+          }
+          const scorePct = Math.round((item.graderaw / item.grademax) * 1000) / 10;
+          grades.push({
+            id: item.id,
+            name:
+              typeof item.itemname === 'string' && item.itemname.trim()
+                ? decodeHtmlEntities(item.itemname.trim())
+                : 'Assessment',
+            scorePct,
+            raw: item.graderaw,
+            max: item.grademax,
+            weight: parseMoodleWeight(item.weightformatted),
+          });
+        }
+      }
+
+      const materials = [];
+      if (contentsRes.status === 'fulfilled' && Array.isArray(contentsRes.value)) {
+        for (const section of contentsRes.value) {
+          if (!section || !Array.isArray(section.modules)) continue;
+          const sectionName =
+            typeof section.name === 'string' ? decodeHtmlEntities(section.name.trim()) : '';
+
+          for (const mod of section.modules) {
+            if (!mod) continue;
+            const modId = String(mod.id ?? '');
+            const modName =
+              typeof mod.name === 'string' ? decodeHtmlEntities(mod.name.trim()) : '';
+            const contents = Array.isArray(mod.contents) ? mod.contents : [];
+
+            if (contents.length > 0) {
+              contents.forEach((item, idx) => {
+                if (!item || typeof item.fileurl !== 'string' || !item.fileurl.trim()) return;
+                const isFile = item.type === 'file';
+                const isUrlMod = mod.modname === 'url';
+                if (!isFile && !isUrlMod) return;
+
+                const fileUrl = stripMoodleTokenFromUrl(item.fileurl.trim());
+                const fileName =
+                  typeof item.filename === 'string' ? decodeHtmlEntities(item.filename.trim()) : '';
+                const mimeType = typeof item.mimetype === 'string' ? item.mimetype.trim() : '';
+                const title = decodeHtmlEntities(
+                  isUrlMod
+                    ? modName || fileName || 'Link'
+                    : contents.length === 1 && modName
+                      ? modName
+                      : fileName || modName || 'File'
+                );
+
+                materials.push({
+                  id: `${modId}-${idx}`,
+                  title,
+                  section: sectionName,
+                  fileName,
+                  mimeType,
+                  type: classifyMoodleMaterialType(fileName, mimeType, isUrlMod && !isFile),
+                  fileUrl,
+                  isPluginFile: fileUrl.includes('pluginfile.php'),
+                });
+              });
+            } else if (mod.modname === 'url' && typeof mod.url === 'string' && mod.url.trim()) {
+              const fileUrl = stripMoodleTokenFromUrl(mod.url.trim());
+              materials.push({
+                id: `${modId}-0`,
+                title: modName || 'Link',
+                section: sectionName,
+                fileName: '',
+                mimeType: '',
+                type: 'link',
+                fileUrl,
+                isPluginFile: fileUrl.includes('pluginfile.php'),
+              });
+            }
+          }
+        }
+      }
+
+      return {
+        id: courseid,
+        shortname:
+          typeof course.shortname === 'string' ? decodeHtmlEntities(course.shortname.trim()) : '',
+        fullname:
+          typeof course.fullname === 'string' ? decodeHtmlEntities(course.fullname.trim()) : '',
+        grades,
+        materials,
+      };
+    })
+  );
+
+  return settledCourses.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+}
+
+async function runMoodleBellCheck(env, subscriptions, baseUrl, wstoken) {
+  const userid = await getCachedMoodleUserId(env, baseUrl, wstoken);
+  if (!userid) return { seeded: false, sent: 0 };
+
+  const popupRes = await callMoodleWs(baseUrl, wstoken, 'message_popup_get_popup_notifications', {
+    useridto: userid,
+    limit: 10,
+    newestfirst: 1,
+  });
+
+  const notifications = Array.isArray(popupRes && popupRes.notifications)
+    ? popupRes.notifications
+    : [];
+  const currentIds = notifications
+    .filter((n) => n && n.id !== undefined && n.id !== null)
+    .map((n) => String(n.id));
+
+  const seenList = await readJsonArrayFromKv(env.PHOENIX_KV, MOODLE_SEEN_BELL_KV_KEY);
+  if (seenList === null) {
+    // First-run seeding: record current bell notification IDs silently without spamming pushes
+    await env.PHOENIX_KV.put(
+      MOODLE_SEEN_BELL_KV_KEY,
+      JSON.stringify(currentIds.slice(0, MOODLE_MAX_SEEN_BELL))
+    );
+    return { seeded: true, sent: 0 };
+  }
+
+  const seenSet = new Set(seenList.map(String));
+  const unseen = notifications.filter(
+    (n) => n && n.id !== undefined && n.id !== null && !seenSet.has(String(n.id))
+  );
+  if (unseen.length === 0) {
+    return { seeded: false, sent: 0 };
+  }
+
+  const toProcess = unseen.slice(0, MOODLE_MAX_PUSHES_PER_CYCLE);
+  let sent = 0;
+
+  for (const n of toProcess) {
+    const alert = {
+      id: `bell-${n.id}`,
+      kind: 'announcement',
+      title:
+        decodeHtmlEntities(n.subject || n.shortenedsubject || 'New Moodle Alert').trim() ||
+        'New Moodle Alert',
+      course: decodeHtmlEntities(n.contexturlname || '').trim(),
+      body: decodeHtmlEntities(stripHtml(n.fullmessage || n.smallmessage || '')).trim(),
+      url: typeof n.contexturl === 'string' ? n.contexturl.trim() : '',
+      createdAt: new Date().toISOString(),
+    };
+
+    await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
+    if (subscriptions.length > 0 && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+      const pushRes = await sendMoodleAlertPush(subscriptions, alert, env);
+      if (pushRes.ok) sent += 1;
+    }
+  }
+
+  const nextSeen = Array.from(new Set([...currentIds, ...seenList.map(String)])).slice(
+    0,
+    MOODLE_MAX_SEEN_BELL
+  );
+  await env.PHOENIX_KV.put(MOODLE_SEEN_BELL_KV_KEY, JSON.stringify(nextSeen));
+
+  return { seeded: false, sent };
+}
+
+async function runMoodleContentDiff(env, subscriptions, baseUrl, wstoken) {
+  const userid = await getCachedMoodleUserId(env, baseUrl, wstoken);
+  if (!userid) return { seeded: false, sent: 0 };
+
+  const courses = await fetchMoodleCoursesData(baseUrl, wstoken, userid);
+  const currentEntries = [];
+
+  for (const course of courses) {
+    const courseLabel = course.shortname || course.fullname || '';
+
+    for (const g of course.grades) {
+      const key = `grade:${course.id}:${g.id}:${g.raw}`;
+      currentEntries.push({
+        key,
+        alert: {
+          id: `grade-${course.id}-${g.id}-${Math.round(g.raw * 100)}`,
+          kind: 'grade',
+          title: `${g.name}: ${g.scorePct}% (${g.raw}/${g.max})`,
+          course: courseLabel,
+          body: `Grade posted for ${g.name}: ${g.raw}/${g.max} (${g.scorePct}%, weight ${g.weight}%).`,
+          url: `${baseUrl}/grade/report/user/index.php?id=${course.id}`,
+          createdAt: new Date().toISOString(),
+        },
+      });
+    }
+
+    for (const m of course.materials) {
+      const key = `file:${course.id}:${m.id}`;
+      currentEntries.push({
+        key,
+        alert: {
+          id: `file-${course.id}-${m.id}`,
+          kind: 'material',
+          title: m.title || m.fileName || 'New Course Material',
+          course: courseLabel,
+          body: m.section
+            ? `New ${String(m.type || 'file').toUpperCase()} in ${m.section}: ${m.title}`
+            : `New ${String(m.type || 'file').toUpperCase()} uploaded: ${m.title}`,
+          url: m.fileUrl || '',
+          createdAt: new Date().toISOString(),
+        },
+      });
+    }
+  }
+
+  const currentKeys = currentEntries.map((e) => e.key);
+  const seenItems = await readJsonArrayFromKv(env.PHOENIX_KV, MOODLE_SEEN_ITEMS_KV_KEY);
+
+  if (seenItems === null) {
+    // First-run seeding: record current grades & files silently without spamming pushes
+    await env.PHOENIX_KV.put(
+      MOODLE_SEEN_ITEMS_KV_KEY,
+      JSON.stringify(currentKeys.slice(0, MOODLE_MAX_SEEN_ITEMS))
+    );
+    return { seeded: true, sent: 0 };
+  }
+
+  const seenSet = new Set(seenItems.map(String));
+  const unseenEntries = currentEntries.filter((e) => !seenSet.has(e.key));
+  if (unseenEntries.length === 0) {
+    return { seeded: false, sent: 0 };
+  }
+
+  const toProcess = unseenEntries.slice(0, MOODLE_MAX_PUSHES_PER_CYCLE);
+  let sent = 0;
+
+  for (const entry of toProcess) {
+    await storeMoodleAlertInKv(env.PHOENIX_KV, entry.alert);
+    if (subscriptions.length > 0 && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+      const pushRes = await sendMoodleAlertPush(subscriptions, entry.alert, env);
+      if (pushRes.ok) sent += 1;
+    }
+  }
+
+  const nextSeenItems = Array.from(new Set([...currentKeys, ...seenItems.map(String)])).slice(
+    0,
+    MOODLE_MAX_SEEN_ITEMS
+  );
+  await env.PHOENIX_KV.put(MOODLE_SEEN_ITEMS_KV_KEY, JSON.stringify(nextSeenItems));
+
+  return { seeded: false, sent };
+}
+
+async function runScheduledMoodleWatcher(env, subscriptions, nowMs) {
+  if (!env.MOODLE_TOKEN || !env.PHOENIX_KV || subscriptions.length === 0) {
+    return;
+  }
+
+  const erbil = getErbilTimeParts(nowMs);
+  if (!erbil.inActiveWindow) {
+    return;
+  }
+
+  const shouldCheckBell = erbil.minute % 5 === 0;
+  const shouldDiffContent = erbil.minute % 30 === 0;
+  if (!shouldCheckBell && !shouldDiffContent) {
+    return;
+  }
+
+  const wstoken = extractMoodleToken(env.MOODLE_TOKEN);
+  if (!wstoken) {
+    return;
+  }
+
+  const baseUrl = getMoodleBaseUrl(env);
+
+  if (shouldCheckBell) {
+    try {
+      await runMoodleBellCheck(env, subscriptions, baseUrl, wstoken);
+    } catch (err) {
+      console.error('Moodle 5-min bell check failed:', err);
+    }
+  }
+
+  if (shouldDiffContent) {
+    try {
+      await runMoodleContentDiff(env, subscriptions, baseUrl, wstoken);
+    } catch (err) {
+      console.error('Moodle 30-min content diff failed:', err);
+    }
+  }
+}
+
+export async function handleMoodleAlertGet(request, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  const reqUrl = new URL(request.url);
+  const id = (reqUrl.searchParams.get('id') || '').trim();
+  if (!id) {
+    return jsonResponse({ ok: false, error: 'Missing alert id' }, 400);
+  }
+
+  const raw = await env.PHOENIX_KV.get(`moodle:alert:${id}`);
+  if (!raw) {
+    return jsonResponse({ ok: false, error: 'Alert not found' }, 404);
+  }
+
+  try {
+    const alert = JSON.parse(raw);
+    return jsonResponse({ ok: true, alert }, 200);
+  } catch {
+    return jsonResponse({ ok: false, error: 'Corrupted alert record' }, 500);
+  }
+}
+
+export async function handleMoodleAlertsGet(env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  const alerts = (await readJsonArrayFromKv(env.PHOENIX_KV, MOODLE_RECENT_ALERTS_KV_KEY)) || [];
+  return jsonResponse({ ok: true, alerts }, 200);
+}
+
+export async function handleMoodleWebhookPost(request, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  let body = {};
+  const rawText = await request.text();
+  if (rawText.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed;
+      }
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+  }
+
+  const subscriptions = await getActiveSubscriptions(env.PHOENIX_KV);
+
+  // If no explicit title/body provided, trigger an immediate bell-icon check
+  if (!body.title && !body.body) {
+    if (!env.MOODLE_TOKEN) {
+      return jsonResponse({ ok: false, error: 'MOODLE_TOKEN secret not configured' }, 400);
+    }
+    const wstoken = extractMoodleToken(env.MOODLE_TOKEN);
+    if (!wstoken) {
+      return jsonResponse({ ok: false, error: 'Invalid MOODLE_TOKEN format' }, 500);
+    }
+    try {
+      const result = await runMoodleBellCheck(env, subscriptions, getMoodleBaseUrl(env), wstoken);
+      return jsonResponse({ ok: true, mode: 'bell-check', ...result }, 200);
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: err instanceof Error ? err.message : 'Bell check failed' },
+        502
+      );
+    }
+  }
+
+  const alert = {
+    id: `hook-${Date.now()}`,
+    kind: typeof body.kind === 'string' && body.kind.trim() ? body.kind.trim() : 'announcement',
+    title:
+      decodeHtmlEntities(String(body.title || 'New Moodle Update')).trim() || 'New Moodle Update',
+    course: decodeHtmlEntities(String(body.course || '')).trim(),
+    body: decodeHtmlEntities(stripHtml(String(body.body || ''))).trim(),
+    url: typeof body.url === 'string' ? body.url.trim() : '',
+    createdAt: new Date().toISOString(),
+  };
+
+  await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
+
+  let push = { ok: false, status: 0, statusText: 'No active subscription' };
+  if (subscriptions.length > 0 && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    push = await sendMoodleAlertPush(subscriptions, alert, env);
+  }
+
+  return jsonResponse({ ok: true, alert, push }, 200);
+}
+
+export async function handleMoodleTestAlertPost(request, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+    return jsonResponse({ ok: false, error: 'VAPID keys are not configured' }, 500);
+  }
+
+  let body = null;
+  const rawText = await request.text();
+  if (rawText.trim().length > 0) {
+    try {
+      body = JSON.parse(rawText);
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+    }
+  }
+
+  let subscriptions = [];
+  if (body && body.subscription && typeof body.subscription.endpoint === 'string') {
+    subscriptions = [body.subscription];
+  } else {
+    subscriptions = await getActiveSubscriptions(env.PHOENIX_KV);
+  }
+
+  if (subscriptions.length === 0) {
+    return jsonResponse({ ok: false, error: 'No subscription found in body or PHOENIX_KV' }, 404);
+  }
+
+  const alert = {
+    id: `test-${Date.now()}`,
+    kind: 'announcement',
+    title: 'Week 5 Slides & Quiz 2 Reminder: K-Maps & Combinational Logic',
+    course: 'CSE109 · Computer Fundamentals & Digital Logic',
+    body: 'Week 5 lecture slides (Karnaugh Maps & Combinational Logic Circuits) have been uploaded to Moodle. Quiz 2 covers Weeks 3–4 Boolean Algebra & Logic Gates next week (20% quizzes pool).',
+    url: `${getMoodleBaseUrl(env)}/my/`,
+    createdAt: new Date().toISOString(),
+  };
+
+  await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
+  const push = await sendMoodleAlertPush(subscriptions, alert, env);
+
+  return jsonResponse({
+    ok: push.ok,
+    alert,
+    status: push.status,
+    statusText: push.statusText,
+  });
+}
+
 export async function handleMoodleSyncGet(env) {
   const rawToken = typeof env.MOODLE_TOKEN === 'string' ? env.MOODLE_TOKEN.trim() : '';
   if (!rawToken) {
@@ -989,126 +1568,11 @@ export async function handleMoodleSyncGet(env) {
       );
     }
 
-    const rawCourses = await callMoodleWs(baseUrl, wstoken, 'core_enrol_get_users_courses', {
-      userid,
-    });
-    const courseList = Array.isArray(rawCourses) ? rawCourses : [];
+    if (env.PHOENIX_KV) {
+      await env.PHOENIX_KV.put(MOODLE_USERID_KV_KEY, String(userid));
+    }
 
-    const settledCourses = await Promise.allSettled(
-      courseList.map(async (course) => {
-        const courseid = course.id;
-        const [gradesRes, contentsRes] = await Promise.allSettled([
-          callMoodleWs(baseUrl, wstoken, 'gradereport_user_get_grade_items', { courseid, userid }),
-          callMoodleWs(baseUrl, wstoken, 'core_course_get_contents', { courseid }),
-        ]);
-
-        const grades = [];
-        if (gradesRes.status === 'fulfilled' && gradesRes.value) {
-          const userGrades = Array.isArray(gradesRes.value.usergrades)
-            ? gradesRes.value.usergrades
-            : [];
-          const gradeItems =
-            userGrades[0] && Array.isArray(userGrades[0].gradeitems)
-              ? userGrades[0].gradeitems
-              : [];
-
-          for (const item of gradeItems) {
-            if (!item || item.itemtype === 'course') continue;
-            if (typeof item.graderaw !== 'number' || !Number.isFinite(item.graderaw)) continue;
-            if (typeof item.grademax !== 'number' || !Number.isFinite(item.grademax) || item.grademax <= 0) {
-              continue;
-            }
-            const scorePct = Math.round((item.graderaw / item.grademax) * 1000) / 10;
-            grades.push({
-              id: item.id,
-              name:
-                typeof item.itemname === 'string' && item.itemname.trim()
-                  ? decodeHtmlEntities(item.itemname.trim())
-                  : 'Assessment',
-              scorePct,
-              raw: item.graderaw,
-              max: item.grademax,
-              weight: parseMoodleWeight(item.weightformatted),
-            });
-          }
-        }
-
-        const materials = [];
-        if (contentsRes.status === 'fulfilled' && Array.isArray(contentsRes.value)) {
-          for (const section of contentsRes.value) {
-            if (!section || !Array.isArray(section.modules)) continue;
-            const sectionName =
-              typeof section.name === 'string' ? decodeHtmlEntities(section.name.trim()) : '';
-
-            for (const mod of section.modules) {
-              if (!mod) continue;
-              const modId = String(mod.id ?? '');
-              const modName =
-                typeof mod.name === 'string' ? decodeHtmlEntities(mod.name.trim()) : '';
-              const contents = Array.isArray(mod.contents) ? mod.contents : [];
-
-              if (contents.length > 0) {
-                contents.forEach((item, idx) => {
-                  if (!item || typeof item.fileurl !== 'string' || !item.fileurl.trim()) return;
-                  const isFile = item.type === 'file';
-                  const isUrlMod = mod.modname === 'url';
-                  if (!isFile && !isUrlMod) return;
-
-                  const fileUrl = stripMoodleTokenFromUrl(item.fileurl.trim());
-                  const fileName =
-                    typeof item.filename === 'string' ? decodeHtmlEntities(item.filename.trim()) : '';
-                  const mimeType = typeof item.mimetype === 'string' ? item.mimetype.trim() : '';
-                  const title = decodeHtmlEntities(
-                    isUrlMod
-                      ? modName || fileName || 'Link'
-                      : contents.length === 1 && modName
-                        ? modName
-                        : fileName || modName || 'File'
-                  );
-
-                  materials.push({
-                    id: `${modId}-${idx}`,
-                    title,
-                    section: sectionName,
-                    fileName,
-                    mimeType,
-                    type: classifyMoodleMaterialType(fileName, mimeType, isUrlMod && !isFile),
-                    fileUrl,
-                    isPluginFile: fileUrl.includes('pluginfile.php'),
-                  });
-                });
-              } else if (mod.modname === 'url' && typeof mod.url === 'string' && mod.url.trim()) {
-                const fileUrl = stripMoodleTokenFromUrl(mod.url.trim());
-                materials.push({
-                  id: `${modId}-0`,
-                  title: modName || 'Link',
-                  section: sectionName,
-                  fileName: '',
-                  mimeType: '',
-                  type: 'link',
-                  fileUrl,
-                  isPluginFile: fileUrl.includes('pluginfile.php'),
-                });
-              }
-            }
-          }
-        }
-
-        return {
-          id: courseid,
-          shortname:
-            typeof course.shortname === 'string' ? decodeHtmlEntities(course.shortname.trim()) : '',
-          fullname:
-            typeof course.fullname === 'string' ? decodeHtmlEntities(course.fullname.trim()) : '',
-          grades,
-          materials,
-        };
-      })
-    );
-
-    const courses = settledCourses
-      .filter((r) => r.status === 'fulfilled')
-      .map((r) => r.value);
+    const courses = await fetchMoodleCoursesData(baseUrl, wstoken, userid);
 
     return jsonResponse(
       {
@@ -1250,54 +1714,86 @@ export default {
       return handleMoodleFileGet(request, env);
     }
 
+    if (request.method === 'GET' && url.pathname === '/moodle/alert') {
+      return handleMoodleAlertGet(request, env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/moodle/alerts') {
+      return handleMoodleAlertsGet(env);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/moodle/webhook') {
+      return handleMoodleWebhookPost(request, env);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/moodle/test-alert') {
+      return handleMoodleTestAlertPost(request, env);
+    }
+
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);
   },
 
-  async scheduled(_controller, env) {
+  async scheduled(event, env) {
     if (!env.PHOENIX_KV || !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
       return;
     }
 
     const stored = await readStoredState(env.PHOENIX_KV);
-    if (!stored || !stored.subscription || !Array.isArray(stored.events)) {
+    if (!stored || !stored.subscription) {
       return;
     }
 
-    const currentMinute = Math.floor(Date.now() / 60000);
+    const nowMs =
+      event && typeof event.scheduledTime === 'number' && Number.isFinite(event.scheduledTime)
+        ? event.scheduledTime
+        : Date.now();
 
-    for (const ev of stored.events) {
-      if (!ev || typeof ev.id !== 'string' || typeof ev.fireAtMs !== 'number') {
-        continue;
-      }
-      if (Math.floor(ev.fireAtMs / 60000) !== currentMinute) {
-        continue;
-      }
+    // 1. Prayer push notifications (highest priority — never disrupted by Moodle watcher)
+    if (Array.isArray(stored.events)) {
+      const currentMinute = Math.floor(nowMs / 60000);
 
-      const sentKey = `sent:${ev.id}`;
-      const alreadySent = await env.PHOENIX_KV.get(sentKey);
-      if (alreadySent) {
-        continue;
-      }
-
-      try {
-        const res = await sendWebPush(
-          stored.subscription,
-          {
-            title: ev.title || 'Project Phoenix',
-            body: ev.body || '',
-            tag: ev.tag || ev.id,
-          },
-          env
-        );
-
-        if (res.ok) {
-          await env.PHOENIX_KV.put(sentKey, '1', { expirationTtl: SENT_TTL_SECONDS });
-        } else {
-          console.error(`Web Push failed for event ${ev.id}: ${res.status} ${res.statusText}`);
+      for (const ev of stored.events) {
+        if (!ev || typeof ev.id !== 'string' || typeof ev.fireAtMs !== 'number') {
+          continue;
         }
-      } catch (err) {
-        console.error(`Error sending Web Push for event ${ev.id}:`, err);
+        if (Math.floor(ev.fireAtMs / 60000) !== currentMinute) {
+          continue;
+        }
+
+        const sentKey = `sent:${ev.id}`;
+        const alreadySent = await env.PHOENIX_KV.get(sentKey);
+        if (alreadySent) {
+          continue;
+        }
+
+        try {
+          const res = await sendWebPush(
+            stored.subscription,
+            {
+              title: ev.title || 'Project Phoenix',
+              body: ev.body || '',
+              tag: ev.tag || ev.id,
+            },
+            env
+          );
+
+          if (res.ok) {
+            await env.PHOENIX_KV.put(sentKey, '1', { expirationTtl: SENT_TTL_SECONDS });
+          } else {
+            console.error(`Web Push failed for event ${ev.id}: ${res.status} ${res.statusText}`);
+          }
+        } catch (err) {
+          console.error(`Error sending Web Push for event ${ev.id}:`, err);
+        }
       }
+    }
+
+    // 2. Moodle 5-minute Bell-Icon Watcher + 30-minute Silent Grade/File Diff
+    try {
+      const subscriptions = await getActiveSubscriptions(env.PHOENIX_KV);
+      await runScheduledMoodleWatcher(env, subscriptions, nowMs);
+    } catch (err) {
+      console.error('Scheduled Moodle watcher error:', err);
     }
   },
 };
