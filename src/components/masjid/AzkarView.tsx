@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, Check, RotateCcw } from 'lucide-react';
 import {
   AZKAR_CATEGORIES,
@@ -16,11 +16,43 @@ interface AzkarViewProps {
 }
 
 const SIBHA_MIN_TARGET = 10;
-const BEAD_STEP_PX = 52;
-const FLICK_UP_PX = -28;
+const DRAG_THRESHOLD_PX = 28;
+const FLICK_UP_PX = -16;
 const WHEEL_COOLDOWN_MS = 135;
-const FINISH_CLOSE_MS = 380;
-const BEAD_OFFSETS = [-3, -2, -1, 0, 1, 2, 3] as const;
+const SNAP_ANIM_MS = 155;
+
+// Quadratic Bezier curve for the realistic bowed Sibha cord inside an 86x156 SVG viewBox
+const ARC_P0 = { x: 52, y: 8 };
+const ARC_P1 = { x: 22, y: 78 };
+const ARC_P2 = { x: 52, y: 150 };
+
+// Bead rest positions along the curve (t in [0, 1]) leaving a ~34px open cord gap in the middle
+const T_TOP_OUT = 0.04;
+const T_TOP_2 = 0.16;
+const T_TOP_1 = 0.295;
+const T_LEAD = 0.675;
+const T_BOT_2 = 0.81;
+const T_BOT_3 = 0.945;
+const T_BOT_IN = 1.07;
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function sampleArc(t: number): { x: number; y: number; angleDeg: number } {
+  const clamped = Math.max(-0.08, Math.min(1.12, t));
+  const u = 1 - clamped;
+  const x = u * u * ARC_P0.x + 2 * u * clamped * ARC_P1.x + clamped * clamped * ARC_P2.x;
+  const y = u * u * ARC_P0.y + 2 * u * clamped * ARC_P1.y + clamped * clamped * ARC_P2.y;
+  const dx = 2 * u * (ARC_P1.x - ARC_P0.x) + 2 * clamped * (ARC_P2.x - ARC_P1.x);
+  const dy = 2 * u * (ARC_P1.y - ARC_P0.y) + 2 * clamped * (ARC_P2.y - ARC_P1.y);
+  const angleDeg = (Math.atan2(-dx, dy) * 180) / Math.PI;
+  return { x, y, angleDeg };
+}
+
+function cleanDhikrDisplayText(text: string): string {
+  return text.replace(/\(\(/g, '').replace(/\)\)/g, '').replace(/\s{2,}/g, ' ').trim();
+}
 
 interface PointerSession {
   pointerId: number;
@@ -30,82 +62,107 @@ interface PointerSession {
   moved: boolean;
 }
 
-interface SibhaOverlayProps {
+interface InlineSibhaCardProps {
   item: AzkarItem;
   currentCount: number;
   onIncrement: (dhikrId: string, target: number) => void;
-  onClose: () => void;
 }
 
-const SibhaOverlay: React.FC<SibhaOverlayProps> = ({
+interface RenderedBead {
+  key: string;
+  beadNumber: number;
+  t: number;
+  opacity: number;
+  scale: number;
+}
+
+const InlineSibhaCard: React.FC<InlineSibhaCardProps> = ({
   item,
   currentCount,
   onIncrement,
-  onClose,
 }) => {
-  const [dragY, setDragY] = useState(0);
+  const uid = useId().replace(/:/g, '');
+  const [dragProgress, setDragProgress] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
-  const [pulseCount, setPulseCount] = useState(0);
-  const [discreteRollId, setDiscreteRollId] = useState(0);
-  const [isFinished, setIsFinished] = useState(currentCount >= item.targetCount);
+  const [snapProgress, setSnapProgress] = useState<number | null>(null);
 
   const countRef = useRef(currentCount);
-  const finishedRef = useRef(currentCount >= item.targetCount);
   const pointerRef = useRef<PointerSession | null>(null);
   const lastWheelAtRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
     countRef.current = currentCount;
-    if (currentCount >= item.targetCount && !finishedRef.current) {
-      finishedRef.current = true;
-      setIsFinished(true);
-    }
-  }, [currentCount, item.targetCount]);
+  }, [currentCount]);
 
   useEffect(() => {
-    if (!isFinished) return;
-    const timer = window.setTimeout(() => {
-      onClose();
-    }, FINISH_CLOSE_MS);
-    return () => window.clearTimeout(timer);
-  }, [isFinished, onClose]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, []);
+
+  const triggerSnapGlide = useCallback((startFrom = 0) => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    const reduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      setSnapProgress(null);
+      return;
+    }
+    const from = Math.max(0, Math.min(0.95, startFrom));
+    const startTs = performance.now();
+    const duration = Math.max(65, Math.round(SNAP_ANIM_MS * (1 - from)));
+    setSnapProgress(from);
+
+    const step = (now: number) => {
+      const elapsed = now - startTs;
+      const raw = Math.min(1, elapsed / duration);
+      // Ease-out cubic
+      const eased = 1 - Math.pow(1 - raw, 3);
+      const val = from + (1 - from) * eased;
+      if (raw >= 1) {
+        rafRef.current = null;
+        setSnapProgress(null);
+      } else {
+        setSnapProgress(val);
+        rafRef.current = window.requestAnimationFrame(step);
+      }
+    };
+    rafRef.current = window.requestAnimationFrame(step);
+  }, []);
 
   const advanceBead = useCallback(
-    (discrete: boolean) => {
-      if (finishedRef.current || countRef.current >= item.targetCount) return;
-      const next = countRef.current + 1;
-      countRef.current = next;
+    (animateGlide: boolean, fromProgress = 0) => {
+      if (countRef.current >= item.targetCount) return;
+      countRef.current += 1;
       onIncrement(item.id, item.targetCount);
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate(10);
       }
-      setPulseCount((c) => c + 1);
-      if (discrete) {
-        setDiscreteRollId((id) => id + 1);
-      }
-      if (next >= item.targetCount) {
-        finishedRef.current = true;
-        setIsFinished(true);
+      if (animateGlide && countRef.current < item.targetCount) {
+        triggerSnapGlide(fromProgress);
       }
     },
-    [item.id, item.targetCount, onIncrement]
+    [item.id, item.targetCount, onIncrement, triggerSnapGlide]
   );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (finishedRef.current) return;
+    if (countRef.current >= item.targetCount) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    setSnapProgress(null);
     pointerRef.current = {
       pointerId: event.pointerId,
       startY: event.clientY,
@@ -114,7 +171,7 @@ const SibhaOverlay: React.FC<SibhaOverlayProps> = ({
       moved: false,
     };
     setIsDragging(true);
-    setDragY(0);
+    setDragProgress(0);
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -128,16 +185,16 @@ const SibhaOverlay: React.FC<SibhaOverlayProps> = ({
     let dy = event.clientY - session.lastStepY;
 
     if (dy < 0) {
-      while (dy <= -BEAD_STEP_PX && !finishedRef.current && countRef.current < item.targetCount) {
+      while (dy <= -DRAG_THRESHOLD_PX && countRef.current < item.targetCount) {
         advanceBead(false);
-        session.lastStepY -= BEAD_STEP_PX;
+        session.lastStepY -= DRAG_THRESHOLD_PX;
         session.stepped += 1;
         dy = event.clientY - session.lastStepY;
       }
-      setDragY(Math.max(-BEAD_STEP_PX, Math.min(0, dy)));
+      const nextProgress = Math.max(0, Math.min(1, -dy / DRAG_THRESHOLD_PX));
+      setDragProgress(nextProgress);
     } else {
-      // Gentle downward rubber-band resistance
-      setDragY(Math.min(18, dy * 0.22));
+      setDragProgress(0);
     }
   };
 
@@ -148,75 +205,127 @@ const SibhaOverlay: React.FC<SibhaOverlayProps> = ({
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
     pointerRef.current = null;
-    setIsDragging(false);
-    setDragY(0);
-
-    if (cancelled || finishedRef.current) return;
 
     const dy = event.clientY - session.lastStepY;
+    const currentP = Math.max(0, Math.min(1, -dy / DRAG_THRESHOLD_PX));
+
+    setIsDragging(false);
+    setDragProgress(0);
+
+    if (cancelled || countRef.current >= item.targetCount) return;
+
     if (session.stepped === 0 && dy <= FLICK_UP_PX) {
-      advanceBead(true);
+      advanceBead(true, currentP);
     } else if (!session.moved) {
-      advanceBead(true);
+      advanceBead(true, 0);
     }
   };
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    if (finishedRef.current) return;
-    if (Math.abs(event.deltaY) < 6) return;
+    if (countRef.current >= item.targetCount) return;
+    if (Math.abs(event.deltaY) < 8) return;
     const now = performance.now();
     if (now - lastWheelAtRef.current < WHEEL_COOLDOWN_MS) return;
     lastWheelAtRef.current = now;
-    advanceBead(true);
+    advanceBead(true, 0);
   };
 
   const handleTrackKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowUp') {
       event.preventDefault();
-      advanceBead(true);
+      advanceBead(true, 0);
     }
   };
 
   const displayCount = Math.min(item.targetCount, currentCount);
   const pct = Math.min(100, Math.round((displayCount / item.targetCount) * 100));
+  const cleanText = cleanDhikrDisplayText(item.textAr);
+
+  // Unified bead transition math: both live drag and tap snap-glide use the exact same curve kinematics
+  const isSnapping = !isDragging && snapProgress !== null;
+  const p = isSnapping ? snapProgress : dragProgress;
+  const baseCount = isSnapping ? Math.max(0, displayCount - 1) : displayCount;
+
+  const push = Math.max(0, (p - 0.45) / 0.55);
+  const follow = Math.min(1, p * 1.15);
+  const leadLift = 1 + Math.sin(p * Math.PI) * 0.08;
+
+  const beads: RenderedBead[] = [
+    {
+      key: `b-${baseCount - 1}`,
+      beadNumber: baseCount - 1,
+      t: lerp(T_TOP_2, T_TOP_OUT, push),
+      opacity: Math.max(0, 1 - push * 1.15),
+      scale: lerp(0.95, 0.78, push),
+    },
+    {
+      key: `b-${baseCount}`,
+      beadNumber: baseCount,
+      t: lerp(T_TOP_1, T_TOP_2, push),
+      opacity: 1,
+      scale: lerp(0.98, 0.95, push),
+    },
+    {
+      key: `b-${baseCount + 1}`,
+      beadNumber: baseCount + 1,
+      t: lerp(T_LEAD, T_TOP_1, p),
+      opacity: 1,
+      scale: leadLift,
+    },
+    {
+      key: `b-${baseCount + 2}`,
+      beadNumber: baseCount + 2,
+      t: lerp(T_BOT_2, T_LEAD, follow),
+      opacity: 1,
+      scale: lerp(0.97, 1, follow),
+    },
+    {
+      key: `b-${baseCount + 3}`,
+      beadNumber: baseCount + 3,
+      t: lerp(T_BOT_3, T_BOT_2, follow),
+      opacity: 0.94,
+      scale: lerp(0.92, 0.97, follow),
+    },
+  ];
+
+  if (follow > 0.02) {
+    beads.push({
+      key: `b-${baseCount + 4}`,
+      beadNumber: baseCount + 4,
+      t: lerp(T_BOT_IN, T_BOT_3, follow),
+      opacity: Math.min(0.94, follow * 1.1),
+      scale: lerp(0.78, 0.92, follow),
+    });
+  }
+
+  const emeraldGradId = `sibha-em-${uid}`;
+  const goldGradId = `sibha-au-${uid}`;
+  const spacerGradId = `sibha-sp-${uid}`;
+  const cordGradId = `sibha-cd-${uid}`;
+  const shahidaGradId = `sibha-sh-${uid}`;
+  const shahidaPos = sampleArc(0.032);
+  const gapPos = sampleArc(0.49);
 
   return (
-    <div
-      className="masjid-sibha-overlay"
-      dir="rtl"
-      role="dialog"
-      aria-modal="true"
-      aria-label="المسبحة التفاعلية"
-    >
-      <header className="masjid-sibha-topbar">
-        <button
-          type="button"
-          className="masjid-sibha-back-btn"
-          onClick={onClose}
-          aria-label="العودة إلى الأذكار"
-        >
-          <span className="masjid-sibha-back-chev" aria-hidden="true">
-            ‹
+    <article className="masjid-inline-sibha-card" dir="rtl">
+      <div className="masjid-inline-sibha-body">
+        <p className="masjid-inline-sibha-text">{cleanText}</p>
+        {item.noteAr && <span className="masjid-inline-sibha-note">{item.noteAr}</span>}
+        <div className="masjid-inline-sibha-foot">
+          <span className="masjid-count-pill masjid-inline-sibha-count" aria-live="polite">
+            {toArabicDigits(displayCount)} / {toArabicDigits(item.targetCount)}
           </span>
-          <span>الأذكار</span>
-        </button>
-
-        <span className="masjid-sibha-counter-pill" aria-live="polite">
-          {toArabicDigits(displayCount)} / {toArabicDigits(item.targetCount)}
-        </span>
-      </header>
-
-      <div className="masjid-sibha-progress-track" aria-hidden="true">
-        <div className="masjid-sibha-progress-fill" style={{ width: `${pct}%` }} />
-      </div>
-
-      <div className="masjid-sibha-dhikr-box">
-        <p className="masjid-sibha-dhikr-text">{item.textAr}</p>
-        {item.noteAr && <span className="masjid-sibha-dhikr-note">{item.noteAr}</span>}
+          <div className="cal-bar-track" style={{ flex: 1 }}>
+            <div
+              className="cal-bar-fill"
+              style={{ width: `${pct}%`, background: '#22c55e' }}
+            />
+          </div>
+        </div>
       </div>
 
       <div
-        className={`masjid-sibha-stage ${isDragging ? 'dragging' : ''} ${isFinished ? 'finished' : ''}`}
+        className={`masjid-inline-sibha-track ${isDragging ? 'dragging' : ''}`}
         role="button"
         tabIndex={0}
         aria-label={`التسبيح ${toArabicDigits(displayCount)} من ${toArabicDigits(item.targetCount)} — اسحب للأعلى أو اضغط للتسبيح`}
@@ -227,61 +336,210 @@ const SibhaOverlay: React.FC<SibhaOverlayProps> = ({
         onWheel={handleWheel}
         onKeyDown={handleTrackKeyDown}
       >
-        <div className="masjid-sibha-cord" aria-hidden="true" />
-        <div
-          key={`ring-${pulseCount}`}
-          className={`masjid-sibha-active-ring ${pulseCount > 0 ? 'pulse' : ''}`}
-          aria-hidden="true"
-        />
-
-        <div
-          className={`masjid-sibha-stack ${isDragging ? 'dragging' : ''}`}
-          style={{ transform: `translate3d(0, ${dragY}px, 0)` }}
+        <svg
+          className="masjid-inline-sibha-svg"
+          viewBox="0 0 86 156"
+          width="86"
+          height="156"
           aria-hidden="true"
         >
-          <div
-            key={`roll-${discreteRollId}`}
-            className={`masjid-sibha-stack-inner ${discreteRollId > 0 && !isDragging ? 'roll' : ''}`}
-          >
-            {BEAD_OFFSETS.map((offset) => {
-              const beadNumber = displayCount + offset;
-              const isImam = beadNumber > 0 && beadNumber % 33 === 0;
-              const isActive = offset === 0;
-              const isPassed = offset < 0;
-              const dist = Math.abs(offset);
+          <defs>
+            {/* Deep emerald-jade 3D prayer bead */}
+            <radialGradient id={emeraldGradId} cx="33%" cy="28%" r="68%" fx="30%" fy="25%">
+              <stop offset="0%" stopColor="#a7f3d0" stopOpacity="0.95" />
+              <stop offset="20%" stopColor="#10b981" />
+              <stop offset="52%" stopColor="#0b4d38" />
+              <stop offset="82%" stopColor="#042218" />
+              <stop offset="100%" stopColor="#010c08" />
+            </radialGradient>
+
+            {/* Warm antique-gold 33rd divider bead (فاصل) */}
+            <radialGradient id={goldGradId} cx="33%" cy="27%" r="68%" fx="30%" fy="24%">
+              <stop offset="0%" stopColor="#fffbeb" />
+              <stop offset="22%" stopColor="#f6d580" />
+              <stop offset="56%" stopColor="#c78f28" />
+              <stop offset="84%" stopColor="#6b460f" />
+              <stop offset="100%" stopColor="#2a1804" />
+            </radialGradient>
+
+            {/* Metallic antique-gold collar spacer rings */}
+            <linearGradient id={spacerGradId} x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stopColor="#5a3b0c" />
+              <stop offset="35%" stopColor="#f8de96" />
+              <stop offset="68%" stopColor="#b88426" />
+              <stop offset="100%" stopColor="#462d07" />
+            </linearGradient>
+
+            {/* Braided gold silk cord */}
+            <linearGradient id={cordGradId} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#8c641f" />
+              <stop offset="30%" stopColor="#e8c36c" />
+              <stop offset="55%" stopColor="#b88930" />
+              <stop offset="82%" stopColor="#e6bf67" />
+              <stop offset="100%" stopColor="#775316" />
+            </linearGradient>
+
+            {/* Golden Shahida / tassel cap */}
+            <linearGradient id={shahidaGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#fef3c7" />
+              <stop offset="45%" stopColor="#dfb459" />
+              <stop offset="100%" stopColor="#6c4911" />
+            </linearGradient>
+          </defs>
+
+          {/* 1. Curved braided gold cord — ALWAYS rendered FIRST / BEHIND every bead */}
+          <g>
+            <path
+              d="M 52 8 Q 22 78 52 150"
+              fill="none"
+              stroke="rgba(0, 0, 0, 0.55)"
+              strokeWidth="4.4"
+              strokeLinecap="round"
+              transform="translate(1.5, 1.5)"
+            />
+            <path
+              d="M 52 8 Q 22 78 52 150"
+              fill="none"
+              stroke={`url(#${cordGradId})`}
+              strokeWidth="2.8"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 52 8 Q 22 78 52 150"
+              fill="none"
+              stroke="rgba(255, 245, 210, 0.5)"
+              strokeWidth="1.2"
+              strokeDasharray="2.5 3.5"
+              strokeLinecap="round"
+            />
+          </g>
+
+          {/* Subtle upward swipe chevron in the open cord gap before first count */}
+          {displayCount === 0 && !isDragging && (
+            <g
+              className="masjid-inline-sibha-chevron"
+              transform={`translate(${gapPos.x + 17}, ${gapPos.y})`}
+            >
+              <path
+                d="M -3.5 2 L 0 -2 L 3.5 2"
+                fill="none"
+                stroke="rgba(223, 180, 89, 0.62)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </g>
+          )}
+
+          {/* 2. Glossy 3D-shaded prayer beads along the curved arc */}
+          <g>
+            {beads.map((bead) => {
+              const pos = sampleArc(bead.t);
+              const isDivider = bead.beadNumber > 0 && bead.beadNumber % 33 === 0;
+              const r = isDivider ? 10.6 : 9.3;
+              const spacerW = isDivider ? 7.6 : 6.4;
               return (
-                <div key={offset} className="masjid-sibha-slot">
-                  <span
-                    className={[
-                      'masjid-sibha-bead',
-                      isImam ? 'imam' : 'regular',
-                      isActive ? 'active' : '',
-                      isPassed ? 'passed' : '',
-                      `dist-${dist}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
+                <g
+                  key={bead.key}
+                  transform={`translate(${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}) rotate(${pos.angleDeg.toFixed(1)}) scale(${bead.scale.toFixed(3)})`}
+                  opacity={bead.opacity.toFixed(3)}
+                >
+                  {/* Contact drop shadow */}
+                  <ellipse
+                    cx="2.2"
+                    cy="2.8"
+                    rx={r * 0.94}
+                    ry={r * 0.9}
+                    fill="rgba(0, 0, 0, 0.48)"
                   />
-                </div>
+
+                  {/* Top & bottom metallic gold collar spacer discs */}
+                  <rect
+                    x={-spacerW / 2}
+                    y={-r - 1.3}
+                    width={spacerW}
+                    height="2.4"
+                    rx="1.1"
+                    fill={`url(#${spacerGradId})`}
+                  />
+                  <rect
+                    x={-spacerW / 2}
+                    y={r - 1.1}
+                    width={spacerW}
+                    height="2.4"
+                    rx="1.1"
+                    fill={`url(#${spacerGradId})`}
+                  />
+
+                  {/* 3D radial-gradient bead sphere */}
+                  <circle
+                    cx="0"
+                    cy="0"
+                    r={r}
+                    fill={`url(#${isDivider ? goldGradId : emeraldGradId})`}
+                    stroke={isDivider ? 'rgba(254, 243, 199, 0.48)' : 'rgba(52, 211, 153, 0.22)'}
+                    strokeWidth="0.7"
+                  />
+
+                  {/* Ornate equatorial gold band on every 33rd divider bead */}
+                  {isDivider && (
+                    <ellipse
+                      cx="0"
+                      cy="0.4"
+                      rx={r - 0.8}
+                      ry="2.3"
+                      fill="none"
+                      stroke="rgba(255, 248, 220, 0.42)"
+                      strokeWidth="0.9"
+                    />
+                  )}
+
+                  {/* Crisp upper-left specular catchlight */}
+                  <ellipse
+                    cx={isDivider ? -3.4 : -3.1}
+                    cy={isDivider ? -3.8 : -3.3}
+                    rx={isDivider ? 3.3 : 2.8}
+                    ry={isDivider ? 1.9 : 1.6}
+                    transform="rotate(-30)"
+                    fill={isDivider ? 'rgba(255, 255, 255, 0.85)' : 'rgba(236, 253, 245, 0.72)'}
+                  />
+                </g>
               );
             })}
-          </div>
-        </div>
+          </g>
 
-        {isFinished && (
-          <div className="masjid-sibha-done-banner" role="status" aria-live="assertive">
-            <span className="masjid-sibha-done-check" aria-hidden="true">
-              <Check size={20} />
-            </span>
-            <span>✓ تم بحمد الله</span>
-          </div>
-        )}
+          {/* 3. Golden Shahida (الشاهدة) & silk tassel cap accent at top end of cord */}
+          <g
+            transform={`translate(${shahidaPos.x.toFixed(2)}, ${shahidaPos.y.toFixed(2)}) rotate(${shahidaPos.angleDeg.toFixed(1)})`}
+          >
+            {/* Subtle silk tassel strands curving from top finial */}
+            <path
+              d="M -1.4 -7.5 C -3 -11, -5 -12.5, -6.5 -12.5 M 0 -7.8 C 0 -11.5, -1.5 -13.2, -2.5 -13.6 M 1.4 -7.5 C 2.6 -10.8, 3.8 -12.2, 5.2 -12.2"
+              fill="none"
+              stroke="rgba(223, 180, 89, 0.58)"
+              strokeWidth="1.05"
+              strokeLinecap="round"
+            />
+            {/* Tapered antique-gold Shahida cap */}
+            <path
+              d="M -2.2 -7.2 L 2.2 -7.2 L 4.4 2.4 C 4.4 4.2, -4.4 4.2, -4.4 2.4 Z"
+              fill={`url(#${shahidaGradId})`}
+              stroke="rgba(255, 247, 214, 0.45)"
+              strokeWidth="0.6"
+            />
+            <rect
+              x="-4.6"
+              y="2.1"
+              width="9.2"
+              height="2.1"
+              rx="1"
+              fill={`url(#${spacerGradId})`}
+            />
+            <circle cx="0" cy="-7.4" r="2" fill={`url(#${shahidaGradId})`} />
+          </g>
+        </svg>
       </div>
-
-      <p className={`masjid-sibha-hint ${displayCount > 0 || isFinished ? 'faded' : ''}`}>
-        اسحب للأعلى للتسبيح
-      </p>
-    </div>
+    </article>
   );
 };
 
@@ -293,8 +551,6 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
 }) => {
   const [categories, setCategories] = useState<AzkarCategory[]>(AZKAR_CATEGORIES);
   const [catId, setCatId] = useState<string>('morning');
-  const [activeSibhaId, setActiveSibhaId] = useState<string | null>(null);
-  const handleCloseSibha = useCallback(() => setActiveSibhaId(null), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -309,10 +565,6 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
   }, []);
 
   const category = categories.find((c) => c.id === catId) ?? categories[0];
-
-  const activeSibhaItem = activeSibhaId
-    ? categories.flatMap((c) => c.items).find((item) => item.id === activeSibhaId) ?? null
-    : null;
 
   const completedInCat = category.items.filter(
     (item) => (todayProgress[item.id] ?? 0) >= item.targetCount
@@ -344,7 +596,6 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           className="cal-circle-btn"
           aria-label="Reset category counts"
           onClick={() => {
-            setActiveSibhaId(null);
             onResetCategory(category.items.map((i) => i.id));
           }}
           style={{ minWidth: 44, minHeight: 44 }}
@@ -384,10 +635,7 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
               role="tab"
               aria-selected={active}
               className={`masjid-pill-tab ${active ? 'active' : ''}`}
-              onClick={() => {
-                setActiveSibhaId(null);
-                setCatId(c.id);
-              }}
+              onClick={() => setCatId(c.id)}
               style={{
                 flexShrink: 0,
                 minHeight: 44,
@@ -501,23 +749,26 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           <div className="cal-stack" style={{ gap: 10 }}>
             {remainingItems.map((item) => {
               const cur = todayProgress[item.id] ?? 0;
+              if (item.targetCount >= SIBHA_MIN_TARGET) {
+                return (
+                  <InlineSibhaCard
+                    key={item.id}
+                    item={item}
+                    currentCount={cur}
+                    onIncrement={onIncrement}
+                  />
+                );
+              }
               const pct = Math.min(100, Math.round((cur / item.targetCount) * 100));
-              const isSibha = item.targetCount >= SIBHA_MIN_TARGET;
               return (
                 <button
                   key={item.id}
                   type="button"
                   dir="rtl"
-                  className={`masjid-azkar-card ${isSibha ? 'has-sibha' : ''}`}
-                  onClick={() => {
-                    if (isSibha) {
-                      setActiveSibhaId(item.id);
-                    } else {
-                      onIncrement(item.id, item.targetCount);
-                    }
-                  }}
+                  className="masjid-azkar-card"
+                  onClick={() => onIncrement(item.id, item.targetCount)}
                 >
-                  <p className="masjid-azkar-text">{item.textAr}</p>
+                  <p className="masjid-azkar-text">{cleanDhikrDisplayText(item.textAr)}</p>
                   {item.noteAr && <span className="masjid-azkar-note">{item.noteAr}</span>}
                   <div className="masjid-azkar-foot">
                     <div className="cal-bar-track" style={{ flex: 1 }}>
@@ -526,16 +777,6 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
                         style={{ width: `${pct}%`, background: '#22c55e' }}
                       />
                     </div>
-                    {isSibha && (
-                      <span className="masjid-sibha-chip" aria-label="فتح المسبحة">
-                        <span className="masjid-sibha-mini-beads" aria-hidden="true">
-                          <span className="masjid-sibha-mini-dot" />
-                          <span className="masjid-sibha-mini-dot center" />
-                          <span className="masjid-sibha-mini-dot" />
-                        </span>
-                        <span>مسبحة</span>
-                      </span>
-                    )}
                     <span className="masjid-count-pill">
                       <span>
                         {toArabicDigits(cur)} / {toArabicDigits(item.targetCount)}
@@ -548,17 +789,8 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           </div>
         )}
       </div>
-
-      {activeSibhaItem && (
-        <SibhaOverlay
-          key={activeSibhaItem.id}
-          item={activeSibhaItem}
-          currentCount={todayProgress[activeSibhaItem.id] ?? 0}
-          onIncrement={onIncrement}
-          onClose={handleCloseSibha}
-        />
-      )}
     </div>
   );
 };
+
 

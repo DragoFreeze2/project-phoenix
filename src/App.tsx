@@ -889,7 +889,7 @@ const PhoenixAppShell: React.FC = () => {
   const handleSheetTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     if (isDesktop || !isSheetOpen || e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('input[type="range"], .masjid-sibha-overlay')) return;
+    if (target?.closest('input[type="range"], .masjid-inline-sibha-track')) return;
     const t = e.touches[0];
     const rect = e.currentTarget.getBoundingClientRect();
     const inTopZone = t.clientY - rect.top <= 125;
