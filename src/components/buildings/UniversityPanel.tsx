@@ -6,6 +6,7 @@ import {
   ChevronRight,
   ExternalLink,
   Minus,
+  Pencil,
   Plus,
   Trash2,
   X,
@@ -54,6 +55,7 @@ type UniView =
       day: TimetableWeekday;
     }
   | { kind: 'subject'; module: UkhModule; returnTo: 'home' | 'curriculum' }
+  | { kind: 'calendar' }
   | { kind: 'curriculum' }
   | { kind: 'roadmap' };
 
@@ -69,15 +71,6 @@ const WEEKDAY_FULL_NAMES: Record<TimetableWeekday, string> = {
   Wed: 'Wednesday',
   Thu: 'Thursday',
   Fri: 'Friday',
-};
-
-const DAY_TO_JS_WEEKDAY: Record<UniDay, number> = {
-  Sat: 6,
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
 };
 
 const JS_WEEKDAY_TO_WEEKDAY: Record<number, TimetableWeekday> = {
@@ -306,73 +299,6 @@ function formatDeadlineCountdown(dateKey: string, todayKey: string): string {
   return formatCalendarDate(dateKey);
 }
 
-function toHHMM(d: Date): string {
-  const h = String(d.getHours()).padStart(2, '0');
-  const m = String(d.getMinutes()).padStart(2, '0');
-  return `${h}:${m}`;
-}
-
-function hhmmToMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number);
-  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
-}
-
-function formatDurationMinutes(mins: number): string {
-  const safe = Math.max(0, Math.round(mins));
-  if (safe < 60) return `${safe}m`;
-  const h = Math.floor(safe / 60);
-  const r = safe % 60;
-  return r === 0 ? `${h}h` : `${h}h ${r}m`;
-}
-
-function computeNextClassHint(
-  timetable: UniTimetableSlot[],
-  nowTick: number
-): { text: string; isLive: boolean } | null {
-  if (timetable.length === 0) return null;
-  const nowDate = new Date(nowTick);
-  const nowHHMM = toHHMM(nowDate);
-  const nowMins = hhmmToMinutes(nowHHMM);
-
-  for (let offset = 0; offset < 7; offset += 1) {
-    const candidate = new Date(
-      nowDate.getFullYear(),
-      nowDate.getMonth(),
-      nowDate.getDate() + offset
-    );
-    const jsDay = candidate.getDay();
-    const uniDay = UNI_DAYS.find((d) => DAY_TO_JS_WEEKDAY[d] === jsDay);
-    if (!uniDay) continue;
-
-    const daySlots = timetable
-      .filter((s) => s.day === uniDay)
-      .slice()
-      .sort((a, b) => a.startTime.localeCompare(b.startTime));
-
-    if (daySlots.length === 0) continue;
-
-    if (offset === 0) {
-      const ongoing = daySlots.find((s) => s.startTime <= nowHHMM && s.endTime > nowHHMM);
-      if (ongoing) {
-        const minsLeft = Math.max(1, hhmmToMinutes(ongoing.endTime) - nowMins);
-        return { text: `Live · ${formatDurationMinutes(minsLeft)} left`, isLive: true };
-      }
-      const later = daySlots.find((s) => s.startTime > nowHHMM);
-      if (later) {
-        const minsUntil = Math.max(1, hhmmToMinutes(later.startTime) - nowMins);
-        return { text: `Next in ${formatDurationMinutes(minsUntil)}`, isLive: false };
-      }
-    } else {
-      const first = daySlots[0];
-      return {
-        text: offset === 1 ? `Next · Tomorrow ${first.startTime}` : `Next · ${uniDay} ${first.startTime}`,
-        isLive: false,
-      };
-    }
-  }
-  return null;
-}
-
 function computeModuleStats(record: UniModuleRecord): {
   totalWeight: number;
   weightedPct: number | null;
@@ -534,11 +460,6 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     }
   }
 
-  const nextClassHint = useMemo(
-    () => computeNextClassHint(university.timetable, nowTick),
-    [university.timetable, nowTick]
-  );
-
   const openAddClassForm = () => {
     const defaultDay: UniDay = activeDay === 'Fri' ? 'Sat' : activeDay;
     setClassDayDraft(defaultDay);
@@ -599,6 +520,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     });
   }, [university.deadlines]);
 
+  const activeDeadlines = useMemo(
+    () => sortedDeadlines.filter((d) => !d.completed),
+    [sortedDeadlines]
+  );
+
   const handleQuickAddDeadlineFromHeader = () => {
     setTermPickerOpen(false);
     setShowAddDeadline(true);
@@ -651,12 +577,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
      ACADEMIC CALENDAR DERIVED DATA
      ============================================================================ */
 
-  const nextCalendarId = useMemo(() => {
-    const upcoming = UKH_ACADEMIC_CALENDAR_2026_2027.find(
-      (entry) => (entry.endDate ?? entry.date) >= todayKey
+  const nextCalendarEntry = useMemo<UkhCalendarEntry | null>(() => {
+    return (
+      UKH_ACADEMIC_CALENDAR_2026_2027.find((entry) => (entry.endDate ?? entry.date) >= todayKey) ??
+      UKH_ACADEMIC_CALENDAR_2026_2027[0] ??
+      null
     );
-    return upcoming?.id ?? null;
   }, [todayKey]);
+  const nextCalendarId = nextCalendarEntry?.id ?? null;
 
   /* ============================================================================
      MODULE RECORD, ROADMAP & PROJECT HANDLERS
@@ -817,22 +745,9 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     }));
   };
 
-  /* Roadmap footer counters */
-  const roadmapTotalResources = useMemo(
-    () => AI_SECOPS_ROADMAP.reduce((sum, stage) => sum + stage.resources.length, 0),
-    []
-  );
   const completedSet = useMemo(
     () => new Set(university.completedResourceIds),
     [university.completedResourceIds]
-  );
-  const roadmapCompletedCount = useMemo(
-    () =>
-      AI_SECOPS_ROADMAP.reduce(
-        (sum, stage) => sum + stage.resources.filter((r) => completedSet.has(r.id)).length,
-        0
-      ),
-    [completedSet]
   );
   const shippedProjectCount = useMemo(
     () =>
@@ -860,20 +775,19 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     const moduleDeadlines = sortedDeadlines.filter((d) =>
       matchesModuleTitle(d.moduleTitle, mod)
     );
-    const activeCount = moduleDeadlines.filter((d) => !d.completed).length;
 
     let attendanceTone: 'muted' | 'ok' | 'warn' | 'danger' = 'muted';
-    let attendanceShieldNote = '80% UKH shield';
+    let attendanceBadge = '80% min';
     if (stats.attendancePct !== null) {
       if (stats.attendancePct < 80) {
         attendanceTone = 'danger';
-        attendanceShieldNote = 'Below 80% UKH shield';
+        attendanceBadge = '<80% · −25% penalty';
       } else if (stats.attendancePct < 85) {
         attendanceTone = 'warn';
-        attendanceShieldNote = 'Near 80% UKH shield';
+        attendanceBadge = '80% min';
       } else {
         attendanceTone = 'ok';
-        attendanceShieldNote = 'Safe · 80% UKH shield';
+        attendanceBadge = '80% min';
       }
     }
 
@@ -932,7 +846,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 <div className="uni-session-banner-top">
                   <span className="uni-session-day">{fullDayName}</span>
                   <span className="uni-room-badge">
-                    Room {slot.room}
+                    {slot.room}
                     {slot.kind !== 'lecture' ? ` · ${slot.kind}` : ''}
                   </span>
                 </div>
@@ -946,10 +860,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   <span className={`uni-session-att-pct uni-tone-${attendanceTone}`}>
                     {stats.attendancePct !== null ? `${Math.round(stats.attendancePct)}%` : '—'}
                   </span>
-                  <span className="uni-session-att-meta">
-                    {attendanceShieldNote}
+                  <span className={`uni-session-att-meta ${attendanceTone === 'danger' ? 'uni-tone-danger' : ''}`}>
+                    {attendanceBadge}
                     {stats.totalSessions > 0
-                      ? ` · ${record.attended} attended, ${record.missed} missed`
+                      ? ` · ${record.attended}/${stats.totalSessions}`
                       : ''}
                   </span>
                 </div>
@@ -957,13 +871,15 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             </div>
           </section>
 
-          {/* Quick Session Check-In */}
-          <section className="uni-section" aria-label="Quick session check-in">
+          {/* Session Check-In */}
+          <section className="uni-section" aria-label="Session check-in">
             <div className="uni-section-head">
-              <span className="uni-eyebrow">QUICK SESSION CHECK-IN</span>
-              <span className="uni-mono-meta">
-                {stats.totalSessions > 0 ? `${stats.totalSessions} LOGGED` : 'LOG CLASS'}
-              </span>
+              <span className="uni-section-label">Check-in</span>
+              {stats.totalSessions > 0 && (
+                <span className="uni-mono-meta">
+                  {record.attended}/{stats.totalSessions}
+                </span>
+              )}
             </div>
 
             <div className="uni-checkin-wrap">
@@ -976,7 +892,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   onClick={() => handleClassDayCheckIn(slot.id, mod.id, 'attended')}
                 >
                   <Check size={16} aria-hidden="true" />
-                  <span>Mark Attended</span>
+                  <span>Attended</span>
                 </button>
                 <button
                   type="button"
@@ -986,7 +902,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   onClick={() => handleClassDayCheckIn(slot.id, mod.id, 'missed')}
                 >
                   <X size={16} aria-hidden="true" />
-                  <span>Mark Missed</span>
+                  <span>Missed</span>
                 </button>
               </div>
               {activeFeedback && (
@@ -997,19 +913,18 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   role="status"
                   aria-live="polite"
                 >
-                  {activeFeedback.status === 'attended'
-                    ? `Logged attended · Now ${record.attended} attended, ${record.missed} missed`
-                    : `Logged missed · Now ${record.attended} attended, ${record.missed} missed`}
+                  {activeFeedback.status === 'attended' ? 'Attended' : 'Missed'} · {record.attended}/
+                  {stats.totalSessions}
                   {stats.attendancePct !== null ? ` (${Math.round(stats.attendancePct)}%)` : ''}
                 </p>
               )}
             </div>
           </section>
 
-          {/* Homework, Exams & Tasks for this Class */}
-          <section className="uni-section" aria-label="Homework, exams and tasks">
+          {/* Tasks for this Class */}
+          <section className="uni-section" aria-label="Class tasks">
             <div className="uni-section-head">
-              <span className="uni-eyebrow">HOMEWORK, EXAMS &amp; TASKS</span>
+              <span className="uni-section-label">Tasks</span>
               <button
                 type="button"
                 className="uni-text-action"
@@ -1019,7 +934,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 }}
               >
                 <Plus size={14} aria-hidden="true" />
-                <span>Add Homework / Exam</span>
+                <span>Add</span>
               </button>
             </div>
 
@@ -1032,7 +947,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   <input
                     type="text"
                     className="uni-input uni-span-2"
-                    placeholder="Title (e.g. Lab 2 Homework or Midterm)"
+                    placeholder="Title (e.g. Midterm or Lab 2)"
                     value={cdTitle}
                     onChange={(e) => setCdTitle(e.target.value)}
                     aria-label="Homework or exam title"
@@ -1066,29 +981,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                     Cancel
                   </button>
                   <button type="submit" className="uni-btn-primary">
-                    Save task
+                    Save
                   </button>
                 </div>
               </form>
             )}
 
             {moduleDeadlines.length === 0 ? (
-              !showClassDayTaskForm && (
-                <div className="uni-empty-deadline-row">
-                  <span>No homework or exams due</span>
-                  <button
-                    type="button"
-                    className="uni-text-action"
-                    onClick={() => {
-                      setShowClassDayTaskForm(true);
-                      setCdDate(todayKey);
-                    }}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    <span>Add</span>
-                  </button>
-                </div>
-              )
+              !showClassDayTaskForm && <div className="uni-quiet-row">No tasks</div>
             ) : (
               <div className="uni-list">
                 {moduleDeadlines.map((dl) => {
@@ -1144,23 +1044,16 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             )}
           </section>
 
-          {/* Footer link to full Subject Hub */}
-          <section className="uni-section uni-footer-section" aria-label="Full Subject Hub">
+          {/* Compact link to full Subject Hub */}
+          <section className="uni-section uni-footer-section" aria-label="Subject Hub">
             <div className="uni-list">
               <button
                 type="button"
-                className="uni-footer-row"
+                className="uni-link-row"
                 onClick={() => openSubjectHub(mod, 'home')}
               >
-                <div className="uni-row-main">
-                  <span className="uni-row-title">
-                    Open full {code ? `${code} ` : ''}Subject Hub
-                  </span>
-                  <span className="uni-row-sub">
-                    Grades, full attendance shield, syllabus &amp; boosters
-                    {activeCount > 0 ? ` · ${activeCount} active` : ''}
-                  </span>
-                </div>
+                <span className="uni-link-title">{code ? `${code} Hub` : 'Subject Hub'}</span>
+                <span className="uni-link-meta">Grades &amp; syllabus</span>
                 <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
               </button>
             </div>
@@ -1200,17 +1093,17 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       b.matchedTopics.some((t) => matchesModuleTitle(t, mod))
     );
 
-    let attendanceStatusText = 'No sessions logged · 80% UKH floor';
+    let attendanceBadge = '80% min';
     let attendanceTone: 'muted' | 'ok' | 'warn' | 'danger' = 'muted';
     if (stats.attendancePct !== null) {
       if (stats.attendancePct < 80) {
-        attendanceStatusText = 'Below 80% — 25% grade penalty';
+        attendanceBadge = '<80% · −25% penalty';
         attendanceTone = 'danger';
       } else if (stats.attendancePct < 85) {
-        attendanceStatusText = 'Warning · Near 80% UKH floor';
+        attendanceBadge = '80% min';
         attendanceTone = 'warn';
       } else {
-        attendanceStatusText = 'Safe · Above 80% UKH floor';
+        attendanceBadge = '80% min';
         attendanceTone = 'ok';
       }
     }
@@ -1252,16 +1145,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
 
         <div className="uni-scroll" ref={scrollBodyRef}>
           {/* Schedule Strip */}
-          <section className="uni-section" aria-label="Module schedule">
-            <div className="uni-section-head">
-              <span className="uni-eyebrow">SCHEDULE</span>
-              <span className="uni-mono-meta">
-                {mod.year} · Sem {mod.semester}
-              </span>
-            </div>
-            {moduleSlots.length === 0 ? (
-              <div className="uni-quiet-row">Not scheduled on the weekly timetable</div>
-            ) : (
+          {moduleSlots.length > 0 && (
+            <section className="uni-section" aria-label="Module schedule">
+              <div className="uni-section-head">
+                <span className="uni-section-label">Schedule</span>
+                <span className="uni-mono-meta">
+                  {mod.year} · S{mod.semester}
+                </span>
+              </div>
               <div className="uni-list">
                 {moduleSlots.map((slot) => (
                   <div key={slot.id} className="uni-schedule-strip-row">
@@ -1275,20 +1166,22 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                       {slot.startTime}–{slot.endTime}
                     </span>
                     <span className="uni-strip-room">
-                      Room {slot.room}
+                      {slot.room}
                       {slot.kind !== 'lecture' ? ` · ${slot.kind}` : ''}
                     </span>
                   </div>
                 ))}
               </div>
-            )}
-          </section>
+            </section>
+          )}
 
-          {/* Attendance Shield */}
-          <section className="uni-section" aria-label="Attendance Shield">
+          {/* Attendance */}
+          <section className="uni-section" aria-label="Attendance">
             <div className="uni-section-head">
-              <span className="uni-eyebrow">ATTENDANCE SHIELD</span>
-              <span className="uni-mono-meta">80% UKH FLOOR</span>
+              <span className="uni-section-label">Attendance</span>
+              <span className={`uni-mono-meta ${attendanceTone === 'danger' ? 'uni-tone-danger' : ''}`}>
+                {attendanceBadge}
+              </span>
             </div>
 
             <div className="uni-metric-banner">
@@ -1296,13 +1189,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 {stats.attendancePct !== null ? `${Math.round(stats.attendancePct)}%` : '—'}
               </span>
               <div className="uni-metric-detail">
-                <span className={`uni-status-line uni-tone-${attendanceTone}`}>
-                  {attendanceStatusText}
-                </span>
                 <span className="uni-sub-meta">
                   {stats.totalSessions > 0
-                    ? `${record.attended} attended · ${record.missed} missed (${stats.totalSessions} total)`
-                    : 'Tap + to log each lecture or lab'}
+                    ? `${record.attended} attended · ${record.missed} missed`
+                    : 'No sessions logged'}
                 </span>
               </div>
             </div>
@@ -1361,7 +1251,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
           {/* Grades */}
           <section className="uni-section" aria-label="Grades">
             <div className="uni-section-head">
-              <span className="uni-eyebrow">GRADES</span>
+              <span className="uni-section-label">Grades</span>
               <button
                 type="button"
                 className="uni-text-action"
@@ -1371,7 +1261,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 }}
               >
                 <Plus size={14} aria-hidden="true" />
-                <span>Add grade</span>
+                <span>Add</span>
               </button>
             </div>
 
@@ -1385,15 +1275,13 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               <div className="uni-metric-detail">
                 <span
                   className="uni-status-line"
-                  style={{ color: gradeBand ? gradeBand.color : '#d7d3c8' }}
+                  style={{ color: gradeBand ? gradeBand.color : '#8d96ab' }}
                 >
-                  {gradeBand ? gradeBand.label : '60% UKH Pass Mark'}
+                  {gradeBand ? gradeBand.label : '60% pass'}
                 </span>
-                <span className="uni-sub-meta">
-                  {stats.totalWeight > 0
-                    ? `${stats.totalWeight}% of module weight logged`
-                    : 'No graded assessments yet'}
-                </span>
+                {stats.totalWeight > 0 && (
+                  <span className="uni-sub-meta">{stats.totalWeight}% weighted</span>
+                )}
               </div>
             </div>
 
@@ -1418,7 +1306,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   <input
                     type="text"
                     className="uni-input uni-span-2"
-                    placeholder="Assessment title (e.g. Midterm)"
+                    placeholder="Title (e.g. Midterm)"
                     value={gradeLabelDraft}
                     onChange={(e) => setGradeLabelDraft(e.target.value)}
                     aria-label="Assessment title"
@@ -1459,7 +1347,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                     Cancel
                   </button>
                   <button type="submit" className="uni-btn-primary">
-                    Save grade
+                    Save
                   </button>
                 </div>
               </form>
@@ -1473,7 +1361,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                     <div key={item.id} className="uni-grade-row">
                       <div className="uni-row-main">
                         <span className="uni-row-title">{item.label}</span>
-                        <span className="uni-row-sub">Weight {item.weight}%</span>
+                        <span className="uni-row-sub">{item.weight}%</span>
                       </div>
                       <span className="uni-mono-val" style={{ color: band.color }}>
                         {item.score}%
@@ -1496,7 +1384,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
           {/* Module Deadlines */}
           <section className="uni-section" aria-label="Module deadlines">
             <div className="uni-section-head">
-              <span className="uni-eyebrow">MODULE DEADLINES</span>
+              <span className="uni-section-label">Deadlines</span>
               <button
                 type="button"
                 className="uni-text-action"
@@ -1519,7 +1407,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   <input
                     type="text"
                     className="uni-input uni-span-2"
-                    placeholder="Deadline title (e.g. Lab 3 Worksheet)"
+                    placeholder="Title (e.g. Lab 3 Worksheet)"
                     value={subDlTitle}
                     onChange={(e) => setSubDlTitle(e.target.value)}
                     aria-label="Deadline title"
@@ -1560,14 +1448,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                     Cancel
                   </button>
                   <button type="submit" className="uni-btn-primary">
-                    Save deadline
+                    Save
                   </button>
                 </div>
               </form>
             )}
 
             {moduleDeadlines.length === 0 ? (
-              <div className="uni-quiet-row">No deadlines linked to this module</div>
+              !showSubjectDeadlineForm && <div className="uni-quiet-row">No deadlines</div>
             ) : (
               <div className="uni-list">
                 {moduleDeadlines.map((dl) => (
@@ -1612,7 +1500,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               {mod.topics.length > 0 && (
                 <>
                   <div className="uni-section-head">
-                    <span className="uni-eyebrow">SYLLABUS TOPICS</span>
+                    <span className="uni-section-label">Syllabus</span>
                     <span className="uni-mono-meta">{mod.topics.length}</span>
                   </div>
                   <div className="uni-list">
@@ -1631,7 +1519,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               {matchedBoosters.length > 0 && (
                 <>
                   <div className="uni-section-head uni-section-subhead">
-                    <span className="uni-eyebrow">SUBJECT BOOSTERS</span>
+                    <span className="uni-section-label">Boosters</span>
                     <span className="uni-mono-meta">{matchedBoosters.length}</span>
                   </div>
                   <div className="uni-list">
@@ -1678,6 +1566,83 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               )}
             </section>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  /* ============================================================================
+     RENDER: ACADEMIC CALENDAR SUB-VIEW (2026–2027)
+     ============================================================================ */
+
+  if (view.kind === 'calendar') {
+    return (
+      <div className="uni-panel" role="region" aria-label="Academic Calendar 2026 to 2027">
+        <header className="uni-header">
+          <button
+            type="button"
+            className="uni-back-btn"
+            onClick={() => navigateView({ kind: 'home' })}
+            aria-label="Back to UKH Home"
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+            <span>UKH</span>
+          </button>
+
+          <div className="uni-sub-title-wrap">
+            <div className="uni-sub-title-text">
+              <span className="uni-mono-code">2026–2027</span>
+              <h2 className="uni-sub-title">Academic Calendar</h2>
+            </div>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              className="uni-icon-btn"
+              onClick={onClose}
+              aria-label="Close University"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
+        </header>
+
+        <div className="uni-scroll" ref={scrollBodyRef}>
+          <section className="uni-section uni-cal-section" aria-label="Academic Year 2026 to 2027 Schedule">
+            <ol className="uni-timeline">
+              {UKH_ACADEMIC_CALENDAR_2026_2027.map((entry) => {
+                const meta = CALENDAR_CATEGORY_META[entry.category];
+                const isNext = entry.id === nextCalendarId;
+                const isPast = (entry.endDate ?? entry.date) < todayKey;
+                return (
+                  <li
+                    key={entry.id}
+                    className={`uni-tl-item ${isNext ? 'is-next' : ''} ${isPast ? 'is-past' : ''}`}
+                  >
+                    <span
+                      className="uni-tl-dot"
+                      style={{
+                        background: meta.color,
+                        boxShadow: isNext ? `0 0 0 4px ${meta.color}28` : undefined,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="uni-tl-date">
+                      {formatCalendarDate(entry.date, entry.endDate)}
+                    </span>
+                    <div className="uni-tl-content">
+                      <span className="uni-tl-title">{entry.title}</span>
+                      <span className="uni-tl-cat" style={{ color: meta.color }}>
+                        {isNext ? 'Next · ' : ''}
+                        {meta.label}
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
         </div>
       </div>
     );
@@ -1932,7 +1897,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       {/* Sticky Minimal Header */}
       <header className="uni-header">
         <div className="uni-header-left">
-          <h1 className="uni-brand">UKH · CS &amp; AI</h1>
+          <h1 className="uni-brand">UKH</h1>
           <button
             type="button"
             className={`uni-term-btn ${termPickerOpen ? 'open' : ''}`}
@@ -1941,9 +1906,9 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             aria-label="Switch academic year and semester"
           >
             <span>
-              {university.currentYear} · Sem {university.currentSemester}
+              {university.currentYear} · S{university.currentSemester}
             </span>
-            <ChevronDown size={14} aria-hidden="true" />
+            <ChevronDown size={13} aria-hidden="true" />
           </button>
         </div>
 
@@ -2000,53 +1965,59 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       )}
 
       <div className="uni-scroll" ref={scrollBodyRef}>
-        {/* SECTION 1 — EXACT-DAY TIMETABLE */}
-        <section className="uni-section" aria-label="Daily timetable">
-          <div className="uni-section-head">
-            <span className="uni-eyebrow">
-              {activeDay === todayWeekday
-                ? `TODAY · ${WEEKDAY_FULL_NAMES[activeDay].toUpperCase()}`
-                : `TIMETABLE · ${WEEKDAY_FULL_NAMES[activeDay].toUpperCase()}`}
-            </span>
-            {nextClassHint && (
-              <span className={`uni-mono-meta ${nextClassHint.isLive ? 'uni-live-text' : ''}`}>
-                {nextClassHint.text}
-              </span>
-            )}
-          </div>
-
-          <div className="uni-day-tabs" role="tablist" aria-label="Timetable day">
-            {visibleDays.map((day) => {
-              const active = activeDay === day;
-              const isToday = day === todayWeekday;
-              return (
-                <button
-                  key={day}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  aria-label={
-                    isToday
-                      ? `${WEEKDAY_FULL_NAMES[day]} (Today)`
-                      : WEEKDAY_FULL_NAMES[day]
-                  }
-                  className={`uni-day-tab ${active ? 'active' : ''}`}
-                  onClick={() => setSelectedDay(day)}
-                >
-                  <span>{day}</span>
-                  {isToday && <span className="uni-day-today-dot" aria-hidden="true" />}
-                </button>
-              );
-            })}
+        {/* SECTION 1 — TODAY'S TIMETABLE (HERO) */}
+        <section className="uni-hero-section" aria-label="Daily timetable">
+          <div className="uni-day-bar">
+            <div className="uni-day-tabs" role="tablist" aria-label="Timetable day">
+              {visibleDays.map((day) => {
+                const active = activeDay === day;
+                const isToday = day === todayWeekday;
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={
+                      isToday
+                        ? `${WEEKDAY_FULL_NAMES[day]} (Today)`
+                        : WEEKDAY_FULL_NAMES[day]
+                    }
+                    className={`uni-day-tab ${active ? 'active' : ''}`}
+                    onClick={() => setSelectedDay(day)}
+                  >
+                    <span>{day}</span>
+                    {isToday && <span className="uni-day-today-dot" aria-hidden="true" />}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              className={`uni-icon-btn uni-day-edit-btn ${manageTimetable ? 'active' : ''}`}
+              onClick={() => {
+                setManageTimetable((v) => {
+                  const next = !v;
+                  if (!next) setShowAddClass(false);
+                  return next;
+                });
+              }}
+              aria-label={manageTimetable ? 'Done editing timetable' : 'Edit timetable'}
+              aria-pressed={manageTimetable}
+            >
+              {manageTimetable ? (
+                <Check size={16} aria-hidden="true" />
+              ) : (
+                <Pencil size={15} aria-hidden="true" />
+              )}
+            </button>
           </div>
 
           {activeDaySlots.length === 0 ? (
             <div className="uni-day-empty">
-              <p className="uni-day-empty-title">
-                {activeDay === todayWeekday
-                  ? `No classes today — ${WEEKDAY_FULL_NAMES[activeDay]}`
-                  : `No classes scheduled — ${WEEKDAY_FULL_NAMES[activeDay]}`}
-              </p>
+              <span className="uni-day-empty-title">
+                {activeDay === todayWeekday ? 'No classes today' : 'No classes'}
+              </span>
               {nextClassDayInfo && (
                 <button
                   type="button"
@@ -2054,10 +2025,9 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   onClick={() => setSelectedDay(nextClassDayInfo.day)}
                 >
                   <span>
-                    Jump to {WEEKDAY_FULL_NAMES[nextClassDayInfo.day]} · {nextClassDayInfo.count}{' '}
-                    {nextClassDayInfo.count === 1 ? 'class' : 'classes'}
+                    {WEEKDAY_FULL_NAMES[nextClassDayInfo.day]} ({nextClassDayInfo.count})
                   </span>
-                  <ChevronRight size={15} aria-hidden="true" />
+                  <ChevronRight size={14} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -2083,14 +2053,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                       aria-hidden="true"
                     />
                     <div className="uni-class-card-body">
-                      {/* Top row: Start–End time + Room badge + Chevron / Delete */}
+                      {/* Line 1: Time + short room + chevron / delete */}
                       <div className="uni-class-card-top">
                         <span className="uni-class-card-time">
                           {slot.startTime} – {slot.endTime}
                         </span>
                         <div className="uni-class-card-top-right">
                           <span className="uni-room-badge">
-                            Room {slot.room}
+                            {slot.room}
                             {slot.kind !== 'lecture' ? ` · ${slot.kind}` : ''}
                           </span>
                           {manageTimetable ? (
@@ -2103,25 +2073,21 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                               <Trash2 size={16} aria-hidden="true" />
                             </button>
                           ) : (
-                            <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
+                            <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
                           )}
                         </div>
                       </div>
 
-                      {/* Title row: Full subject name + course code */}
+                      {/* Line 2: Subject title + muted code */}
                       <div className="uni-class-card-title-row">
                         <span className="uni-class-card-title">{name}</span>
                         {code && <span className="uni-class-card-code">{code}</span>}
                       </div>
 
-                      {/* Tasks / What you have row */}
-                      <div className="uni-class-card-tasks">
-                        {activeTasks.length === 0 ? (
-                          <span className="uni-class-card-empty-tasks">
-                            No homework or exams due
-                          </span>
-                        ) : (
-                          activeTasks.map((task) => {
+                      {/* Line 3: ONLY render when active tasks exist */}
+                      {activeTasks.length > 0 && (
+                        <div className="uni-class-card-tasks">
+                          {activeTasks.map((task) => {
                             const kindColor = DEADLINE_KIND_COLORS[task.kind];
                             return (
                               <div key={task.id} className="uni-task-line">
@@ -2141,9 +2107,9 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                                 </span>
                               </div>
                             );
-                          })
-                        )}
-                      </div>
+                          })}
+                        </div>
+                      )}
                     </div>
                   </>
                 );
@@ -2170,32 +2136,35 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             </div>
           )}
 
-          {/* Quiet inline timetable controls */}
-          <div className="uni-inline-bar">
-            <button
-              type="button"
-              className="uni-text-action"
-              onClick={() => {
-                if (showAddClass) {
-                  setShowAddClass(false);
-                } else {
-                  openAddClassForm();
-                }
-              }}
-            >
-              <Plus size={14} aria-hidden="true" />
-              <span>Add class</span>
-            </button>
-            {university.timetable.length > 0 && (
+          {/* Add class control — only visible while editing timetable */}
+          {manageTimetable && (
+            <div className="uni-inline-bar">
               <button
                 type="button"
-                className={`uni-text-action ${manageTimetable ? 'active' : ''}`}
-                onClick={() => setManageTimetable((v) => !v)}
+                className="uni-text-action"
+                onClick={() => {
+                  if (showAddClass) {
+                    setShowAddClass(false);
+                  } else {
+                    openAddClassForm();
+                  }
+                }}
               >
-                {manageTimetable ? 'Done' : 'Manage'}
+                <Plus size={14} aria-hidden="true" />
+                <span>Add class</span>
               </button>
-            )}
-          </div>
+              <button
+                type="button"
+                className="uni-text-action active"
+                onClick={() => {
+                  setManageTimetable(false);
+                  setShowAddClass(false);
+                }}
+              >
+                Done
+              </button>
+            </div>
+          )}
 
           {showAddClass && (
             <form className="uni-inline-form" onSubmit={handleSaveClass}>
@@ -2264,7 +2233,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 <input
                   type="text"
                   className="uni-input uni-span-2"
-                  placeholder="Room (e.g. F11)"
+                  placeholder="Room (e.g. T24)"
                   value={classRoomDraft}
                   onChange={(e) => setClassRoomDraft(e.target.value)}
                   aria-label="Room"
@@ -2283,18 +2252,17 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   Cancel
                 </button>
                 <button type="submit" className="uni-btn-primary">
-                  Save class
+                  Save
                 </button>
               </div>
             </form>
           )}
         </section>
 
-        {/* SECTION 2 — TERM MODULES */}
-        <section className="uni-section" aria-label="Term modules">
+        {/* SECTION 2 — COURSES (4 SINGLE-LINE ROWS) */}
+        <section className="uni-section" aria-label="Courses">
           <div className="uni-section-head">
-            <span className="uni-eyebrow">TERM MODULES</span>
-            <span className="uni-mono-meta">GRADE · ATT</span>
+            <span className="uni-section-label">Courses</span>
           </div>
 
           <div className="uni-list">
@@ -2305,280 +2273,193 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 university.moduleRecords[mod.id] ?? EMPTY_MODULE_RECORD
               );
 
-              const gradeColor =
-                stats.weightedPct === null
-                  ? '#687186'
-                  : stats.weightedPct < 60
-                    ? '#f87171'
-                    : stats.weightedPct >= 80
-                      ? '#34d399'
-                      : '#f3f1ec';
-
-              const attColor =
-                stats.attendancePct === null
-                  ? '#687186'
-                  : stats.attendancePct < 80
-                    ? '#f87171'
-                    : stats.attendancePct < 85
-                      ? '#fbbf24'
-                      : '#9aa3b8';
+              const primaryMetric =
+                stats.weightedPct !== null
+                  ? {
+                      text: `${Math.round(stats.weightedPct)}%`,
+                      color:
+                        stats.weightedPct < 60
+                          ? '#f87171'
+                          : stats.weightedPct >= 80
+                            ? '#34d399'
+                            : '#f3f1ec',
+                    }
+                  : stats.attendancePct !== null
+                    ? {
+                        text: `${Math.round(stats.attendancePct)}%`,
+                        color:
+                          stats.attendancePct < 80
+                            ? '#f87171'
+                            : stats.attendancePct < 85
+                              ? '#fbbf24'
+                              : '#9aa3b8',
+                      }
+                    : null;
 
               return (
                 <button
                   key={mod.id}
                   type="button"
-                  className="uni-module-row"
+                  className="uni-course-row"
                   onClick={() => openSubjectHub(mod, 'home')}
                 >
                   <span
-                    className="uni-stripe"
+                    className="uni-course-bar"
                     style={{ background: accent }}
                     aria-hidden="true"
                   />
-                  <div className="uni-row-main">
-                    {code && <span className="uni-mono-code">{code}</span>}
-                    <span className="uni-row-title">{name}</span>
-                  </div>
-                  <div className="uni-row-metrics">
-                    <span className="uni-metric-val" style={{ color: gradeColor }}>
-                      {stats.weightedPct !== null ? `${Math.round(stats.weightedPct)}%` : '—'}
+                  {code && <span className="uni-course-code">{code}</span>}
+                  <span className="uni-course-name">{name}</span>
+                  {primaryMetric && (
+                    <span className="uni-course-metric" style={{ color: primaryMetric.color }}>
+                      {primaryMetric.text}
                     </span>
-                    <span className="uni-metric-sep" aria-hidden="true">
-                      /
-                    </span>
-                    <span className="uni-metric-val" style={{ color: attColor }}>
-                      {stats.attendancePct !== null ? `${Math.round(stats.attendancePct)}%` : '—'}
-                    </span>
-                    <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
-                  </div>
+                  )}
+                  <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
                 </button>
               );
             })}
           </div>
         </section>
 
-        {/* SECTION 3 — DEADLINES */}
-        <section
-          className="uni-section"
-          ref={deadlinesSectionRef}
-          aria-label="Deadlines"
-        >
-          <div className="uni-section-head">
-            <span className="uni-eyebrow">DEADLINES</span>
-            <button
-              type="button"
-              className="uni-text-action"
-              onClick={() => {
-                setShowAddDeadline((v) => !v);
-                setDlDateDraft(todayKey);
-              }}
-            >
-              <Plus size={14} aria-hidden="true" />
-              <span>Add deadline</span>
-            </button>
-          </div>
-
-          {showAddDeadline && (
-            <form className="uni-inline-form" onSubmit={handleSaveDeadline}>
-              <div className="uni-form-grid">
-                <input
-                  type="text"
-                  className="uni-input uni-span-2"
-                  placeholder="Title (e.g. MAT119 Quiz 2)"
-                  value={dlTitleDraft}
-                  onChange={(e) => setDlTitleDraft(e.target.value)}
-                  aria-label="Deadline title"
-                />
-                <select
-                  className="uni-input"
-                  value={dlKindDraft}
-                  onChange={(e) => setDlKindDraft(e.target.value as UniDeadlineKind)}
-                  aria-label="Deadline kind"
-                >
-                  {DEADLINE_KIND_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  className="uni-input"
-                  value={dlDateDraft}
-                  onChange={(e) => setDlDateDraft(e.target.value)}
-                  aria-label="Due date"
-                />
-                <input
-                  type="time"
-                  className="uni-input"
-                  value={dlTimeDraft}
-                  onChange={(e) => setDlTimeDraft(e.target.value)}
-                  aria-label="Optional time"
-                />
-                <select
-                  className="uni-input"
-                  value={dlModuleDraft}
-                  onChange={(e) => setDlModuleDraft(e.target.value)}
-                  aria-label="Linked module"
-                >
-                  <option value="">No module</option>
-                  {termModules.map((m) => (
-                    <option key={m.id} value={m.title}>
-                      {splitCourseTitle(m.title).code ?? m.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="uni-form-actions">
-                <button
-                  type="button"
-                  className="uni-btn-ghost"
-                  onClick={() => setShowAddDeadline(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="uni-btn-primary">
-                  Save deadline
-                </button>
-              </div>
-            </form>
-          )}
-
-          {sortedDeadlines.length === 0 ? (
-            !showAddDeadline && (
-              <div className="uni-empty-deadline-row">
-                <span>No active deadlines</span>
-                <button
-                  type="button"
-                  className="uni-text-action"
-                  onClick={() => {
-                    setShowAddDeadline(true);
-                    setDlDateDraft(todayKey);
-                  }}
-                >
-                  <Plus size={14} aria-hidden="true" />
-                  <span>Add deadline</span>
-                </button>
-              </div>
-            )
-          ) : (
-            <div className="uni-list">
-              {sortedDeadlines.map((dl) => {
-                const modShort = dl.moduleTitle
-                  ? (splitCourseTitle(dl.moduleTitle).code ?? dl.moduleTitle)
-                  : null;
-                return (
-                  <div
-                    key={dl.id}
-                    className={`uni-deadline-row ${dl.completed ? 'completed' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className={`uni-check-btn ${dl.completed ? 'checked' : ''}`}
-                      onClick={() => handleToggleDeadline(dl.id)}
-                      aria-label={
-                        dl.completed ? `Mark ${dl.title} incomplete` : `Complete ${dl.title}`
-                      }
-                    >
-                      <span className="uni-check-box">
-                        {dl.completed && <Check size={12} aria-hidden="true" />}
-                      </span>
-                    </button>
-                    <div className="uni-row-main">
-                      <span className="uni-row-title">{dl.title}</span>
-                      <span className="uni-row-sub">
-                        {DEADLINE_KIND_LABELS[dl.kind]}
-                        {modShort ? ` · ${modShort}` : ''} ·{' '}
-                        {formatDeadlineCountdown(dl.date, todayKey)}
-                        {dl.time ? ` · ${dl.time}` : ''}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="uni-icon-btn uni-delete-btn"
-                      onClick={() => handleDeleteDeadline(dl.id)}
-                      aria-label={`Delete ${dl.title}`}
-                    >
-                      <Trash2 size={15} aria-hidden="true" />
-                    </button>
-                  </div>
-                );
-              })}
+        {/* SECTION 3 — DEADLINES (ONLY RENDER WHEN ACTIVE DEADLINES OR FORM OPEN) */}
+        {(activeDeadlines.length > 0 || showAddDeadline) && (
+          <section
+            className="uni-section"
+            ref={deadlinesSectionRef}
+            aria-label="Deadlines"
+          >
+            <div className="uni-section-head">
+              <span className="uni-section-label">Deadlines</span>
+              {activeDeadlines.length > 3 && (
+                <span className="uni-mono-meta">{activeDeadlines.length}</span>
+              )}
             </div>
-          )}
-        </section>
 
-        {/* SECTION 4 — ACADEMIC YEAR 2026–2027 SCHEDULE */}
-        <section className="uni-section" aria-label="Academic Year 2026 to 2027 Schedule">
-          <div className="uni-section-head">
-            <span className="uni-eyebrow">ACADEMIC YEAR 2026–2027</span>
-            <span className="uni-mono-meta">{UKH_ACADEMIC_CALENDAR_2026_2027.length} DATES</span>
-          </div>
-
-          <ol className="uni-timeline">
-            {UKH_ACADEMIC_CALENDAR_2026_2027.map((entry) => {
-              const meta = CALENDAR_CATEGORY_META[entry.category];
-              const isNext = entry.id === nextCalendarId;
-              const isPast = (entry.endDate ?? entry.date) < todayKey;
-              return (
-                <li
-                  key={entry.id}
-                  className={`uni-tl-item ${isNext ? 'is-next' : ''} ${isPast ? 'is-past' : ''}`}
-                >
-                  <span
-                    className="uni-tl-dot"
-                    style={{
-                      background: meta.color,
-                      boxShadow: isNext ? `0 0 0 4px ${meta.color}28` : undefined,
-                    }}
-                    aria-hidden="true"
+            {showAddDeadline && (
+              <form className="uni-inline-form" onSubmit={handleSaveDeadline}>
+                <div className="uni-form-grid">
+                  <input
+                    type="text"
+                    className="uni-input uni-span-2"
+                    placeholder="Title (e.g. MAT119 Quiz 2)"
+                    value={dlTitleDraft}
+                    onChange={(e) => setDlTitleDraft(e.target.value)}
+                    aria-label="Deadline title"
                   />
-                  <span className="uni-tl-date">
-                    {formatCalendarDate(entry.date, entry.endDate)}
-                  </span>
-                  <div className="uni-tl-content">
-                    <span className="uni-tl-title">{entry.title}</span>
-                    <span className="uni-tl-cat" style={{ color: meta.color }}>
-                      {isNext ? 'Next · ' : ''}
-                      {meta.label}
+                  <select
+                    className="uni-input"
+                    value={dlKindDraft}
+                    onChange={(e) => setDlKindDraft(e.target.value as UniDeadlineKind)}
+                    aria-label="Deadline kind"
+                  >
+                    {DEADLINE_KIND_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    className="uni-input"
+                    value={dlDateDraft}
+                    onChange={(e) => setDlDateDraft(e.target.value)}
+                    aria-label="Due date"
+                  />
+                  <input
+                    type="time"
+                    className="uni-input"
+                    value={dlTimeDraft}
+                    onChange={(e) => setDlTimeDraft(e.target.value)}
+                    aria-label="Optional time"
+                  />
+                  <select
+                    className="uni-input"
+                    value={dlModuleDraft}
+                    onChange={(e) => setDlModuleDraft(e.target.value)}
+                    aria-label="Linked module"
+                  >
+                    <option value="">No module</option>
+                    {termModules.map((m) => (
+                      <option key={m.id} value={m.title}>
+                        {splitCourseTitle(m.title).code ?? m.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="uni-form-actions">
+                  <button
+                    type="button"
+                    className="uni-btn-ghost"
+                    onClick={() => setShowAddDeadline(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="uni-btn-primary">
+                    Save
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {activeDeadlines.length > 0 && (
+              <div className="uni-list">
+                {activeDeadlines.slice(0, 3).map((dl) => (
+                  <div key={dl.id} className="uni-dl-compact-row">
+                    <button
+                      type="button"
+                      className="uni-check-btn"
+                      onClick={() => handleToggleDeadline(dl.id)}
+                      aria-label={`Complete ${dl.title}`}
+                    >
+                      <span className="uni-check-box" />
+                    </button>
+                    <span className="uni-dl-compact-title">{dl.title}</span>
+                    <span className="uni-dl-compact-due">
+                      {formatDeadlineCountdown(dl.date, todayKey)}
                     </span>
                   </div>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
-        {/* SECTION 5 — QUIET FOOTER LINKS */}
-        <section className="uni-section uni-footer-section" aria-label="Curriculum and Roadmap">
+        {/* SECTION 4 — ACADEMIC CALENDAR NEXT-UP + QUIET LINKS */}
+        <section className="uni-section uni-footer-section" aria-label="Academic calendar and resources">
           <div className="uni-list">
             <button
               type="button"
-              className="uni-footer-row"
-              onClick={() => navigateView({ kind: 'curriculum' })}
+              className="uni-link-row"
+              onClick={() => navigateView({ kind: 'calendar' })}
             >
-              <div className="uni-row-main">
-                <span className="uni-row-title">
-                  Full Curriculum ({UKH_CS_AI_CURRICULUM.length} Modules)
+              <span className="uni-link-title">Academic Calendar</span>
+              {nextCalendarEntry && (
+                <span className="uni-link-meta">
+                  {formatCalendarDate(nextCalendarEntry.date)} · {nextCalendarEntry.title}
                 </span>
-                <span className="uni-row-sub">4-year UKH BSc CS &amp; AI degree map</span>
-              </div>
-              <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
+              )}
+              <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
             </button>
 
             <button
               type="button"
-              className="uni-footer-row"
+              className="uni-link-row"
+              onClick={() => navigateView({ kind: 'curriculum' })}
+            >
+              <span className="uni-link-title">Curriculum</span>
+              <span className="uni-link-meta">{UKH_CS_AI_CURRICULUM.length} modules</span>
+              <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className="uni-link-row"
               onClick={() => navigateView({ kind: 'roadmap' })}
             >
-              <div className="uni-row-main">
-                <span className="uni-row-title">AI SecOps Roadmap &amp; Projects</span>
-                <span className="uni-row-sub">
-                  {roadmapCompletedCount}/{roadmapTotalResources} labs · {shippedProjectCount}/
-                  {AI_SECOPS_PORTFOLIO_PROJECTS.length} projects shipped
-                </span>
-              </div>
-              <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
+              <span className="uni-link-title">AI SecOps</span>
+              <span className="uni-link-meta">Roadmap</span>
+              <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
             </button>
           </div>
         </section>
