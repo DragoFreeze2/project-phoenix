@@ -42,16 +42,34 @@ export interface UniversityPanelProps {
   onClose?: () => void;
 }
 
-type DayFilter = UniDay | 'All';
+type TimetableWeekday = UniDay | 'Fri';
 
 type UniView =
   | { kind: 'home' }
+  | {
+      kind: 'class-day';
+      slotId: string;
+      slotSnapshot: UniTimetableSlot;
+      module: UkhModule;
+      day: TimetableWeekday;
+    }
   | { kind: 'subject'; module: UkhModule; returnTo: 'home' | 'curriculum' }
   | { kind: 'curriculum' }
   | { kind: 'roadmap' };
 
 const UNI_DAYS: UniDay[] = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
-const CORE_DAYS: UniDay[] = ['Sat', 'Mon', 'Tue'];
+const ALL_WEEKDAYS: TimetableWeekday[] = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+const CORE_DAYS: TimetableWeekday[] = ['Sat', 'Mon', 'Tue'];
+
+const WEEKDAY_FULL_NAMES: Record<TimetableWeekday, string> = {
+  Sat: 'Saturday',
+  Sun: 'Sunday',
+  Mon: 'Monday',
+  Tue: 'Tuesday',
+  Wed: 'Wednesday',
+  Thu: 'Thursday',
+  Fri: 'Friday',
+};
 
 const DAY_TO_JS_WEEKDAY: Record<UniDay, number> = {
   Sat: 6,
@@ -62,14 +80,19 @@ const DAY_TO_JS_WEEKDAY: Record<UniDay, number> = {
   Thu: 4,
 };
 
-const JS_WEEKDAY_TO_UNI_DAY: Partial<Record<number, UniDay>> = {
-  6: 'Sat',
+const JS_WEEKDAY_TO_WEEKDAY: Record<number, TimetableWeekday> = {
   0: 'Sun',
   1: 'Mon',
   2: 'Tue',
   3: 'Wed',
   4: 'Thu',
+  5: 'Fri',
+  6: 'Sat',
 };
+
+function getTodayWeekday(now: Date = new Date()): TimetableWeekday {
+  return JS_WEEKDAY_TO_WEEKDAY[now.getDay()] ?? 'Sat';
+}
 
 const MODULE_PALETTE = ['#d4a84b', '#60a5fa', '#34d399', '#f472b6', '#38bdf8', '#fbbf24'];
 
@@ -82,6 +105,13 @@ const DEADLINE_KIND_OPTIONS: Array<{ id: UniDeadlineKind; label: string }> = [
   { id: 'event', label: 'Event' },
 ];
 
+const CLASS_DAY_DEADLINE_KIND_OPTIONS: Array<{ id: UniDeadlineKind; label: string }> = [
+  { id: 'homework', label: 'Homework' },
+  { id: 'exam', label: 'Exam' },
+  { id: 'worksheet', label: 'Worksheet' },
+  { id: 'project', label: 'Project' },
+];
+
 const DEADLINE_KIND_LABELS: Record<UniDeadlineKind, string> = {
   exam: 'Exam',
   worksheet: 'Worksheet',
@@ -89,6 +119,15 @@ const DEADLINE_KIND_LABELS: Record<UniDeadlineKind, string> = {
   homework: 'Homework',
   announcement: 'Notice',
   event: 'Event',
+};
+
+const DEADLINE_KIND_COLORS: Record<UniDeadlineKind, string> = {
+  exam: '#f87171',
+  homework: '#60a5fa',
+  worksheet: '#fbbf24',
+  project: '#34d399',
+  announcement: '#d4a84b',
+  event: '#a78bfa',
 };
 
 const CALENDAR_CATEGORY_META: Record<
@@ -356,18 +395,6 @@ function computeModuleStats(record: UniModuleRecord): {
   return { totalWeight, weightedPct, attendancePct, totalSessions };
 }
 
-function getInitialDayFilter(timetable: UniTimetableSlot[]): DayFilter {
-  const todayUniDay = JS_WEEKDAY_TO_UNI_DAY[new Date().getDay()];
-  if (todayUniDay) {
-    const isCore = CORE_DAYS.includes(todayUniDay);
-    const hasCustom = timetable.some((s) => s.day === todayUniDay);
-    if (isCore || hasCustom) {
-      return todayUniDay;
-    }
-  }
-  return 'All';
-}
-
 /* ============================================================================
    MAIN COMPONENT
    ============================================================================ */
@@ -384,10 +411,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [termPickerOpen, setTermPickerOpen] = useState(false);
 
-  /* Timetable state */
-  const [selectedDay, setSelectedDay] = useState<DayFilter>(() =>
-    getInitialDayFilter(university.timetable)
-  );
+  /* Timetable state — exact single day, always defaulting to today */
+  const [selectedDay, setSelectedDay] = useState<TimetableWeekday>(() => getTodayWeekday());
   const [manageTimetable, setManageTimetable] = useState(false);
   const [showAddClass, setShowAddClass] = useState(false);
   const [classDayDraft, setClassDayDraft] = useState<UniDay>('Mon');
@@ -419,12 +444,24 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [subDlDate, setSubDlDate] = useState<string>(() => toDateKey(new Date()));
   const [subDlTime, setSubDlTime] = useState('');
 
+  /* Class Day Overview state */
+  const [checkInFeedback, setCheckInFeedback] = useState<{
+    slotId: string;
+    status: 'attended' | 'missed';
+    ts: number;
+  } | null>(null);
+  const [showClassDayTaskForm, setShowClassDayTaskForm] = useState(false);
+  const [cdTitle, setCdTitle] = useState('');
+  const [cdKind, setCdKind] = useState<UniDeadlineKind>('homework');
+  const [cdDate, setCdDate] = useState<string>(() => toDateKey(new Date()));
+
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 30000);
     return () => window.clearInterval(id);
   }, []);
 
   const todayKey = useMemo(() => toDateKey(new Date(nowTick)), [nowTick]);
+  const todayWeekday = useMemo(() => getTodayWeekday(new Date(nowTick)), [nowTick]);
 
   const termModules = useMemo(
     () => getModulesForTerm(university.currentYear, university.currentSemester),
@@ -437,6 +474,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     setShowAddGrade(false);
     setGradeError(null);
     setShowSubjectDeadlineForm(false);
+    setShowClassDayTaskForm(false);
+    setCheckInFeedback(null);
     requestAnimationFrame(() => {
       scrollBodyRef.current?.scrollTo({ top: 0 });
     });
@@ -446,34 +485,54 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     navigateView({ kind: 'subject', module: mod, returnTo });
   };
 
+  const openClassDayOverview = (
+    slot: UniTimetableSlot,
+    mod: UkhModule,
+    day: TimetableWeekday
+  ) => {
+    navigateView({
+      kind: 'class-day',
+      slotId: slot.id,
+      slotSnapshot: slot,
+      module: mod,
+      day,
+    });
+  };
+
   /* ============================================================================
-     TIMETABLE DERIVED DATA & HANDLERS
+     TIMETABLE DERIVED DATA & HANDLERS (EXACT SINGLE DAY)
      ============================================================================ */
 
-  const visibleDays = useMemo<DayFilter[]>(() => {
-    const extraDays = UNI_DAYS.filter(
-      (d) => !CORE_DAYS.includes(d) && university.timetable.some((s) => s.day === d)
-    );
-    const ordered = UNI_DAYS.filter((d) => CORE_DAYS.includes(d) || extraDays.includes(d));
-    return [...ordered, 'All'];
-  }, [university.timetable]);
+  const visibleDays = useMemo<TimetableWeekday[]>(() => {
+    const daySet = new Set<TimetableWeekday>(CORE_DAYS);
+    daySet.add(todayWeekday);
+    for (const slot of university.timetable) {
+      daySet.add(slot.day);
+    }
+    return ALL_WEEKDAYS.filter((d) => daySet.has(d));
+  }, [university.timetable, todayWeekday]);
 
-  const activeDayFilter: DayFilter = visibleDays.includes(selectedDay) ? selectedDay : 'All';
+  const activeDay: TimetableWeekday = visibleDays.includes(selectedDay)
+    ? selectedDay
+    : todayWeekday;
 
-  const groupedTimetable = useMemo(() => {
-    const daysToShow: UniDay[] =
-      activeDayFilter === 'All'
-        ? UNI_DAYS.filter((d) => university.timetable.some((s) => s.day === d))
-        : [activeDayFilter];
+  const activeDaySlots = useMemo<UniTimetableSlot[]>(() => {
+    return university.timetable
+      .filter((s) => s.day === activeDay)
+      .slice()
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [university.timetable, activeDay]);
 
-    return daysToShow.map((day) => ({
-      day,
-      slots: university.timetable
-        .filter((s) => s.day === day)
-        .slice()
-        .sort((a, b) => a.startTime.localeCompare(b.startTime)),
-    }));
-  }, [university.timetable, activeDayFilter]);
+  let nextClassDayInfo: { day: TimetableWeekday; count: number } | null = null;
+  const activeDayIdx = ALL_WEEKDAYS.indexOf(activeDay);
+  for (let offset = 1; offset <= ALL_WEEKDAYS.length; offset += 1) {
+    const candidate = ALL_WEEKDAYS[(activeDayIdx + offset) % ALL_WEEKDAYS.length];
+    const count = university.timetable.filter((s) => s.day === candidate).length;
+    if (count > 0) {
+      nextClassDayInfo = { day: candidate, count };
+      break;
+    }
+  }
 
   const nextClassHint = useMemo(
     () => computeNextClassHint(university.timetable, nowTick),
@@ -481,7 +540,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   );
 
   const openAddClassForm = () => {
-    const defaultDay: UniDay = activeDayFilter === 'All' ? 'Mon' : activeDayFilter;
+    const defaultDay: UniDay = activeDay === 'Fri' ? 'Sat' : activeDay;
     setClassDayDraft(defaultDay);
     setClassModuleChoice(termModules[0]?.title ?? '__custom__');
     setClassCustomModule('');
@@ -693,6 +752,36 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     setShowSubjectDeadlineForm(false);
   };
 
+  const handleClassDayCheckIn = (
+    slotId: string,
+    moduleId: string,
+    status: 'attended' | 'missed'
+  ) => {
+    handleStepAttendance(moduleId, status, 1);
+    setCheckInFeedback({ slotId, status, ts: Date.now() });
+  };
+
+  const handleSaveClassDayTask = (mod: UkhModule, e: React.FormEvent) => {
+    e.preventDefault();
+    const title = cdTitle.trim();
+    if (!title) return;
+    const nextItem: UniDeadline = {
+      id: newId('dl'),
+      title,
+      date: cdDate || todayKey,
+      moduleTitle: mod.title,
+      kind: cdKind,
+      completed: false,
+    };
+    onUpdateUniversity((prev) => ({
+      ...prev,
+      deadlines: [...prev.deadlines, nextItem],
+    }));
+    setCdTitle('');
+    setCdKind('homework');
+    setShowClassDayTaskForm(false);
+  };
+
   const handleToggleResource = (resourceId: string) => {
     onUpdateUniversity((prev) => {
       const exists = prev.completedResourceIds.includes(resourceId);
@@ -754,6 +843,334 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   );
 
   /* ============================================================================
+     RENDER: CLASS DAY OVERVIEW SUB-VIEW (LEVEL 2 → BACK GOES TO SUBJECT HUB)
+     ============================================================================ */
+
+  if (view.kind === 'class-day') {
+    const slot =
+      university.timetable.find((s) => s.id === view.slotId) ?? view.slotSnapshot;
+    const mod = view.module;
+    const accent = getModuleAccent(mod);
+    const { code, name } = splitCourseTitle(mod.title);
+    const backCodeLabel = code ?? 'Subject';
+    const fullDayName = WEEKDAY_FULL_NAMES[view.day];
+    const record = university.moduleRecords[mod.id] ?? EMPTY_MODULE_RECORD;
+    const stats = computeModuleStats(record);
+
+    const moduleDeadlines = sortedDeadlines.filter((d) =>
+      matchesModuleTitle(d.moduleTitle, mod)
+    );
+    const activeCount = moduleDeadlines.filter((d) => !d.completed).length;
+
+    let attendanceTone: 'muted' | 'ok' | 'warn' | 'danger' = 'muted';
+    let attendanceShieldNote = '80% UKH shield';
+    if (stats.attendancePct !== null) {
+      if (stats.attendancePct < 80) {
+        attendanceTone = 'danger';
+        attendanceShieldNote = 'Below 80% UKH shield';
+      } else if (stats.attendancePct < 85) {
+        attendanceTone = 'warn';
+        attendanceShieldNote = 'Near 80% UKH shield';
+      } else {
+        attendanceTone = 'ok';
+        attendanceShieldNote = 'Safe · 80% UKH shield';
+      }
+    }
+
+    const activeFeedback =
+      checkInFeedback && checkInFeedback.slotId === slot.id ? checkInFeedback : null;
+
+    return (
+      <div
+        className="uni-panel"
+        role="region"
+        aria-label={`${name} ${fullDayName} Class Overview`}
+      >
+        <header className="uni-header">
+          <button
+            type="button"
+            className="uni-back-btn"
+            onClick={() => openSubjectHub(mod, 'home')}
+            aria-label={`Open ${code ?? name} Subject Hub`}
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+            <span>{backCodeLabel}</span>
+          </button>
+
+          <div className="uni-sub-title-wrap">
+            <span className="uni-accent-dot" style={{ background: accent }} aria-hidden="true" />
+            <div className="uni-sub-title-text">
+              <span className="uni-mono-code">
+                {slot.day} · {slot.startTime}–{slot.endTime}
+              </span>
+              <h2 className="uni-sub-title">{name}</h2>
+            </div>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              className="uni-icon-btn"
+              onClick={onClose}
+              aria-label="Close University"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
+        </header>
+
+        <div className="uni-scroll" ref={scrollBodyRef}>
+          {/* Session Banner */}
+          <section className="uni-section uni-classday-section" aria-label="Session details">
+            <div className="uni-session-banner">
+              <span
+                className="uni-card-accent"
+                style={{ background: accent }}
+                aria-hidden="true"
+              />
+              <div className="uni-session-banner-body">
+                <div className="uni-session-banner-top">
+                  <span className="uni-session-day">{fullDayName}</span>
+                  <span className="uni-room-badge">
+                    Room {slot.room}
+                    {slot.kind !== 'lecture' ? ` · ${slot.kind}` : ''}
+                  </span>
+                </div>
+                <div className="uni-session-time-row">
+                  <span className="uni-session-time">
+                    {slot.startTime} – {slot.endTime}
+                  </span>
+                  {code && <span className="uni-class-card-code">{code}</span>}
+                </div>
+                <div className="uni-session-att-row">
+                  <span className={`uni-session-att-pct uni-tone-${attendanceTone}`}>
+                    {stats.attendancePct !== null ? `${Math.round(stats.attendancePct)}%` : '—'}
+                  </span>
+                  <span className="uni-session-att-meta">
+                    {attendanceShieldNote}
+                    {stats.totalSessions > 0
+                      ? ` · ${record.attended} attended, ${record.missed} missed`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Quick Session Check-In */}
+          <section className="uni-section" aria-label="Quick session check-in">
+            <div className="uni-section-head">
+              <span className="uni-eyebrow">QUICK SESSION CHECK-IN</span>
+              <span className="uni-mono-meta">
+                {stats.totalSessions > 0 ? `${stats.totalSessions} LOGGED` : 'LOG CLASS'}
+              </span>
+            </div>
+
+            <div className="uni-checkin-wrap">
+              <div className="uni-checkin-grid">
+                <button
+                  type="button"
+                  className={`uni-checkin-btn uni-checkin-attended ${
+                    activeFeedback?.status === 'attended' ? 'confirmed' : ''
+                  }`}
+                  onClick={() => handleClassDayCheckIn(slot.id, mod.id, 'attended')}
+                >
+                  <Check size={16} aria-hidden="true" />
+                  <span>Mark Attended</span>
+                </button>
+                <button
+                  type="button"
+                  className={`uni-checkin-btn uni-checkin-missed ${
+                    activeFeedback?.status === 'missed' ? 'confirmed' : ''
+                  }`}
+                  onClick={() => handleClassDayCheckIn(slot.id, mod.id, 'missed')}
+                >
+                  <X size={16} aria-hidden="true" />
+                  <span>Mark Missed</span>
+                </button>
+              </div>
+              {activeFeedback && (
+                <p
+                  className={`uni-checkin-feedback ${
+                    activeFeedback.status === 'attended' ? 'uni-tone-ok' : 'uni-tone-danger'
+                  }`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  {activeFeedback.status === 'attended'
+                    ? `Logged attended · Now ${record.attended} attended, ${record.missed} missed`
+                    : `Logged missed · Now ${record.attended} attended, ${record.missed} missed`}
+                  {stats.attendancePct !== null ? ` (${Math.round(stats.attendancePct)}%)` : ''}
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* Homework, Exams & Tasks for this Class */}
+          <section className="uni-section" aria-label="Homework, exams and tasks">
+            <div className="uni-section-head">
+              <span className="uni-eyebrow">HOMEWORK, EXAMS &amp; TASKS</span>
+              <button
+                type="button"
+                className="uni-text-action"
+                onClick={() => {
+                  setShowClassDayTaskForm((v) => !v);
+                  setCdDate(todayKey);
+                }}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>Add Homework / Exam</span>
+              </button>
+            </div>
+
+            {showClassDayTaskForm && (
+              <form
+                className="uni-inline-form"
+                onSubmit={(e) => handleSaveClassDayTask(mod, e)}
+              >
+                <div className="uni-form-grid">
+                  <input
+                    type="text"
+                    className="uni-input uni-span-2"
+                    placeholder="Title (e.g. Lab 2 Homework or Midterm)"
+                    value={cdTitle}
+                    onChange={(e) => setCdTitle(e.target.value)}
+                    aria-label="Homework or exam title"
+                  />
+                  <select
+                    className="uni-input"
+                    value={cdKind}
+                    onChange={(e) => setCdKind(e.target.value as UniDeadlineKind)}
+                    aria-label="Task kind"
+                  >
+                    {CLASS_DAY_DEADLINE_KIND_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="date"
+                    className="uni-input"
+                    value={cdDate}
+                    onChange={(e) => setCdDate(e.target.value)}
+                    aria-label="Due date"
+                  />
+                </div>
+                <div className="uni-form-actions">
+                  <button
+                    type="button"
+                    className="uni-btn-ghost"
+                    onClick={() => setShowClassDayTaskForm(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button type="submit" className="uni-btn-primary">
+                    Save task
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {moduleDeadlines.length === 0 ? (
+              !showClassDayTaskForm && (
+                <div className="uni-empty-deadline-row">
+                  <span>No homework or exams due</span>
+                  <button
+                    type="button"
+                    className="uni-text-action"
+                    onClick={() => {
+                      setShowClassDayTaskForm(true);
+                      setCdDate(todayKey);
+                    }}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>Add</span>
+                  </button>
+                </div>
+              )
+            ) : (
+              <div className="uni-list">
+                {moduleDeadlines.map((dl) => {
+                  const kindColor = DEADLINE_KIND_COLORS[dl.kind];
+                  return (
+                    <div
+                      key={dl.id}
+                      className={`uni-deadline-row ${dl.completed ? 'completed' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className={`uni-check-btn ${dl.completed ? 'checked' : ''}`}
+                        onClick={() => handleToggleDeadline(dl.id)}
+                        aria-label={
+                          dl.completed ? `Mark ${dl.title} incomplete` : `Complete ${dl.title}`
+                        }
+                      >
+                        <span className="uni-check-box">
+                          {dl.completed && <Check size={12} aria-hidden="true" />}
+                        </span>
+                      </button>
+                      <div className="uni-row-main">
+                        <span className="uni-row-title">{dl.title}</span>
+                        <span className="uni-row-sub uni-row-sub-inline">
+                          <span
+                            className="uni-task-kind"
+                            style={{
+                              color: kindColor,
+                              borderColor: `${kindColor}44`,
+                              background: `${kindColor}14`,
+                            }}
+                          >
+                            {DEADLINE_KIND_LABELS[dl.kind]}
+                          </span>
+                          <span>
+                            {formatDeadlineCountdown(dl.date, todayKey)}
+                            {dl.time ? ` · ${dl.time}` : ''}
+                          </span>
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="uni-icon-btn uni-delete-btn"
+                        onClick={() => handleDeleteDeadline(dl.id)}
+                        aria-label={`Delete ${dl.title}`}
+                      >
+                        <Trash2 size={15} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* Footer link to full Subject Hub */}
+          <section className="uni-section uni-footer-section" aria-label="Full Subject Hub">
+            <div className="uni-list">
+              <button
+                type="button"
+                className="uni-footer-row"
+                onClick={() => openSubjectHub(mod, 'home')}
+              >
+                <div className="uni-row-main">
+                  <span className="uni-row-title">
+                    Open full {code ? `${code} ` : ''}Subject Hub
+                  </span>
+                  <span className="uni-row-sub">
+                    Grades, full attendance shield, syllabus &amp; boosters
+                    {activeCount > 0 ? ` · ${activeCount} active` : ''}
+                  </span>
+                </div>
+                <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  /* ============================================================================
      RENDER: SUBJECT HUB SUB-VIEW
      ============================================================================ */
 
@@ -807,10 +1224,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             onClick={() =>
               navigateView(view.returnTo === 'curriculum' ? { kind: 'curriculum' } : { kind: 'home' })
             }
-            aria-label="Back"
+            aria-label={view.returnTo === 'curriculum' ? 'Back to Curriculum' : 'Back to UKH Home'}
           >
             <ChevronLeft size={18} aria-hidden="true" />
-            <span>Back</span>
+            <span>{view.returnTo === 'curriculum' ? 'Curriculum' : 'UKH'}</span>
           </button>
 
           <div className="uni-sub-title-wrap">
@@ -1583,10 +2000,14 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       )}
 
       <div className="uni-scroll" ref={scrollBodyRef}>
-        {/* SECTION 1 — WEEKLY TIMETABLE */}
-        <section className="uni-section" aria-label="Weekly timetable">
+        {/* SECTION 1 — EXACT-DAY TIMETABLE */}
+        <section className="uni-section" aria-label="Daily timetable">
           <div className="uni-section-head">
-            <span className="uni-eyebrow">TIMETABLE</span>
+            <span className="uni-eyebrow">
+              {activeDay === todayWeekday
+                ? `TODAY · ${WEEKDAY_FULL_NAMES[activeDay].toUpperCase()}`
+                : `TIMETABLE · ${WEEKDAY_FULL_NAMES[activeDay].toUpperCase()}`}
+            </span>
             {nextClassHint && (
               <span className={`uni-mono-meta ${nextClassHint.isLive ? 'uni-live-text' : ''}`}>
                 {nextClassHint.text}
@@ -1596,102 +2017,156 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
 
           <div className="uni-day-tabs" role="tablist" aria-label="Timetable day">
             {visibleDays.map((day) => {
-              const active = activeDayFilter === day;
+              const active = activeDay === day;
+              const isToday = day === todayWeekday;
               return (
                 <button
                   key={day}
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  aria-label={
+                    isToday
+                      ? `${WEEKDAY_FULL_NAMES[day]} (Today)`
+                      : WEEKDAY_FULL_NAMES[day]
+                  }
                   className={`uni-day-tab ${active ? 'active' : ''}`}
                   onClick={() => setSelectedDay(day)}
                 >
-                  {day}
+                  <span>{day}</span>
+                  {isToday && <span className="uni-day-today-dot" aria-hidden="true" />}
                 </button>
               );
             })}
           </div>
 
-          {groupedTimetable.every((g) => g.slots.length === 0) ? (
-            <div className="uni-quiet-row">
-              No classes scheduled{activeDayFilter !== 'All' ? ` on ${activeDayFilter}` : ''}
+          {activeDaySlots.length === 0 ? (
+            <div className="uni-day-empty">
+              <p className="uni-day-empty-title">
+                {activeDay === todayWeekday
+                  ? `No classes today — ${WEEKDAY_FULL_NAMES[activeDay]}`
+                  : `No classes scheduled — ${WEEKDAY_FULL_NAMES[activeDay]}`}
+              </p>
+              {nextClassDayInfo && (
+                <button
+                  type="button"
+                  className="uni-jump-day-btn"
+                  onClick={() => setSelectedDay(nextClassDayInfo.day)}
+                >
+                  <span>
+                    Jump to {WEEKDAY_FULL_NAMES[nextClassDayInfo.day]} · {nextClassDayInfo.count}{' '}
+                    {nextClassDayInfo.count === 1 ? 'class' : 'classes'}
+                  </span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              )}
             </div>
           ) : (
-            <div className="uni-list">
-              {groupedTimetable.map((group) => (
-                <React.Fragment key={group.day}>
-                  {activeDayFilter === 'All' && group.slots.length > 0 && (
-                    <div className="uni-day-divider">{group.day}</div>
-                  )}
-                  {group.slots.map((slot) => {
-                    const accent = getModuleAccent(slot.moduleTitle);
-                    const { code, name } = splitCourseTitle(slot.moduleTitle);
-                    const targetModule = findOrCreateModuleForTitle(
-                      slot.moduleTitle,
-                      university.currentYear,
-                      university.currentSemester
-                    );
+            <div className="uni-class-cards">
+              {activeDaySlots.map((slot) => {
+                const accent = getModuleAccent(slot.moduleTitle);
+                const { code, name } = splitCourseTitle(slot.moduleTitle);
+                const targetModule = findOrCreateModuleForTitle(
+                  slot.moduleTitle,
+                  university.currentYear,
+                  university.currentSemester
+                );
+                const activeTasks = sortedDeadlines.filter(
+                  (d) => !d.completed && matchesModuleTitle(d.moduleTitle, targetModule)
+                );
 
-                    if (manageTimetable) {
-                      return (
-                        <div key={slot.id} className="uni-slot-row uni-slot-row-manage">
-                          <span
-                            className="uni-stripe"
-                            style={{ background: accent }}
-                            aria-hidden="true"
-                          />
-                          <div className="uni-slot-times">
-                            <span className="uni-time-start">{slot.startTime}</span>
-                            <span className="uni-time-end">{slot.endTime}</span>
-                          </div>
-                          <div className="uni-row-main">
-                            <span className="uni-row-title">{name}</span>
-                            <span className="uni-row-sub">
-                              {code ? `${code} · ` : ''}Room {slot.room}
-                              {slot.kind !== 'lecture' ? ` · ${slot.kind}` : ''}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="uni-icon-btn uni-delete-btn"
-                            onClick={() => handleDeleteClass(slot.id)}
-                            aria-label={`Remove ${slot.moduleTitle} on ${slot.day}`}
-                          >
-                            <Trash2 size={16} aria-hidden="true" />
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    return (
-                      <button
-                        key={slot.id}
-                        type="button"
-                        className="uni-slot-row"
-                        onClick={() => openSubjectHub(targetModule, 'home')}
-                      >
-                        <span
-                          className="uni-stripe"
-                          style={{ background: accent }}
-                          aria-hidden="true"
-                        />
-                        <div className="uni-slot-times">
-                          <span className="uni-time-start">{slot.startTime}</span>
-                          <span className="uni-time-end">{slot.endTime}</span>
-                        </div>
-                        <div className="uni-row-main">
-                          <span className="uni-row-title">{name}</span>
-                          <span className="uni-row-sub">
-                            {code ? `${code} · ` : ''}Room {slot.room}
+                const cardInner = (
+                  <>
+                    <span
+                      className="uni-card-accent"
+                      style={{ background: accent }}
+                      aria-hidden="true"
+                    />
+                    <div className="uni-class-card-body">
+                      {/* Top row: Start–End time + Room badge + Chevron / Delete */}
+                      <div className="uni-class-card-top">
+                        <span className="uni-class-card-time">
+                          {slot.startTime} – {slot.endTime}
+                        </span>
+                        <div className="uni-class-card-top-right">
+                          <span className="uni-room-badge">
+                            Room {slot.room}
                             {slot.kind !== 'lecture' ? ` · ${slot.kind}` : ''}
                           </span>
+                          {manageTimetable ? (
+                            <button
+                              type="button"
+                              className="uni-icon-btn uni-delete-btn"
+                              onClick={() => handleDeleteClass(slot.id)}
+                              aria-label={`Remove ${slot.moduleTitle} on ${slot.day}`}
+                            >
+                              <Trash2 size={16} aria-hidden="true" />
+                            </button>
+                          ) : (
+                            <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
+                          )}
                         </div>
-                        <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
-                      </button>
-                    );
-                  })}
-                </React.Fragment>
-              ))}
+                      </div>
+
+                      {/* Title row: Full subject name + course code */}
+                      <div className="uni-class-card-title-row">
+                        <span className="uni-class-card-title">{name}</span>
+                        {code && <span className="uni-class-card-code">{code}</span>}
+                      </div>
+
+                      {/* Tasks / What you have row */}
+                      <div className="uni-class-card-tasks">
+                        {activeTasks.length === 0 ? (
+                          <span className="uni-class-card-empty-tasks">
+                            No homework or exams due
+                          </span>
+                        ) : (
+                          activeTasks.map((task) => {
+                            const kindColor = DEADLINE_KIND_COLORS[task.kind];
+                            return (
+                              <div key={task.id} className="uni-task-line">
+                                <span
+                                  className="uni-task-kind"
+                                  style={{
+                                    color: kindColor,
+                                    borderColor: `${kindColor}44`,
+                                    background: `${kindColor}14`,
+                                  }}
+                                >
+                                  {DEADLINE_KIND_LABELS[task.kind]}
+                                </span>
+                                <span className="uni-task-title">{task.title}</span>
+                                <span className="uni-task-due">
+                                  {formatDeadlineCountdown(task.date, todayKey)}
+                                </span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </>
+                );
+
+                if (manageTimetable) {
+                  return (
+                    <div key={slot.id} className="uni-class-card uni-class-card-manage">
+                      {cardInner}
+                    </div>
+                  );
+                }
+
+                return (
+                  <button
+                    key={slot.id}
+                    type="button"
+                    className="uni-class-card"
+                    onClick={() => openClassDayOverview(slot, targetModule, activeDay)}
+                  >
+                    {cardInner}
+                  </button>
+                );
+              })}
             </div>
           )}
 

@@ -7367,6 +7367,7 @@ button.hud-flame-pill:active {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   min-height: 44px;
   min-width: 48px;
   padding: 0 12px;
@@ -7393,6 +7394,388 @@ button.hud-flame-pill:active {
   border-bottom-color: #d4a84b;
 }
 
+.uni-day-today-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #d4a84b;
+  flex-shrink: 0;
+}
+
+/* Single-Day Empty State with 1-Tap Jump */
+.uni-day-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.uni-day-empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  color: #8d96ab;
+  line-height: 1.4;
+}
+
+.uni-jump-day-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  background: #121622;
+  border: 1px solid rgba(212, 168, 75, 0.36);
+  border-radius: 10px;
+  color: #d4a84b;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 100%;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.uni-jump-day-btn:hover {
+  background: rgba(212, 168, 75, 0.1);
+  border-color: rgba(212, 168, 75, 0.58);
+}
+
+/* Crisp Class Cards in Today's Timetable */
+.uni-class-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.uni-class-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-height: 88px;
+  padding: 0;
+  background: #121622;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.uni-class-card:hover {
+  background: #161b2a;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.uni-class-card-manage {
+  cursor: default;
+}
+
+.uni-class-card-manage:hover {
+  background: #121622;
+  border-color: rgba(255, 255, 255, 0.09);
+}
+
+.uni-card-accent {
+  width: 3px;
+  flex-shrink: 0;
+}
+
+.uni-class-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 12px 14px;
+}
+
+.uni-class-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.uni-class-card-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #f3f1ec;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.uni-class-card-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.uni-room-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: #b7c0d4;
+  white-space: nowrap;
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.uni-class-card-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.uni-class-card-title {
+  font-size: 15px;
+  font-weight: 650;
+  color: #f3f1ec;
+  line-height: 1.3;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.uni-class-card-code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #d4a84b;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.uni-class-card-tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  min-width: 0;
+}
+
+.uni-class-card-empty-tasks {
+  font-size: 12px;
+  color: #6b7489;
+  line-height: 1.35;
+}
+
+.uni-task-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.uni-task-kind {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.uni-task-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #e2e5ee;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uni-task-due {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: #8d96ab;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.uni-row-sub-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* Class Day Overview Banner & Quick Session Check-In */
+.uni-classday-section {
+  padding: 14px 16px 0;
+}
+
+.uni-session-banner {
+  display: flex;
+  align-items: stretch;
+  background: #121622;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.uni-session-banner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  padding: 14px;
+}
+
+.uni-session-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.uni-session-day {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #8d96ab;
+}
+
+.uni-session-time-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.uni-session-time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 19px;
+  font-weight: 700;
+  color: #f3f1ec;
+  letter-spacing: -0.02em;
+}
+
+.uni-session-att-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  min-width: 0;
+}
+
+.uni-session-att-pct {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.uni-session-att-meta {
+  font-size: 12px;
+  color: #8d96ab;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.uni-checkin-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.uni-checkin-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.uni-checkin-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 46px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.uni-checkin-attended {
+  background: rgba(52, 211, 153, 0.1);
+  border: 1px solid rgba(52, 211, 153, 0.34);
+  color: #34d399;
+}
+
+.uni-checkin-attended:hover,
+.uni-checkin-attended.confirmed {
+  background: rgba(52, 211, 153, 0.2);
+  border-color: #34d399;
+}
+
+.uni-checkin-missed {
+  background: rgba(248, 113, 113, 0.09);
+  border: 1px solid rgba(248, 113, 113, 0.32);
+  color: #f87171;
+}
+
+.uni-checkin-missed:hover,
+.uni-checkin-missed.confirmed {
+  background: rgba(248, 113, 113, 0.19);
+  border-color: #f87171;
+}
+
+.uni-checkin-feedback {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
 /* Open Hairline Lists */
 .uni-list {
   display: flex;
@@ -7400,19 +7783,7 @@ button.hud-flame-pill:active {
   width: 100%;
 }
 
-.uni-day-divider {
-  padding: 10px 16px 4px;
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #6b7489;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-/* Timetable Slot Row & Term Module Row */
-.uni-slot-row,
+/* Term Module Row & Footer Row */
 .uni-module-row,
 .uni-footer-row {
   display: flex;
@@ -7430,19 +7801,9 @@ button.hud-flame-pill:active {
   transition: background-color 0.14s ease;
 }
 
-.uni-slot-row-manage {
-  cursor: default;
-  padding-right: 6px;
-}
-
-.uni-slot-row:hover,
 .uni-module-row:hover,
 .uni-footer-row:hover {
   background: rgba(255, 255, 255, 0.032);
-}
-
-.uni-slot-row-manage:hover {
-  background: transparent;
 }
 
 .uni-stripe {
