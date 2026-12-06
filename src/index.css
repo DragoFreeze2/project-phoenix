@@ -5456,6 +5456,126 @@ button.cal-ex-card:hover {
   background: rgba(34, 197, 94, 0.08);
 }
 
+.hd-card-footer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.hd-wisdom-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.26);
+  color: #fde68a;
+  font-size: 12.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.hd-wisdom-btn.open {
+  background: rgba(251, 191, 36, 0.16);
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fef08a;
+}
+
+.hd-wisdom-drawer {
+  margin-top: 4px;
+  padding: 14px;
+  border-radius: 12px;
+  background: #060606;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: right;
+}
+
+.hd-wisdom-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hd-wisdom-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fcd34d;
+}
+
+.hd-wisdom-hints {
+  margin: 0;
+  padding: 0 18px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: 'IBM Plex Sans Arabic', sans-serif;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #e5e5e5;
+}
+
+.hd-wisdom-explanation {
+  margin: 0;
+  font-family: 'IBM Plex Sans Arabic', sans-serif;
+  font-size: 14px;
+  line-height: 1.85;
+  color: #d4d4d4;
+  white-space: pre-line;
+}
+
+.hd-wisdom-footer {
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  color: #8a8a8a;
+}
+
+.hd-wisdom-source-link {
+  color: #86efac;
+  text-decoration: none;
+  font-weight: 600;
+}
+
+.hd-wisdom-source-link:hover {
+  text-decoration: underline;
+}
+
+.hd-wisdom-unmatched {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.hd-wisdom-status {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #a3a3a3;
+}
+
+.hd-dorar-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: #86efac;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .hd-grade-filter-row {
   display: flex;
   align-items: center;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v46';
+const CACHE_NAME = 'project-phoenix-v47';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const CORE_ASSETS = [
   './favicon.svg',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './data/hisn_azkar.json',
 ];
 
 self.addEventListener('install', (event) => {

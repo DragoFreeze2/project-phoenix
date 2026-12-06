@@ -117,7 +117,7 @@ export interface AzkarItem {
 }
 
 export interface AzkarCategory {
-  id: 'morning' | 'evening' | 'after-prayer' | 'sleep';
+  id: string;
   titleAr: string;
   subtitleAr: string;
   items: AzkarItem[];
@@ -2159,3 +2159,365 @@ export const AZKAR_CATEGORIES: AzkarCategory[] = [
     ],
   },
 ];
+
+const DEFAULT_HISN_SOURCE = 'كتاب حصن المسلم — الشيخ سعيد بن علي بن وهف القحطاني';
+
+const HISN_CATEGORY_SUBTITLES: Record<string, string> = {
+  morning: 'بعد صلاة الفجر حتى طلوع الشمس',
+  evening: 'من العصر حتى الليل',
+  'after-prayer': 'عقب السلام من الصلوات المفروضة',
+  sleep: 'قبل النوم على طهارة',
+  waking: 'عند الاستيقاظ من النوم',
+  mosque: 'أدعية الذهاب والدخول والخروج وتفريج الكرب',
+};
+
+export interface HisnAzkarDataset {
+  source: string;
+  categories: AzkarCategory[];
+}
+
+let hisnAzkarCache: HisnAzkarDataset | null = null;
+let hisnAzkarInFlight: Promise<HisnAzkarDataset> | null = null;
+
+function getAssetBaseUrl(): string {
+  const envBase = (import.meta as ImportMeta & { env?: { BASE_URL?: string } }).env?.BASE_URL;
+  return envBase || '/';
+}
+
+/**
+ * Loads the verified Hisn al-Muslim Azkar dataset from `public/data/hisn_azkar.json`
+ * once (module-level cache), falling back to built-in `AZKAR_CATEGORIES` if fetch fails.
+ */
+export async function fetchHisnAzkarCategories(): Promise<HisnAzkarDataset> {
+  if (hisnAzkarCache) return hisnAzkarCache;
+  if (hisnAzkarInFlight) return hisnAzkarInFlight;
+
+  hisnAzkarInFlight = (async () => {
+    try {
+      const res = await fetch(`${getAssetBaseUrl()}data/hisn_azkar.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as {
+        source?: string;
+        categories?: Array<{
+          id?: string;
+          labelAr?: string;
+          subtitleAr?: string;
+          items?: Array<{
+            id?: string;
+            arabic?: string;
+            targetCount?: number;
+            source?: string;
+          }>;
+        }>;
+      };
+
+      const categories: AzkarCategory[] = (json.categories ?? [])
+        .filter((cat) => typeof cat.id === 'string' && Array.isArray(cat.items) && cat.items.length > 0)
+        .map((cat) => {
+          const id = (cat.id as string).trim();
+          return {
+            id,
+            titleAr: cat.labelAr?.trim() || id,
+            subtitleAr: cat.subtitleAr?.trim() || HISN_CATEGORY_SUBTITLES[id] || 'من أذكار حصن المسلم',
+            items: (cat.items ?? [])
+              .filter(
+                (item) =>
+                  typeof item.id === 'string' &&
+                  typeof item.arabic === 'string' &&
+                  item.arabic.trim().length > 0
+              )
+              .map((item) => ({
+                id: (item.id as string).trim(),
+                textAr: (item.arabic as string).trim(),
+                targetCount: Math.max(1, Number(item.targetCount) || 1),
+                noteAr: item.source?.trim() || undefined,
+              })),
+          };
+        })
+        .filter((cat) => cat.items.length > 0);
+
+      if (categories.length > 0) {
+        hisnAzkarCache = {
+          source: json.source?.trim() || DEFAULT_HISN_SOURCE,
+          categories,
+        };
+        return hisnAzkarCache;
+      }
+    } catch {
+      // Fallback to built-in AZKAR_CATEGORIES
+    } finally {
+      hisnAzkarInFlight = null;
+    }
+
+    return {
+      source: DEFAULT_HISN_SOURCE,
+      categories: AZKAR_CATEGORIES,
+    };
+  })();
+
+  return hisnAzkarInFlight;
+}
+
+/* =====================================================================
+   VERIFIED SCHOLARLY HADITH WISDOM (موسوعة الأحاديث النبوية — HadeethEnc)
+   ===================================================================== */
+
+export interface HadeethEncIndexEntry {
+  id: string;
+  title: string;
+  normTitle: string;
+  tokens: string[];
+}
+
+export interface HadeethEncMatch {
+  id: string;
+  title: string;
+  score: number;
+}
+
+export type HadithWisdomResult =
+  | {
+      matched: true;
+      id: string;
+      title: string;
+      hints: string[];
+      explanation: string;
+      sourceLabel: string;
+      sourceUrl: string;
+    }
+  | {
+      matched: false;
+      dorarSearchUrl: string;
+    };
+
+const ARABIC_HADITH_STOP_WORDS = new Set(
+  [
+    'في',
+    'من',
+    'على',
+    'عن',
+    'ان',
+    'قال',
+    'صلى',
+    'الله',
+    'عليه',
+    'وسلم',
+    'رضي',
+    'عنه',
+    'عنها',
+    'عنهم',
+    'كان',
+    'اذا',
+    'ما',
+    'لا',
+    'الى',
+    'هو',
+    'هي',
+    'انما',
+    'ثم',
+    'او',
+    'يا',
+    'كل',
+    'بين',
+    'عند',
+    'بعد',
+    'قبل',
+    'حتى',
+    'هذا',
+    'هذه',
+    'التي',
+    'الذي',
+  ].map((w) => normalizeArabicForMatch(w))
+);
+
+function extractHadithContentTokens(normalizedText: string): string[] {
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const word of normalizedText.split(' ')) {
+    if (word.length < 2) continue;
+    if (ARABIC_HADITH_STOP_WORDS.has(word)) continue;
+    if (!seen.has(word)) {
+      seen.add(word);
+      tokens.push(word);
+    }
+  }
+  return tokens;
+}
+
+export function buildHadeethEncIndex(raw: Array<[string, string]>): HadeethEncIndexEntry[] {
+  const entries: HadeethEncIndexEntry[] = [];
+  for (const row of raw) {
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const id = String(row[0] ?? '').trim();
+    const title = String(row[1] ?? '').trim();
+    if (!id || !title) continue;
+    const normTitle = normalizeArabicForMatch(title);
+    if (!normTitle) continue;
+    entries.push({
+      id,
+      title,
+      normTitle,
+      tokens: extractHadithContentTokens(normTitle),
+    });
+  }
+  return entries;
+}
+
+let hadeethEncIndexCache: HadeethEncIndexEntry[] | null = null;
+let hadeethEncIndexInFlight: Promise<HadeethEncIndexEntry[]> | null = null;
+
+/**
+ * Lazily fetches `public/data/hadeethenc_index.json` once and pre-computes
+ * normalized titles & content tokens for high-precision Arabic Matn matching.
+ */
+export async function loadHadeethEncIndex(): Promise<HadeethEncIndexEntry[]> {
+  if (hadeethEncIndexCache) return hadeethEncIndexCache;
+  if (hadeethEncIndexInFlight) return hadeethEncIndexInFlight;
+
+  hadeethEncIndexInFlight = (async () => {
+    try {
+      const res = await fetch(`${getAssetBaseUrl()}data/hadeethenc_index.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const raw = (await res.json()) as Array<[string, string]>;
+      const built = buildHadeethEncIndex(Array.isArray(raw) ? raw : []);
+      hadeethEncIndexCache = built;
+      return built;
+    } catch {
+      return [];
+    } finally {
+      hadeethEncIndexInFlight = null;
+    }
+  })();
+
+  return hadeethEncIndexInFlight;
+}
+
+/**
+ * Pure synchronous matcher against a pre-built HadeethEnc index.
+ * Requires either:
+ *  - Exact normalized substring match of >= 18 chars (title inside matn, or matn inside title with >= 2 content tokens), OR
+ *  - High-precision content-token containment >= 0.72 with at least 3 matched meaningful tokens.
+ */
+export function matchHadeethEncEntries(
+  matnArabic: string,
+  entries: HadeethEncIndexEntry[]
+): HadeethEncMatch | null {
+  const normMatn = normalizeArabicForMatch(matnArabic);
+  if (normMatn.length < 10 || entries.length === 0) return null;
+
+  const matnTokens = extractHadithContentTokens(normMatn);
+  if (matnTokens.length < 2) return null;
+  const matnTokenSet = new Set(matnTokens);
+
+  let best: HadeethEncMatch | null = null;
+
+  for (const entry of entries) {
+    let score = 0;
+
+    // Strongest signal: exact normalized HadeethEnc title appears verbatim inside the Matn
+    if (entry.normTitle.length >= 18 && normMatn.includes(entry.normTitle)) {
+      score = 1000 + entry.normTitle.length;
+    } else if (normMatn.length >= 18 && entry.normTitle.includes(normMatn)) {
+      // Also handle short famous Matn openings (e.g. "إنما الأعمال بالنيات")
+      score = 900 + normMatn.length;
+    }
+
+    // Secondary high-precision signal: content-token containment >= 0.72 with >= 3 meaningful tokens
+    if (entry.tokens.length >= 3) {
+      let matched = 0;
+      for (const tok of entry.tokens) {
+        if (matnTokenSet.has(tok)) matched += 1;
+      }
+      const containment = matched / entry.tokens.length;
+      if (matched >= 3 && containment >= 0.72) {
+        const tokenScore = containment * 500 + matched * 15;
+        if (tokenScore > score) {
+          score = tokenScore;
+        }
+      }
+    }
+
+    if (score > 0 && (!best || score > best.score)) {
+      best = { id: entry.id, title: entry.title, score };
+    }
+  }
+
+  return best;
+}
+
+/**
+ * High-precision Arabic Matn matcher against the verified HadeethEnc index.
+ */
+export async function findHadeethEncMatch(
+  matnArabic: string,
+  preloadedEntries?: HadeethEncIndexEntry[]
+): Promise<HadeethEncMatch | null> {
+  const entries = preloadedEntries ?? (await loadHadeethEncIndex());
+  return matchHadeethEncEntries(matnArabic, entries);
+}
+
+function buildDorarSearchUrl(matnArabic: string): string {
+  const normalized = normalizeArabicForMatch(matnArabic);
+  const words = normalized.split(' ').filter(Boolean);
+  const shortQuery = words.slice(0, 9).join(' ') || matnArabic.trim().slice(0, 64);
+  return `https://dorar.net/hadith/search?q=${encodeURIComponent(shortQuery)}`;
+}
+
+const hadithWisdomCache = new Map<string, Extract<HadithWisdomResult, { matched: true }>>();
+
+/**
+ * Fetches verified scholarly commentary (الشرح الميسّر) and benefits (الحكمة والفوائد)
+ * from HadeethEnc.com for a matched Arabic Hadith Matn.
+ * NEVER fabricates or generates commentary — returns a Dorar.net search link if unmatched.
+ */
+export async function fetchHadithWisdom(matnArabic: string): Promise<HadithWisdomResult> {
+  const dorarSearchUrl = buildDorarSearchUrl(matnArabic);
+  const match = await findHadeethEncMatch(matnArabic);
+  if (!match) {
+    return { matched: false, dorarSearchUrl };
+  }
+
+  const cached = hadithWisdomCache.get(match.id);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(
+      `https://hadeethenc.com/api/v1/hadeeths/one/?language=ar&id=${encodeURIComponent(match.id)}`
+    );
+    if (!res.ok) {
+      return { matched: false, dorarSearchUrl };
+    }
+    const json = (await res.json()) as {
+      id?: string;
+      title?: string;
+      hints?: unknown;
+      explanation?: unknown;
+    };
+    const hints = Array.isArray(json.hints)
+      ? json.hints
+          .filter((h): h is string => typeof h === 'string')
+          .map((h) => h.trim())
+          .filter(Boolean)
+      : [];
+    const explanation = typeof json.explanation === 'string' ? json.explanation.trim() : '';
+
+    if (hints.length === 0 && !explanation) {
+      return { matched: false, dorarSearchUrl };
+    }
+
+    const id = String(json.id ?? match.id).trim() || match.id;
+    const result: Extract<HadithWisdomResult, { matched: true }> = {
+      matched: true,
+      id,
+      title: (typeof json.title === 'string' && json.title.trim()) || match.title,
+      hints,
+      explanation,
+      sourceLabel: 'موسوعة الأحاديث النبوية (HadeethEnc.com)',
+      sourceUrl: `https://hadeethenc.com/ar/browse/hadith/${encodeURIComponent(id)}`,
+    };
+    hadithWisdomCache.set(match.id, result);
+    return result;
+  } catch {
+    return { matched: false, dorarSearchUrl };
+  }
+}

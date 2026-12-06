@@ -1,15 +1,27 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowLeft, Bookmark, Check, ChevronDown, ChevronLeft, ChevronUp, Copy, Search } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bookmark,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  Copy,
+  Lightbulb,
+  Search,
+} from 'lucide-react';
 import {
   HADITH_COLLECTIONS,
   fetchHadithSectionArabic,
   fetchHadithSections,
+  fetchHadithWisdom,
   normalizeArabicForMatch,
   splitHadithIsnadAndMatn,
   toArabicDigits,
   type ArabicHadithItem,
   type HadithCollectionMeta,
   type HadithSectionMeta,
+  type HadithWisdomResult,
 } from '../../services/masjidApi';
 import type { HadithFavorite } from '../../types/phoenix';
 
@@ -44,6 +56,9 @@ const HadithCard: React.FC<HadithCardProps> = ({
   onToggleFav,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [wisdomOpen, setWisdomOpen] = useState(false);
+  const [wisdomLoading, setWisdomLoading] = useState(false);
+  const [wisdomData, setWisdomData] = useState<HadithWisdomResult | null>(null);
 
   const { isnad, matn } = useMemo(() => splitHadithIsnadAndMatn(textAr), [textAr]);
   const hasIsnadAndMatn = Boolean(isnad && isnad.trim().length > 0 && matn && matn.trim().length > 0);
@@ -54,6 +69,17 @@ const HadithCard: React.FC<HadithCardProps> = ({
     void navigator.clipboard?.writeText(payload).catch(() => {});
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1600);
+  };
+
+  const handleToggleWisdom = () => {
+    const nextOpen = !wisdomOpen;
+    setWisdomOpen(nextOpen);
+    if (nextOpen && wisdomData === null && !wisdomLoading) {
+      setWisdomLoading(true);
+      void fetchHadithWisdom(matn.trim() || textAr)
+        .then((result) => setWisdomData(result))
+        .finally(() => setWisdomLoading(false));
+    }
   };
 
   return (
@@ -102,21 +128,90 @@ const HadithCard: React.FC<HadithCardProps> = ({
       {/* Main Hadith Text (المتن) — front and center with zero fluff */}
       <p className="hd-matn-text">{matn.trim() || textAr}</p>
 
-      {/* Collapsible Chain of Narrators (السند) toggle pill */}
-      {hasIsnadAndMatn && (
+      {/* Action row: Verified Scholarly Wisdom + Collapsible Isnad */}
+      <div className="hd-card-footer-actions">
         <button
           type="button"
-          className={`hd-isnad-toggle ${showIsnad ? 'open' : ''}`}
-          aria-expanded={showIsnad}
-          onClick={onToggleIsnad}
+          className={`hd-wisdom-btn ${wisdomOpen ? 'open' : ''}`}
+          aria-expanded={wisdomOpen}
+          onClick={handleToggleWisdom}
         >
-          <span>{showIsnad ? 'إخفاء السند' : 'عرض الإسناد (سلسلة الرواة)'}</span>
-          {showIsnad ? (
-            <ChevronUp size={14} aria-hidden="true" />
-          ) : (
-            <ChevronDown size={14} aria-hidden="true" />
-          )}
+          <Lightbulb size={15} aria-hidden="true" />
+          <span>الحكمة والفوائد</span>
         </button>
+
+        {hasIsnadAndMatn && (
+          <button
+            type="button"
+            className={`hd-isnad-toggle ${showIsnad ? 'open' : ''}`}
+            aria-expanded={showIsnad}
+            onClick={onToggleIsnad}
+          >
+            <span>{showIsnad ? 'إخفاء السند' : 'عرض الإسناد (سلسلة الرواة)'}</span>
+            {showIsnad ? (
+              <ChevronUp size={14} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={14} aria-hidden="true" />
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Pitch-black OLED RTL Scholarly Wisdom Drawer */}
+      {wisdomOpen && (
+        <div className="hd-wisdom-drawer" dir="rtl">
+          {wisdomLoading ? (
+            <p className="hd-wisdom-status">جاري جلب الفوائد الموثّقة…</p>
+          ) : wisdomData?.matched ? (
+            <>
+              {wisdomData.hints.length > 0 && (
+                <div className="hd-wisdom-section">
+                  <span className="hd-wisdom-label">الحِكمة والفوائد</span>
+                  <ul className="hd-wisdom-hints">
+                    {wisdomData.hints.map((hint, idx) => (
+                      <li key={idx}>{hint}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {wisdomData.explanation && (
+                <div className="hd-wisdom-section">
+                  <span className="hd-wisdom-label">الشرح الميسّر</span>
+                  <p className="hd-wisdom-explanation">{wisdomData.explanation}</p>
+                </div>
+              )}
+
+              <div className="hd-wisdom-footer">
+                <span>المصدر: </span>
+                <a
+                  href={wisdomData.sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hd-wisdom-source-link"
+                >
+                  {wisdomData.sourceLabel} ↗
+                </a>
+              </div>
+            </>
+          ) : (
+            <div className="hd-wisdom-unmatched">
+              <p className="hd-wisdom-status">
+                لم يُعثر على شرح مطابق لهذا اللفظ في موسوعة الأحاديث النبوية
+              </p>
+              {wisdomData && !wisdomData.matched && (
+                <a
+                  href={wisdomData.dorarSearchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="hd-dorar-btn"
+                >
+                  ابحث في الدرر السنية ↗
+                </a>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </article>
   );
