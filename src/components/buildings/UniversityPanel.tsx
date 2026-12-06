@@ -25,13 +25,19 @@ import {
   type UkhCalendarEntry,
   type UkhModule,
 } from '../../data/universityData';
-import { mergeMoodleDeadlines, syncMoodleCalendarFromWorker } from '../../services/moodleSync';
+import {
+  mergeMoodleApiData,
+  mergeMoodleDeadlines,
+  syncMoodleApiFromWorker,
+  syncMoodleCalendarFromWorker,
+} from '../../services/moodleSync';
 import type {
   UniDay,
   UniDeadline,
   UniDeadlineKind,
   UniGradeItem,
   UniModuleRecord,
+  UniMoodleMaterialType,
   UniProjectStatus,
   UniTimetableSlot,
   UniYear,
@@ -150,6 +156,14 @@ const EMPTY_MODULE_RECORD: UniModuleRecord = {
   items: [],
   attended: 0,
   missed: 0,
+};
+
+const MATERIAL_BADGE_META: Record<UniMoodleMaterialType, { label: string; color: string }> = {
+  pdf: { label: 'PDF', color: '#f87171' },
+  slides: { label: 'PPT', color: '#fbbf24' },
+  doc: { label: 'DOC', color: '#60a5fa' },
+  link: { label: 'LINK', color: '#34d399' },
+  file: { label: 'FILE', color: '#a78bfa' },
 };
 
 /* ============================================================================
@@ -341,8 +355,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
   const [termPickerOpen, setTermPickerOpen] = useState(false);
 
-  /* Moodle Calendar Sync state */
-  const trimmedWorkerUrl = (pushWorkerUrl ?? '').trim();
+  /* Moodle Calendar & Full API Sync state */
+  const trimmedWorkerUrl = (pushWorkerUrl ?? '').trim().replace(/\/+$/, '');
   const [moodleSyncing, setMoodleSyncing] = useState(false);
   const [moodleStatus, setMoodleStatus] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -356,20 +370,59 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     if (!trimmedWorkerUrl || moodleSyncing) return;
     setMoodleSyncing(true);
     try {
-      const res = await syncMoodleCalendarFromWorker(trimmedWorkerUrl);
-      if (!res.ok) {
-        setMoodleStatus({ text: res.error || 'Moodle sync failed', isError: true });
+      const [calSettled, apiSettled] = await Promise.allSettled([
+        syncMoodleCalendarFromWorker(trimmedWorkerUrl),
+        syncMoodleApiFromWorker(trimmedWorkerUrl),
+      ]);
+
+      const calRes = calSettled.status === 'fulfilled' ? calSettled.value : null;
+      const apiRes = apiSettled.status === 'fulfilled' ? apiSettled.value : null;
+      const calOk = Boolean(calRes?.ok);
+      const apiOk = Boolean(apiRes?.ok);
+
+      if (!calOk && !apiOk) {
+        const errText =
+          (apiRes && apiRes.configured && apiRes.error) ||
+          (calRes && calRes.configured && calRes.error) ||
+          apiRes?.error ||
+          calRes?.error ||
+          'Moodle sync failed';
+        setMoodleStatus({ text: errText, isError: true });
         return;
       }
+
+      const apiPreview = apiOk && apiRes ? mergeMoodleApiData(university, apiRes.courses) : null;
+
       onUpdateUniversity((prev) => {
-        const merged = mergeMoodleDeadlines(prev.deadlines, res.events);
-        return {
-          ...prev,
-          deadlines: merged.deadlines,
-        };
+        let next = prev;
+        if (calOk && calRes) {
+          const mergedCal = mergeMoodleDeadlines(next.deadlines, calRes.events);
+          next = {
+            ...next,
+            deadlines: mergedCal.deadlines,
+          };
+        }
+        if (apiOk && apiRes) {
+          const mergedApi = mergeMoodleApiData(next, apiRes.courses);
+          next = mergedApi.university;
+        }
+        return next;
       });
+
+      const parts: string[] = [];
+      if (calOk && calRes) {
+        parts.push(`${calRes.events.length} ${calRes.events.length === 1 ? 'task' : 'tasks'}`);
+      }
+      if (apiOk && apiPreview) {
+        parts.push(
+          `${apiPreview.gradesSynced} ${apiPreview.gradesSynced === 1 ? 'grade' : 'grades'}`
+        );
+        parts.push(
+          `${apiPreview.filesSynced} ${apiPreview.filesSynced === 1 ? 'file' : 'files'}`
+        );
+      }
       setMoodleStatus({
-        text: `Synced ${res.events.length} Moodle ${res.events.length === 1 ? 'event' : 'events'}`,
+        text: `Synced ${parts.join(' · ')}`,
       });
     } catch {
       setMoodleStatus({ text: 'Moodle sync failed', isError: true });
@@ -1134,6 +1187,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       b.matchedTopics.some((t) => matchesModuleTitle(t, mod))
     );
 
+    const moduleMaterials = university.moodleMaterials?.[mod.id] ?? [];
+
     let attendanceBadge = '80% min';
     let attendanceTone: 'muted' | 'ok' | 'warn' | 'danger' = 'muted';
     if (stats.attendancePct !== null) {
@@ -1534,6 +1589,49 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               </div>
             )}
           </section>
+
+          {/* Slides & PDFs (Moodle Materials) */}
+          {moduleMaterials.length > 0 && (
+            <section className="uni-section" aria-label="Slides and PDFs">
+              <div className="uni-section-head">
+                <span className="uni-section-label">Slides &amp; PDFs</span>
+                <span className="uni-mono-meta">{moduleMaterials.length}</span>
+              </div>
+              <div className="uni-list">
+                {moduleMaterials.map((mat) => {
+                  const badge = MATERIAL_BADGE_META[mat.type] ?? MATERIAL_BADGE_META.file;
+                  const isPlugin = mat.isPluginFile ?? mat.fileUrl.includes('pluginfile.php');
+                  const targetHref =
+                    isPlugin && trimmedWorkerUrl
+                      ? `${trimmedWorkerUrl}/moodle/file?url=${encodeURIComponent(mat.fileUrl)}`
+                      : sanitizeHttpUrl(mat.fileUrl);
+                  if (!targetHref) return null;
+                  return (
+                    <a
+                      key={mat.id}
+                      href={targetHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="uni-material-row"
+                      aria-label={`Open ${mat.title}`}
+                    >
+                      <span
+                        className="uni-material-badge"
+                        style={{ color: badge.color }}
+                      >
+                        {badge.label}
+                      </span>
+                      <div className="uni-row-main">
+                        <span className="uni-row-title">{mat.title}</span>
+                        {mat.section && <span className="uni-row-sub">{mat.section}</span>}
+                      </div>
+                      <ExternalLink size={14} className="uni-material-ext" aria-hidden="true" />
+                    </a>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           {/* Syllabus Topics & Boosters */}
           {(mod.topics.length > 0 || matchedBoosters.length > 0) && (
@@ -1960,8 +2058,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               className={`uni-icon-btn ${moodleSyncing ? 'uni-syncing' : ''}`}
               onClick={handleSyncMoodle}
               disabled={moodleSyncing}
-              aria-label="Sync Moodle calendar"
-              title="Sync Moodle calendar"
+              aria-label="Sync Moodle"
+              title="Sync Moodle"
             >
               <RefreshCw size={17} aria-hidden="true" />
             </button>

@@ -35,7 +35,12 @@ import { ProgressModal } from './components/ProgressModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareRouterModal } from './components/ShareRouterModal';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
-import { mergeMoodleDeadlines, syncMoodleCalendarFromWorker } from './services/moodleSync';
+import {
+  mergeMoodleApiData,
+  mergeMoodleDeadlines,
+  syncMoodleApiFromWorker,
+  syncMoodleCalendarFromWorker,
+} from './services/moodleSync';
 import { fetchWorkerHealthData } from './services/pushNotifications';
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
@@ -427,29 +432,68 @@ const PhoenixAppShell: React.FC = () => {
       }
       moodlePullInFlightRef.current = true;
       try {
-        const res = await syncMoodleCalendarFromWorker(workerUrl);
-        if (!res.ok) return;
-        lastMoodleSyncMsRef.current = Date.now();
-        if (res.events.length === 0) return;
+        const [calSettled, apiSettled] = await Promise.allSettled([
+          syncMoodleCalendarFromWorker(workerUrl),
+          syncMoodleApiFromWorker(workerUrl),
+        ]);
 
-        const preview = mergeMoodleDeadlines(stateRef.current.university.deadlines, res.events);
-        if (preview.added === 0 && preview.updated === 0) return;
+        const calRes =
+          calSettled.status === 'fulfilled' && calSettled.value.ok ? calSettled.value : null;
+        const apiRes =
+          apiSettled.status === 'fulfilled' && apiSettled.value.ok ? apiSettled.value : null;
+
+        if (!calRes && !apiRes) return;
+        lastMoodleSyncMsRef.current = Date.now();
+
+        const currentUni = stateRef.current.university;
+        const calPreview =
+          calRes && calRes.events.length > 0
+            ? mergeMoodleDeadlines(currentUni.deadlines, calRes.events)
+            : null;
+        const apiPreview =
+          apiRes && apiRes.courses.length > 0
+            ? mergeMoodleApiData(currentUni, apiRes.courses)
+            : null;
+
+        const hasCalChanges = Boolean(calPreview && (calPreview.added > 0 || calPreview.updated > 0));
+        const hasApiChanges = Boolean(
+          apiPreview && (apiPreview.gradesSynced > 0 || apiPreview.filesSynced > 0)
+        );
+        if (!hasCalChanges && !hasApiChanges) return;
 
         updateState((prev) => {
-          const merged = mergeMoodleDeadlines(prev.university.deadlines, res.events);
-          if (merged.added === 0 && merged.updated === 0) return prev;
+          let nextUni = prev.university;
+          let changed = false;
+
+          if (calRes && calRes.events.length > 0) {
+            const mergedCal = mergeMoodleDeadlines(nextUni.deadlines, calRes.events);
+            if (mergedCal.added > 0 || mergedCal.updated > 0) {
+              nextUni = {
+                ...nextUni,
+                deadlines: mergedCal.deadlines,
+              };
+              changed = true;
+            }
+          }
+
+          if (apiRes && apiRes.courses.length > 0) {
+            const mergedApi = mergeMoodleApiData(nextUni, apiRes.courses);
+            if (mergedApi.gradesSynced > 0 || mergedApi.filesSynced > 0) {
+              nextUni = mergedApi.university;
+              changed = true;
+            }
+          }
+
+          if (!changed) return prev;
           return {
             ...prev,
-            university: {
-              ...prev.university,
-              deadlines: merged.deadlines,
-            },
+            university: nextUni,
           };
         });
 
-        if (preview.added > 0) {
+        if (calPreview && calPreview.added > 0) {
           setSyncToast(
-            `Synced ${preview.added} new Moodle ${preview.added === 1 ? 'event' : 'events'}`
+            `Synced ${calPreview.added} new Moodle ${calPreview.added === 1 ? 'event' : 'events'}`
           );
         }
       } catch {
@@ -461,7 +505,7 @@ const PhoenixAppShell: React.FC = () => {
     [updateState]
   );
 
-  // Auto-sync Apple Health (/health) and Moodle Calendar (/moodle/calendar) from Cloudflare Push Worker on launch & iPhone app resume
+  // Auto-sync Apple Health (/health) and Moodle (/moodle/calendar + /moodle/sync) from Cloudflare Push Worker on launch & iPhone app resume
   useEffect(() => {
     const workerUrl = state.settings.pushWorkerUrl.trim();
     if (!workerUrl) return;

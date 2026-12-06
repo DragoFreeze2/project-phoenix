@@ -12,6 +12,8 @@ import type {
   UniDeadlineKind,
   UniGradeItem,
   UniModuleRecord,
+  UniMoodleMaterial,
+  UniMoodleMaterialType,
   UniProjectStatus,
   UniTimetableSlot,
   UniYear,
@@ -573,6 +575,36 @@ export function mergePhoenixState(
     }
   }
 
+  const normalizeMaterialType = (val: unknown): UniMoodleMaterialType =>
+    val === 'pdf' || val === 'slides' || val === 'doc' || val === 'link' || val === 'file'
+      ? val
+      : 'file';
+
+  const finalMoodleMaterials: Record<string, UniMoodleMaterial[]> = {};
+  if (isPlainRecord(incomingUni.moodleMaterials)) {
+    for (const [modKey, rawList] of Object.entries(incomingUni.moodleMaterials)) {
+      const cleaned = cleanRecords<Partial<UniMoodleMaterial>>(rawList, [])
+        .filter(
+          (m) =>
+            typeof m.title === 'string' &&
+            m.title.trim().length > 0 &&
+            typeof m.fileUrl === 'string' &&
+            /^https?:\/\//i.test(m.fileUrl.trim())
+        )
+        .map((m, idx) => ({
+          id: typeof m.id === 'string' && m.id.trim() ? m.id.trim() : `mat-${idx}`,
+          title: String(m.title).trim(),
+          section: typeof m.section === 'string' ? m.section.trim() : '',
+          type: normalizeMaterialType(m.type),
+          fileUrl: String(m.fileUrl).trim(),
+          ...(typeof m.isPluginFile === 'boolean' ? { isPluginFile: m.isPluginFile } : {}),
+        }));
+      if (cleaned.length > 0) {
+        finalMoodleMaterials[modKey] = cleaned;
+      }
+    }
+  }
+
   const finalUniversity: UniversityState = {
     currentYear: resolvedYear,
     currentSemester: resolvedSemester,
@@ -581,6 +613,9 @@ export function mergePhoenixState(
     moduleRecords: finalModuleRecords,
     completedResourceIds: finalCompletedResources,
     projectStatuses: finalProjectStatuses,
+    ...(Object.keys(finalMoodleMaterials).length > 0
+      ? { moodleMaterials: finalMoodleMaterials }
+      : {}),
   };
 
   const incomingNeural: Record<string, unknown> = isPlainRecord(parsed.neural)

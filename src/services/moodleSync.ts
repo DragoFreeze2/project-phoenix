@@ -1,5 +1,13 @@
 import { UKH_CS_AI_CURRICULUM, type UkhModule } from '../data/universityData.ts';
-import type { UniDeadline, UniDeadlineKind } from '../types/phoenix';
+import type {
+  UniDeadline,
+  UniDeadlineKind,
+  UniGradeItem,
+  UniModuleRecord,
+  UniMoodleMaterial,
+  UniMoodleMaterialType,
+  UniversityState,
+} from '../types/phoenix';
 import { sanitizeHttpUrl } from '../utils/safety.ts';
 import { logDiag } from './errorLogger.ts';
 
@@ -393,4 +401,330 @@ export function mergeMoodleDeadlines(
   }
 
   return { deadlines: result, added, updated };
+}
+
+export interface MoodleSyncedGrade {
+  id: string | number;
+  name: string;
+  scorePct: number;
+  raw: number;
+  max: number;
+  weight: number;
+}
+
+export interface MoodleSyncedCourse {
+  id: number;
+  shortname: string;
+  fullname: string;
+  grades: MoodleSyncedGrade[];
+  materials: UniMoodleMaterial[];
+}
+
+export interface MoodleApiSyncResult {
+  ok: boolean;
+  configured: boolean;
+  fetchedAt?: string;
+  user?: { id: number; name: string };
+  courses: MoodleSyncedCourse[];
+  error?: string;
+}
+
+const VALID_MATERIAL_TYPES = new Set<UniMoodleMaterialType>([
+  'pdf',
+  'slides',
+  'doc',
+  'link',
+  'file',
+]);
+
+function normalizeMaterialType(raw: unknown): UniMoodleMaterialType {
+  if (typeof raw === 'string' && VALID_MATERIAL_TYPES.has(raw as UniMoodleMaterialType)) {
+    return raw as UniMoodleMaterialType;
+  }
+  return 'file';
+}
+
+function parseWorkerMoodleCourses(rawCourses: unknown): MoodleSyncedCourse[] {
+  if (!Array.isArray(rawCourses)) return [];
+  const parsed: MoodleSyncedCourse[] = [];
+
+  for (const item of rawCourses) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'number' && Number.isFinite(obj.id) ? obj.id : null;
+    if (id === null) continue;
+
+    const shortname = typeof obj.shortname === 'string' ? obj.shortname.trim() : '';
+    const fullname = typeof obj.fullname === 'string' ? obj.fullname.trim() : '';
+
+    const grades: MoodleSyncedGrade[] = [];
+    if (Array.isArray(obj.grades)) {
+      for (const rawG of obj.grades) {
+        if (!rawG || typeof rawG !== 'object' || Array.isArray(rawG)) continue;
+        const g = rawG as Record<string, unknown>;
+        const gId =
+          typeof g.id === 'number' || typeof g.id === 'string' ? g.id : null;
+        const name = typeof g.name === 'string' ? g.name.trim() : '';
+        const scorePct =
+          typeof g.scorePct === 'number' && Number.isFinite(g.scorePct) ? g.scorePct : null;
+        if (gId === null || !name || scorePct === null) continue;
+
+        const raw = typeof g.raw === 'number' && Number.isFinite(g.raw) ? g.raw : scorePct;
+        const max = typeof g.max === 'number' && Number.isFinite(g.max) && g.max > 0 ? g.max : 100;
+        const weight =
+          typeof g.weight === 'number' && Number.isFinite(g.weight) && g.weight > 0
+            ? Math.min(100, Math.round(g.weight * 10) / 10)
+            : 10;
+
+        grades.push({
+          id: gId,
+          name,
+          scorePct: Math.min(100, Math.max(0, Math.round(scorePct * 10) / 10)),
+          raw,
+          max,
+          weight,
+        });
+      }
+    }
+
+    const materials: UniMoodleMaterial[] = [];
+    if (Array.isArray(obj.materials)) {
+      for (let i = 0; i < obj.materials.length; i += 1) {
+        const rawM = obj.materials[i];
+        if (!rawM || typeof rawM !== 'object' || Array.isArray(rawM)) continue;
+        const m = rawM as Record<string, unknown>;
+        const title = typeof m.title === 'string' ? m.title.trim() : '';
+        const safeUrl = typeof m.fileUrl === 'string' ? sanitizeHttpUrl(m.fileUrl) : '';
+        if (!title || !safeUrl) continue;
+
+        materials.push({
+          id: typeof m.id === 'string' && m.id.trim() ? m.id.trim() : `${id}-mat-${i}`,
+          title,
+          section: typeof m.section === 'string' ? m.section.trim() : '',
+          type: normalizeMaterialType(m.type),
+          fileUrl: safeUrl,
+          isPluginFile:
+            typeof m.isPluginFile === 'boolean'
+              ? m.isPluginFile
+              : safeUrl.includes('pluginfile.php'),
+        });
+      }
+    }
+
+    parsed.push({
+      id,
+      shortname,
+      fullname,
+      grades,
+      materials,
+    });
+  }
+
+  return parsed;
+}
+
+export async function syncMoodleApiFromWorker(
+  workerUrl: string
+): Promise<MoodleApiSyncResult> {
+  const cleanUrl = normalizeWorkerUrl(workerUrl);
+  if (!cleanUrl) {
+    logDiag('moodle-sync', 'warn', 'Moodle API sync skipped: invalid Push Worker URL');
+    return {
+      ok: false,
+      configured: false,
+      courses: [],
+      error: 'Invalid Worker URL',
+    };
+  }
+
+  const endpoint = `${cleanUrl}/moodle/sync`;
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    let data: Record<string, unknown> | null = null;
+    try {
+      const parsed: unknown = await response.json();
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        data = parsed as Record<string, unknown>;
+      }
+    } catch {
+      // Non-JSON response
+    }
+
+    if (!response.ok) {
+      const errMsg =
+        (data && typeof data.error === 'string' && data.error.trim()) ||
+        `HTTP ${response.status}`;
+      logDiag('moodle-sync', 'error', `GET ${endpoint} -> HTTP ${response.status}`, errMsg);
+      return {
+        ok: false,
+        configured: data?.configured !== false,
+        courses: [],
+        error: errMsg,
+      };
+    }
+
+    if (!data) {
+      logDiag('moodle-sync', 'error', `GET ${endpoint} -> invalid JSON response`);
+      return {
+        ok: false,
+        configured: true,
+        courses: [],
+        error: 'Invalid JSON response from Worker',
+      };
+    }
+
+    if (data.configured === false) {
+      const errMsg =
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : 'MOODLE_TOKEN secret not configured';
+      logDiag('moodle-sync', 'warn', 'Moodle API not configured on Worker', errMsg);
+      return {
+        ok: false,
+        configured: false,
+        courses: [],
+        error: errMsg,
+      };
+    }
+
+    if (data.ok !== true) {
+      const errMsg =
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error.trim()
+          : 'Moodle API sync failed';
+      logDiag('moodle-sync', 'error', `GET ${endpoint} returned ok=false`, errMsg);
+      return {
+        ok: false,
+        configured: true,
+        courses: [],
+        error: errMsg,
+      };
+    }
+
+    const courses = parseWorkerMoodleCourses(data.courses);
+    const fetchedAt =
+      typeof data.fetchedAt === 'string' ? data.fetchedAt : new Date().toISOString();
+    const rawUser =
+      data.user && typeof data.user === 'object' && !Array.isArray(data.user)
+        ? (data.user as Record<string, unknown>)
+        : null;
+    const user =
+      rawUser && typeof rawUser.id === 'number'
+        ? {
+            id: rawUser.id,
+            name: typeof rawUser.name === 'string' ? rawUser.name : '',
+          }
+        : undefined;
+
+    const totalGrades = courses.reduce((sum, c) => sum + c.grades.length, 0);
+    const totalFiles = courses.reduce((sum, c) => sum + c.materials.length, 0);
+
+    logDiag(
+      'moodle-sync',
+      'info',
+      `GET ${endpoint} -> HTTP ${response.status}`,
+      `Fetched ${courses.length} course(s), ${totalGrades} grade(s), ${totalFiles} file(s)`
+    );
+
+    return {
+      ok: true,
+      configured: true,
+      fetchedAt,
+      user,
+      courses,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Network error';
+    logDiag('moodle-sync', 'error', `GET ${endpoint} failed`, errMsg);
+    return {
+      ok: false,
+      configured: true,
+      courses: [],
+      error: errMsg,
+    };
+  }
+}
+
+export function mergeMoodleApiData(
+  prev: UniversityState,
+  courses: MoodleSyncedCourse[]
+): { university: UniversityState; gradesSynced: number; filesSynced: number } {
+  let nextModuleRecords: Record<string, UniModuleRecord> | null = null;
+  let nextMaterials: Record<string, UniMoodleMaterial[]> | null = null;
+  let gradesSynced = 0;
+  let filesSynced = 0;
+
+  for (const course of courses) {
+    const matchedMod = matchMoodleCourseModule(course.shortname, course.fullname);
+    if (!matchedMod) continue;
+
+    const moduleId = matchedMod.id;
+
+    if (course.grades.length > 0) {
+      const recordsSource = nextModuleRecords ?? prev.moduleRecords;
+      const existingRec: UniModuleRecord = recordsSource[moduleId] ?? {
+        items: [],
+        attended: 0,
+        missed: 0,
+      };
+      const items = existingRec.items.slice();
+      const indexById = new Map<string, number>();
+      for (let i = 0; i < items.length; i += 1) {
+        indexById.set(items[i].id, i);
+      }
+
+      for (const g of course.grades) {
+        const stableId = `moodle-grade-${course.id}-${g.id}`;
+        const nextGrade: UniGradeItem = {
+          id: stableId,
+          label: g.name,
+          score: Math.min(100, Math.max(0, Math.round(g.scorePct * 10) / 10)),
+          weight: Math.min(100, Math.max(1, Math.round(g.weight * 10) / 10)),
+        };
+        const existingIdx = indexById.get(stableId);
+        if (existingIdx !== undefined) {
+          items[existingIdx] = nextGrade;
+        } else {
+          indexById.set(stableId, items.length);
+          items.push(nextGrade);
+        }
+        gradesSynced += 1;
+      }
+
+      if (!nextModuleRecords) {
+        nextModuleRecords = { ...prev.moduleRecords };
+      }
+      nextModuleRecords[moduleId] = {
+        ...existingRec,
+        items,
+      };
+    }
+
+    if (course.materials.length > 0) {
+      if (!nextMaterials) {
+        nextMaterials = { ...(prev.moodleMaterials ?? {}) };
+      }
+      nextMaterials[moduleId] = course.materials.slice();
+      filesSynced += course.materials.length;
+    }
+  }
+
+  if (!nextModuleRecords && !nextMaterials) {
+    return { university: prev, gradesSynced: 0, filesSynced: 0 };
+  }
+
+  return {
+    university: {
+      ...prev,
+      ...(nextModuleRecords ? { moduleRecords: nextModuleRecords } : {}),
+      ...(nextMaterials ? { moodleMaterials: nextMaterials } : {}),
+    },
+    gradesSynced,
+    filesSynced,
+  };
 }

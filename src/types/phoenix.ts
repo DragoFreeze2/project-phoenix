@@ -451,6 +451,17 @@ export interface UniModuleRecord {
 
 export type UniProjectStatus = 'planned' | 'building' | 'shipped';
 
+export type UniMoodleMaterialType = 'pdf' | 'slides' | 'doc' | 'link' | 'file';
+
+export interface UniMoodleMaterial {
+  id: string;
+  title: string;
+  section: string;
+  type: UniMoodleMaterialType;
+  fileUrl: string;
+  isPluginFile?: boolean;
+}
+
 export interface UniversityState {
   currentYear: UniYear;
   currentSemester: 1 | 2;
@@ -459,6 +470,7 @@ export interface UniversityState {
   moduleRecords: Record<string, UniModuleRecord>;
   completedResourceIds: string[];
   projectStatuses: Record<string, UniProjectStatus>;
+  moodleMaterials?: Record<string, UniMoodleMaterial[]>;
 }
 
 /* ---- Neural Lab: Interactive NumPy XOR Curriculum & Simulator ---- */

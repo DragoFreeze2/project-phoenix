@@ -812,6 +812,380 @@ export async function handleMoodleCalendarGet(env) {
   }
 }
 
+const DEFAULT_MOODLE_BASE_URL = 'https://moodle.ukh.edu.krd';
+
+function getMoodleBaseUrl(env) {
+  const raw =
+    typeof env.MOODLE_BASE_URL === 'string' && env.MOODLE_BASE_URL.trim()
+      ? env.MOODLE_BASE_URL.trim()
+      : DEFAULT_MOODLE_BASE_URL;
+  return raw.replace(/\/+$/, '');
+}
+
+/**
+ * Extracts a raw Moodle Web Services token (`wstoken`) from either:
+ *   - a `moodlemobile://token=<BASE64>` launch URI (base64 decodes to `<passport>:::<wstoken>[:::<privatetoken>]`)
+ *   - a raw hex token string
+ */
+export function extractMoodleToken(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  if (/^moodlemobile:\/\//i.test(trimmed)) {
+    const match = /token=([^&#\s]+)/i.exec(trimmed);
+    if (!match || !match[1]) return '';
+    let payload = match[1].trim();
+    try {
+      payload = decodeURIComponent(payload);
+    } catch {
+      // Keep raw payload if not percent-encoded
+    }
+    try {
+      const normalized = payload.replace(/-/g, '+').replace(/_/g, '/');
+      const padLen = (4 - (normalized.length % 4)) % 4;
+      const decoded = atob(normalized + '='.repeat(padLen));
+      const parts = decoded.split(':::');
+      return (parts[1] || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  return trimmed;
+}
+
+function stripMoodleTokenFromUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    u.searchParams.delete('token');
+    u.searchParams.delete('wstoken');
+    return u.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function parseMoodleWeight(weightFormatted) {
+  if (typeof weightFormatted === 'number' && Number.isFinite(weightFormatted) && weightFormatted > 0) {
+    return Math.min(100, Math.round(weightFormatted * 10) / 10);
+  }
+  if (typeof weightFormatted !== 'string' || !weightFormatted.trim()) return 10;
+  const stripped = weightFormatted.replace(/<[^>]*>/g, ' ');
+  const match = /\d+(?:\.\d+)?/.exec(stripped);
+  if (!match) return 10;
+  const parsed = Number(match[0]);
+  if (!Number.isFinite(parsed) || parsed <= 0) return 10;
+  return Math.min(100, Math.round(parsed * 10) / 10);
+}
+
+function classifyMoodleMaterialType(fileName, mimeType, isExternalLink) {
+  if (isExternalLink) return 'link';
+  const name = (fileName || '').toLowerCase();
+  const mime = (mimeType || '').toLowerCase();
+  if (name.endsWith('.pdf') || mime.includes('pdf')) return 'pdf';
+  if (
+    /\.(pptx?|key|odp|ppsx?)$/.test(name) ||
+    mime.includes('presentation') ||
+    mime.includes('powerpoint')
+  ) {
+    return 'slides';
+  }
+  if (
+    /\.(docx?|odt|rtf|txt|md)$/.test(name) ||
+    mime.includes('word') ||
+    mime.includes('document') ||
+    mime.startsWith('text/plain')
+  ) {
+    return 'doc';
+  }
+  return 'file';
+}
+
+async function callMoodleWs(baseUrl, wstoken, wsfunction, params = {}) {
+  const qs = new URLSearchParams({
+    wstoken,
+    wsfunction,
+    moodlewsrestformat: 'json',
+  });
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null) {
+      qs.set(k, String(v));
+    }
+  }
+
+  const res = await fetch(`${baseUrl}/webservice/rest/server.php?${qs.toString()}`, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`Moodle WS ${wsfunction} returned HTTP ${res.status}`);
+  }
+
+  const data = await res.json();
+  if (data && typeof data === 'object' && !Array.isArray(data) && (data.exception || data.errorcode)) {
+    throw new Error(data.message || data.errorcode || data.exception || `Moodle WS ${wsfunction} error`);
+  }
+  return data;
+}
+
+export async function handleMoodleSyncGet(env) {
+  const rawToken = typeof env.MOODLE_TOKEN === 'string' ? env.MOODLE_TOKEN.trim() : '';
+  if (!rawToken) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: false,
+        error: 'MOODLE_TOKEN secret not configured',
+        courses: [],
+      },
+      200
+    );
+  }
+
+  const wstoken = extractMoodleToken(rawToken);
+  if (!wstoken) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: true,
+        error: 'Invalid MOODLE_TOKEN format',
+        courses: [],
+      },
+      500
+    );
+  }
+
+  const baseUrl = getMoodleBaseUrl(env);
+
+  try {
+    const siteInfo = await callMoodleWs(baseUrl, wstoken, 'core_webservice_get_site_info');
+    const userid = siteInfo && typeof siteInfo.userid === 'number' ? siteInfo.userid : null;
+    const fullname = siteInfo && typeof siteInfo.fullname === 'string' ? siteInfo.fullname : '';
+
+    if (!userid) {
+      return jsonResponse(
+        {
+          ok: false,
+          configured: true,
+          error: 'Could not resolve Moodle user id from site info',
+          courses: [],
+        },
+        502
+      );
+    }
+
+    const rawCourses = await callMoodleWs(baseUrl, wstoken, 'core_enrol_get_users_courses', {
+      userid,
+    });
+    const courseList = Array.isArray(rawCourses) ? rawCourses : [];
+
+    const settledCourses = await Promise.allSettled(
+      courseList.map(async (course) => {
+        const courseid = course.id;
+        const [gradesRes, contentsRes] = await Promise.allSettled([
+          callMoodleWs(baseUrl, wstoken, 'gradereport_user_get_grade_items', { courseid, userid }),
+          callMoodleWs(baseUrl, wstoken, 'core_course_get_contents', { courseid }),
+        ]);
+
+        const grades = [];
+        if (gradesRes.status === 'fulfilled' && gradesRes.value) {
+          const userGrades = Array.isArray(gradesRes.value.usergrades)
+            ? gradesRes.value.usergrades
+            : [];
+          const gradeItems =
+            userGrades[0] && Array.isArray(userGrades[0].gradeitems)
+              ? userGrades[0].gradeitems
+              : [];
+
+          for (const item of gradeItems) {
+            if (!item || item.itemtype === 'course') continue;
+            if (typeof item.graderaw !== 'number' || !Number.isFinite(item.graderaw)) continue;
+            if (typeof item.grademax !== 'number' || !Number.isFinite(item.grademax) || item.grademax <= 0) {
+              continue;
+            }
+            const scorePct = Math.round((item.graderaw / item.grademax) * 1000) / 10;
+            grades.push({
+              id: item.id,
+              name:
+                typeof item.itemname === 'string' && item.itemname.trim()
+                  ? item.itemname.trim()
+                  : 'Assessment',
+              scorePct,
+              raw: item.graderaw,
+              max: item.grademax,
+              weight: parseMoodleWeight(item.weightformatted),
+            });
+          }
+        }
+
+        const materials = [];
+        if (contentsRes.status === 'fulfilled' && Array.isArray(contentsRes.value)) {
+          for (const section of contentsRes.value) {
+            if (!section || !Array.isArray(section.modules)) continue;
+            const sectionName = typeof section.name === 'string' ? section.name.trim() : '';
+
+            for (const mod of section.modules) {
+              if (!mod) continue;
+              const modId = String(mod.id ?? '');
+              const modName = typeof mod.name === 'string' ? mod.name.trim() : '';
+              const contents = Array.isArray(mod.contents) ? mod.contents : [];
+
+              if (contents.length > 0) {
+                contents.forEach((item, idx) => {
+                  if (!item || typeof item.fileurl !== 'string' || !item.fileurl.trim()) return;
+                  const isFile = item.type === 'file';
+                  const isUrlMod = mod.modname === 'url';
+                  if (!isFile && !isUrlMod) return;
+
+                  const fileUrl = stripMoodleTokenFromUrl(item.fileurl.trim());
+                  const fileName = typeof item.filename === 'string' ? item.filename.trim() : '';
+                  const mimeType = typeof item.mimetype === 'string' ? item.mimetype.trim() : '';
+                  const title =
+                    isUrlMod
+                      ? modName || fileName || 'Link'
+                      : contents.length === 1 && modName
+                        ? modName
+                        : fileName || modName || 'File';
+
+                  materials.push({
+                    id: `${modId}-${idx}`,
+                    title,
+                    section: sectionName,
+                    fileName,
+                    mimeType,
+                    type: classifyMoodleMaterialType(fileName, mimeType, isUrlMod && !isFile),
+                    fileUrl,
+                    isPluginFile: fileUrl.includes('pluginfile.php'),
+                  });
+                });
+              } else if (mod.modname === 'url' && typeof mod.url === 'string' && mod.url.trim()) {
+                const fileUrl = stripMoodleTokenFromUrl(mod.url.trim());
+                materials.push({
+                  id: `${modId}-0`,
+                  title: modName || 'Link',
+                  section: sectionName,
+                  fileName: '',
+                  mimeType: '',
+                  type: 'link',
+                  fileUrl,
+                  isPluginFile: fileUrl.includes('pluginfile.php'),
+                });
+              }
+            }
+          }
+        }
+
+        return {
+          id: courseid,
+          shortname: typeof course.shortname === 'string' ? course.shortname.trim() : '',
+          fullname: typeof course.fullname === 'string' ? course.fullname.trim() : '',
+          grades,
+          materials,
+        };
+      })
+    );
+
+    const courses = settledCourses
+      .filter((r) => r.status === 'fulfilled')
+      .map((r) => r.value);
+
+    return jsonResponse(
+      {
+        ok: true,
+        configured: true,
+        fetchedAt: new Date().toISOString(),
+        user: { id: userid, name: fullname },
+        courses,
+      },
+      200
+    );
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        configured: true,
+        error: err instanceof Error ? err.message : 'Failed to sync Moodle API',
+        courses: [],
+      },
+      502
+    );
+  }
+}
+
+export async function handleMoodleFileGet(request, env) {
+  const rawToken = typeof env.MOODLE_TOKEN === 'string' ? env.MOODLE_TOKEN.trim() : '';
+  if (!rawToken) {
+    return jsonResponse({ ok: false, error: 'MOODLE_TOKEN secret not configured' }, 500);
+  }
+
+  const wstoken = extractMoodleToken(rawToken);
+  if (!wstoken) {
+    return jsonResponse({ ok: false, error: 'Invalid MOODLE_TOKEN format' }, 500);
+  }
+
+  const reqUrl = new URL(request.url);
+  const targetRaw = (reqUrl.searchParams.get('url') || '').trim();
+  const baseUrl = getMoodleBaseUrl(env);
+
+  if (!targetRaw || !targetRaw.startsWith(`${baseUrl}/`)) {
+    return jsonResponse({ ok: false, error: 'Invalid or disallowed Moodle file URL' }, 403);
+  }
+
+  let targetUrl;
+  let baseOrigin;
+  try {
+    targetUrl = new URL(targetRaw);
+    baseOrigin = new URL(baseUrl).origin;
+  } catch {
+    return jsonResponse({ ok: false, error: 'Malformed Moodle file URL' }, 400);
+  }
+
+  if (targetUrl.origin !== baseOrigin) {
+    return jsonResponse({ ok: false, error: 'Cross-origin Moodle file URL rejected' }, 403);
+  }
+
+  targetUrl.searchParams.set('token', wstoken);
+
+  try {
+    const upstream = await fetch(targetUrl.toString(), { method: 'GET' });
+    if (!upstream.ok) {
+      return jsonResponse(
+        { ok: false, error: `Moodle file upstream returned HTTP ${upstream.status}` },
+        upstream.status === 404 ? 404 : 502
+      );
+    }
+
+    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+    const pathSegment = targetUrl.pathname.split('/').pop() || '';
+    let safeFileName = '';
+    try {
+      safeFileName = decodeURIComponent(pathSegment).replace(/["\r\n\\]/g, '_').trim();
+    } catch {
+      safeFileName = pathSegment.replace(/["\r\n\\]/g, '_').trim();
+    }
+    const disposition = safeFileName ? `inline; filename="${safeFileName}"` : 'inline';
+
+    return new Response(upstream.body, {
+      status: 200,
+      headers: {
+        'Content-Type': contentType,
+        'Content-Disposition': disposition,
+        'Cache-Control': 'private, max-age=300',
+        ...CORS_HEADERS,
+      },
+    });
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err instanceof Error ? err.message : 'Failed to fetch Moodle file' },
+      502
+    );
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -827,6 +1201,7 @@ export default {
         hasKeys: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
         hasKv: Boolean(env.PHOENIX_KV),
         hasMoodle: Boolean(env.MOODLE_ICS_URL),
+        hasMoodleApi: Boolean(env.MOODLE_TOKEN),
       });
     }
 
@@ -848,6 +1223,14 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/moodle/calendar') {
       return handleMoodleCalendarGet(env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/moodle/sync') {
+      return handleMoodleSyncGet(env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/moodle/file') {
+      return handleMoodleFileGet(request, env);
     }
 
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);
