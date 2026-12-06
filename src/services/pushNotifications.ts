@@ -4,7 +4,7 @@ import { logDiag } from './errorLogger.ts';
 import { computePrayerSchedule } from './prayers.ts';
 
 export const PHOENIX_VAPID_PUBLIC_KEY =
-  'BDVsdiQp3qYQ8b8YGeC_smoWtXt-VLtAYYsYIJYcYdCRgJ6sElL8jSPqnn1xeROyoglhVkKdDU-bJnFC6VgAwQk';
+  'BI2zSMuq17UQItZExqmBF3E9iu_Auwf4H1zE4_kA7V3fomZvjo0bzrhvgUntT1hLWEFvzlGiGpJ56K9RxuGCqO8';
 
 export type PushSupportStatus = 'supported' | 'needs-homescreen' | 'unsupported';
 
