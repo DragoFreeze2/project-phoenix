@@ -6188,25 +6188,23 @@ button.cal-ex-card:hover {
 .tr-page-divider {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 14px 4px 10px;
-  padding: 4px 0;
+  justify-content: center;
+  width: 100%;
+  margin: 10px 0 8px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
   user-select: none;
 }
 
-.tr-page-divider-line {
-  flex: 1;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.03));
-}
-
 .tr-page-divider-label {
-  font-family: 'KFGQPC Uthmanic HAFS', 'Amiri', 'Plus Jakarta Sans', sans-serif;
-  font-size: 12.5px;
+  font-family: var(--font-sans, 'Plus Jakarta Sans', -apple-system, sans-serif);
+  font-size: 12px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.48);
-  white-space: nowrap;
-  letter-spacing: 0.01em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.72);
+  letter-spacing: 0.02em;
+  line-height: 1.2;
 }
 
 /* Floating Translucent Tarteel Bottom Bar (IMG_3260 / IMG_3271) */

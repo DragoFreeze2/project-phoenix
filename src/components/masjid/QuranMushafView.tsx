@@ -364,17 +364,12 @@ const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
               })}
             </div>
 
-            {/* Subtle, minimal Mushaf page divider (no prev/next arrows) */}
+            {/* Tarteel-style minimal double-hairline page number strip */}
             <div
               className="tr-page-divider"
-              dir="rtl"
-              aria-label={`صفحة ${toArabicDigits(pageData.page)}، الجزء ${toArabicDigits(pageData.juz)}`}
+              aria-label={`Page ${pageData.page}, Juz ${pageData.juz}`}
             >
-              <span className="tr-page-divider-line" aria-hidden="true" />
-              <span className="tr-page-divider-label">
-                صفحة {toArabicDigits(pageData.page)} · الجزء {toArabicDigits(pageData.juz)}
-              </span>
-              <span className="tr-page-divider-line" aria-hidden="true" />
+              <span className="tr-page-divider-label">{pageData.page}</span>
             </div>
           </div>
         )}
