@@ -229,14 +229,13 @@ const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
           </div>
         ) : (
           <div
-            className={`tr-mushaf-page size-${fontScale} ${pageData.page <= 2 ? 'centered-page' : ''} ${hideMode ? 'hide-mode' : ''}`}
+            className={`tr-mushaf-page size-${fontScale} ${hideMode ? 'hide-mode' : ''}`}
             dir="rtl"
           >
             <div className="tr-mushaf-lines">
               {pageLines.map((line, lineIdx) => {
                 const nextLine = pageLines[lineIdx + 1];
                 const isShortSurahEnd =
-                  pageData.page > 2 &&
                   line.tokens.length <= 4 &&
                   (!nextLine || Boolean(nextLine.surahHeader));
                 const isActiveReciteLine =
@@ -276,7 +275,7 @@ const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
                       data-active-recite-line={
                         isCurrentWordLine || (isActiveReciteLine && recCursor.wordIdx === 0) ? '1' : undefined
                       }
-                      className={`tr-mushaf-line ${pageData.page <= 2 || isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
+                      className={`tr-mushaf-line ${isShortSurahEnd ? 'centered-line' : ''} ${hideMode ? 'hide-mode' : ''} ${isActiveReciteLine ? 'reciting-line' : ''}`}
                       style={
                         activeQpcFamily
                           ? ({
