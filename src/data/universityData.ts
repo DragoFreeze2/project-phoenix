@@ -1,4 +1,10 @@
-import type { UniTimetableSlot, UniYear } from '../types/phoenix';
+import type {
+  UniDay,
+  UniDeadline,
+  UniMoodleMaterial,
+  UniTimetableSlot,
+  UniYear,
+} from '../types/phoenix';
 
 export interface UkhModule {
   id: string;
@@ -849,3 +855,579 @@ export const AI_SECOPS_PORTFOLIO_PROJECTS: AiSecOpsPortfolioProject[] = [
     proves: 'Senior-level AI SecOps architecture combining agentic automation with verifiable security controls.',
   },
 ];
+
+/* ============================================================================
+   OFFICIAL UKH 2025–2026 UG STUDENT HANDBOOK RULES
+   Verified from Student-Handbook-2025-2026-UG.pdf
+   ============================================================================ */
+
+export interface UkhHandbookBullet {
+  key: string;
+  detail: string;
+}
+
+export interface UkhHandbookSection {
+  id: string;
+  sectionRef: string;
+  title: string;
+  accent: string;
+  bullets: UkhHandbookBullet[];
+}
+
+export const UKH_HANDBOOK_RULES: UkhHandbookSection[] = [
+  {
+    id: 'ukh-rule-attendance',
+    sectionRef: '4.5',
+    title: 'Attendance',
+    accent: '#fbbf24',
+    bullets: [
+      { key: 'Transcript', detail: 'Recorded on transcript (2025–26+ intake).' },
+      { key: '<50%', detail: 'Auto Fail & NO re-sit.' },
+      { key: '50–79% + Pass', detail: '−25% grade deduction.' },
+      { key: '50–79% + Fail', detail: 'Re-sit capped at 50%.' },
+      { key: '≥80% + Fail', detail: 'Re-sit grade −25%.' },
+    ],
+  },
+  {
+    id: 'ukh-rule-grades',
+    sectionRef: '4.2, 4.7',
+    title: 'Grades & Progression',
+    accent: '#34d399',
+    bullets: [
+      { key: 'Pass Mark', detail: '60% pass (SSE/SME/SSS).' },
+      { key: 'Degree Weights', detail: 'UG-1 10% · UG-2 20% · UG-3 30% · UG-4 40%.' },
+      { key: 'Rounding', detail: '.5 rounds up on module marks (averages not rounded).' },
+      {
+        key: 'Re-sits & Re-takes',
+        detail:
+          'Unlimited re-sits per year; max 2 re-takes across whole degree (max 4 attempts per module, fail 4th = termination).',
+      },
+      {
+        key: 'Trailed Modules',
+        detail: 'Max 2 trailed modules (Board discretion, not for prerequisites).',
+      },
+    ],
+  },
+  {
+    id: 'ukh-rule-ai',
+    sectionRef: '4.4',
+    title: 'AI & Plagiarism',
+    accent: '#f87171',
+    bullets: [
+      { key: 'Plagiarism', detail: '0% plagiarism tolerance.' },
+      { key: 'Turnitin AI Cap', detail: '20% max (checked in 10–20 page splits).' },
+      {
+        key: 'AI Editing',
+        detail: 'NO distinction between AI generation & AI editing/paraphrasing.',
+      },
+      {
+        key: '>20% Penalty',
+        detail: 'Immediate rejection + −5% per calendar day to revise & resubmit.',
+      },
+      { key: 'Citations', detail: 'All citations must include exact page numbers.' },
+    ],
+  },
+  {
+    id: 'ukh-rule-exam-hall',
+    sectionRef: '4.1',
+    title: 'Exam Hall Rules',
+    accent: '#d4a84b',
+    bullets: [
+      { key: 'UKH ID', detail: 'No UKH ID = No Exam.' },
+      {
+        key: 'Smartwatches',
+        detail: 'Smartwatches & Bluetooth watches strictly forbidden (leave at front with phone).',
+      },
+      {
+        key: '30-Min Rule',
+        detail:
+          'No entry >30 min late, no exit in first 30 min or last 15 min, no restroom breaks after start.',
+      },
+      {
+        key: 'Sick in Exam',
+        detail: "Report within first 30 min or MC won't be accepted.",
+      },
+    ],
+  },
+  {
+    id: 'ukh-rule-appeals',
+    sectionRef: '4.3',
+    title: 'Appeals & Scripts',
+    accent: '#60a5fa',
+    bullets: [
+      { key: 'Deadline', detail: 'Strict 1–2 working day deadline after results email.' },
+      {
+        key: 'View Paper',
+        detail: 'On campus only during appeal window (no photos/copies).',
+      },
+      {
+        key: 'Re-mark',
+        detail: 'Re-mark keeps the higher score; cannot appeal a passed module.',
+      },
+    ],
+  },
+  {
+    id: 'ukh-rule-mc',
+    sectionRef: '4.6',
+    title: 'Sick Leave / MC',
+    accent: '#a78bfa',
+    bullets: [
+      {
+        key: 'Filing Window',
+        detail: 'File at UKH MC Office (Registry) within 3 working days (2 days for exams).',
+      },
+      {
+        key: 'Private Clinics',
+        detail: 'Private clinics & pharmacy receipts rejected.',
+      },
+      {
+        key: 'Approved Clinic',
+        detail:
+          'Get Student Treatment Form from MC Office → Zanko PHC (near Jihan City Towers / 120m Rd, Sat–Thu 8:30–12:30) or KRG public emergency hospital if closed.',
+      },
+      { key: 'Semester Cap', detail: 'Max 3 Ordinary MCs/semester.' },
+    ],
+  },
+];
+
+/* ============================================================================
+   MODULE LEARNING PATHWAY BUILDER (UKH 2026–2027)
+   ============================================================================ */
+
+export interface ModulePathwayNode {
+  id: string;
+  index: number;
+  label: string;
+  title: string;
+  dateRange: string;
+  startDate: string;
+  endDate: string;
+  classCount: number;
+  status: 'done' | 'current' | 'upcoming';
+  isMilestone?: 'review' | 'exam';
+  materials: UniMoodleMaterial[];
+  deadlines: UniDeadline[];
+}
+
+export interface ModulePathwayInput {
+  module: UkhModule;
+  timetableSlots: UniTimetableSlot[];
+  moodleMaterials?: UniMoodleMaterial[];
+  deadlines?: UniDeadline[];
+  completedNodeIds?: string[];
+  todayIso: string;
+}
+
+export interface ModulePathwayResult {
+  nodes: ModulePathwayNode[];
+  totalTeachingWeeks: number;
+  totalClasses: number;
+  classesCompleted: number;
+  classesRemaining: number;
+  currentNodeIndex: number;
+  currentWeekNumber: number;
+  nodesCompleted: number;
+  nodesRemaining: number;
+  progressPct: number;
+}
+
+const PATHWAY_MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+const UTC_DAY_TO_NAME: Record<number, UniDay | 'Fri'> = {
+  0: 'Sun',
+  1: 'Mon',
+  2: 'Tue',
+  3: 'Wed',
+  4: 'Thu',
+  5: 'Fri',
+  6: 'Sat',
+};
+
+function parseIsoDateUtc(iso: string): Date {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(
+    Date.UTC(
+      Number.isFinite(y) && y > 0 ? y : 2026,
+      Number.isFinite(m) && m >= 1 && m <= 12 ? m - 1 : 0,
+      Number.isFinite(d) && d >= 1 && d <= 31 ? d : 1
+    )
+  );
+}
+
+function formatUtcIso(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(date.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function addDaysIso(iso: string, days: number): string {
+  const d = parseIsoDateUtc(iso);
+  d.setUTCDate(d.getUTCDate() + days);
+  return formatUtcIso(d);
+}
+
+function formatPathwayDateRange(startIso: string, endIso: string): string {
+  const s = parseIsoDateUtc(startIso);
+  const e = parseIsoDateUtc(endIso);
+  const sMon = PATHWAY_MONTHS[s.getUTCMonth()] ?? 'Jan';
+  const eMon = PATHWAY_MONTHS[e.getUTCMonth()] ?? 'Jan';
+  const sDay = s.getUTCDate();
+  const eDay = e.getUTCDate();
+  if (startIso === endIso) return `${sMon} ${sDay}`;
+  if (s.getUTCMonth() === e.getUTCMonth()) return `${sMon} ${sDay}–${eDay}`;
+  return `${sMon} ${sDay}–${eMon} ${eDay}`;
+}
+
+function extractCourseCode(title: string): string | null {
+  const idx = title.indexOf(' · ');
+  if (idx > 0 && idx <= 12) return title.slice(0, idx).trim().toUpperCase();
+  const match = title.trim().match(/^([A-Z]{2,5}\d{2,4})\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+function slotOrDeadlineMatchesModule(candidate: string | undefined, mod: UkhModule): boolean {
+  if (!candidate) return false;
+  const cLower = candidate.trim().toLowerCase();
+  const mLower = mod.title.trim().toLowerCase();
+  if (cLower === mLower) return true;
+  const cCode = extractCourseCode(candidate);
+  const mCode = extractCourseCode(mod.title);
+  if (cCode && mCode && cCode === mCode) return true;
+  return false;
+}
+
+function countSessionsInRange(
+  startIso: string,
+  endIso: string,
+  matchingSlots: UniTimetableSlot[]
+): number {
+  if (matchingSlots.length === 0 || endIso < startIso) return 0;
+  let count = 0;
+  let cursor = startIso;
+  let guard = 0;
+  while (cursor <= endIso && guard < 40) {
+    const dayName = UTC_DAY_TO_NAME[parseIsoDateUtc(cursor).getUTCDay()];
+    for (const slot of matchingSlots) {
+      if (slot.day === dayName) count += 1;
+    }
+    cursor = addDaysIso(cursor, 1);
+    guard += 1;
+  }
+  return count;
+}
+
+function extractWeekNumberFromText(text: string): number | null {
+  const match = text.match(
+    /\b(?:week|wk|w|lecture|lec|topic|unit|ch(?:apter)?|session)\s*#?\s*(\d{1,2})\b/i
+  );
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isFinite(num) && num >= 1 ? num : null;
+}
+
+function cleanMoodleSectionTitle(section: string): string | null {
+  const trimmed = section.trim();
+  if (!trimmed) return null;
+  if (/^(?:general|announcements?|course\s+info|resources?)$/i.test(trimmed)) {
+    return null;
+  }
+  // Strip redundant "Week N:" / "Week N -" prefix if descriptive text follows
+  const stripped = trimmed
+    .replace(/^(?:week|wk|w|lecture|lec|topic|unit)\s*#?\s*\d{1,2}\s*[:\-–—.]\s*/i, '')
+    .trim();
+  if (stripped.length > 0 && stripped.length !== trimmed.length) {
+    return stripped;
+  }
+  if (/^(?:week|wk|w|topic|unit)\s*#?\s*\d{1,2}$/i.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function buildModulePathway({
+  module,
+  timetableSlots,
+  moodleMaterials = [],
+  deadlines = [],
+  completedNodeIds = [],
+  todayIso,
+}: ModulePathwayInput): ModulePathwayResult {
+  const matchingSlots = timetableSlots.filter((s) =>
+    slotOrDeadlineMatchesModule(s.moduleTitle, module)
+  );
+  const matchingDeadlines = deadlines.filter(
+    (d) => !d.moduleTitle || slotOrDeadlineMatchesModule(d.moduleTitle, module)
+  );
+
+  // Build semester teaching week spans + Review & Exam milestones
+  interface RawSpan {
+    id: string;
+    label: string;
+    startDate: string;
+    endDate: string;
+    isMilestone?: 'review' | 'exam';
+    weekIndex?: number;
+  }
+
+  const rawSpans: RawSpan[] = [];
+  if (module.semester === 1) {
+    // UKH 2026–2027 Sem 1: 2026-09-27 start, skip Winter Block Leave (2026-12-20..2027-01-01)
+    let cursor = '2026-09-27';
+    let weekNum = 1;
+    while (cursor < '2027-01-03' && weekNum <= 20) {
+      const weekEnd = addDaysIso(cursor, 6);
+      const overlapsWinterBreak = cursor <= '2027-01-01' && weekEnd >= '2026-12-20';
+      if (!overlapsWinterBreak) {
+        rawSpans.push({
+          id: `${module.id}-w${weekNum}`,
+          label: `W${weekNum}`,
+          startDate: cursor,
+          endDate: weekEnd,
+          weekIndex: weekNum - 1,
+        });
+        weekNum += 1;
+      }
+      cursor = addDaysIso(cursor, 7);
+    }
+    rawSpans.push({
+      id: `${module.id}-review`,
+      label: 'REV',
+      startDate: '2027-01-03',
+      endDate: '2027-01-07',
+      isMilestone: 'review',
+    });
+    rawSpans.push({
+      id: `${module.id}-exam`,
+      label: 'EXAM',
+      startDate: '2027-01-10',
+      endDate: '2027-01-21',
+      isMilestone: 'exam',
+    });
+  } else {
+    // UKH 2026–2027 Sem 2: 2027-02-07 start through 2027-05-30 Review Days & 2027-06-02..17 Exams
+    let cursor = '2027-02-07';
+    let weekNum = 1;
+    while (cursor < '2027-05-30' && weekNum <= 20) {
+      const weekEnd = addDaysIso(cursor, 6);
+      rawSpans.push({
+        id: `${module.id}-w${weekNum}`,
+        label: `W${weekNum}`,
+        startDate: cursor,
+        endDate: weekEnd < '2027-05-30' ? weekEnd : '2027-05-29',
+        weekIndex: weekNum - 1,
+      });
+      weekNum += 1;
+      cursor = addDaysIso(cursor, 7);
+    }
+    rawSpans.push({
+      id: `${module.id}-review`,
+      label: 'REV',
+      startDate: '2027-05-30',
+      endDate: '2027-06-01',
+      isMilestone: 'review',
+    });
+    rawSpans.push({
+      id: `${module.id}-exam`,
+      label: 'EXAM',
+      startDate: '2027-06-02',
+      endDate: '2027-06-17',
+      isMilestone: 'exam',
+    });
+  }
+
+  const teachingCount = rawSpans.filter((s) => !s.isMilestone).length;
+  const reviewIdx = rawSpans.findIndex((s) => s.isMilestone === 'review');
+  const examIdx = rawSpans.findIndex((s) => s.isMilestone === 'exam');
+
+  // Bucket Moodle materials by week/section
+  const materialsByNode: UniMoodleMaterial[][] = rawSpans.map(() => []);
+  const unmatchedBySection = new Map<string, UniMoodleMaterial[]>();
+
+  for (const mat of moodleMaterials) {
+    const combined = `${mat.section} ${mat.title}`.trim();
+    const weekNum =
+      extractWeekNumberFromText(mat.section) ?? extractWeekNumberFromText(mat.title);
+
+    if (weekNum !== null && weekNum >= 1 && weekNum <= teachingCount) {
+      materialsByNode[weekNum - 1].push(mat);
+    } else if (reviewIdx >= 0 && /\b(?:review|revision)\b/i.test(combined)) {
+      materialsByNode[reviewIdx].push(mat);
+    } else if (examIdx >= 0 && /\b(?:final\s*exam|exam\s*prep|past\s*paper)\b/i.test(combined)) {
+      materialsByNode[examIdx].push(mat);
+    } else {
+      const secKey = mat.section.trim() || '__general__';
+      const list = unmatchedBySection.get(secKey);
+      if (list) {
+        list.push(mat);
+      } else {
+        unmatchedBySection.set(secKey, [mat]);
+      }
+    }
+  }
+
+  // Distribute unmatched section groups cleanly across teaching weeks
+  if (unmatchedBySection.size > 0 && teachingCount > 0) {
+    const entries = Array.from(unmatchedBySection.entries());
+    let fallbackIdx = 0;
+    for (const [secKey, mats] of entries) {
+      const secLower = secKey.toLowerCase();
+      const topicMatchIdx =
+        secKey !== '__general__'
+          ? module.topics.findIndex(
+              (t) =>
+                t.toLowerCase().includes(secLower) || secLower.includes(t.toLowerCase())
+            )
+          : -1;
+      if (topicMatchIdx >= 0 && topicMatchIdx < teachingCount) {
+        materialsByNode[topicMatchIdx].push(...mats);
+      } else {
+        const targetIdx = Math.min(
+          teachingCount - 1,
+          Math.floor((fallbackIdx * teachingCount) / Math.max(1, entries.length))
+        );
+        materialsByNode[targetIdx].push(...mats);
+        fallbackIdx += 1;
+      }
+    }
+  }
+
+  // Bucket module deadlines into their week/milestone spans
+  const deadlinesByNode: UniDeadline[][] = rawSpans.map(() => []);
+  for (const dl of matchingDeadlines) {
+    const exactIdx = rawSpans.findIndex(
+      (s) => dl.date >= s.startDate && dl.date <= s.endDate
+    );
+    if (exactIdx >= 0) {
+      deadlinesByNode[exactIdx].push(dl);
+    } else {
+      const nextIdx = rawSpans.findIndex((s) => dl.date <= s.endDate);
+      if (nextIdx >= 0) {
+        deadlinesByNode[nextIdx].push(dl);
+      } else if (rawSpans.length > 0) {
+        deadlinesByNode[rawSpans.length - 1].push(dl);
+      }
+    }
+  }
+
+  // Resolve completion & current node
+  const completedSet = new Set(completedNodeIds);
+  const doneFlags = rawSpans.map((span) => {
+    const isExplicitlyDone = completedSet.has(span.id);
+    const isExplicitlyUndone = completedSet.has(`!${span.id}`);
+    const isPastByDate = span.endDate < todayIso;
+    return isExplicitlyDone || (isPastByDate && !isExplicitlyUndone);
+  });
+
+  // Determine current node index: active date window if not done, else first non-done node
+  let currentNodeIndex = rawSpans.findIndex(
+    (s, idx) => !doneFlags[idx] && todayIso >= s.startDate && todayIso <= s.endDate
+  );
+  if (currentNodeIndex < 0) {
+    currentNodeIndex = doneFlags.findIndex((done) => !done);
+  }
+  if (currentNodeIndex < 0) {
+    currentNodeIndex = Math.max(0, rawSpans.length - 1);
+  }
+
+  let totalClasses = 0;
+  let classesCompleted = 0;
+  let classesRemaining = 0;
+
+  const nodes: ModulePathwayNode[] = rawSpans.map((span, idx) => {
+    const mats = materialsByNode[idx];
+    const dls = deadlinesByNode[idx];
+    const isDone = doneFlags[idx];
+    const status: ModulePathwayNode['status'] = isDone
+      ? 'done'
+      : idx === currentNodeIndex
+        ? 'current'
+        : 'upcoming';
+
+    const classCount = span.isMilestone
+      ? 0
+      : countSessionsInRange(span.startDate, span.endDate, matchingSlots);
+
+    if (classCount > 0) {
+      totalClasses += classCount;
+      if (status === 'done') {
+        classesCompleted += classCount;
+      } else if (
+        status === 'current' &&
+        todayIso >= span.startDate &&
+        todayIso <= span.endDate
+      ) {
+        const prevDay = addDaysIso(todayIso, -1);
+        const doneThisWeek =
+          prevDay >= span.startDate
+            ? countSessionsInRange(span.startDate, prevDay, matchingSlots)
+            : 0;
+        classesCompleted += doneThisWeek;
+        classesRemaining += Math.max(0, classCount - doneThisWeek);
+      } else {
+        classesRemaining += classCount;
+      }
+    }
+
+    let title: string;
+    if (span.isMilestone === 'review') {
+      title = 'Review Week';
+    } else if (span.isMilestone === 'exam') {
+      title = 'Final Exams';
+    } else {
+      const weekIdx = span.weekIndex ?? idx;
+      const moodleTitle = mats
+        .map((m) => cleanMoodleSectionTitle(m.section))
+        .find((t): t is string => Boolean(t));
+      title = moodleTitle ?? module.topics[weekIdx] ?? `Week ${weekIdx + 1}`;
+    }
+
+    return {
+      id: span.id,
+      index: idx,
+      label: span.label,
+      title,
+      dateRange: formatPathwayDateRange(span.startDate, span.endDate),
+      startDate: span.startDate,
+      endDate: span.endDate,
+      classCount,
+      status,
+      ...(span.isMilestone ? { isMilestone: span.isMilestone } : {}),
+      materials: mats,
+      deadlines: dls,
+    };
+  });
+
+  const nodesCompleted = nodes.filter((n) => n.status === 'done').length;
+  const nodesRemaining = Math.max(0, nodes.length - nodesCompleted);
+  const currentWeekNumber = Math.min(teachingCount, currentNodeIndex + 1);
+  const progressPct =
+    nodes.length > 0 ? Math.round((nodesCompleted / nodes.length) * 100) : 0;
+
+  return {
+    nodes,
+    totalTeachingWeeks: teachingCount,
+    totalClasses,
+    classesCompleted,
+    classesRemaining,
+    currentNodeIndex,
+    currentWeekNumber,
+    nodesCompleted,
+    nodesRemaining,
+    progressPct,
+  };
+}
+

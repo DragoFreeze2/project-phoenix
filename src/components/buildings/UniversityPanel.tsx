@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Award,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -17,11 +19,14 @@ import {
   AI_SECOPS_ROADMAP,
   UKH_ACADEMIC_CALENDAR_2026_2027,
   UKH_CS_AI_CURRICULUM,
+  UKH_HANDBOOK_RULES,
   UKH_YEAR_ORDER,
   UKH_YEAR_WEIGHTS,
   UNI_SUBJECT_BOOSTERS,
+  buildModulePathway,
   getModulesForTerm,
   getUkhGradeBand,
+  type ModulePathwayNode,
   type UkhCalendarEntry,
   type UkhModule,
 } from '../../data/universityData';
@@ -66,7 +71,8 @@ type UniView =
   | { kind: 'subject'; module: UkhModule; returnTo: 'home' | 'curriculum' }
   | { kind: 'calendar' }
   | { kind: 'curriculum' }
-  | { kind: 'roadmap' };
+  | { kind: 'roadmap' }
+  | { kind: 'handbook' };
 
 const UNI_DAYS: UniDay[] = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu'];
 const ALL_WEEKDAYS: TimetableWeekday[] = ['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
@@ -463,6 +469,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [subDlKind, setSubDlKind] = useState<UniDeadlineKind>('exam');
   const [subDlDate, setSubDlDate] = useState<string>(() => toDateKey(new Date()));
   const [subDlTime, setSubDlTime] = useState('');
+  const [expandedPathwayNodeId, setExpandedPathwayNodeId] = useState<string | null>(null);
 
   /* Class Day Overview state */
   const [checkInFeedback, setCheckInFeedback] = useState<{
@@ -496,8 +503,33 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     setShowSubjectDeadlineForm(false);
     setShowClassDayTaskForm(false);
     setCheckInFeedback(null);
+    setExpandedPathwayNodeId(null);
     requestAnimationFrame(() => {
       scrollBodyRef.current?.scrollTo({ top: 0 });
+    });
+  };
+
+  const handleTogglePathwayNode = (moduleId: string, node: ModulePathwayNode) => {
+    onUpdateUniversity((prev) => {
+      const existing = prev.completedPathwayNodes?.[moduleId] ?? [];
+      const isPastByDate = node.endDate < todayKey;
+      const currentlyDone = node.status === 'done';
+      const nextList = existing.filter((id) => id !== node.id && id !== `!${node.id}`);
+      if (currentlyDone) {
+        if (isPastByDate) nextList.push(`!${node.id}`);
+      } else if (!isPastByDate) {
+        nextList.push(node.id);
+      }
+      const nextMap = { ...(prev.completedPathwayNodes ?? {}) };
+      if (nextList.length > 0) {
+        nextMap[moduleId] = nextList;
+      } else {
+        delete nextMap[moduleId];
+      }
+      return {
+        ...prev,
+        completedPathwayNodes: nextMap,
+      };
     });
   };
 
@@ -1188,6 +1220,15 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     );
 
     const moduleMaterials = university.moodleMaterials?.[mod.id] ?? [];
+    const pathway = buildModulePathway({
+      module: mod,
+      timetableSlots: university.timetable,
+      moodleMaterials: moduleMaterials,
+      deadlines: moduleDeadlines,
+      completedNodeIds: university.completedPathwayNodes?.[mod.id] ?? [],
+      todayIso: todayKey,
+    });
+    const pathwayOffsets = [0, -34, -48, -34, 0, 34, 48, 34];
 
     let attendanceBadge = '80% min';
     let attendanceTone: 'muted' | 'ok' | 'warn' | 'danger' = 'muted';
@@ -1270,6 +1311,262 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               </div>
             </section>
           )}
+
+          {/* Duolingo-Style Learning Pathway */}
+          <section
+            className="uni-section uni-pathway-section"
+            aria-label="Module learning pathway"
+            style={{ '--uni-node-accent': accent } as React.CSSProperties}
+          >
+            <div className="uni-section-head">
+              <span className="uni-section-label">Pathway</span>
+              <span className="uni-mono-meta">
+                {pathway.nodesCompleted}/{pathway.nodes.length}
+              </span>
+            </div>
+
+            <div className="uni-pathway-progress">
+              <div className="uni-pathway-progress-text">
+                <span>
+                  Week {pathway.currentWeekNumber} of {pathway.totalTeachingWeeks}
+                  {pathway.totalClasses > 0
+                    ? ` · ${pathway.classesRemaining} ${pathway.classesRemaining === 1 ? 'class' : 'classes'} left`
+                    : ''}
+                  {' · '}
+                  {pathway.nodesRemaining === 0
+                    ? 'Complete'
+                    : `${pathway.nodesRemaining} ${pathway.nodesRemaining === 1 ? 'node' : 'nodes'} to Exams`}
+                </span>
+              </div>
+              <div className="uni-pathway-track" aria-hidden="true">
+                <div
+                  className="uni-pathway-fill"
+                  style={{ width: `${pathway.progressPct}%`, background: accent }}
+                />
+              </div>
+            </div>
+
+            <div className="uni-pathway-spine" role="list" aria-label="Semester learning nodes">
+              {pathway.nodes.map((node, idx) => {
+                const xOffset = pathwayOffsets[idx % pathwayOffsets.length];
+                const nextXOffset =
+                  idx + 1 < pathway.nodes.length
+                    ? pathwayOffsets[(idx + 1) % pathwayOffsets.length]
+                    : null;
+                const isExpanded = expandedPathwayNodeId === node.id;
+                const isCurrent = node.status === 'current';
+                const isDone = node.status === 'done';
+                const hasItems = node.materials.length > 0 || node.deadlines.length > 0;
+
+                return (
+                  <div key={node.id} className="uni-pathway-step" role="listitem">
+                    <div
+                      className="uni-pathway-node-slot"
+                      style={{ transform: `translateX(${xOffset}px)` }}
+                    >
+                      {isCurrent && (
+                        <span
+                          className="uni-pathway-here-pill"
+                          style={{ color: accent, borderColor: `${accent}66` }}
+                        >
+                          You are here
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        className={`uni-pathway-node is-${node.status} ${
+                          node.isMilestone ? `is-${node.isMilestone}` : ''
+                        } ${isExpanded ? 'is-open' : ''}`}
+                        onClick={() =>
+                          setExpandedPathwayNodeId((prev) => (prev === node.id ? null : node.id))
+                        }
+                        aria-expanded={isExpanded}
+                        aria-label={`${node.label}: ${node.title} (${node.dateRange}), ${node.status}`}
+                        style={
+                          isDone
+                            ? { background: accent, borderColor: accent }
+                            : isCurrent
+                              ? {
+                                  borderColor: accent,
+                                  boxShadow: `0 0 0 4px ${accent}26, 0 0 18px ${accent}38`,
+                                }
+                              : undefined
+                        }
+                      >
+                        {isDone ? (
+                          <Check size={20} strokeWidth={2.75} aria-hidden="true" />
+                        ) : node.isMilestone === 'exam' ? (
+                          <Award size={20} style={{ color: isCurrent ? accent : '#d4a84b' }} aria-hidden="true" />
+                        ) : node.isMilestone === 'review' ? (
+                          <BookOpen size={18} style={{ color: isCurrent ? accent : '#9ba4b8' }} aria-hidden="true" />
+                        ) : (
+                          <span
+                            className="uni-pathway-node-code"
+                            style={isCurrent ? { color: accent } : undefined}
+                          >
+                            {node.label}
+                          </span>
+                        )}
+                      </button>
+
+                      <div className="uni-pathway-caption">
+                        <span className="uni-pathway-caption-title">{node.title}</span>
+                        <span className="uni-pathway-caption-meta">
+                          {node.dateRange}
+                          {node.classCount > 0 ? ` · ${node.classCount}×` : ''}
+                          {hasItems
+                            ? ` · ${node.materials.length + node.deadlines.length}`
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+
+                    {isExpanded && (
+                      <div
+                        className="uni-pathway-drawer"
+                        style={{ borderLeftColor: accent }}
+                      >
+                        <div className="uni-pathway-drawer-head">
+                          <div className="uni-pathway-drawer-titles">
+                            <span className="uni-mono-code">
+                              {node.label} · {node.dateRange}
+                              {node.classCount > 0
+                                ? ` · ${node.classCount} ${node.classCount === 1 ? 'class' : 'classes'}`
+                                : ''}
+                            </span>
+                            <span className="uni-pathway-drawer-name">{node.title}</span>
+                          </div>
+                        </div>
+
+                        {node.materials.length > 0 && (
+                          <div className="uni-pathway-drawer-group">
+                            <span className="uni-pathway-drawer-label">Slides &amp; Files</span>
+                            <div className="uni-list">
+                              {node.materials.map((mat) => {
+                                const badge =
+                                  MATERIAL_BADGE_META[mat.type] ?? MATERIAL_BADGE_META.file;
+                                const isPlugin =
+                                  mat.isPluginFile ?? mat.fileUrl.includes('pluginfile.php');
+                                const targetHref =
+                                  isPlugin && trimmedWorkerUrl
+                                    ? `${trimmedWorkerUrl}/moodle/file?url=${encodeURIComponent(mat.fileUrl)}`
+                                    : sanitizeHttpUrl(mat.fileUrl);
+                                if (!targetHref) return null;
+                                return (
+                                  <a
+                                    key={mat.id}
+                                    href={targetHref}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="uni-material-row uni-pathway-mat-row"
+                                    aria-label={`Open ${mat.title}`}
+                                  >
+                                    <span
+                                      className="uni-material-badge"
+                                      style={{ color: badge.color }}
+                                    >
+                                      {badge.label}
+                                    </span>
+                                    <span className="uni-row-title">{mat.title}</span>
+                                    <ExternalLink
+                                      size={14}
+                                      className="uni-material-ext"
+                                      aria-hidden="true"
+                                    />
+                                  </a>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {node.deadlines.length > 0 && (
+                          <div className="uni-pathway-drawer-group">
+                            <span className="uni-pathway-drawer-label">Deadlines</span>
+                            <div className="uni-list">
+                              {node.deadlines.map((dl) => (
+                                <div
+                                  key={dl.id}
+                                  className={`uni-deadline-row uni-pathway-dl-row ${
+                                    dl.completed ? 'completed' : ''
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    className={`uni-check-btn ${dl.completed ? 'checked' : ''}`}
+                                    onClick={() => handleToggleDeadline(dl.id)}
+                                    aria-label={
+                                      dl.completed
+                                        ? `Mark ${dl.title} incomplete`
+                                        : `Complete ${dl.title}`
+                                    }
+                                  >
+                                    <span className="uni-check-box">
+                                      {dl.completed && <Check size={12} aria-hidden="true" />}
+                                    </span>
+                                  </button>
+                                  <div className="uni-row-main">
+                                    <span className="uni-row-title">{dl.title}</span>
+                                    <span className="uni-row-sub">
+                                      {DEADLINE_KIND_LABELS[dl.kind]} ·{' '}
+                                      {formatDeadlineCountdown(dl.date, todayKey)}
+                                    </span>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {!hasItems && (
+                          <p className="uni-pathway-drawer-empty">
+                            No synced slides or deadlines in this window.
+                          </p>
+                        )}
+
+                        <div className="uni-pathway-drawer-footer">
+                          <button
+                            type="button"
+                            className={`uni-pathway-done-btn ${isDone ? 'is-done' : ''}`}
+                            onClick={() => handleTogglePathwayNode(mod.id, node)}
+                            style={
+                              !isDone
+                                ? { borderColor: `${accent}88`, color: accent }
+                                : undefined
+                            }
+                          >
+                            <Check size={15} aria-hidden="true" />
+                            <span>{isDone ? 'Completed · Undo' : 'Mark Done'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {nextXOffset !== null && (
+                      <svg
+                        className="uni-pathway-connector"
+                        viewBox="0 0 240 28"
+                        width="240"
+                        height="28"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d={`M ${120 + xOffset} 0 C ${120 + xOffset} 14, ${120 + nextXOffset} 14, ${120 + nextXOffset} 28`}
+                          fill="none"
+                          stroke={isDone ? accent : 'rgba(255, 255, 255, 0.14)'}
+                          strokeWidth={isDone ? 2.5 : 1.75}
+                          strokeDasharray={isDone ? undefined : '4 4'}
+                          strokeLinecap="round"
+                          opacity={isDone ? 0.85 : 1}
+                        />
+                      </svg>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
 
           {/* Attendance */}
           <section className="uni-section" aria-label="Attendance">
@@ -2028,6 +2325,84 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   }
 
   /* ============================================================================
+     RENDER: UKH RULES (STUDENT HANDBOOK 2025–2026 UG) SUB-VIEW
+     ============================================================================ */
+
+  if (view.kind === 'handbook') {
+    return (
+      <div className="uni-panel" role="region" aria-label="UKH Rules Student Handbook">
+        <header className="uni-header">
+          <button
+            type="button"
+            className="uni-back-btn"
+            onClick={() => navigateView({ kind: 'home' })}
+            aria-label="Back to UKH Home"
+          >
+            <ChevronLeft size={18} aria-hidden="true" />
+            <span>UKH</span>
+          </button>
+
+          <div className="uni-sub-title-wrap">
+            <div className="uni-sub-title-text">
+              <span className="uni-mono-code">2025–2026 UG</span>
+              <h2 className="uni-sub-title">UKH Rules</h2>
+            </div>
+          </div>
+
+          {onClose && (
+            <button
+              type="button"
+              className="uni-icon-btn"
+              onClick={onClose}
+              aria-label="Close University"
+            >
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
+        </header>
+
+        <div className="uni-scroll" ref={scrollBodyRef}>
+          {UKH_HANDBOOK_RULES.map((section) => (
+            <section
+              key={section.id}
+              className="uni-section"
+              aria-label={section.title}
+            >
+              <div className="uni-section-head">
+                <span className="uni-handbook-head-left">
+                  <span
+                    className="uni-accent-dot"
+                    style={{ background: section.accent }}
+                    aria-hidden="true"
+                  />
+                  <span className="uni-section-label">{section.title}</span>
+                </span>
+                <span className="uni-mono-meta">§ {section.sectionRef}</span>
+              </div>
+
+              <div className="uni-list">
+                {section.bullets.map((bullet) => (
+                  <div key={bullet.key} className="uni-handbook-row">
+                    <span
+                      className="uni-stripe"
+                      style={{ background: section.accent }}
+                      aria-hidden="true"
+                    />
+                    <div className="uni-handbook-body">
+                      <span className="uni-handbook-key">{bullet.key}</span>
+                      <span className="uni-handbook-detail">{bullet.detail}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  /* ============================================================================
      RENDER: HOME VIEW (SINGLE-SCROLL OLED EDITORIAL CANVAS)
      ============================================================================ */
 
@@ -2621,6 +2996,16 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             >
               <span className="uni-link-title">AI SecOps</span>
               <span className="uni-link-meta">Roadmap</span>
+              <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              className="uni-link-row"
+              onClick={() => navigateView({ kind: 'handbook' })}
+            >
+              <span className="uni-link-title">UKH Rules</span>
+              <span className="uni-link-meta">Handbook</span>
               <ChevronRight size={15} className="uni-chev" aria-hidden="true" />
             </button>
           </div>

@@ -605,6 +605,23 @@ export function mergePhoenixState(
     }
   }
 
+  const finalCompletedPathwayNodes: Record<string, string[]> = {};
+  if (isPlainRecord(incomingUni.completedPathwayNodes)) {
+    for (const [modKey, rawList] of Object.entries(incomingUni.completedPathwayNodes)) {
+      if (!Array.isArray(rawList)) continue;
+      const cleaned = Array.from(
+        new Set(
+          rawList
+            .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+            .map((id) => id.trim())
+        )
+      );
+      if (cleaned.length > 0) {
+        finalCompletedPathwayNodes[modKey] = cleaned;
+      }
+    }
+  }
+
   const finalUniversity: UniversityState = {
     currentYear: resolvedYear,
     currentSemester: resolvedSemester,
@@ -615,6 +632,9 @@ export function mergePhoenixState(
     projectStatuses: finalProjectStatuses,
     ...(Object.keys(finalMoodleMaterials).length > 0
       ? { moodleMaterials: finalMoodleMaterials }
+      : {}),
+    ...(Object.keys(finalCompletedPathwayNodes).length > 0
+      ? { completedPathwayNodes: finalCompletedPathwayNodes }
       : {}),
   };
 

@@ -471,6 +471,7 @@ export interface UniversityState {
   completedResourceIds: string[];
   projectStatuses: Record<string, UniProjectStatus>;
   moodleMaterials?: Record<string, UniMoodleMaterial[]>;
+  completedPathwayNodes?: Record<string, string[]>;
 }
 
 /* ---- Neural Lab: Interactive NumPy XOR Curriculum & Simulator ---- */
