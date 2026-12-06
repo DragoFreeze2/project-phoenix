@@ -178,21 +178,25 @@ const InlineSibhaCard: React.FC<InlineSibhaCardProps> = ({
     const session = pointerRef.current;
     if (!session || session.pointerId !== event.pointerId) return;
 
-    if (Math.abs(event.clientY - session.startY) > 6) {
+    const totalDy = event.clientY - session.startY;
+    if (Math.abs(totalDy) > 6) {
       session.moved = true;
     }
 
-    let dy = event.clientY - session.lastStepY;
+    // Strictly 1 bead per swipe gesture — never multi-fire on a single flick
+    if (session.stepped > 0) {
+      setDragProgress(0);
+      return;
+    }
 
-    if (dy < 0) {
-      while (dy <= -DRAG_THRESHOLD_PX && countRef.current < item.targetCount) {
-        advanceBead(false);
-        session.lastStepY -= DRAG_THRESHOLD_PX;
-        session.stepped += 1;
-        dy = event.clientY - session.lastStepY;
-      }
-      const nextProgress = Math.max(0, Math.min(1, -dy / DRAG_THRESHOLD_PX));
+    if (totalDy < 0) {
+      const nextProgress = Math.max(0, Math.min(1, -totalDy / 38));
       setDragProgress(nextProgress);
+      if (totalDy <= -38 && countRef.current < item.targetCount) {
+        session.stepped = 1;
+        setDragProgress(0);
+        advanceBead(true, 0.72);
+      }
     } else {
       setDragProgress(0);
     }
