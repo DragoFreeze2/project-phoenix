@@ -217,6 +217,7 @@ const PhoenixAppShell: React.FC = () => {
     startTime: number;
     inTopZone: boolean;
     canScrollDown: boolean;
+    inHorizontalScroll: boolean;
     mode: 'undecided' | 'swipe-back' | 'pull-up' | 'rubber-up' | 'ignore';
   } | null>(null);
 
@@ -869,20 +870,38 @@ const PhoenixAppShell: React.FC = () => {
     return false;
   };
 
+  const hasHorizontalScrollableAncestor = (
+    target: HTMLElement | null,
+    sheetRoot: HTMLElement
+  ): boolean => {
+    let el: HTMLElement | null = target;
+    while (el && el !== sheetRoot) {
+      const style = window.getComputedStyle(el);
+      const ox = style.overflowX;
+      if ((ox === 'auto' || ox === 'scroll') && el.scrollWidth > el.clientWidth + 2) {
+        return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  };
+
   const handleSheetTouchStart = (e: React.TouchEvent<HTMLElement>) => {
     if (isDesktop || !isSheetOpen || e.touches.length !== 1) return;
     const target = e.target as HTMLElement | null;
-    if (target?.closest('input[type="range"]')) return;
+    if (target?.closest('input[type="range"], .masjid-sibha-overlay')) return;
     const t = e.touches[0];
     const rect = e.currentTarget.getBoundingClientRect();
     const inTopZone = t.clientY - rect.top <= 125;
     const canScrollDown = canScrollFurtherDown(target, e.currentTarget);
+    const inHorizontalScroll = hasHorizontalScrollableAncestor(target, e.currentTarget);
     sheetGestureRef.current = {
       startX: t.clientX,
       startY: t.clientY,
       startTime: performance.now(),
       inTopZone,
       canScrollDown,
+      inHorizontalScroll,
       mode: 'undecided',
     };
   };
@@ -897,7 +916,7 @@ const PhoenixAppShell: React.FC = () => {
     if (g.mode === 'undecided') {
       if (Math.hypot(dx, dy) < 10) return;
       if (isSheetExpanded) {
-        if (dx > 12 && dx > Math.abs(dy) * 1.35) {
+        if (!g.inHorizontalScroll && g.startX <= 40 && dx > 14 && dx > Math.abs(dy) * 1.45) {
           g.mode = 'swipe-back';
           setIsSwipingBack(true);
         } else if (!g.canScrollDown && dy < -10 && Math.abs(dy) > Math.abs(dx) * 1.25) {
