@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bot,
@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Upload,
 } from 'lucide-react';
+import { getDiagLog, logDiag } from '../../services/errorLogger';
 import {
   applyHealthSyncPayload,
   buildGymMcpPayload,
@@ -16,7 +17,9 @@ import {
   pullFromSyncEndpoint,
   type HealthSyncPayload,
 } from '../../services/healthSync';
+import { fetchWorkerHealthData } from '../../services/pushNotifications';
 import type { PhoenixState } from '../../types/phoenix';
+import { sanitizeHttpUrl } from '../../utils/safety';
 
 interface ConnectedAppsViewProps {
   state: PhoenixState;
@@ -36,12 +39,22 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
   const [copiedKey, setCopiedKey] = useState<'shortcut' | 'mcp' | null>(null);
   const [showAppleSetup, setShowAppleSetup] = useState(true);
   const [endpointDraft, setEndpointDraft] = useState(state.healthSync.syncEndpointUrl ?? '');
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<{
+    tone: 'info' | 'success' | 'warn' | 'error';
+    text: string;
+  } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const [importText, setImportText] = useState('');
+  const syncStatusRef = useRef<HTMLDivElement>(null);
 
   const shortcutUrl = buildIosShortcutTemplateUrl();
+  const configuredWorkerUrl = sanitizeHttpUrl(state.settings.pushWorkerUrl.trim()).replace(/\/+$/, '');
+
+  useEffect(() => {
+    if (!syncStatus) return;
+    syncStatusRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [syncStatus]);
 
   const copyText = async (text: string, key: 'shortcut' | 'mcp') => {
     try {
@@ -49,7 +62,7 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
       setCopiedKey(key);
       window.setTimeout(() => setCopiedKey(null), 2000);
     } catch {
-      setSyncStatus('Copy failed — select and copy manually.');
+      setSyncStatus({ tone: 'error', text: 'Copy failed — select and copy manually.' });
     }
   };
 
@@ -84,19 +97,142 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
         syncEndpointUrl: endpointDraft.trim(),
       },
     }));
-    setSyncStatus('Sync endpoint saved.');
+    setSyncStatus({ tone: 'info', text: 'Sync endpoint saved.' });
   };
 
   const handlePullEndpoint = async () => {
-    const url = endpointDraft.trim() || state.healthSync.syncEndpointUrl?.trim();
-    if (!url) {
-      setSyncStatus('Add your private HTTPS sync endpoint URL first, or run your iOS Shortcut.');
+    if (syncing) return;
+    const customUrl = endpointDraft.trim() || state.healthSync.syncEndpointUrl?.trim() || '';
+    const cleanCustomUrl = customUrl ? sanitizeHttpUrl(customUrl).replace(/\/+$/, '') : '';
+    const useWorker =
+      Boolean(configuredWorkerUrl) && (!cleanCustomUrl || cleanCustomUrl === configuredWorkerUrl);
+
+    if (!useWorker && !customUrl) {
+      logDiag('health-sync', 'warn', 'Gym health sync skipped: no Push Worker or sync endpoint configured');
+      setSyncStatus({
+        tone: 'error',
+        text: 'Configure Push Worker URL in City Settings or add a sync endpoint URL above.',
+      });
       return;
     }
+
     setSyncing(true);
     setSyncStatus(null);
     try {
-      const payloads = await pullFromSyncEndpoint(url);
+      if (useWorker) {
+        logDiag('health-sync', 'info', 'Gym Connected Apps health sync started', configuredWorkerUrl);
+        const res = await fetchWorkerHealthData(configuredWorkerUrl);
+        if (!res || !res.ok) {
+          const latestErr = getDiagLog().find((e) => e.scope === 'health-sync' && e.level === 'error');
+          const errorText = latestErr
+            ? latestErr.detail
+              ? `${latestErr.message}: ${latestErr.detail}`
+              : latestErr.message
+            : 'Failed to fetch health data from Worker.';
+          setSyncStatus({ tone: 'error', text: errorText });
+          return;
+        }
+
+        const days = Object.values(res.days)
+          .filter(
+            (d) =>
+              d.steps !== undefined ||
+              d.weightKg !== undefined ||
+              d.bodyFatPct !== undefined ||
+              d.activeKcal !== undefined
+          )
+          .sort((a, b) => a.date.localeCompare(b.date));
+
+        if (days.length === 0) {
+          const warnText =
+            'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first';
+          logDiag('health-sync', 'warn', 'Gym health sync: Worker has no health data yet');
+          setSyncStatus({ tone: 'warn', text: warnText });
+          return;
+        }
+
+        let previewState = state;
+        let maxUpdatedAt = 0;
+        let latestSummary = '';
+
+        for (const d of days) {
+          if (d.updatedAt > maxUpdatedAt) {
+            maxUpdatedAt = d.updatedAt;
+          }
+          const hasCoreMetrics =
+            d.steps !== undefined || d.weightKg !== undefined || d.bodyFatPct !== undefined;
+          if (hasCoreMetrics) {
+            const applied = applyHealthSyncPayload(previewState, {
+              date: d.date,
+              steps: d.steps,
+              weightKg: d.weightKg,
+              bodyFatPct: d.bodyFatPct,
+              source: 'apple-health',
+            });
+            previewState = applied.next;
+            latestSummary = applied.summary;
+          }
+          if (d.activeKcal !== undefined && d.activeKcal > 0) {
+            const kcalText = `${Math.round(d.activeKcal).toLocaleString()} active kcal`;
+            latestSummary = hasCoreMetrics
+              ? `${latestSummary}, ${kcalText}`
+              : `Synced (${d.date}): ${kcalText}`;
+          }
+        }
+
+        if (!latestSummary) {
+          const warnText =
+            'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first';
+          logDiag('health-sync', 'warn', 'Gym health sync: Worker has no applicable metrics yet');
+          setSyncStatus({ tone: 'warn', text: warnText });
+          return;
+        }
+
+        const syncedAtIso = new Date(Math.max(Date.now(), maxUpdatedAt + 1)).toISOString();
+
+        onApplySyncedState((prev) => {
+          let cur = prev;
+          let appliedSummary = '';
+          for (const d of days) {
+            const hasCoreMetrics =
+              d.steps !== undefined || d.weightKg !== undefined || d.bodyFatPct !== undefined;
+            if (hasCoreMetrics) {
+              const applied = applyHealthSyncPayload(cur, {
+                date: d.date,
+                steps: d.steps,
+                weightKg: d.weightKg,
+                bodyFatPct: d.bodyFatPct,
+                source: 'apple-health',
+              });
+              cur = applied.next;
+              appliedSummary = applied.summary;
+            }
+            if (d.activeKcal !== undefined && d.activeKcal > 0) {
+              const kcalText = `${Math.round(d.activeKcal).toLocaleString()} active kcal`;
+              appliedSummary = hasCoreMetrics
+                ? `${appliedSummary}, ${kcalText}`
+                : `Synced (${d.date}): ${kcalText}`;
+            }
+          }
+          if (!appliedSummary) return prev;
+          return {
+            ...cur,
+            healthSync: {
+              ...cur.healthSync,
+              appleHealthEnabled: true,
+              lastSyncedAt: syncedAtIso,
+              lastSyncSummary: appliedSummary,
+            },
+          };
+        });
+
+        logDiag('health-sync', 'info', 'Gym health sync applied', latestSummary);
+        setSyncStatus({ tone: 'success', text: latestSummary });
+        return;
+      }
+
+      logDiag('health-sync', 'info', 'Gym custom endpoint sync started', customUrl);
+      const payloads = await pullFromSyncEndpoint(customUrl);
       let lastSummary = 'No new records found.';
       onApplySyncedState((prev) => {
         let cur = prev;
@@ -107,9 +243,12 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
         }
         return cur;
       });
-      setSyncStatus(lastSummary);
+      logDiag('health-sync', 'info', 'Gym custom endpoint sync applied', lastSummary);
+      setSyncStatus({ tone: 'success', text: lastSummary });
     } catch (err) {
-      setSyncStatus(err instanceof Error ? err.message : 'Endpoint pull failed.');
+      const msg = err instanceof Error ? err.message : 'Endpoint pull failed.';
+      logDiag('health-sync', 'error', 'Gym health sync failed', msg);
+      setSyncStatus({ tone: 'error', text: msg });
     } finally {
       setSyncing(false);
     }
@@ -148,7 +287,7 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
       }
 
       if (payloads.length === 0) {
-        setSyncStatus('No valid rows found.');
+        setSyncStatus({ tone: 'warn', text: 'No valid rows found.' });
         return;
       }
 
@@ -163,9 +302,14 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
       });
       setImportText('');
       setShowImport(false);
-      setSyncStatus(`Imported ${count} Apple Health ${count === 1 ? 'record' : 'records'}.`);
+      const importMsg = `Imported ${count} Apple Health ${count === 1 ? 'record' : 'records'}.`;
+      logDiag('health-sync', 'info', 'Gym manual import applied', importMsg);
+      setSyncStatus({ tone: 'success', text: importMsg });
     } catch {
-      setSyncStatus('Could not parse JSON or CSV (expected date,weightKg,bodyFatPct,steps,walkMin).');
+      setSyncStatus({
+        tone: 'error',
+        text: 'Could not parse JSON or CSV (expected date,weightKg,bodyFatPct,steps,walkMin).',
+      });
     }
   };
 
@@ -291,7 +435,11 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
                   <input
                     type="url"
                     className="cal-input"
-                    placeholder="Optional HTTPS sync endpoint URL…"
+                    placeholder={
+                      configuredWorkerUrl
+                        ? 'Using City Settings Push Worker (or override URL)…'
+                        : 'Optional HTTPS sync endpoint URL…'
+                    }
                     value={endpointDraft}
                     onChange={(e) => setEndpointDraft(e.target.value)}
                   />
@@ -311,7 +459,26 @@ export const ConnectedAppsView: React.FC<ConnectedAppsViewProps> = ({
                   </div>
                 </form>
 
-                {syncStatus && <div className="cal-card-sub" style={{ color: 'var(--cal-blue)' }}>{syncStatus}</div>}
+                {syncStatus && (
+                  <div
+                    ref={syncStatusRef}
+                    className="cal-card-sub"
+                    role="status"
+                    aria-live="polite"
+                    style={{
+                      color:
+                        syncStatus.tone === 'success'
+                          ? '#4ade80'
+                          : syncStatus.tone === 'warn'
+                            ? '#fde68a'
+                            : syncStatus.tone === 'error'
+                              ? '#fca5a5'
+                              : 'var(--cal-blue)',
+                    }}
+                  >
+                    {syncStatus.text}
+                  </div>
+                )}
               </div>
             )}
           </div>

@@ -1,5 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Download, ExternalLink, KeyRound, RefreshCw, RotateCcw, Send, Settings, Upload, X } from 'lucide-react';
+import {
+  Activity,
+  Bell,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Settings,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import {
   clearCustomMcPack,
@@ -7,6 +24,14 @@ import {
   importMinecraftResourcePackZip,
   type McPackMeta,
 } from '../services/mcResourcePack';
+import {
+  clearDiagLog,
+  formatDiagLogText,
+  getDiagLog,
+  logDiag,
+  subscribeDiagLog,
+  type DiagEntry,
+} from '../services/errorLogger';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini';
 import { applyHealthSyncPayload } from '../services/healthSync';
 import {
@@ -40,9 +65,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
     tone: 'success' | 'warn' | 'error';
     text: string;
   } | null>(null);
+  const [diagEntries, setDiagEntries] = useState<DiagEntry[]>(() => getDiagLog());
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagCopied, setDiagCopied] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const healthStatusRef = useRef<HTMLDivElement>(null);
 
   useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    const syncEntries = () => setDiagEntries(getDiagLog());
+    syncEntries();
+    return subscribeDiagLog(syncEntries);
+  }, [open]);
+
+  useEffect(() => {
+    if (!healthSyncStatus) return;
+    healthStatusRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [healthSyncStatus]);
 
   useEffect(() => {
     if (!open) return;
@@ -60,6 +100,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   if (!open) return null;
 
   const pushSupportStatus = getPushSupportStatus();
+  const diagErrorCount = diagEntries.filter((e) => e.level === 'error').length;
+
+  const formatEntryTime = (iso: string): string => {
+    const d = new Date(iso);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toTimeString().slice(0, 8);
+    }
+    return iso.slice(11, 19) || '--:--:--';
+  };
+
+  const handleCopyDiagLog = async () => {
+    const text = formatDiagLogText();
+    try {
+      await navigator.clipboard.writeText(text);
+      setDiagCopied(true);
+      window.setTimeout(() => setDiagCopied(false), 2000);
+    } catch {
+      logDiag('runtime', 'warn', 'Clipboard write failed while copying diagnostic log');
+    }
+  };
 
   const handleEnablePush = async () => {
     if (pushBusy) return;
@@ -89,6 +149,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
     if (healthSyncing) return;
     const cleanUrl = sanitizeHttpUrl(state.settings.pushWorkerUrl.trim()).replace(/\/+$/, '');
     if (!cleanUrl) {
+      logDiag('health-sync', 'error', 'Manual health sync failed: invalid Push Worker URL');
       setHealthSyncStatus({
         tone: 'error',
         text: 'Enter a valid Push Worker URL (https://…) first.',
@@ -96,39 +157,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
       return;
     }
 
+    logDiag('health-sync', 'info', 'Manual health sync started', cleanUrl);
     setHealthSyncing(true);
     setHealthSyncStatus(null);
 
     try {
       const res = await fetchWorkerHealthData(cleanUrl);
       if (!res || !res.ok) {
-        let errorText = 'Failed to fetch health data from Worker.';
-        try {
-          const probe = await fetch(`${cleanUrl}/health`, {
-            headers: { Accept: 'application/json' },
-          });
-          if (!probe.ok) {
-            const bodyText = (await probe.text()).trim();
-            let detail = `Worker /health returned HTTP ${probe.status}`;
-            if (bodyText) {
-              try {
-                const parsed = JSON.parse(bodyText) as { error?: unknown; message?: unknown };
-                if (typeof parsed.error === 'string' && parsed.error.trim()) {
-                  detail = `HTTP ${probe.status}: ${parsed.error.trim()}`;
-                } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
-                  detail = `HTTP ${probe.status}: ${parsed.message.trim()}`;
-                }
-              } catch {
-                detail = `HTTP ${probe.status}: ${bodyText.slice(0, 120)}`;
-              }
-            }
-            errorText = detail;
-          } else {
-            errorText = 'Worker /health returned unexpected JSON payload.';
-          }
-        } catch (err) {
-          errorText = err instanceof Error && err.message ? err.message : errorText;
-        }
+        const latestErr = getDiagLog().find((e) => e.scope === 'health-sync' && e.level === 'error');
+        const errorText = latestErr
+          ? latestErr.detail
+            ? `${latestErr.message}: ${latestErr.detail}`
+            : latestErr.message
+          : 'Failed to fetch health data from Worker.';
         setHealthSyncStatus({ tone: 'error', text: errorText });
         return;
       }
@@ -144,9 +185,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
         .sort((a, b) => a.date.localeCompare(b.date));
 
       if (days.length === 0) {
+        const warnText =
+          'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first';
+        logDiag('health-sync', 'warn', 'Manual health sync: Worker has no health data yet');
         setHealthSyncStatus({
           tone: 'warn',
-          text: 'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first',
+          text: warnText,
         });
         return;
       }
@@ -181,9 +225,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
       }
 
       if (!latestSummary) {
+        const warnText =
+          'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first';
+        logDiag('health-sync', 'warn', 'Manual health sync: Worker has no applicable metrics yet');
         setHealthSyncStatus({
           tone: 'warn',
-          text: 'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first',
+          text: warnText,
         });
         return;
       }
@@ -226,6 +273,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
         };
       });
 
+      logDiag('health-sync', 'info', 'Manual health sync applied', latestSummary);
       setHealthSyncStatus({ tone: 'success', text: latestSummary });
     } finally {
       setHealthSyncing(false);
@@ -524,6 +572,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
 
               {healthSyncStatus ? (
                 <div
+                  ref={healthStatusRef}
                   className="list-item-meta"
                   role="status"
                   aria-live="polite"
@@ -819,6 +868,185 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirmReset(false)}>
                   Cancel
                 </button>
+              </div>
+            )}
+          </div>
+
+          <div className="panel-section">
+            <button
+              type="button"
+              aria-expanded={diagOpen}
+              onClick={() => setDiagOpen((v) => !v)}
+              style={{
+                minHeight: 44,
+                width: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '8px 12px',
+                borderRadius: 12,
+                background: '#0b0e16',
+                border: '1px solid var(--line-subtle)',
+                color: 'var(--ink-primary)',
+                cursor: 'pointer',
+              }}
+            >
+              <div className="settings-key-title" style={{ gap: 8 }}>
+                <Activity size={15} className="settings-key-icon" aria-hidden="true" />
+                <span>Error &amp; Sync Log</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    background: diagErrorCount === 0 ? 'rgba(34, 197, 94, 0.14)' : 'rgba(251, 113, 133, 0.16)',
+                    border:
+                      diagErrorCount === 0
+                        ? '1px solid rgba(74, 222, 128, 0.35)'
+                        : '1px solid rgba(251, 113, 133, 0.42)',
+                    color: diagErrorCount === 0 ? '#4ade80' : '#fda4af',
+                  }}
+                >
+                  {diagErrorCount === 0
+                    ? '0 errors'
+                    : diagErrorCount === 1
+                      ? '1 error'
+                      : `${diagErrorCount} errors`}
+                </span>
+                {diagOpen ? (
+                  <ChevronUp size={16} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={16} aria-hidden="true" />
+                )}
+              </div>
+            </button>
+
+            {diagOpen && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{
+                      minHeight: 44,
+                      flex: 1,
+                      background: '#0b0e16',
+                      borderColor: 'var(--line-subtle)',
+                    }}
+                    onClick={() => void handleCopyDiagLog()}
+                  >
+                    {diagCopied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                    <span>{diagCopied ? 'Copied!' : 'Copy Log'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{
+                      minHeight: 44,
+                      minWidth: 96,
+                      background: '#0b0e16',
+                      borderColor: 'var(--line-subtle)',
+                    }}
+                    disabled={diagEntries.length === 0}
+                    onClick={() => clearDiagLog()}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Clear</span>
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                    background: '#0b0e16',
+                    border: '1px solid var(--line-subtle)',
+                    borderRadius: 12,
+                    padding: 10,
+                    fontFamily:
+                      'var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace)',
+                    fontSize: '11.5px',
+                    lineHeight: 1.45,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  {diagEntries.length === 0 ? (
+                    <div style={{ color: 'var(--ink-secondary)', padding: '6px 2px' }}>
+                      No diagnostic entries yet — sync events and runtime errors appear here live.
+                    </div>
+                  ) : (
+                    diagEntries.map((entry) => {
+                      const pill =
+                        entry.level === 'error'
+                          ? {
+                              label: 'ERR',
+                              bg: 'rgba(251, 113, 133, 0.16)',
+                              border: 'rgba(251, 113, 133, 0.4)',
+                              color: '#fda4af',
+                            }
+                          : entry.level === 'warn'
+                            ? {
+                                label: 'WARN',
+                                bg: 'rgba(251, 191, 36, 0.14)',
+                                border: 'rgba(251, 191, 36, 0.38)',
+                                color: '#fde68a',
+                              }
+                            : {
+                                label: 'INFO',
+                                bg: 'rgba(34, 197, 94, 0.14)',
+                                border: 'rgba(74, 222, 128, 0.35)',
+                                color: '#4ade80',
+                              };
+                      return (
+                        <div
+                          key={entry.id}
+                          style={{
+                            paddingBottom: 6,
+                            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+                            wordBreak: 'break-word',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                            <span style={{ color: 'var(--ink-secondary)' }}>{formatEntryTime(entry.ts)}</span>
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 700,
+                                padding: '1px 5px',
+                                borderRadius: 4,
+                                background: pill.bg,
+                                border: `1px solid ${pill.border}`,
+                                color: pill.color,
+                              }}
+                            >
+                              {pill.label}
+                            </span>
+                            <span style={{ color: '#93c5fd', fontWeight: 600 }}>[{entry.scope}]</span>
+                            <span style={{ color: 'var(--ink-primary)' }}>{entry.message}</span>
+                          </div>
+                          {entry.detail && (
+                            <div
+                              style={{
+                                marginTop: 3,
+                                paddingLeft: 8,
+                                color: 'var(--ink-secondary)',
+                                whiteSpace: 'pre-wrap',
+                              }}
+                            >
+                              {entry.detail}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
           </div>
