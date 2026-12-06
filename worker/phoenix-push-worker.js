@@ -15,6 +15,12 @@
  */
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:phoenix@dragofreeze2.github.io';
+const DEFAULT_VAPID_PUBLIC_KEY =
+  'BI2zSMuq17UQItZExqmBF3E9iu_Auwf4H1zE4_kA7V3fomZvjo0bzrhvgUntT1hLWEFvzlGiGpJ56K9RxuGCqO8';
+
+function getVapidPublicKey(env) {
+  return (env && typeof env.VAPID_PUBLIC_KEY === 'string' && env.VAPID_PUBLIC_KEY.trim()) || DEFAULT_VAPID_PUBLIC_KEY;
+}
 const SUBSCRIPTION_KV_KEY = 'phoenix:sub:default';
 const HEALTH_KV_KEY = 'phoenix:health:v1';
 const HEALTH_MAX_DAYS = 30;
@@ -260,13 +266,14 @@ export async function sendWebPush(subscription, payloadObj, env) {
   if (!subscription || !subscription.endpoint) {
     throw new Error('Invalid push subscription: missing endpoint');
   }
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+  const vapidPublicKey = getVapidPublicKey(env);
+  if (!vapidPublicKey || !env.VAPID_PRIVATE_KEY) {
     throw new Error('Missing VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY');
   }
 
   const subject = env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT;
   const [authorization, body] = await Promise.all([
-    createVapidAuthHeader(subscription.endpoint, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, subject),
+    createVapidAuthHeader(subscription.endpoint, vapidPublicKey, env.VAPID_PRIVATE_KEY, subject),
     encryptWebPushPayload(subscription, JSON.stringify(payloadObj)),
   ]);
 
@@ -334,7 +341,7 @@ async function handleSubscribe(request, env) {
 }
 
 async function handleTest(request, env) {
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+  if (!getVapidPublicKey(env) || !env.VAPID_PRIVATE_KEY) {
     return jsonResponse({ ok: false, error: 'VAPID keys are not configured' }, 500);
   }
 
@@ -1276,7 +1283,7 @@ async function runMoodleBellCheck(env, subscriptions, baseUrl, wstoken) {
     };
 
     await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
-    if (subscriptions.length > 0 && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    if (subscriptions.length > 0 && getVapidPublicKey(env) && env.VAPID_PRIVATE_KEY) {
       const pushRes = await sendMoodleAlertPush(subscriptions, alert, env);
       if (pushRes.ok) sent += 1;
     }
@@ -1359,7 +1366,7 @@ async function runMoodleContentDiff(env, subscriptions, baseUrl, wstoken) {
 
   for (const entry of toProcess) {
     await storeMoodleAlertInKv(env.PHOENIX_KV, entry.alert);
-    if (subscriptions.length > 0 && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+    if (subscriptions.length > 0 && getVapidPublicKey(env) && env.VAPID_PRIVATE_KEY) {
       const pushRes = await sendMoodleAlertPush(subscriptions, entry.alert, env);
       if (pushRes.ok) sent += 1;
     }
@@ -1501,7 +1508,7 @@ export async function handleMoodleWebhookPost(request, env) {
   await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
 
   let push = { ok: false, status: 0, statusText: 'No active subscription' };
-  if (subscriptions.length > 0 && env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY) {
+  if (subscriptions.length > 0 && getVapidPublicKey(env) && env.VAPID_PRIVATE_KEY) {
     push = await sendMoodleAlertPush(subscriptions, alert, env);
   }
 
@@ -1512,7 +1519,7 @@ export async function handleMoodleTestAlertPost(request, env) {
   if (!env.PHOENIX_KV) {
     return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
   }
-  if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+  if (!getVapidPublicKey(env) || !env.VAPID_PRIVATE_KEY) {
     return jsonResponse({ ok: false, error: 'VAPID keys are not configured' }, 500);
   }
 
@@ -1715,8 +1722,8 @@ export default {
       return jsonResponse({
         ok: true,
         service: 'phoenix-prayer-push',
-        hasKeys: Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY),
-        hasVapidPublic: Boolean(env.VAPID_PUBLIC_KEY),
+        hasKeys: Boolean(getVapidPublicKey(env) && env.VAPID_PRIVATE_KEY),
+        hasVapidPublic: Boolean(getVapidPublicKey(env)),
         hasVapidPrivate: Boolean(env.VAPID_PRIVATE_KEY),
         hasKv: Boolean(env.PHOENIX_KV),
         hasMoodle: Boolean(env.MOODLE_ICS_URL),
@@ -1787,7 +1794,7 @@ export default {
   },
 
   async scheduled(event, env) {
-    if (!env.PHOENIX_KV || !env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
+    if (!env.PHOENIX_KV || !getVapidPublicKey(env) || !env.VAPID_PRIVATE_KEY) {
       return;
     }
 
