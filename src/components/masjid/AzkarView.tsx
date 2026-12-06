@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ArrowLeft, Check, RotateCcw } from 'lucide-react';
+import { triggerHaptic } from '../../services/haptics';
 import {
   AZKAR_CATEGORIES,
   fetchHisnAzkarCategories,
@@ -65,7 +66,9 @@ interface PointerSession {
 interface InlineSibhaCardProps {
   item: AzkarItem;
   currentCount: number;
+  isVanishing?: boolean;
   onIncrement: (dhikrId: string, target: number) => void;
+  onComplete?: (dhikrId: string) => void;
 }
 
 interface RenderedBead {
@@ -79,12 +82,15 @@ interface RenderedBead {
 const InlineSibhaCard: React.FC<InlineSibhaCardProps> = ({
   item,
   currentCount,
+  isVanishing = false,
   onIncrement,
+  onComplete,
 }) => {
   const uid = useId().replace(/:/g, '');
   const [dragProgress, setDragProgress] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
   const [snapProgress, setSnapProgress] = useState<number | null>(null);
+  const [pulseTick, setPulseTick] = useState(0);
 
   const countRef = useRef(currentCount);
   const pointerRef = useRef<PointerSession | null>(null);
@@ -142,15 +148,20 @@ const InlineSibhaCard: React.FC<InlineSibhaCardProps> = ({
     (animateGlide: boolean, fromProgress = 0) => {
       if (countRef.current >= item.targetCount) return;
       countRef.current += 1;
+      const isFinalBead = countRef.current >= item.targetCount;
       onIncrement(item.id, item.targetCount);
-      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-        navigator.vibrate(10);
+      setPulseTick((t) => t + 1);
+      if (isFinalBead) {
+        triggerHaptic('success');
+        onComplete?.(item.id);
+      } else {
+        triggerHaptic('bead');
       }
-      if (animateGlide && countRef.current < item.targetCount) {
+      if (animateGlide && !isFinalBead) {
         triggerSnapGlide(fromProgress);
       }
     },
-    [item.id, item.targetCount, onIncrement, triggerSnapGlide]
+    [item.id, item.targetCount, onComplete, onIncrement, triggerSnapGlide]
   );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -311,13 +322,27 @@ const InlineSibhaCard: React.FC<InlineSibhaCardProps> = ({
   const gapPos = sampleArc(0.49);
 
   return (
-    <article className="masjid-inline-sibha-card" dir="rtl">
+    <article
+      className={`masjid-inline-sibha-card ${isVanishing ? 'masjid-azkar-vanishing' : ''}`}
+      dir="rtl"
+    >
       <div className="masjid-inline-sibha-body">
         <p className="masjid-inline-sibha-text">{cleanText}</p>
         {item.noteAr && <span className="masjid-inline-sibha-note">{item.noteAr}</span>}
         <div className="masjid-inline-sibha-foot">
-          <span className="masjid-count-pill masjid-inline-sibha-count" aria-live="polite">
-            {toArabicDigits(displayCount)} / {toArabicDigits(item.targetCount)}
+          <span
+            key={pulseTick}
+            className={`masjid-count-pill masjid-inline-sibha-count ${
+              isVanishing ? 'done' : pulseTick > 0 ? 'masjid-sibha-pill-pulse' : ''
+            }`}
+            aria-live="polite"
+          >
+            {isVanishing ? (
+              <Check size={13} strokeWidth={3} className="masjid-azkar-check-pop" aria-hidden="true" />
+            ) : null}
+            <span>
+              {toArabicDigits(displayCount)} / {toArabicDigits(item.targetCount)}
+            </span>
           </span>
           <div className="cal-bar-track" style={{ flex: 1 }}>
             <div
@@ -555,6 +580,9 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
 }) => {
   const [categories, setCategories] = useState<AzkarCategory[]>(AZKAR_CATEGORIES);
   const [catId, setCatId] = useState<string>('morning');
+  const [vanishingIds, setVanishingIds] = useState<Set<string>>(() => new Set());
+  const [pillPulseTicks, setPillPulseTicks] = useState<Record<string, number>>({});
+  const vanishTimersRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     let cancelled = false;
@@ -568,13 +596,73 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    const timers = vanishTimersRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
+  const scheduleVanish = useCallback((dhikrId: string) => {
+    setVanishingIds((prev) => {
+      if (prev.has(dhikrId)) return prev;
+      const next = new Set(prev);
+      next.add(dhikrId);
+      return next;
+    });
+
+    const existing = vanishTimersRef.current.get(dhikrId);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+    }
+
+    const timerId = window.setTimeout(() => {
+      vanishTimersRef.current.delete(dhikrId);
+      setVanishingIds((prev) => {
+        if (!prev.has(dhikrId)) return prev;
+        const next = new Set(prev);
+        next.delete(dhikrId);
+        return next;
+      });
+    }, 320);
+    vanishTimersRef.current.set(dhikrId, timerId);
+  }, []);
+
+  const clearVanishing = useCallback(() => {
+    vanishTimersRef.current.forEach((timerId) => window.clearTimeout(timerId));
+    vanishTimersRef.current.clear();
+    setVanishingIds(new Set());
+  }, []);
+
+  const handleRegularCardTap = useCallback(
+    (item: AzkarItem) => {
+      if (vanishingIds.has(item.id)) return;
+      const cur = todayProgress[item.id] ?? 0;
+      if (cur >= item.targetCount) return;
+      const nextVal = cur + 1;
+      onIncrement(item.id, item.targetCount);
+      if (nextVal >= item.targetCount) {
+        triggerHaptic('success');
+        scheduleVanish(item.id);
+      } else {
+        triggerHaptic('light');
+        setPillPulseTicks((prev) => ({
+          ...prev,
+          [item.id]: (prev[item.id] ?? 0) + 1,
+        }));
+      }
+    },
+    [onIncrement, scheduleVanish, todayProgress, vanishingIds]
+  );
+
   const category = categories.find((c) => c.id === catId) ?? categories[0];
 
   const completedInCat = category.items.filter(
     (item) => (todayProgress[item.id] ?? 0) >= item.targetCount
   ).length;
   const remainingItems = category.items.filter(
-    (item) => (todayProgress[item.id] ?? 0) < item.targetCount
+    (item) => (todayProgress[item.id] ?? 0) < item.targetCount || vanishingIds.has(item.id)
   );
   const categoryPct =
     category.items.length > 0
@@ -589,7 +677,10 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           type="button"
           className="cal-circle-btn"
           aria-label="Back to Masjid"
-          onClick={onBack}
+          onClick={() => {
+            triggerHaptic('light');
+            onBack();
+          }}
           style={{ minWidth: 44, minHeight: 44 }}
         >
           <ArrowLeft size={18} aria-hidden="true" />
@@ -600,6 +691,8 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           className="cal-circle-btn"
           aria-label="Reset category counts"
           onClick={() => {
+            triggerHaptic('medium');
+            clearVanishing();
             onResetCategory(category.items.map((i) => i.id));
           }}
           style={{ minWidth: 44, minHeight: 44 }}
@@ -639,7 +732,10 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
               role="tab"
               aria-selected={active}
               className={`masjid-pill-tab ${active ? 'active' : ''}`}
-              onClick={() => setCatId(c.id)}
+              onClick={() => {
+                triggerHaptic('light');
+                setCatId(c.id);
+              }}
               style={{
                 flexShrink: 0,
                 minHeight: 44,
@@ -727,7 +823,11 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
             </strong>
             <button
               type="button"
-              onClick={() => onResetCategory(category.items.map((i) => i.id))}
+              onClick={() => {
+                triggerHaptic('medium');
+                clearVanishing();
+                onResetCategory(category.items.map((i) => i.id));
+              }}
               style={{
                 minHeight: 44,
                 minWidth: 120,
@@ -753,24 +853,29 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
           <div className="cal-stack" style={{ gap: 10 }}>
             {remainingItems.map((item) => {
               const cur = todayProgress[item.id] ?? 0;
+              const isVanishing = vanishingIds.has(item.id);
               if (item.targetCount >= SIBHA_MIN_TARGET) {
                 return (
                   <InlineSibhaCard
                     key={item.id}
                     item={item}
                     currentCount={cur}
+                    isVanishing={isVanishing}
                     onIncrement={onIncrement}
+                    onComplete={scheduleVanish}
                   />
                 );
               }
-              const pct = Math.min(100, Math.round((cur / item.targetCount) * 100));
+              const displayCount = Math.min(item.targetCount, cur);
+              const pct = Math.min(100, Math.round((displayCount / item.targetCount) * 100));
+              const pulseTick = pillPulseTicks[item.id] ?? 0;
               return (
                 <button
                   key={item.id}
                   type="button"
                   dir="rtl"
-                  className="masjid-azkar-card"
-                  onClick={() => onIncrement(item.id, item.targetCount)}
+                  className={`masjid-azkar-card ${isVanishing ? 'masjid-azkar-vanishing' : ''}`}
+                  onClick={() => handleRegularCardTap(item)}
                 >
                   <p className="masjid-azkar-text">{cleanDhikrDisplayText(item.textAr)}</p>
                   {item.noteAr && <span className="masjid-azkar-note">{item.noteAr}</span>}
@@ -781,9 +886,22 @@ export const AzkarView: React.FC<AzkarViewProps> = ({
                         style={{ width: `${pct}%`, background: '#22c55e' }}
                       />
                     </div>
-                    <span className="masjid-count-pill">
+                    <span
+                      key={pulseTick}
+                      className={`masjid-count-pill ${
+                        isVanishing ? 'done' : pulseTick > 0 ? 'masjid-count-pill-pop' : ''
+                      }`}
+                    >
+                      {isVanishing ? (
+                        <Check
+                          size={13}
+                          strokeWidth={3}
+                          className="masjid-azkar-check-pop"
+                          aria-hidden="true"
+                        />
+                      ) : null}
                       <span>
-                        {toArabicDigits(cur)} / {toArabicDigits(item.targetCount)}
+                        {toArabicDigits(displayCount)} / {toArabicDigits(item.targetCount)}
                       </span>
                     </span>
                   </div>

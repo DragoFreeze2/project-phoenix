@@ -34,6 +34,7 @@ import {
   getDifficultyMeta,
   inferMusclesForExercise,
 } from '../../data/muscleAnatomy';
+import { triggerHaptic } from '../../services/haptics';
 import { usePhoenix } from '../../store/phoenixContext';
 import {
   compressImageFile,
@@ -683,6 +684,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
 
   const handleSaveCompletedSession = (difficulty: WorkoutDifficulty | undefined, notes: string) => {
     if (!activeSession) return;
+    triggerHaptic('success');
     const elapsedMin = Math.max(1, Math.round((Date.now() - activeSession.startedAt) / 60000));
     const cleanedExercises = activeSession.exercises
       .map((ex) => ({
@@ -724,6 +726,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
   /* ---------------- Nutrition CRUD (Zero-Manual-Math via SmartNutritionView) ---------------- */
 
   const handleSmartLogFood = (entry: FoodEntry, saveAsMeal?: FoodStaple) => {
+    triggerHaptic('success');
     updateState((prev) => ({
       ...prev,
       foodEntries: [entry, ...prev.foodEntries],
@@ -732,6 +735,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
   };
 
   const handleQuickLogStaple = (st: FoodStaple) => {
+    triggerHaptic('success');
     const entry: FoodEntry = {
       id: newId('food'),
       date: todayKey,
@@ -746,6 +750,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
   };
 
   const handleAddWater = (deltaLiters: number) => {
+    triggerHaptic('light');
     updateState((prev) => {
       const nextVal = Number(clampNumber((prev.dailyWater[todayKey] ?? 0) + deltaLiters, 0, 12, 0).toFixed(2));
       return { ...prev, dailyWater: { ...prev.dailyWater, [todayKey]: nextVal } };
@@ -841,6 +846,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
             aria-selected={active}
             className={`cal-bottom-tab ${active ? 'active' : ''}`}
             onClick={() => {
+              triggerHaptic('light');
               setNavTab(t.id);
               setCalendarMode(null);
               if (t.id === 'menu') setMenuScreen('root');
@@ -2249,7 +2255,10 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                   role="tab"
                   aria-selected={plansSubTab === 'workouts'}
                   className={`cal-underline-tab ${plansSubTab === 'workouts' ? 'active' : ''}`}
-                  onClick={() => setPlansSubTab('workouts')}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setPlansSubTab('workouts');
+                  }}
                 >
                   Workouts
                 </button>
@@ -2258,7 +2267,10 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
                   role="tab"
                   aria-selected={plansSubTab === 'nutrition'}
                   className={`cal-underline-tab ${plansSubTab === 'nutrition' ? 'active' : ''}`}
-                  onClick={() => setPlansSubTab('nutrition')}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setPlansSubTab('nutrition');
+                  }}
                 >
                   Nutrition
                 </button>

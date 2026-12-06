@@ -18,6 +18,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { triggerHaptic } from '../../services/haptics';
 import { formatHijriDate } from '../../services/masjidApi';
 import { computePrayerSchedule, resolvePrayerTimeZone } from '../../services/prayers';
 import {
@@ -298,6 +299,8 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
   const togglePrayer = (key: PrayerName) => {
     if (key === 'sunrise') return;
+    const isCurrentlyDone = completedForDay.includes(key);
+    triggerHaptic(isCurrentlyDone ? 'light' : 'success');
     playWarmChime(state.settings.soundEnabled);
     updateState((prev) => {
       const list = prev.prayersCompleted[viewedDateKey] ?? [];
@@ -1161,28 +1164,56 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
           {/* ONLY the 4 GREEN Feature Tiles from IMG_3259: Quran, Azkar, Qibla, Hadith */}
           <div className="masjid-feature-grid">
-            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('quran')}>
+            <button
+              type="button"
+              className="masjid-feature-tile"
+              onClick={() => {
+                triggerHaptic('light');
+                setScreen('quran');
+              }}
+            >
               <span className="masjid-tile-icon quran">
                 <BookOpen size={22} aria-hidden="true" />
               </span>
               <span className="masjid-tile-label">Quran</span>
             </button>
 
-            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('azkar')}>
+            <button
+              type="button"
+              className="masjid-feature-tile"
+              onClick={() => {
+                triggerHaptic('light');
+                setScreen('azkar');
+              }}
+            >
               <span className="masjid-tile-icon azkar">
                 <HandHeart size={22} aria-hidden="true" />
               </span>
               <span className="masjid-tile-label">Azkar</span>
             </button>
 
-            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('qibla')}>
+            <button
+              type="button"
+              className="masjid-feature-tile"
+              onClick={() => {
+                triggerHaptic('light');
+                setScreen('qibla');
+              }}
+            >
               <span className="masjid-tile-icon qibla">
                 <Compass size={22} aria-hidden="true" />
               </span>
               <span className="masjid-tile-label">Qibla</span>
             </button>
 
-            <button type="button" className="masjid-feature-tile" onClick={() => setScreen('hadith')}>
+            <button
+              type="button"
+              className="masjid-feature-tile"
+              onClick={() => {
+                triggerHaptic('light');
+                setScreen('hadith');
+              }}
+            >
               <span className="masjid-tile-icon hadith">
                 <BookText size={22} aria-hidden="true" />
               </span>

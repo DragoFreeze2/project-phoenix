@@ -32,6 +32,7 @@ import {
   type UkhCalendarEntry,
   type UkhModule,
 } from '../../data/universityData';
+import { triggerHaptic } from '../../services/haptics';
 import {
   buildMdhContextForAlert,
   fetchMoodleAlertFromWorker,
@@ -640,6 +641,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   };
 
   const handleTogglePathwayNode = (moduleId: string, node: ModulePathwayNode) => {
+    triggerHaptic(node.status === 'done' ? 'light' : 'success');
     onUpdateUniversity((prev) => {
       const existing = prev.completedPathwayNodes?.[moduleId] ?? [];
       const isPastByDate = node.endDate < todayKey;
@@ -664,6 +666,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   };
 
   const openSubjectHub = (mod: UkhModule, returnTo: 'home' | 'curriculum') => {
+    triggerHaptic('light');
     navigateView({ kind: 'subject', module: mod, returnTo });
   };
 
@@ -672,6 +675,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     mod: UkhModule,
     day: TimetableWeekday
   ) => {
+    triggerHaptic('light');
     navigateView({
       kind: 'class-day',
       slotId: slot.id,
@@ -816,6 +820,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   };
 
   const handleToggleDeadline = (deadlineId: string) => {
+    const target = university.deadlines.find((d) => d.id === deadlineId);
+    triggerHaptic(target?.completed ? 'light' : 'success');
     onUpdateUniversity((prev) => ({
       ...prev,
       deadlines: prev.deadlines.map((d) =>
@@ -943,6 +949,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     moduleId: string,
     status: 'attended' | 'missed'
   ) => {
+    triggerHaptic(status === 'attended' ? 'success' : 'medium');
     handleStepAttendance(moduleId, status, 1);
     setCheckInFeedback({ slotId, status, ts: Date.now() });
   };
@@ -2859,7 +2866,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                         : WEEKDAY_FULL_NAMES[day]
                     }
                     className={`uni-day-tab ${active ? 'active' : ''}`}
-                    onClick={() => setSelectedDay(day)}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setSelectedDay(day);
+                    }}
                   >
                     <span>{day}</span>
                     {isToday && <span className="uni-day-today-dot" aria-hidden="true" />}
@@ -2871,6 +2881,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
               type="button"
               className={`uni-icon-btn uni-day-edit-btn ${manageTimetable ? 'active' : ''}`}
               onClick={() => {
+                triggerHaptic('light');
                 setManageTimetable((v) => {
                   const next = !v;
                   if (!next) setShowAddClass(false);
@@ -2897,7 +2908,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 <button
                   type="button"
                   className="uni-jump-day-btn"
-                  onClick={() => setSelectedDay(nextClassDayInfo.day)}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setSelectedDay(nextClassDayInfo.day);
+                  }}
                 >
                   <span>
                     {WEEKDAY_FULL_NAMES[nextClassDayInfo.day]} ({nextClassDayInfo.count})

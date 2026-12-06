@@ -5090,6 +5090,11 @@ button.cal-ex-card:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  transition: transform 0.12s ease, opacity 0.16s ease;
+}
+
+.masjid-azkar-card:active {
+  transform: scale(0.985);
 }
 
 .masjid-azkar-card.done {
@@ -5117,6 +5122,7 @@ button.cal-ex-card:hover {
 }
 
 .masjid-count-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -5245,13 +5251,116 @@ button.cal-ex-card:hover {
   }
 }
 
+/* Smooth Azkar Completion & Tactile Micro-Effects */
+.masjid-azkar-vanishing {
+  pointer-events: none;
+  border-color: rgba(223, 180, 89, 0.55);
+  background: linear-gradient(
+    135deg,
+    rgba(34, 197, 94, 0.16) 0%,
+    rgba(223, 180, 89, 0.14) 100%
+  );
+  box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.25), 0 8px 24px rgba(16, 185, 129, 0.2);
+  animation: masjid-azkar-vanish 320ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes masjid-azkar-vanish {
+  0% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.012);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.95);
+  }
+}
+
+.masjid-azkar-check-pop {
+  animation: masjid-check-pop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes masjid-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.masjid-count-pill-pop {
+  animation: masjid-pill-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes masjid-pill-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.masjid-sibha-pill-pulse {
+  animation: masjid-pill-pop 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.masjid-sibha-pill-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(223, 180, 89, 0.72);
+  pointer-events: none;
+  animation: masjid-sibha-gold-ring 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes masjid-sibha-gold-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.22);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .masjid-azkar-card,
   .masjid-inline-sibha-card {
     transition: none;
   }
 
-  .masjid-inline-sibha-chevron {
+  .masjid-azkar-card:active {
+    transform: none;
+  }
+
+  .masjid-inline-sibha-chevron,
+  .masjid-azkar-vanishing,
+  .masjid-azkar-check-pop,
+  .masjid-count-pill-pop,
+  .masjid-sibha-pill-pulse,
+  .masjid-sibha-pill-pulse::after {
     animation: none;
+  }
+
+  .masjid-azkar-vanishing {
+    opacity: 0.4;
   }
 }
 
@@ -7782,12 +7891,17 @@ button.hud-flame-pill:active {
   text-align: left;
   cursor: pointer;
   overflow: hidden;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: transform 0.12s ease, opacity 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .uni-class-card:hover {
   background: #161b2a;
   border-color: rgba(255, 255, 255, 0.16);
+}
+
+.uni-class-card:active,
+.uni-pathway-circle:active {
+  transform: scale(0.985);
 }
 
 .uni-class-card-manage {
@@ -7797,6 +7911,24 @@ button.hud-flame-pill:active {
 .uni-class-card-manage:hover {
   background: #121622;
   border-color: rgba(255, 255, 255, 0.08);
+}
+
+.uni-class-card-manage:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uni-class-card,
+  .uni-pathway-circle,
+  .uni-pathway-node {
+    transition: none;
+  }
+
+  .uni-class-card:active,
+  .uni-pathway-circle:active,
+  .uni-pathway-node:active {
+    transform: none;
+  }
 }
 
 .uni-card-accent {

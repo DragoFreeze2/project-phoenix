@@ -21,6 +21,7 @@ import type {
   WorkoutLog,
   WorkoutSet,
 } from '../../types/phoenix';
+import { triggerHaptic } from '../../services/haptics';
 import { clampNumber, sanitizeHttpUrl } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
 import { MusclesInvolvedCard } from './MuscleMapSvg';
@@ -187,6 +188,7 @@ export const ExerciseTrackerView: React.FC<ExerciseTrackerViewProps> = ({
   const toggleSetDone = (idx: number) => {
     const current = exercise.sets[idx];
     const nextDone = !current?.completed;
+    triggerHaptic(nextDone ? 'success' : 'light');
     onChangeSets(exercise.sets.map((s, i) => (i === idx ? { ...s, completed: nextDone } : s)));
     if (nextDone) {
       startRest(targetRest);

@@ -34,6 +34,7 @@ import { PhoenixAIModal } from './components/PhoenixAIModal';
 import { ProgressModal } from './components/ProgressModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShareRouterModal } from './components/ShareRouterModal';
+import { triggerHaptic } from './services/haptics';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
 import {
   mergeMoodleApiData,
@@ -224,6 +225,7 @@ const PhoenixAppShell: React.FC = () => {
   const focusedBuildingRef = useRef<BuildingId | null>(null);
 
   const navigateToBuilding = useCallback((id: BuildingId | null) => {
+    triggerHaptic('light');
     focusedBuildingRef.current = id;
     setOpenedBuilding(null);
     setIsSheetExpanded(false);
@@ -845,6 +847,7 @@ const PhoenixAppShell: React.FC = () => {
     setDragOffsetY(0);
 
     if (dy < -32 || (dy < -16 && velocity < -0.35)) {
+      triggerHaptic('light');
       setIsSheetExpanded(true);
     } else if (dy > 80 || (dy > 36 && velocity > 0.55)) {
       navigateToBuilding(null);
@@ -963,11 +966,13 @@ const PhoenixAppShell: React.FC = () => {
     if (g.mode === 'swipe-back') {
       const vx = dx / elapsed;
       if (dx > 64 || (dx > 34 && vx > 0.38)) {
+        triggerHaptic('light');
         setIsSheetExpanded(false);
       }
     } else if (g.mode === 'pull-up') {
       const vy = dy / elapsed;
       if (dy < -34 || (dy < -18 && vy < -0.35)) {
+        triggerHaptic('light');
         setIsSheetExpanded(true);
       }
     }

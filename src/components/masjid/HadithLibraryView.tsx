@@ -10,6 +10,7 @@ import {
   Lightbulb,
   Search,
 } from 'lucide-react';
+import { triggerHaptic } from '../../services/haptics';
 import {
   HADITH_COLLECTIONS,
   fetchHadithSectionArabic,
@@ -65,6 +66,7 @@ const HadithCard: React.FC<HadithCardProps> = ({
   const showIsnad = hasIsnadAndMatn && isExpanded;
 
   const handleCopy = () => {
+    triggerHaptic('success');
     const payload = `${textAr}\n— ${bookTitleAr} (${toArabicDigits(arabicNumber)})`;
     void navigator.clipboard?.writeText(payload).catch(() => {});
     setCopied(true);
@@ -72,6 +74,7 @@ const HadithCard: React.FC<HadithCardProps> = ({
   };
 
   const handleToggleWisdom = () => {
+    triggerHaptic('light');
     const nextOpen = !wisdomOpen;
     setWisdomOpen(nextOpen);
     if (nextOpen && wisdomData === null && !wisdomLoading) {
@@ -110,7 +113,10 @@ const HadithCard: React.FC<HadithCardProps> = ({
             className="hd-action-btn"
             aria-label={isFav ? 'إزالة من المفضلة' : 'حفظ في المفضلة'}
             style={{ color: isFav ? '#4ade80' : undefined }}
-            onClick={onToggleFav}
+            onClick={() => {
+              triggerHaptic(isFav ? 'light' : 'success');
+              onToggleFav();
+            }}
           >
             <Bookmark size={15} fill={isFav ? '#4ade80' : 'none'} aria-hidden="true" />
           </button>
@@ -275,6 +281,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
   };
 
   const toggleSingleIsnad = (hadithNumber: number) => {
+    triggerHaptic('light');
     setExpandedIsnads((prev) => {
       const next = new Set(prev);
       if (next.has(hadithNumber)) {
@@ -315,6 +322,7 @@ export const HadithLibraryView: React.FC<HadithLibraryViewProps> = ({
     filteredHadiths.slice(0, visibleCount).every((h) => expandedIsnads.has(h.hadithNumber));
 
   const toggleAllVisibleIsnads = () => {
+    triggerHaptic('light');
     if (allVisibleExpanded) {
       setExpandedIsnads(new Set());
     } else {
