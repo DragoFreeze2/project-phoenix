@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, Download, ExternalLink, KeyRound, RotateCcw, Send, Settings, Upload, X } from 'lucide-react';
+import { Bell, Download, ExternalLink, KeyRound, RefreshCw, RotateCcw, Send, Settings, Upload, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import {
   clearCustomMcPack,
@@ -8,14 +8,16 @@ import {
   type McPackMeta,
 } from '../services/mcResourcePack';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini';
+import { applyHealthSyncPayload } from '../services/healthSync';
 import {
+  fetchWorkerHealthData,
   getPushSupportStatus,
   sendTestPrayerPush,
   subscribeAndSyncPrayerPush,
 } from '../services/pushNotifications';
 import { usePhoenix } from '../store/phoenixContext';
 import type { TimeOfDayMode } from '../types/phoenix';
-import { clampNumber } from '../utils/safety';
+import { clampNumber, sanitizeHttpUrl } from '../utils/safety';
 
 interface SettingsModalProps {
   open: boolean;
@@ -33,6 +35,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   const [mcImporting, setMcImporting] = useState(false);
   const [pushBusy, setPushBusy] = useState<'enable' | 'test' | null>(null);
   const [pushFeedback, setPushFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [healthSyncing, setHealthSyncing] = useState(false);
+  const [healthSyncStatus, setHealthSyncStatus] = useState<{
+    tone: 'success' | 'warn' | 'error';
+    text: string;
+  } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   useModalFocusTrap(dialogRef, open);
@@ -76,6 +83,153 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
     const res = await sendTestPrayerPush(state.settings.pushWorkerUrl);
     setPushFeedback({ ok: res.ok, text: res.message });
     setPushBusy(null);
+  };
+
+  const handleSyncHealthNow = async () => {
+    if (healthSyncing) return;
+    const cleanUrl = sanitizeHttpUrl(state.settings.pushWorkerUrl.trim()).replace(/\/+$/, '');
+    if (!cleanUrl) {
+      setHealthSyncStatus({
+        tone: 'error',
+        text: 'Enter a valid Push Worker URL (https://…) first.',
+      });
+      return;
+    }
+
+    setHealthSyncing(true);
+    setHealthSyncStatus(null);
+
+    try {
+      const res = await fetchWorkerHealthData(cleanUrl);
+      if (!res || !res.ok) {
+        let errorText = 'Failed to fetch health data from Worker.';
+        try {
+          const probe = await fetch(`${cleanUrl}/health`, {
+            headers: { Accept: 'application/json' },
+          });
+          if (!probe.ok) {
+            const bodyText = (await probe.text()).trim();
+            let detail = `Worker /health returned HTTP ${probe.status}`;
+            if (bodyText) {
+              try {
+                const parsed = JSON.parse(bodyText) as { error?: unknown; message?: unknown };
+                if (typeof parsed.error === 'string' && parsed.error.trim()) {
+                  detail = `HTTP ${probe.status}: ${parsed.error.trim()}`;
+                } else if (typeof parsed.message === 'string' && parsed.message.trim()) {
+                  detail = `HTTP ${probe.status}: ${parsed.message.trim()}`;
+                }
+              } catch {
+                detail = `HTTP ${probe.status}: ${bodyText.slice(0, 120)}`;
+              }
+            }
+            errorText = detail;
+          } else {
+            errorText = 'Worker /health returned unexpected JSON payload.';
+          }
+        } catch (err) {
+          errorText = err instanceof Error && err.message ? err.message : errorText;
+        }
+        setHealthSyncStatus({ tone: 'error', text: errorText });
+        return;
+      }
+
+      const days = Object.values(res.days)
+        .filter(
+          (d) =>
+            d.steps !== undefined ||
+            d.weightKg !== undefined ||
+            d.bodyFatPct !== undefined ||
+            d.activeKcal !== undefined
+        )
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      if (days.length === 0) {
+        setHealthSyncStatus({
+          tone: 'warn',
+          text: 'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first',
+        });
+        return;
+      }
+
+      let previewState = state;
+      let maxUpdatedAt = 0;
+      let latestSummary = '';
+
+      for (const d of days) {
+        if (d.updatedAt > maxUpdatedAt) {
+          maxUpdatedAt = d.updatedAt;
+        }
+        const hasCoreMetrics =
+          d.steps !== undefined || d.weightKg !== undefined || d.bodyFatPct !== undefined;
+        if (hasCoreMetrics) {
+          const applied = applyHealthSyncPayload(previewState, {
+            date: d.date,
+            steps: d.steps,
+            weightKg: d.weightKg,
+            bodyFatPct: d.bodyFatPct,
+            source: 'apple-health',
+          });
+          previewState = applied.next;
+          latestSummary = applied.summary;
+        }
+        if (d.activeKcal !== undefined && d.activeKcal > 0) {
+          const kcalText = `${Math.round(d.activeKcal).toLocaleString()} active kcal`;
+          latestSummary = hasCoreMetrics
+            ? `${latestSummary}, ${kcalText}`
+            : `Synced (${d.date}): ${kcalText}`;
+        }
+      }
+
+      if (!latestSummary) {
+        setHealthSyncStatus({
+          tone: 'warn',
+          text: 'Connected, but Worker has no health data yet — tap Play on your iPhone Shortcut first',
+        });
+        return;
+      }
+
+      const syncedAtIso = new Date(Math.max(Date.now(), maxUpdatedAt + 1)).toISOString();
+
+      updateState((prev) => {
+        let cur = prev;
+        let appliedSummary = '';
+        for (const d of days) {
+          const hasCoreMetrics =
+            d.steps !== undefined || d.weightKg !== undefined || d.bodyFatPct !== undefined;
+          if (hasCoreMetrics) {
+            const applied = applyHealthSyncPayload(cur, {
+              date: d.date,
+              steps: d.steps,
+              weightKg: d.weightKg,
+              bodyFatPct: d.bodyFatPct,
+              source: 'apple-health',
+            });
+            cur = applied.next;
+            appliedSummary = applied.summary;
+          }
+          if (d.activeKcal !== undefined && d.activeKcal > 0) {
+            const kcalText = `${Math.round(d.activeKcal).toLocaleString()} active kcal`;
+            appliedSummary = hasCoreMetrics
+              ? `${appliedSummary}, ${kcalText}`
+              : `Synced (${d.date}): ${kcalText}`;
+          }
+        }
+        if (!appliedSummary) return prev;
+        return {
+          ...cur,
+          healthSync: {
+            ...cur.healthSync,
+            appleHealthEnabled: true,
+            lastSyncedAt: syncedAtIso,
+            lastSyncSummary: appliedSummary,
+          },
+        };
+      });
+
+      setHealthSyncStatus({ tone: 'success', text: latestSummary });
+    } finally {
+      setHealthSyncing(false);
+    }
   };
 
   const commitStepGoal = (raw: string) => {
@@ -341,6 +495,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 Synced · 14 days of prayer alerts active
               </div>
             ) : null}
+
+            <div
+              style={{
+                marginTop: 4,
+                paddingTop: 10,
+                borderTop: '1px solid var(--line-subtle)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{
+                  minHeight: 44,
+                  width: '100%',
+                  background: '#0b0e16',
+                  borderColor: 'var(--line-subtle)',
+                }}
+                disabled={healthSyncing}
+                onClick={() => void handleSyncHealthNow()}
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+                <span>{healthSyncing ? 'Syncing Health…' : 'Sync Health Now'}</span>
+              </button>
+
+              {healthSyncStatus ? (
+                <div
+                  className="list-item-meta"
+                  role="status"
+                  aria-live="polite"
+                  style={{
+                    color:
+                      healthSyncStatus.tone === 'success'
+                        ? '#4ade80'
+                        : healthSyncStatus.tone === 'warn'
+                          ? '#fde68a'
+                          : '#fca5a5',
+                  }}
+                >
+                  {healthSyncStatus.text}
+                </div>
+              ) : state.healthSync.lastSyncSummary ? (
+                <div className="list-item-meta" style={{ color: 'var(--ink-secondary)' }}>
+                  Last health sync: {state.healthSync.lastSyncSummary}
+                </div>
+              ) : null}
+            </div>
           </div>
 
           <div className="panel-section">

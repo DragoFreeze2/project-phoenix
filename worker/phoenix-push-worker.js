@@ -378,17 +378,111 @@ async function handleTest(request, env) {
   }
 }
 
-function parseHealthNumber(value) {
+function extractHealthTokens(value, out = []) {
   if (typeof value === 'number') {
-    return Number.isFinite(value) ? value : undefined;
+    if (Number.isFinite(value)) {
+      out.push(value);
+    }
+    return out;
   }
   if (typeof value === 'string') {
-    const cleaned = value.replace(/,/g, '').trim();
-    if (!cleaned) return undefined;
-    const parsed = Number.parseFloat(cleaned);
-    return Number.isFinite(parsed) ? parsed : undefined;
+    const matches = value.match(/-?\d+(?:,\d{3})*(?:\.\d+)?/g);
+    if (matches) {
+      for (const token of matches) {
+        const parsed = Number(token.replace(/,/g, ''));
+        if (Number.isFinite(parsed)) {
+          out.push(parsed);
+        }
+      }
+    }
+    return out;
   }
-  return undefined;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      extractHealthTokens(item, out);
+    }
+    return out;
+  }
+  return out;
+}
+
+export function parseHealthNumber(value, { sumList = false, isPercent = false } = {}) {
+  const nums = extractHealthTokens(value);
+  if (nums.length === 0) return undefined;
+
+  let val = sumList ? nums.reduce((acc, n) => acc + n, 0) : nums[nums.length - 1];
+  if (!Number.isFinite(val)) return undefined;
+
+  if (isPercent && val > 0 && val < 1) {
+    val = Math.round(val * 1_000_000) / 10_000;
+  }
+
+  return val;
+}
+
+function appendBodyField(target, key, val) {
+  if (!key) return;
+  if (Object.prototype.hasOwnProperty.call(target, key)) {
+    target[key] = Array.isArray(target[key]) ? [...target[key], val] : [target[key], val];
+  } else {
+    target[key] = val;
+  }
+}
+
+async function parseHealthRequestBody(request) {
+  const url = new URL(request.url);
+  const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  let body = {};
+
+  if (contentType.includes('multipart/form-data')) {
+    try {
+      const formData = await request.formData();
+      for (const [k, v] of formData.entries()) {
+        if (typeof v === 'string') {
+          appendBodyField(body, k, v);
+        }
+      }
+    } catch {
+      return { ok: false, error: 'Invalid multipart form request body' };
+    }
+  } else {
+    const rawText = await request.text();
+    const trimmed = rawText.trim();
+
+    if (trimmed.length > 0) {
+      if (contentType.includes('application/x-www-form-urlencoded')) {
+        const params = new URLSearchParams(trimmed);
+        for (const [k, v] of params.entries()) {
+          appendBodyField(body, k, v);
+        }
+      } else {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return { ok: false, error: 'Body must be a JSON object' };
+          }
+          body = parsed;
+        } catch {
+          if (trimmed.includes('=')) {
+            const params = new URLSearchParams(trimmed);
+            for (const [k, v] of params.entries()) {
+              appendBodyField(body, k, v);
+            }
+          } else {
+            return { ok: false, error: 'Invalid JSON request body' };
+          }
+        }
+      }
+    }
+  }
+
+  for (const [k, v] of url.searchParams.entries()) {
+    if (body[k] === undefined || body[k] === null || body[k] === '') {
+      appendBodyField(body, k, v);
+    }
+  }
+
+  return { ok: true, body };
 }
 
 function normalizeHealthDate(rawDate) {
@@ -418,27 +512,29 @@ async function readStoredHealth(kv) {
   }
 }
 
-async function handleHealthPost(request, env) {
+export async function handleHealthPost(request, env) {
   if (!env.PHOENIX_KV) {
     return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
   }
 
-  let body;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+  const parsedBody = await parseHealthRequestBody(request);
+  if (!parsedBody.ok) {
+    return jsonResponse({ ok: false, error: parsedBody.error }, 400);
   }
 
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    return jsonResponse({ ok: false, error: 'Body must be a JSON object' }, 400);
-  }
+  const body = parsedBody.body;
+  const receivedKeys = Object.keys(body);
 
   const date = normalizeHealthDate(body.date);
-  const rawSteps = parseHealthNumber(body.steps);
+  const rawSteps = parseHealthNumber(body.steps, { sumList: true });
   const rawWeight = parseHealthNumber(body.weightKg) ?? parseHealthNumber(body.weight);
-  const rawBodyFat = parseHealthNumber(body.bodyFatPct) ?? parseHealthNumber(body.bodyFat);
-  const rawActiveKcal = parseHealthNumber(body.activeKcal) ?? parseHealthNumber(body.calories);
+  const rawBodyFat =
+    parseHealthNumber(body.bodyFatPct, { isPercent: true }) ??
+    parseHealthNumber(body.bodyFat, { isPercent: true }) ??
+    parseHealthNumber(body.bf, { isPercent: true });
+  const rawActiveKcal =
+    parseHealthNumber(body.activeKcal, { sumList: true }) ??
+    parseHealthNumber(body.calories, { sumList: true });
 
   const steps = rawSteps !== undefined && rawSteps >= 0 ? Math.round(rawSteps) : undefined;
   const weightKg = rawWeight !== undefined && rawWeight > 0 ? Math.round(rawWeight * 100) / 100 : undefined;
@@ -483,7 +579,7 @@ async function handleHealthPost(request, env) {
     })
   );
 
-  return jsonResponse({ ok: true, date, saved });
+  return jsonResponse({ ok: true, date, saved, receivedKeys });
 }
 
 async function handleHealthGet(env) {

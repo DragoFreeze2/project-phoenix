@@ -286,14 +286,23 @@ const PhoenixAppShell: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state.healthSync.syncEndpointUrl]);
 
-  // Auto-sync Apple Health metrics from Cloudflare Push Worker (/health) on launch
+  const stateRef = useRef(state);
   useEffect(() => {
-    const workerUrl = state.settings.pushWorkerUrl.trim();
-    if (!workerUrl) return;
-    let cancelled = false;
-    void fetchWorkerHealthData(workerUrl)
-      .then((res) => {
-        if (cancelled || !res || !res.ok) return;
+    stateRef.current = state;
+  }, [state]);
+
+  const pullInFlightRef = useRef(false);
+
+  const pullWorkerHealth = useCallback(
+    async (force = false) => {
+      const workerUrl = stateRef.current.settings.pushWorkerUrl.trim();
+      if (!workerUrl) return;
+      if (pullInFlightRef.current && !force) return;
+      pullInFlightRef.current = true;
+      try {
+        const res = await fetchWorkerHealthData(workerUrl);
+        if (!res || !res.ok) return;
+
         const days = Object.values(res.days)
           .filter(
             (d) =>
@@ -305,21 +314,59 @@ const PhoenixAppShell: React.FC = () => {
           .sort((a, b) => a.date.localeCompare(b.date));
         if (days.length === 0) return;
 
-        let toastSummary = '';
+        const currentState = stateRef.current;
+        const parsedLastSync = currentState.healthSync.lastSyncedAt
+          ? Date.parse(currentState.healthSync.lastSyncedAt)
+          : 0;
+        const lastSyncedMs = Number.isFinite(parsedLastSync) ? parsedLastSync : 0;
+        const newerDays = force ? days : days.filter((d) => lastSyncedMs <= d.updatedAt);
+        if (newerDays.length === 0) return;
+
+        let previewCur = currentState;
+        let maxUpdatedAt = lastSyncedMs;
+        let lastSummary = '';
+
+        for (const d of newerDays) {
+          if (d.updatedAt > maxUpdatedAt) {
+            maxUpdatedAt = d.updatedAt;
+          }
+          const hasCoreMetrics =
+            d.steps !== undefined || d.weightKg !== undefined || d.bodyFatPct !== undefined;
+          if (hasCoreMetrics) {
+            const applied = applyHealthSyncPayload(previewCur, {
+              date: d.date,
+              steps: d.steps,
+              weightKg: d.weightKg,
+              bodyFatPct: d.bodyFatPct,
+              source: 'apple-health',
+            });
+            previewCur = applied.next;
+            lastSummary = applied.summary;
+          }
+          if (d.activeKcal !== undefined && d.activeKcal > 0) {
+            const kcalText = `${Math.round(d.activeKcal).toLocaleString()} active kcal`;
+            lastSummary = hasCoreMetrics
+              ? `${lastSummary}, ${kcalText}`
+              : `Synced (${d.date}): ${kcalText}`;
+          }
+        }
+
+        if (!lastSummary) return;
+
+        const syncedAtIso = new Date(Math.max(Date.now(), maxUpdatedAt + 1)).toISOString();
+
         updateState((prev) => {
-          const parsedLastSync = prev.healthSync.lastSyncedAt ? Date.parse(prev.healthSync.lastSyncedAt) : 0;
-          const lastSyncedMs = Number.isFinite(parsedLastSync) ? parsedLastSync : 0;
-          const newerDays = days.filter((d) => d.updatedAt > lastSyncedMs);
-          if (newerDays.length === 0) return prev;
+          const prevParsed = prev.healthSync.lastSyncedAt
+            ? Date.parse(prev.healthSync.lastSyncedAt)
+            : 0;
+          const prevLastMs = Number.isFinite(prevParsed) ? prevParsed : 0;
+          const daysToApply = force ? days : days.filter((d) => prevLastMs <= d.updatedAt);
+          if (daysToApply.length === 0) return prev;
 
           let cur = prev;
-          let maxUpdatedAt = lastSyncedMs;
-          let lastSummary = '';
+          let appliedSummary = '';
 
-          for (const d of newerDays) {
-            if (d.updatedAt > maxUpdatedAt) {
-              maxUpdatedAt = d.updatedAt;
-            }
+          for (const d of daysToApply) {
             const hasCoreMetrics =
               d.steps !== undefined || d.weightKg !== undefined || d.bodyFatPct !== undefined;
             if (hasCoreMetrics) {
@@ -331,35 +378,62 @@ const PhoenixAppShell: React.FC = () => {
                 source: 'apple-health',
               });
               cur = applied.next;
-              lastSummary = applied.summary;
+              appliedSummary = applied.summary;
             }
             if (d.activeKcal !== undefined && d.activeKcal > 0) {
               const kcalText = `${Math.round(d.activeKcal).toLocaleString()} active kcal`;
-              lastSummary = hasCoreMetrics ? `${lastSummary}, ${kcalText}` : `Synced (${d.date}): ${kcalText}`;
+              appliedSummary = hasCoreMetrics
+                ? `${appliedSummary}, ${kcalText}`
+                : `Synced (${d.date}): ${kcalText}`;
             }
           }
 
-          if (!lastSummary) return prev;
-          toastSummary = lastSummary;
+          if (!appliedSummary) return prev;
+
           return {
             ...cur,
             healthSync: {
               ...cur.healthSync,
               appleHealthEnabled: true,
-              lastSyncedAt: new Date(Math.max(Date.now(), maxUpdatedAt)).toISOString(),
-              lastSyncSummary: lastSummary,
+              lastSyncedAt: syncedAtIso,
+              lastSyncSummary: appliedSummary,
             },
           };
         });
-        if (toastSummary) setSyncToast(toastSummary);
-      })
-      .catch(() => {
+
+        setSyncToast(lastSummary);
+      } catch {
         // Silent fallback when offline
-      });
-    return () => {
-      cancelled = true;
+      } finally {
+        pullInFlightRef.current = false;
+      }
+    },
+    [updateState]
+  );
+
+  // Auto-sync Apple Health metrics from Cloudflare Push Worker (/health) on launch & iPhone app resume
+  useEffect(() => {
+    const workerUrl = state.settings.pushWorkerUrl.trim();
+    if (!workerUrl) return;
+
+    void pullWorkerHealth(false);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void pullWorkerHealth(false);
+      }
     };
-  }, [state.settings.pushWorkerUrl, updateState]);
+    const onFocus = () => {
+      void pullWorkerHealth(false);
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [state.settings.pushWorkerUrl, pullWorkerHealth]);
 
   // Auto-dismiss sync toast after 5s
   useEffect(() => {
