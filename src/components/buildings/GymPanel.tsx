@@ -160,21 +160,36 @@ function getWorkoutStartedAt(durationMinutes: number): number {
 
 const WEEKDAY_INITIALS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-const CaliberGymCrest: React.FC = () => (
+const PhoenixGymCrest: React.FC = () => (
   <svg width="24" height="24" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+    {/* Rising Phoenix wings */}
     <path
-      d="M14 2.5L24.5 8.5V19.5L14 25.5L3.5 19.5V8.5L14 2.5Z"
-      stroke="#f44348"
-      strokeWidth="2.4"
-      strokeLinejoin="round"
-    />
-    <path
-      d="M14 7L20.5 10.75V17.25L14 21L7.5 17.25V10.75L14 7Z"
-      stroke="#f44348"
+      d="M14 4L9.2 11.4L4.2 8.2L7.4 17.5L14 23.5L20.6 17.5L23.8 8.2L18.8 11.4L14 4Z"
+      fill="url(#phoenix-gym-grad)"
+      fillOpacity="0.18"
+      stroke="url(#phoenix-gym-grad)"
       strokeWidth="2"
       strokeLinejoin="round"
     />
-    <circle cx="14" cy="14" r="2.6" fill="#f44348" />
+    {/* Central flame spine + barbell crossbar */}
+    <path
+      d="M14 8.5V19.5M8.5 14H19.5"
+      stroke="#fbbf24"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+    />
+    <path
+      d="M7.2 11.8V16.2M20.8 11.8V16.2"
+      stroke="#f44348"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+    />
+    <defs>
+      <linearGradient id="phoenix-gym-grad" x1="4" y1="4" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+        <stop stopColor="#fbbf24" />
+        <stop offset="1" stopColor="#f44348" />
+      </linearGradient>
+    </defs>
   </svg>
 );
 
@@ -1649,7 +1664,7 @@ export const GymPanel: React.FC<GymPanelProps> = ({ onClose, onOpenPhoenixAI }) 
               <div className="cal-navy-bar">
                 <span style={{ width: 36 }} aria-hidden="true" />
                 <div className="cal-brand-lockup">
-                  <CaliberGymCrest />
+                  <PhoenixGymCrest />
                   <span>PHOENIX GYM</span>
                 </div>
                 {onClose ? (

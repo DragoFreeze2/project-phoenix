@@ -114,7 +114,7 @@ const BUILDINGS: BuildingMeta[] = [
   {
     id: 'gym',
     shortName: 'Gym',
-    fullName: 'Iron Loft Gym',
+    fullName: 'Phoenix Gym',
     subtitle: 'Workouts, nutrition, Apple Health & photos',
     icon: Dumbbell,
   },
