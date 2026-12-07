@@ -48,6 +48,8 @@ import {
   syncMoodleApiFromWorker,
   syncMoodleCalendarFromWorker,
 } from '../../services/moodleSync';
+import { getCourseStudyStats } from '../../services/ukhStudyAi';
+import { StudyPrepModal } from '../university/StudyPrepModal';
 import type {
   UniDay,
   UniDeadline,
@@ -605,6 +607,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [subDlDate, setSubDlDate] = useState<string>(() => toDateKey(new Date()));
   const [subDlTime, setSubDlTime] = useState('');
   const [expandedPathwayNodeId, setExpandedPathwayNodeId] = useState<string | null>(null);
+  const [studyPrepOpen, setStudyPrepOpen] = useState(false);
+  const [, setStudyPrepVersion] = useState(0);
 
   /* Class Day Overview state */
   const [checkInFeedback, setCheckInFeedback] = useState<{
@@ -639,6 +643,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     setShowClassDayTaskForm(false);
     setCheckInFeedback(null);
     setExpandedPathwayNodeId(null);
+    setStudyPrepOpen(false);
     requestAnimationFrame(() => {
       scrollBodyRef.current?.scrollTo({ top: 0 });
     });
@@ -1581,6 +1586,24 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       }
     }
 
+    const resolvedCourseCode = code ?? mod.id.toUpperCase();
+    const studyStats = getCourseStudyStats(resolvedCourseCode);
+
+    if (studyPrepOpen) {
+      return (
+        <StudyPrepModal
+          module={mod}
+          courseCode={resolvedCourseCode}
+          courseName={name}
+          accent={accent}
+          moodleMaterials={moduleMaterials}
+          geminiApiKey={geminiApiKey}
+          onClose={() => setStudyPrepOpen(false)}
+          onPacksChanged={() => setStudyPrepVersion((v) => v + 1)}
+        />
+      );
+    }
+
     return (
       <div className="uni-panel" role="region" aria-label={`${mod.title} Subject Hub`}>
         <header className="uni-header">
@@ -1617,6 +1640,84 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
         </header>
 
         <div className="uni-scroll" ref={scrollBodyRef}>
+          {/* Study & Exam Prep Entry */}
+          <section className="uni-section" aria-label="Study and exam prep">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setStudyPrepOpen(true);
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                width: '100%',
+                minHeight: 60,
+                padding: '12px 14px',
+                background: '#0c0c0e',
+                border: '1px solid rgba(212, 168, 75, 0.28)',
+                borderRadius: 14,
+                color: '#f3f1ec',
+                textAlign: 'left',
+                cursor: 'pointer',
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: 'rgba(212, 168, 75, 0.14)',
+                  color: '#d4a84b',
+                  flexShrink: 0,
+                }}
+              >
+                <Sparkles size={18} aria-hidden="true" />
+              </span>
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 3,
+                  minWidth: 0,
+                  flex: '1 1 auto',
+                }}
+              >
+                <span style={{ fontSize: 14, fontWeight: 700, color: '#f3f1ec' }}>
+                  Study &amp; Exam Prep
+                </span>
+                <span style={{ fontSize: 12, color: '#9ba4b8', lineHeight: 1.3 }}>
+                  {studyStats.packCount > 0
+                    ? `${studyStats.packCount} ${studyStats.packCount === 1 ? 'pack' : 'packs'} · ${studyStats.masteredCards}/${studyStats.totalCards} mastered`
+                    : 'Flashcards · Practice Quiz · Cheat Sheet'}
+                </span>
+              </div>
+              {studyStats.packCount > 0 && (
+                <span
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(52, 211, 153, 0.12)',
+                    border: '1px solid rgba(52, 211, 153, 0.32)',
+                    color: '#34d399',
+                    fontFamily: 'var(--font-mono, monospace)',
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    flexShrink: 0,
+                  }}
+                >
+                  Offline
+                </span>
+              )}
+              <ChevronRight size={16} className="uni-chev" aria-hidden="true" />
+            </button>
+          </section>
+
           {/* Schedule Strip */}
           {moduleSlots.length > 0 && (
             <section className="uni-section" aria-label="Module schedule">

@@ -10,6 +10,11 @@ import { buildAllCityLandmarks } from '../city/buildings';
 import { createCitadelPhoenix, type CitadelPhoenixHandle } from '../city/citadelPhoenix';
 import { BUILDING_LAYOUT, createCitadelEnvironment } from '../city/environment';
 import {
+  createLivingAtmosphere,
+  DEFAULT_CITY_VITALITY,
+  type CityVitalitySnapshot,
+} from '../city/livingAtmosphere';
+import {
   createMinecraftWorld,
   HOTBAR_BLOCKS,
   VOXEL_SIZE,
@@ -47,6 +52,9 @@ export interface FpsStateSnapshot {
   hasTarget: boolean;
   editCount: number;
   nearbyBuilding: BuildingId | null;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
 }
 
 /** Horizontal XZ detection radius in Minecraft blocks for entering/approaching each building's interior & doorway. */
@@ -67,6 +75,8 @@ export interface CityCanvasProps {
   onCameraArrived?: (id: BuildingId) => void;
   phoenixScore: number;
   buildingVitality: Record<BuildingId, number>;
+  /** Live habit-reactive vitality snapshot driving Masjid glow, Phoenix embers, Gym skylight, and UKH lanterns */
+  cityVitality?: CityVitalitySnapshot;
   timeOfDay: TimeOfDayMode;
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
   visualMode?: VisualMode;
@@ -312,6 +322,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   onCameraArrived,
   phoenixScore,
   buildingVitality,
+  cityVitality = DEFAULT_CITY_VITALITY,
   timeOfDay,
   solarPhase,
   visualMode = 'citadel',
@@ -340,6 +351,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const selectedRef = useRef<BuildingId | null>(selectedBuilding);
   const scoreRef = useRef<number>(phoenixScore);
   const vitalityRef = useRef<Record<BuildingId, number>>(buildingVitality);
+  const cityVitalityRef = useRef<CityVitalitySnapshot>(cityVitality);
   const timeModeRef = useRef<TimeOfDayMode>(timeOfDay);
   const solarPhaseRef = useRef<AtmosphereMood>(solarPhase);
   const showLabelsRef = useRef<boolean>(showLabels);
@@ -371,6 +383,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   useEffect(() => {
     vitalityRef.current = buildingVitality;
   }, [buildingVitality]);
+  useEffect(() => {
+    cityVitalityRef.current = cityVitality;
+  }, [cityVitality]);
   useEffect(() => {
     timeModeRef.current = timeOfDay;
   }, [timeOfDay]);
@@ -621,6 +636,45 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       });
     }
+
+    // ---- Real-Time Living Sky, Birds, Fireflies, Vitality Halos & Doorway Shimmer ----
+    const livingBuildingPositions = {} as Record<BuildingId, THREE.Vector3>;
+    const livingDoorwayPositions: Partial<Record<BuildingId, THREE.Vector3>> = {};
+    for (const spec of BUILDING_LAYOUT) {
+      if (mcWorld) {
+        const gp = buildingGroups[spec.id].position;
+        livingBuildingPositions[spec.id] = new THREE.Vector3(gp.x, gp.y, gp.z);
+        const dOff: Record<BuildingId, [number, number]> = {
+          townhall: [0, 9.5 * VOXEL_SIZE],
+          masjid: [-7.5 * VOXEL_SIZE, 7.5 * VOXEL_SIZE],
+          gym: [7.5 * VOXEL_SIZE, 7.5 * VOXEL_SIZE],
+          dojo: [7.5 * VOXEL_SIZE, -7.5 * VOXEL_SIZE],
+          restaurant: [-7.5 * VOXEL_SIZE, -7.5 * VOXEL_SIZE],
+          university: [0, 9.5 * VOXEL_SIZE],
+          neural: [9.5 * VOXEL_SIZE, 0],
+        };
+        const [ox, oz] = dOff[spec.id];
+        livingDoorwayPositions[spec.id] = new THREE.Vector3(gp.x + ox, 0.04, gp.z + oz);
+      } else {
+        livingBuildingPositions[spec.id] = new THREE.Vector3(spec.pos[0], spec.pos[1], spec.pos[2]);
+      }
+    }
+    const livingAtmosphere = createLivingAtmosphere(scene, {
+      isMinecraft,
+      buildingPositions: livingBuildingPositions,
+      doorwayPositions: livingDoorwayPositions,
+    });
+    const livingUpdateParams = {
+      elapsed: 0,
+      dt: 0.016,
+      mood: initialMood as AtmosphereMood,
+      camPos: camera.position,
+      vitality: cityVitalityRef.current,
+      weatherTint: 0,
+      nearbyBuilding: null as BuildingId | null,
+      isFps: false,
+      reducedMotion: false,
+    };
 
     // ---- First-Person Held Voxel Block attached to Camera (Minecraft mode) ----
     let heldBlockGeo: THREE.BoxGeometry | null = null;
@@ -879,8 +933,14 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let lastReportedHasTarget: boolean | null = null;
     let lastReportedEditCount: number | null = null;
     let lastReportedNearbyBuilding: BuildingId | null | undefined = undefined;
+    let lastReportedPlayerX = Number.NaN;
+    let lastReportedPlayerZ = Number.NaN;
+    let lastReportedPlayerYaw = Number.NaN;
+    let lastCompassEmitNow = 0;
     let heldWalkPhase = 0;
     let heldSwingTimer = 0;
+    let headBobPhase = 0;
+    let headBobAmp = 0;
     const HELD_SWING_DURATION = 0.2;
 
     let audioCtx: AudioContext | null = null;
@@ -979,21 +1039,36 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       const hasTarget = fpsAimHit !== null;
       const editCount = mcWorld.getEditCount();
       const nearbyBuilding = computeNearbyBuilding();
-      if (
+      const discreteChanged =
         fpsFlyMode !== lastReportedFly ||
         hasTarget !== lastReportedHasTarget ||
         editCount !== lastReportedEditCount ||
-        nearbyBuilding !== lastReportedNearbyBuilding
-      ) {
+        nearbyBuilding !== lastReportedNearbyBuilding;
+      const nowMs = performance.now();
+      const poseMoved =
+        Number.isNaN(lastReportedPlayerYaw) ||
+        Math.abs(fpsPos.x - lastReportedPlayerX) > 0.08 ||
+        Math.abs(fpsPos.z - lastReportedPlayerZ) > 0.08 ||
+        Math.abs(fpsYaw - lastReportedPlayerYaw) > 0.015;
+      const poseReady = poseMoved && nowMs - lastCompassEmitNow >= 50;
+
+      if (discreteChanged || poseReady) {
         lastReportedFly = fpsFlyMode;
         lastReportedHasTarget = hasTarget;
         lastReportedEditCount = editCount;
         lastReportedNearbyBuilding = nearbyBuilding;
+        lastReportedPlayerX = fpsPos.x;
+        lastReportedPlayerZ = fpsPos.z;
+        lastReportedPlayerYaw = fpsYaw;
+        lastCompassEmitNow = nowMs;
         onFpsStateChangeRef.current?.({
           flyMode: fpsFlyMode,
           hasTarget,
           editCount,
           nearbyBuilding,
+          playerX: fpsPos.x,
+          playerZ: fpsPos.z,
+          playerYaw: fpsYaw,
         });
       }
     };
@@ -1502,10 +1577,14 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsLookPointerId = null;
           heldSwingTimer = 0;
           heldWalkPhase = 0;
+          headBobPhase = 0;
+          headBobAmp = 0;
           lastReportedFly = null;
           lastReportedHasTarget = null;
           lastReportedEditCount = null;
           lastReportedNearbyBuilding = undefined;
+          lastReportedPlayerYaw = Number.NaN;
+          lastCompassEmitNow = 0;
           camera.rotation.order = 'YXZ';
           camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
           camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
@@ -1526,7 +1605,10 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsAscend = false;
           fpsDescend = false;
           heldSwingTimer = 0;
+          headBobPhase = 0;
+          headBobAmp = 0;
           lastReportedNearbyBuilding = undefined;
+          lastReportedPlayerYaw = Number.NaN;
           if (heldBlockMesh) heldBlockMesh.visible = false;
           mcWorld?.setTargetHighlight(null);
           runOverviewReset(now);
@@ -1661,8 +1743,21 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           }
         }
 
-        camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
-        camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
+        // Smooth sinusoidal head-bob footsteps when walking on ground (damps cleanly to 0 when stopped, flying, or reducedMotion)
+        const isWalkingOnGround = !reducedMotion && !fpsFlyMode && fpsGrounded && moveLen > 0.06;
+        if (isWalkingOnGround) {
+          const walkMag = Math.min(1, moveLen);
+          headBobPhase += physDt * 9.2 * walkMag;
+          headBobAmp += (walkMag - headBobAmp) * (1 - Math.exp(-10 * physDt));
+        } else {
+          headBobAmp += (0 - headBobAmp) * (reducedMotion ? 1 : 1 - Math.exp(-12 * physDt));
+          if (headBobAmp < 0.001) headBobAmp = 0;
+        }
+        const headBobY = headBobAmp > 0 ? Math.sin(headBobPhase * 2) * 0.028 * headBobAmp : 0;
+        const headBobRoll = headBobAmp > 0 ? Math.sin(headBobPhase) * 0.0085 * headBobAmp : 0;
+
+        camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT + headBobY, fpsPos.z);
+        camera.rotation.set(fpsPitch, fpsYaw, headBobRoll, 'YXZ');
 
         // Held-block hand: update material, responsive corner placement, figure-8 walk bob, and 0.20s swing
         if (heldBlockMesh) {
@@ -1889,9 +1984,18 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       if (citadelPhoenix) {
         citadelPhoenix.update(elapsed, dt, reducedMotion);
       }
+      const liveCityVitality = cityVitalityRef.current;
       if (mcWorld) {
         const mcMode: 'day' | 'dusk' | 'night' = targetMood === 'dawn' ? 'dusk' : targetMood;
-        mcWorld.update(elapsed, dt, mcMode, camera.position, controls.target, reducedMotion);
+        mcWorld.update(
+          elapsed,
+          dt,
+          mcMode,
+          camera.position,
+          controls.target,
+          reducedMotion,
+          liveCityVitality.phoenixPower
+        );
       }
 
       // ---- Gentle Erbil Live Weather Overcast Tint (auto mode only; never breaks Day/Dusk/Night overrides) ----
@@ -1939,14 +2043,26 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
+      // ---- Living Sky, Hijri Moon, Twinkling Stars, Clouds, Birds, Fireflies, Vitality Halos & Doorway Beacon ----
+      livingUpdateParams.elapsed = elapsed;
+      livingUpdateParams.dt = dt;
+      livingUpdateParams.mood = targetMood;
+      livingUpdateParams.camPos = camera.position;
+      livingUpdateParams.vitality = liveCityVitality;
+      livingUpdateParams.weatherTint = weatherTintCurrent;
+      livingUpdateParams.nearbyBuilding = isFps ? (lastReportedNearbyBuilding ?? null) : null;
+      livingUpdateParams.isFps = isFps;
+      livingUpdateParams.reducedMotion = reducedMotion;
+      livingAtmosphere.update(livingUpdateParams);
+
       if (landmarks && atmosphere && phoenixLight && masjidUplight && bbqGlow && emberGeo && emberMat) {
-        // Local architectural accent lights scale subtly with night/dusk ambiance
+        // Local architectural accent lights scale subtly with night/dusk ambiance & live habit vitality
         const nightBias = 0.55 + atmosphere.current.lampStrength * 0.45;
-        masjidUplight.intensity = 1.15 * nightBias;
+        masjidUplight.intensity = (0.95 + liveCityVitality.masjidGlow * 1.45) * nightBias;
         bbqGlow.intensity = 1.45 * nightBias;
 
         // ---- Phoenix Spire Flame, Wings & Astrolabe ----
-        const scoreNorm = Math.max(0.2, scoreRef.current / 100);
+        const scoreNorm = Math.max(0.2, Math.max(scoreRef.current / 100, liveCityVitality.phoenixPower));
         const anim = landmarks.animated;
         const t = reducedMotion ? 0 : elapsed;
 
@@ -2259,6 +2375,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         camera.remove(heldBlockMesh);
       }
       heldBlockGeo?.dispose();
+      livingAtmosphere.dispose();
       citadelPhoenix?.dispose();
       mcWorld?.dispose();
       disposeSceneResources(scene);

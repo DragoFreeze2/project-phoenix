@@ -70,7 +70,8 @@ export interface MinecraftWorldHandle {
     mode: 'day' | 'dusk' | 'night',
     camPos: THREE.Vector3,
     targetPos: THREE.Vector3,
-    reducedMotion: boolean
+    reducedMotion: boolean,
+    phoenixPower?: number
   ) => void;
   dispose: () => void;
 }
@@ -165,7 +166,7 @@ interface BuildingGridTransform {
   sin: number;
 }
 
-const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
+export const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   townhall: [0, 1, 0],
   masjid: [33, 0, -33],
   restaurant: [33, 0, 33],
@@ -3636,7 +3637,8 @@ export function createMinecraftWorld(
     mode: 'day' | 'dusk' | 'night',
     camPos: THREE.Vector3,
     _targetPos: THREE.Vector3,
-    reducedMotion: boolean
+    reducedMotion: boolean,
+    phoenixPower = 0.5
   ): void => {
     const p = MOOD_PALETTES[mode];
     const alpha = reducedMotion ? 1 : 1 - Math.exp(-3.6 * Math.min(dt, 0.1));
@@ -3683,16 +3685,16 @@ export function createMinecraftWorld(
 
     glowstoneMat.emissiveIntensity += (p.glowIntensity - glowstoneMat.emissiveIntensity) * alpha;
     uBlockLightStrength.value += (p.blockLightStrength - uBlockLightStrength.value) * alpha;
-    starMat.opacity += (p.starOpacity - starMat.opacity) * alpha;
-    stars.visible = starMat.opacity > 0.02;
+    // Hijri lunar-phase crescent moon & 280 twinkling stars are rendered by livingAtmosphere.ts
+    starMat.opacity = 0;
+    stars.visible = false;
 
     buildingSigns.update(mode, dt, reducedMotion);
     phoenixMob.update(elapsed, dt, reducedMotion);
 
-    // Endless Ocean & Skybox-Locked Sky Dome, Stars, Sun & Moon positioning
+    // Endless Ocean & Skybox-Locked Sky Dome, Sun positioning
     oceanMesh.position.set(camPos.x, oceanMesh.position.y, camPos.z);
     skyDome.position.copy(camPos);
-    stars.position.copy(camPos);
 
     targetOrbPos.set(p.orbPos[0], p.orbPos[1], p.orbPos[2]);
     targetOrbDir.copy(targetOrbPos).normalize();
@@ -3705,11 +3707,7 @@ export function createMinecraftWorld(
       sunGroup.position.copy(camPos).addScaledVector(currentOrbDir, SKYBOX_ORB_DIST);
       sunGroup.lookAt(camPos);
     }
-    moonGroup.visible = p.showMoon;
-    if (p.showMoon) {
-      moonGroup.position.copy(camPos).addScaledVector(currentOrbDir, SKYBOX_ORB_DIST);
-      moonGroup.lookAt(camPos);
-    }
+    moonGroup.visible = false;
 
     // Animated Minecraft effects (paused gracefully when reducedMotion is enabled)
     if (!reducedMotion) {
@@ -3721,11 +3719,12 @@ export function createMinecraftWorld(
       uWindTime.value = elapsed;
 
       const pulse = 0.5 + 0.5 * Math.sin(elapsed * 2.6);
+      const powerNorm = Math.max(0.15, Math.min(1, phoenixPower));
       beaconStarMat.color.copy(starColorLow).lerp(starColorHigh, pulse);
-      beaconStarMesh.scale.setScalar(0.95 + pulse * 0.08);
-      beaconCore.rotation.y = elapsed * 1.4;
+      beaconStarMesh.scale.setScalar(0.92 + powerNorm * 0.14 + pulse * 0.08);
+      beaconCore.rotation.y = elapsed * (1.1 + powerNorm * 0.6);
       beaconAura.rotation.y = -elapsed * 0.9;
-      beaconAuraMat.opacity = 0.27 + pulse * 0.06;
+      beaconAuraMat.opacity = 0.18 + powerNorm * 0.22 + pulse * 0.06;
 
       neuralCoreMesh.rotation.y = elapsed * 0.75;
       neuralAuraMat.opacity = 0.24 + pulse * 0.1;

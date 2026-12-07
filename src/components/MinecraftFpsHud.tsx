@@ -19,7 +19,12 @@ import {
   Swords,
   X,
 } from 'lucide-react';
-import { HOTBAR_BLOCKS, type EditableBlockType } from '../city/minecraftWorld';
+import {
+  HOTBAR_BLOCKS,
+  MC_GRID_OFFSETS,
+  VOXEL_SIZE,
+  type EditableBlockType,
+} from '../city/minecraftWorld';
 import { triggerHaptic } from '../services/haptics';
 import type { BuildingId } from '../types/phoenix';
 
@@ -38,6 +43,83 @@ const BUILDING_HUD_META: Record<BuildingId, BuildingHudMeta> = {
   university: { shortName: 'UKH Uni', icon: GraduationCap, accent: '#d4a84b' },
   neural: { shortName: 'AI Lab', icon: BrainCircuit, accent: '#3b82f6' },
 };
+
+interface CompassLandmark {
+  id: BuildingId;
+  label: string;
+  x: number;
+  z: number;
+  color: string;
+}
+
+const COMPASS_LANDMARKS: CompassLandmark[] = [
+  {
+    id: 'townhall',
+    label: 'Town Hall',
+    x: MC_GRID_OFFSETS.townhall[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.townhall[2] * VOXEL_SIZE,
+    color: '#f59e0b',
+  },
+  {
+    id: 'masjid',
+    label: 'Masjid',
+    x: MC_GRID_OFFSETS.masjid[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.masjid[2] * VOXEL_SIZE,
+    color: '#10b981',
+  },
+  {
+    id: 'gym',
+    label: 'Gym',
+    x: MC_GRID_OFFSETS.gym[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.gym[2] * VOXEL_SIZE,
+    color: '#ef4444',
+  },
+  {
+    id: 'restaurant',
+    label: 'ESF',
+    x: MC_GRID_OFFSETS.restaurant[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.restaurant[2] * VOXEL_SIZE,
+    color: '#f97316',
+  },
+  {
+    id: 'dojo',
+    label: 'Dojo',
+    x: MC_GRID_OFFSETS.dojo[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.dojo[2] * VOXEL_SIZE,
+    color: '#ec4899',
+  },
+  {
+    id: 'university',
+    label: 'UKH',
+    x: MC_GRID_OFFSETS.university[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.university[2] * VOXEL_SIZE,
+    color: '#d4a84b',
+  },
+  {
+    id: 'neural',
+    label: 'AI',
+    x: MC_GRID_OFFSETS.neural[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.neural[2] * VOXEL_SIZE,
+    color: '#3b82f6',
+  },
+];
+
+const COMPASS_CARDINALS: Array<{ label: string; deg: number; major: boolean }> = [
+  { label: 'N', deg: 0, major: true },
+  { label: 'NE', deg: 45, major: false },
+  { label: 'E', deg: 90, major: true },
+  { label: 'SE', deg: 135, major: false },
+  { label: 'S', deg: 180, major: true },
+  { label: 'SW', deg: 225, major: false },
+  { label: 'W', deg: 270, major: true },
+  { label: 'NW', deg: 315, major: false },
+];
+
+const COMPASS_HALF_FOV_DEG = 72;
+
+function normalizeAngleDeltaDeg(targetDeg: number, headingDeg: number): number {
+  return ((((targetDeg - headingDeg) % 360) + 540) % 360) - 180;
+}
 
 interface CreativeBlockDef {
   type: EditableBlockType;
@@ -84,6 +166,9 @@ export interface MinecraftFpsHudProps {
   hasTarget: boolean;
   nearbyBuilding?: BuildingId | null;
   onOpenBuilding?: (id: BuildingId) => void;
+  playerX?: number;
+  playerZ?: number;
+  playerYaw?: number;
 }
 
 type HudControlId = 'move' | 'look' | 'actions';
@@ -237,6 +322,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   hasTarget,
   nearbyBuilding = null,
   onOpenBuilding,
+  playerX = 0,
+  playerZ = 12.2,
+  playerYaw = 0,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [joystickActive, setJoystickActive] = useState(false);
@@ -969,7 +1057,146 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         />
       </div>
 
-      {/* 2. Top Bar: Fly ON/OFF Pill + Nearby Building 1-Tap Open Pill + Edit Layout Banner OR Top-Right Icon Buttons */}
+      {/* 2. Top Bar: Skyrim/Zelda OLED Compass Strip + Fly ON/OFF Pill + Nearby Building 1-Tap Open Pill */}
+      {!editHud && (() => {
+        const headingDeg = (((-playerYaw * 180) / Math.PI) % 360 + 360) % 360;
+        const compassTop = isLandscape
+          ? 'calc(14px + env(safe-area-inset-top, 0px))'
+          : 'calc(64px + env(safe-area-inset-top, 0px))';
+        return (
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: compassTop,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: 'min(260px, 62vw)',
+              height: 30,
+              borderRadius: 999,
+              backgroundColor: 'rgba(5, 7, 12, 0.84)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.5)',
+              backdropFilter: 'blur(8px)',
+              WebkitBackdropFilter: 'blur(8px)',
+              overflow: 'hidden',
+              pointerEvents: 'none',
+              zIndex: 26,
+            }}
+          >
+            {/* Center bearing caret */}
+            <div
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                width: 0,
+                height: 0,
+                borderLeft: '3.5px solid transparent',
+                borderRight: '3.5px solid transparent',
+                borderTop: '4.5px solid #fbbf24',
+                zIndex: 3,
+              }}
+            />
+
+            {/* Masked sliding ribbon for cardinals & building pins */}
+            <div
+              style={{
+                position: 'relative',
+                width: '100%',
+                height: '100%',
+                maskImage: 'linear-gradient(90deg, transparent 0%, #000 13%, #000 87%, transparent 100%)',
+                WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 13%, #000 87%, transparent 100%)',
+              }}
+            >
+              {/* Sliding cardinal ticks */}
+              {COMPASS_CARDINALS.map((c) => {
+                const delta = normalizeAngleDeltaDeg(c.deg, headingDeg);
+                if (Math.abs(delta) > COMPASS_HALF_FOV_DEG + 8) return null;
+                const leftPct = 50 + (delta / COMPASS_HALF_FOV_DEG) * 50;
+                const isNorth = c.label === 'N';
+                return (
+                  <span
+                    key={c.label}
+                    style={{
+                      position: 'absolute',
+                      left: `${leftPct.toFixed(2)}%`,
+                      top: 3,
+                      transform: 'translateX(-50%)',
+                      fontSize: c.major ? 9.5 : 8,
+                      fontWeight: c.major ? 800 : 600,
+                      letterSpacing: '0.04em',
+                      lineHeight: 1,
+                      color: isNorth
+                        ? '#fbbf24'
+                        : c.major
+                          ? 'rgba(241, 245, 249, 0.88)'
+                          : 'rgba(148, 163, 184, 0.65)',
+                      fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {c.label}
+                  </span>
+                );
+              })}
+
+              {/* Colored building pins positioned by real relative bearing */}
+              {COMPASS_LANDMARKS.map((lm) => {
+                const dx = lm.x - playerX;
+                const dz = lm.z - playerZ;
+                const dist = Math.hypot(dx, dz);
+                if (dist < 0.8) return null;
+                const bearingDeg = ((Math.atan2(dx, -dz) * 180) / Math.PI + 360) % 360;
+                const delta = normalizeAngleDeltaDeg(bearingDeg, headingDeg);
+                if (Math.abs(delta) > COMPASS_HALF_FOV_DEG + 6) return null;
+                const leftPct = 50 + (delta / COMPASS_HALF_FOV_DEG) * 50;
+                const isNearby = nearbyBuilding === lm.id;
+                return (
+                  <span
+                    key={lm.id}
+                    style={{
+                      position: 'absolute',
+                      left: `${leftPct.toFixed(2)}%`,
+                      bottom: 3,
+                      transform: 'translateX(-50%)',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 2.5,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: isNearby ? 6 : 5,
+                        height: isNearby ? 6 : 5,
+                        borderRadius: '50%',
+                        backgroundColor: lm.color,
+                        boxShadow: `0 0 ${isNearby ? 7 : 4}px ${lm.color}`,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span
+                      style={{
+                        fontSize: 8,
+                        fontWeight: isNearby ? 800 : 700,
+                        lineHeight: 1,
+                        letterSpacing: '0.01em',
+                        color: isNearby ? '#ffffff' : 'rgba(226, 232, 240, 0.82)',
+                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+                      }}
+                    >
+                      {lm.label}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+
       {!editHud && flyBanner !== null && (
         <div
           role="status"
@@ -977,8 +1204,8 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           style={{
             position: 'absolute',
             top: isLandscape
-              ? 'calc(14px + env(safe-area-inset-top, 0px))'
-              : 'calc(18px + env(safe-area-inset-top, 0px))',
+              ? 'calc(48px + env(safe-area-inset-top, 0px))'
+              : 'calc(100px + env(safe-area-inset-top, 0px))',
             left: '50%',
             transform: 'translateX(-50%)',
             padding: '6px 14px',
@@ -1008,9 +1235,11 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         const BuildingIcon = meta.icon;
         const topOffset = isLandscape
           ? flyBanner !== null
-            ? 'calc(48px + env(safe-area-inset-top, 0px))'
-            : 'calc(12px + env(safe-area-inset-top, 0px))'
-          : 'calc(68px + env(safe-area-inset-top, 0px))';
+            ? 'calc(80px + env(safe-area-inset-top, 0px))'
+            : 'calc(50px + env(safe-area-inset-top, 0px))'
+          : flyBanner !== null
+            ? 'calc(132px + env(safe-area-inset-top, 0px))'
+            : 'calc(100px + env(safe-area-inset-top, 0px))';
         return (
           <button
             id="btn-fps-open-building"

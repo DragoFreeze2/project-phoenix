@@ -26,6 +26,7 @@ import {
   type FpsStateSnapshot,
 } from './components/CityCanvas';
 import { HOTBAR_BLOCKS, type EditableBlockType } from './city/minecraftWorld';
+import type { CityVitalitySnapshot } from './city/livingAtmosphere';
 import { fetchErbilWeather, type ErbilWeatherSnapshot } from './services/erbilWeather';
 import { triggerHaptic } from './services/haptics';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
@@ -346,6 +347,9 @@ const PhoenixAppShell: React.FC = () => {
     hasTarget: false,
     editCount: 0,
     nearbyBuilding: null,
+    playerX: 0,
+    playerZ: 12.2,
+    playerYaw: 0,
   });
   const fpsActionRef = useRef<FpsControllerHandle | null>(null);
   const fpsVerticalRef = useRef<{ up: boolean; down: boolean }>({ up: false, down: false });
@@ -844,6 +848,52 @@ const PhoenixAppShell: React.FC = () => {
   const uniPendingDeadlines = state.university.deadlines.filter((d) => !d.completed).length;
   const neuralCompletedSteps = Math.min(8, new Set(state.neural.completedStepIds).size);
 
+  const cityVitality: CityVitalitySnapshot = useMemo(() => {
+    const todayPrayers = state.prayersCompleted[todayKey] ?? [];
+    const obligatoryKept = todayPrayers.filter((p) => p !== 'sunrise').length;
+    const masjidGlow = Math.min(1, obligatoryKept / 5);
+
+    const promiseRatio = todayPromises.length > 0 ? keptPromises / todayPromises.length : 0;
+    const habitsCompletedToday = state.habits.filter((h) => h.completedDates.includes(todayKey)).length;
+    const habitStreakRatio =
+      state.habits.length > 0 ? Math.min(1, habitsCompletedToday / state.habits.length) : 0;
+    const phoenixPower = Math.max(
+      0.1,
+      Math.min(1, promiseRatio * 0.55 + habitStreakRatio * 0.25 + (phoenixScore / 100) * 0.2)
+    );
+
+    const gymActive =
+      state.workouts.some((w) => w.date === todayKey) ||
+      state.cardioEntries.some((c) => c.date === todayKey);
+
+    const uniModules = Object.values(state.university.moduleRecords);
+    const hasAttendance = uniModules.some((m) => m.attended > 0);
+    const overdueDeadlines = state.university.deadlines.filter(
+      (d) => !d.completed && d.date < todayKey
+    ).length;
+    const uniActive =
+      state.university.deadlines.some((d) => d.completed && d.date === todayKey) ||
+      (overdueDeadlines === 0 && (hasAttendance || state.university.deadlines.length > 0));
+
+    return {
+      masjidGlow,
+      phoenixPower,
+      gymActive,
+      uniActive,
+    };
+  }, [
+    state.prayersCompleted,
+    state.habits,
+    state.workouts,
+    state.cardioEntries,
+    state.university.moduleRecords,
+    state.university.deadlines,
+    todayKey,
+    todayPromises.length,
+    keptPromises,
+    phoenixScore,
+  ]);
+
   const markers: BuildingMarkerInfo[] = useMemo(
     () => [
       {
@@ -1256,6 +1306,7 @@ const PhoenixAppShell: React.FC = () => {
           onCameraArrived={handleCameraArrived}
           phoenixScore={phoenixScore}
           buildingVitality={buildingVitality}
+          cityVitality={cityVitality}
           timeOfDay={state.settings.timeOfDay}
           solarPhase={prayerSchedule.solarPhase}
           visualMode={state.settings.visualMode}
@@ -1535,6 +1586,9 @@ const PhoenixAppShell: React.FC = () => {
             hasTarget={fpsState.hasTarget}
             nearbyBuilding={fpsState.nearbyBuilding}
             onOpenBuilding={handleOpenBuildingFromFps}
+            playerX={fpsState.playerX}
+            playerZ={fpsState.playerZ}
+            playerYaw={fpsState.playerYaw}
           />
         </Suspense>
       )}
