@@ -1029,10 +1029,15 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   if (activeMoodleAlertId !== null) {
     const safeAlertUrl = moodleAlertData?.url ? sanitizeHttpUrl(moodleAlertData.url) : '';
     const isPluginFileUrl = Boolean(safeAlertUrl && safeAlertUrl.includes('pluginfile.php'));
+    const isMoodleAppDeepLink = Boolean(
+      safeAlertUrl && !isPluginFileUrl && /moodle\.ukh\.edu\.krd/i.test(safeAlertUrl)
+    );
     const resolvedActionUrl =
       safeAlertUrl && isPluginFileUrl && trimmedWorkerUrl
         ? `${trimmedWorkerUrl}/moodle/file?url=${encodeURIComponent(safeAlertUrl)}`
-        : safeAlertUrl;
+        : isMoodleAppDeepLink
+          ? `moodlemobile://link=${safeAlertUrl}`
+          : safeAlertUrl;
     const actionLabel = isPluginFileUrl
       ? 'Open PDF / File'
       : moodleAlertData?.kind === 'material'
@@ -1184,8 +1189,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             {resolvedActionUrl && (
               <a
                 href={resolvedActionUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+                target={isMoodleAppDeepLink ? undefined : '_blank'}
+                rel={isMoodleAppDeepLink ? undefined : 'noopener noreferrer'}
                 className="uni-alert-btn-primary"
               >
                 <span>{actionLabel}</span>

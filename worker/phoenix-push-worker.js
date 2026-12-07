@@ -984,7 +984,7 @@ function getErbilTimeParts(nowMs = Date.now()) {
   return {
     hour,
     minute,
-    inActiveWindow: totalMinutes >= 6 * 60 && totalMinutes <= 23 * 60 + 55,
+    inActiveWindow: totalMinutes >= 3 * 60 && totalMinutes <= 23 * 60 + 55,
   };
 }
 
