@@ -24,6 +24,7 @@ import {
   MC_GRID_OFFSETS,
   VOXEL_SIZE,
   type EditableBlockType,
+  type PhoenixRideState,
 } from '../city/minecraftWorld';
 import { triggerHaptic } from '../services/haptics';
 import type { BuildingId } from '../types/phoenix';
@@ -171,6 +172,12 @@ export interface MinecraftFpsHudProps {
   playerYaw?: number;
   phoenixLevel?: number;
   vitalityRatio?: number;
+  phoenixState?: PhoenixRideState;
+  canWhistlePhoenix?: boolean;
+  canMountPhoenix?: boolean;
+  onWhistlePhoenix?: () => void;
+  onMountPhoenix?: () => void;
+  onDismountPhoenix?: () => void;
 }
 
 type HudControlId = 'move' | 'look' | 'actions';
@@ -405,7 +412,14 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   playerYaw = 0,
   phoenixLevel = 1,
   vitalityRatio = 0.8,
+  phoenixState = 'orbiting',
+  canWhistlePhoenix = false,
+  canMountPhoenix = false,
+  onWhistlePhoenix,
+  onMountPhoenix,
+  onDismountPhoenix,
 }) => {
+  const isRidingPhoenix = phoenixState === 'riding';
   const [confirmReset, setConfirmReset] = useState(false);
   const [joystickActive, setJoystickActive] = useState(false);
   const [lookActive, setLookActive] = useState(false);
@@ -523,7 +537,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
 
   // Desktop keyboard shortcut: press E while near/inside a building to open its UI
   useEffect(() => {
-    if (!nearbyBuilding || !onOpenBuilding || editHud || pickerOpen) return;
+    if (!nearbyBuilding || !onOpenBuilding || editHud || pickerOpen || canMountPhoenix || isRidingPhoenix) {
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
@@ -538,7 +554,15 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [nearbyBuilding, onOpenBuilding, editHud, pickerOpen, handleOpenNearbyBuilding]);
+  }, [
+    nearbyBuilding,
+    onOpenBuilding,
+    editHud,
+    pickerOpen,
+    canMountPhoenix,
+    isRidingPhoenix,
+    handleOpenNearbyBuilding,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -754,13 +778,15 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     } catch {
       // Ignore
     }
-    const now = performance.now();
-    if (lastJumpTapRef.current > 0 && now - lastJumpTapRef.current <= 340) {
-      lastJumpTapRef.current = 0;
-      onToggleFly();
-    } else {
-      lastJumpTapRef.current = now;
-      onJumpPress();
+    if (!isRidingPhoenix) {
+      const now = performance.now();
+      if (lastJumpTapRef.current > 0 && now - lastJumpTapRef.current <= 340) {
+        lastJumpTapRef.current = 0;
+        onToggleFly();
+      } else {
+        lastJumpTapRef.current = now;
+        onJumpPress();
+      }
     }
     ascendPointerRef.current = e.pointerId;
     setIsAscending(true);
@@ -1293,7 +1319,47 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         );
       })()}
 
-      {!editHud && flyBanner !== null && (
+      {!editHud && (phoenixState === 'descending' || isRidingPhoenix) && (
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'absolute',
+            top: isLandscape
+              ? 'calc(50px + env(safe-area-inset-top, 0px))'
+              : 'calc(102px + env(safe-area-inset-top, 0px))',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            padding: '5px 12px',
+            borderRadius: 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            backgroundColor: isRidingPhoenix ? 'rgba(84, 28, 18, 0.9)' : 'rgba(66, 38, 16, 0.9)',
+            border: MC_BORDER,
+            boxShadow: `${MC_BEVEL_SHADOW}, 0 0 0 1px ${isRidingPhoenix ? '#f97316' : '#f59e0b'}, 0 3px 10px rgba(0, 0, 0, 0.55)`,
+            color: isRidingPhoenix ? '#fde047' : '#fed7aa',
+            fontFamily: MC_FONT,
+            fontSize: 12,
+            fontWeight: 800,
+            letterSpacing: '0.04em',
+            lineHeight: 1.2,
+            textShadow: MC_TEXT_SHADOW,
+            whiteSpace: 'nowrap',
+            pointerEvents: 'none',
+            zIndex: 29,
+          }}
+        >
+          <Flame
+            size={14}
+            aria-hidden="true"
+            style={{ color: '#fb923c', filter: 'drop-shadow(1px 1px 0 #000000)' }}
+          />
+          <span>{isRidingPhoenix ? 'RIDING PHOENIX' : 'Phoenix incoming...'}</span>
+        </div>
+      )}
+
+      {!editHud && flyBanner !== null && !isRidingPhoenix && phoenixState !== 'descending' && (
         <div
           role="status"
           aria-live="polite"
@@ -1325,8 +1391,219 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </div>
       )}
 
+      {/* Authentic Minecraft Rideable Phoenix Action Buttons ([F] Whistle / [E] Ride / [E] Dismount) */}
+      {!editHud && !pickerOpen && (() => {
+        const baseBottom = showStatusBars
+          ? isLandscape
+            ? 'calc(90px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(92px + env(safe-area-inset-bottom, 0px))'
+          : isLandscape
+            ? 'calc(64px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(66px + env(safe-area-inset-bottom, 0px))';
+
+        if (isRidingPhoenix && onDismountPhoenix) {
+          return (
+            <button
+              id="btn-fps-dismount-phoenix"
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onDismountPhoenix}
+              aria-label="Dismount Phoenix (or press E)"
+              title="Dismount Phoenix (E)"
+              style={{
+                position: 'absolute',
+                bottom: baseBottom,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                minHeight: 44,
+                height: 44,
+                padding: isLandscape ? '0 16px' : '0 14px',
+                borderRadius: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 7,
+                backgroundColor: 'rgba(116, 46, 28, 0.94)',
+                border: MC_BORDER,
+                boxShadow:
+                  'inset 2px 2px 0 rgba(255, 200, 120, 0.48), inset -2px -2px 0 rgba(0, 0, 0, 0.58), 0 0 0 1px #f97316, 0 4px 12px rgba(0, 0, 0, 0.65)',
+                color: '#ffffff',
+                fontFamily: MC_FONT,
+                fontSize: isLandscape ? 13 : 12,
+                fontWeight: 800,
+                letterSpacing: '0.02em',
+                lineHeight: 1,
+                textShadow: MC_TEXT_SHADOW,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'auto',
+                touchAction: 'manipulation',
+                cursor: 'pointer',
+                zIndex: 32,
+              }}
+            >
+              <span
+                style={{
+                  padding: '2px 5px',
+                  backgroundColor: '#1f1f23',
+                  border: '1px solid #000000',
+                  color: '#fde047',
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  lineHeight: 1,
+                  textShadow: MC_TEXT_SHADOW_SM,
+                }}
+              >
+                [E]
+              </span>
+              <span>Dismount</span>
+            </button>
+          );
+        }
+
+        if (canMountPhoenix && onMountPhoenix) {
+          return (
+            <button
+              id="btn-fps-mount-phoenix"
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onMountPhoenix}
+              aria-label="Ride Phoenix (or press E)"
+              title="Ride Phoenix (E)"
+              style={{
+                position: 'absolute',
+                bottom: baseBottom,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                minHeight: 44,
+                height: 44,
+                padding: isLandscape ? '0 16px' : '0 13px',
+                borderRadius: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 7,
+                backgroundColor: 'rgba(148, 36, 24, 0.95)',
+                border: MC_BORDER,
+                boxShadow:
+                  'inset 2px 2px 0 rgba(255, 224, 130, 0.56), inset -2px -2px 0 rgba(0, 0, 0, 0.58), 0 0 0 1px #f59e0b, 0 4px 14px rgba(0, 0, 0, 0.7)',
+                color: '#fffbeb',
+                fontFamily: MC_FONT,
+                fontSize: isLandscape ? 13 : 12,
+                fontWeight: 800,
+                letterSpacing: '0.02em',
+                lineHeight: 1,
+                textShadow: MC_TEXT_SHADOW,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'auto',
+                touchAction: 'manipulation',
+                cursor: 'pointer',
+                zIndex: 32,
+              }}
+            >
+              <Flame
+                size={16}
+                aria-hidden="true"
+                style={{ color: '#fde047', filter: 'drop-shadow(1px 1px 0 #000000)' }}
+              />
+              <span
+                style={{
+                  padding: '2px 5px',
+                  backgroundColor: '#1f1f23',
+                  border: '1px solid #000000',
+                  color: '#fde047',
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  lineHeight: 1,
+                  textShadow: MC_TEXT_SHADOW_SM,
+                }}
+              >
+                [E]
+              </span>
+              <span>Ride Phoenix</span>
+            </button>
+          );
+        }
+
+        if (canWhistlePhoenix && onWhistlePhoenix) {
+          const hasBuildingBelow = Boolean(nearbyBuilding && onOpenBuilding);
+          const whistleBottom = hasBuildingBelow
+            ? showStatusBars
+              ? isLandscape
+                ? 'calc(140px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(144px + env(safe-area-inset-bottom, 0px))'
+              : isLandscape
+                ? 'calc(114px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(118px + env(safe-area-inset-bottom, 0px))'
+            : baseBottom;
+
+          return (
+            <button
+              id="btn-fps-whistle-phoenix"
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={onWhistlePhoenix}
+              aria-label="Whistle Phoenix (or press F)"
+              title="Whistle Phoenix (F)"
+              style={{
+                position: 'absolute',
+                bottom: whistleBottom,
+                left: '50%',
+                transform: 'translateX(-50%)',
+                minHeight: 44,
+                height: 44,
+                padding: isLandscape ? '0 16px' : '0 13px',
+                borderRadius: 0,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 7,
+                backgroundColor: 'rgba(136, 78, 22, 0.94)',
+                border: MC_BORDER,
+                boxShadow:
+                  'inset 2px 2px 0 rgba(255, 236, 150, 0.56), inset -2px -2px 0 rgba(0, 0, 0, 0.56), 0 0 0 1px #fbbf24, 0 4px 12px rgba(0, 0, 0, 0.65)',
+                color: '#fffbeb',
+                fontFamily: MC_FONT,
+                fontSize: isLandscape ? 13 : 12,
+                fontWeight: 800,
+                letterSpacing: '0.02em',
+                lineHeight: 1,
+                textShadow: MC_TEXT_SHADOW,
+                whiteSpace: 'nowrap',
+                pointerEvents: 'auto',
+                touchAction: 'manipulation',
+                cursor: 'pointer',
+                zIndex: 32,
+              }}
+            >
+              <Flame
+                size={16}
+                aria-hidden="true"
+                style={{ color: '#fbbf24', filter: 'drop-shadow(1px 1px 0 #000000)' }}
+              />
+              <span
+                style={{
+                  padding: '2px 5px',
+                  backgroundColor: '#1f1f23',
+                  border: '1px solid #000000',
+                  color: '#fde047',
+                  fontSize: 10.5,
+                  fontWeight: 800,
+                  lineHeight: 1,
+                  textShadow: MC_TEXT_SHADOW_SM,
+                }}
+              >
+                [F]
+              </span>
+              <span>Whistle Phoenix</span>
+            </button>
+          );
+        }
+
+        return null;
+      })()}
+
       {/* Authentic Minecraft Open <Building> Action Button (centered cleanly above Hearts/XP & Hotbar) */}
-      {!editHud && !pickerOpen && nearbyBuilding && onOpenBuilding && (() => {
+      {!editHud && !pickerOpen && !isRidingPhoenix && !canMountPhoenix && nearbyBuilding && onOpenBuilding && (() => {
         const meta = BUILDING_HUD_META[nearbyBuilding];
         const BuildingIcon = meta.icon;
         const bottomOffset = showStatusBars
@@ -1937,121 +2214,146 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             touchAction: 'none',
           }}
         >
+          {!isRidingPhoenix && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                disabled={!hasTarget}
+                aria-label="Break targeted block"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (hasTarget) onBreak();
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0 && hasTarget) onBreak();
+                }}
+                style={{
+                  ...actionBtnBase,
+                  backgroundColor: hasTarget ? 'rgba(132, 42, 46, 0.88)' : MC_DARK_STONE_BG,
+                  color: hasTarget ? '#fecaca' : '#71717a',
+                  opacity: hasTarget ? 1 : 0.48,
+                }}
+              >
+                <Pickaxe
+                  size={18}
+                  aria-hidden="true"
+                  style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
+                />
+                <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Break</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!hasTarget}
+                aria-label="Place selected block"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (hasTarget) onPlace();
+                }}
+                onClick={(e) => {
+                  if (e.detail === 0 && hasTarget) onPlace();
+                }}
+                style={{
+                  ...actionBtnBase,
+                  backgroundColor: hasTarget ? 'rgba(42, 112, 54, 0.88)' : MC_DARK_STONE_BG,
+                  color: hasTarget ? '#bbf7d0' : '#71717a',
+                  opacity: hasTarget ? 1 : 0.48,
+                }}
+              >
+                <Box
+                  size={18}
+                  aria-hidden="true"
+                  style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
+                />
+                <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Place</span>
+              </button>
+            </div>
+          )}
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <button
               type="button"
-              disabled={!hasTarget}
-              aria-label="Break targeted block"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                if (hasTarget) onBreak();
-              }}
-              onClick={(e) => {
-                if (e.detail === 0 && hasTarget) onBreak();
-              }}
-              style={{
-                ...actionBtnBase,
-                backgroundColor: hasTarget ? 'rgba(132, 42, 46, 0.88)' : MC_DARK_STONE_BG,
-                color: hasTarget ? '#fecaca' : '#71717a',
-                opacity: hasTarget ? 1 : 0.48,
-              }}
-            >
-              <Pickaxe
-                size={18}
-                aria-hidden="true"
-                style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
-              />
-              <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Break</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={!hasTarget}
-              aria-label="Place selected block"
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                if (hasTarget) onPlace();
-              }}
-              onClick={(e) => {
-                if (e.detail === 0 && hasTarget) onPlace();
-              }}
-              style={{
-                ...actionBtnBase,
-                backgroundColor: hasTarget ? 'rgba(42, 112, 54, 0.88)' : MC_DARK_STONE_BG,
-                color: hasTarget ? '#bbf7d0' : '#71717a',
-                opacity: hasTarget ? 1 : 0.48,
-              }}
-            >
-              <Box
-                size={18}
-                aria-hidden="true"
-                style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
-              />
-              <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Place</span>
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <button
-              type="button"
-              aria-label={flyMode ? 'Fly up (double-tap to toggle fly)' : 'Jump (double-tap to fly)'}
+              aria-label={
+                isRidingPhoenix
+                  ? 'Climb higher on Phoenix'
+                  : flyMode
+                    ? 'Fly up (double-tap to toggle fly)'
+                    : 'Jump (double-tap to fly)'
+              }
               onPointerDown={handleJumpDown}
               onPointerUp={(e) => handleJumpRelease(e)}
               onPointerCancel={(e) => handleJumpRelease(e)}
               onPointerLeave={(e) => handleJumpRelease(e, true)}
               style={{
                 ...actionBtnBase,
-                backgroundColor: isAscending
-                  ? flyMode
-                    ? 'rgba(34, 120, 140, 0.94)'
-                    : MC_DARK_STONE_ACTIVE_BG
-                  : flyMode
-                    ? 'rgba(26, 86, 102, 0.88)'
-                    : MC_DARK_STONE_BG,
+                width: isRidingPhoenix ? 60 : actionBtnBase.width,
+                height: isRidingPhoenix ? 54 : actionBtnBase.height,
+                backgroundColor: isRidingPhoenix
+                  ? isAscending
+                    ? 'rgba(194, 82, 22, 0.96)'
+                    : 'rgba(146, 54, 18, 0.92)'
+                  : isAscending
+                    ? flyMode
+                      ? 'rgba(34, 120, 140, 0.94)'
+                      : MC_DARK_STONE_ACTIVE_BG
+                    : flyMode
+                      ? 'rgba(26, 86, 102, 0.88)'
+                      : MC_DARK_STONE_BG,
                 boxShadow: isAscending
                   ? `${MC_BEVEL_PRESSED}, 0 2px 6px rgba(0, 0, 0, 0.5)`
-                  : actionBtnBase.boxShadow,
-                color: flyMode ? '#55ffff' : '#ffffff',
+                  : isRidingPhoenix
+                    ? `${MC_BEVEL_SHADOW}, 0 0 0 1px #f59e0b, 0 3px 10px rgba(0, 0, 0, 0.55)`
+                    : actionBtnBase.boxShadow,
+                color: isRidingPhoenix ? '#fde047' : flyMode ? '#55ffff' : '#ffffff',
               }}
             >
               <ArrowUp
-                size={18}
+                size={isRidingPhoenix ? 20 : 18}
                 aria-hidden="true"
                 style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
               />
-              <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>
-                {flyMode ? 'Up' : 'Jump'}
+              <span style={{ fontSize: isRidingPhoenix ? 10 : 9.5, fontWeight: 800, lineHeight: 1 }}>
+                {isRidingPhoenix || flyMode ? 'Up' : 'Jump'}
               </span>
             </button>
 
-            {flyMode && (
+            {(flyMode || isRidingPhoenix) && (
               <button
                 type="button"
-                aria-label="Fly down"
+                aria-label={isRidingPhoenix ? 'Dive lower on Phoenix' : 'Fly down'}
                 onPointerDown={handleDescendDown}
                 onPointerUp={(e) => handleDescendRelease(e)}
                 onPointerCancel={(e) => handleDescendRelease(e)}
                 onPointerLeave={(e) => handleDescendRelease(e, true)}
                 style={{
                   ...actionBtnBase,
-                  height: 46,
-                  backgroundColor: isDescending
-                    ? 'rgba(34, 120, 140, 0.94)'
-                    : 'rgba(26, 86, 102, 0.88)',
+                  width: isRidingPhoenix ? 60 : actionBtnBase.width,
+                  height: isRidingPhoenix ? 54 : 46,
+                  backgroundColor: isRidingPhoenix
+                    ? isDescending
+                      ? 'rgba(194, 82, 22, 0.96)'
+                      : 'rgba(146, 54, 18, 0.92)'
+                    : isDescending
+                      ? 'rgba(34, 120, 140, 0.94)'
+                      : 'rgba(26, 86, 102, 0.88)',
                   boxShadow: isDescending
                     ? `${MC_BEVEL_PRESSED}, 0 2px 6px rgba(0, 0, 0, 0.5)`
-                    : actionBtnBase.boxShadow,
-                  color: '#55ffff',
+                    : isRidingPhoenix
+                      ? `${MC_BEVEL_SHADOW}, 0 0 0 1px #f59e0b, 0 3px 10px rgba(0, 0, 0, 0.55)`
+                      : actionBtnBase.boxShadow,
+                  color: isRidingPhoenix ? '#fde047' : '#55ffff',
                 }}
               >
                 <ArrowDown
-                  size={17}
+                  size={isRidingPhoenix ? 20 : 17}
                   aria-hidden="true"
                   style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
                 />
-                <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Down</span>
+                <span style={{ fontSize: isRidingPhoenix ? 10 : 9.5, fontWeight: 800, lineHeight: 1 }}>
+                  Down
+                </span>
               </button>
             )}
           </div>

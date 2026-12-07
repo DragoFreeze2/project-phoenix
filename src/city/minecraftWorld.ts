@@ -3,7 +3,13 @@ import type { BuildingId } from '../types/phoenix';
 import { BUILDING_LAYOUT, type BuildingPlacement } from './environment';
 import { createMinecraftTextures, type MinecraftTextures } from './minecraftTextures';
 import { createMinecraftBuildingSigns } from './minecraftSigns';
-import { createMinecraftPhoenixMob } from './minecraftPhoenixMob';
+import {
+  createMinecraftPhoenixMob,
+  type MinecraftPhoenixMobHandle,
+  type PhoenixRideState,
+} from './minecraftPhoenixMob';
+
+export type { PhoenixRideState };
 import {
   VoxelBatch,
   BUILDING_VOXEL_BUILDERS,
@@ -54,6 +60,7 @@ export interface VoxelHit {
 
 export interface MinecraftWorldHandle {
   root: THREE.Group;
+  phoenixMob: MinecraftPhoenixMobHandle;
   buildingGroups: Record<BuildingId, THREE.Group>;
   selectionRings: Record<BuildingId, THREE.Mesh>;
   raycastVoxel: (origin: THREE.Vector3, dir: THREE.Vector3, maxDist?: number) => VoxelHit | null;
@@ -3690,7 +3697,7 @@ export function createMinecraftWorld(
     stars.visible = false;
 
     buildingSigns.update(mode, dt, reducedMotion);
-    phoenixMob.update(elapsed, dt, reducedMotion);
+    phoenixMob.update(elapsed, dt, reducedMotion, camPos);
 
     // Endless Ocean & Skybox-Locked Sky Dome, Sun positioning
     oceanMesh.position.set(camPos.x, oceanMesh.position.y, camPos.z);
@@ -3837,6 +3844,7 @@ export function createMinecraftWorld(
 
   return {
     root,
+    phoenixMob,
     buildingGroups,
     selectionRings,
     raycastVoxel,

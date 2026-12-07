@@ -350,6 +350,9 @@ const PhoenixAppShell: React.FC = () => {
     playerX: 0,
     playerZ: 12.2,
     playerYaw: 0,
+    phoenixState: 'orbiting',
+    canWhistlePhoenix: false,
+    canMountPhoenix: false,
   });
   const fpsActionRef = useRef<FpsControllerHandle | null>(null);
   const fpsVerticalRef = useRef<{ up: boolean; down: boolean }>({ up: false, down: false });
@@ -1591,6 +1594,12 @@ const PhoenixAppShell: React.FC = () => {
             playerYaw={fpsState.playerYaw}
             phoenixLevel={Math.max(1, Math.round(phoenixScore))}
             vitalityRatio={Math.min(1, Math.max(cityVitality.phoenixPower, phoenixScore / 100))}
+            phoenixState={fpsState.phoenixState}
+            canWhistlePhoenix={fpsState.canWhistlePhoenix}
+            canMountPhoenix={fpsState.canMountPhoenix}
+            onWhistlePhoenix={() => fpsActionRef.current?.whistlePhoenix()}
+            onMountPhoenix={() => fpsActionRef.current?.mountPhoenix()}
+            onDismountPhoenix={() => fpsActionRef.current?.dismountPhoenix()}
           />
         </Suspense>
       )}

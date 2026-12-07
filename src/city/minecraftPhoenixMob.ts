@@ -1,8 +1,28 @@
 import * as THREE from 'three';
 
+export type PhoenixRideState = 'orbiting' | 'descending' | 'landed' | 'riding' | 'ascending';
+
 export interface MinecraftPhoenixMobHandle {
   group: THREE.Group;
-  update: (elapsed: number, dt: number, reducedMotion: boolean) => void;
+  getWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
+  getState: () => PhoenixRideState;
+  whistleTo: (targetWorldPos: THREE.Vector3, faceYaw: number) => void;
+  mount: () => void;
+  setRidingPose: (
+    worldPos: THREE.Vector3,
+    yaw: number,
+    pitch: number,
+    speedNorm: number,
+    bankAngle: number
+  ) => void;
+  dismount: () => void;
+  resetToOrbit: () => void;
+  update: (
+    elapsed: number,
+    dt: number,
+    reducedMotion: boolean,
+    playerWorldPos?: THREE.Vector3
+  ) => void;
   dispose: () => void;
 }
 
@@ -344,11 +364,16 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
     });
   }
 
-  // Pre-allocated scratch buffers for zero-allocation update()
+  // Pre-allocated scratch buffers for zero-allocation update() and pose queries
   const _invGroupMatrix = new THREE.Matrix4();
   const _tailPos = new THREE.Vector3();
   const _leftTipPos = new THREE.Vector3();
   const _rightTipPos = new THREE.Vector3();
+  const _tmpWorld = new THREE.Vector3();
+  const _tmpLocal = new THREE.Vector3();
+  const _transStartPos = new THREE.Vector3();
+  const _transTargetPos = new THREE.Vector3();
+  const _prevPos = new THREE.Vector3();
 
   let lcgState = 0x51a3f29d;
   const nextRand = (): number => {
@@ -356,22 +381,54 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
     return lcgState / 4294967296;
   };
 
-  const applyFlightPose = (theta: number, yPos: number, verticalBobPhase: number, flapPhase: number, staticPose: boolean): void => {
-    const px = Math.cos(theta) * ORBIT_RX;
-    const pz = Math.sin(theta) * ORBIT_RZ;
-    const vx = -Math.sin(theta) * ORBIT_RX * ORBIT_SPEED;
-    const vz = Math.cos(theta) * ORBIT_RZ * ORBIT_SPEED;
+  const wrapAngleDelta = (from: number, to: number): number => {
+    let d = (to - from) % (Math.PI * 2);
+    if (d > Math.PI) d -= Math.PI * 2;
+    if (d < -Math.PI) d += Math.PI * 2;
+    return d;
+  };
 
-    const yaw = Math.atan2(vx, vz);
-    const pitch = staticPose ? -0.05 : -Math.cos(verticalBobPhase) * 0.18;
-    const bankRoll = staticPose ? 0.14 : 0.24 + Math.sin(flapPhase) * 0.035;
+  const worldToLocal = (worldPos: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 => {
+    group.updateMatrixWorld(false);
+    _invGroupMatrix.copy(group.matrixWorld).invert();
+    return out.copy(worldPos).applyMatrix4(_invGroupMatrix);
+  };
 
-    phoenixRig.position.set(px, yPos, pz);
-    phoenixRig.rotation.set(pitch, yaw, bankRoll);
+  const getWorldPosition = (out: THREE.Vector3): THREE.Vector3 => {
+    group.updateMatrixWorld(false);
+    return out.copy(phoenixRig.position).applyMatrix4(group.matrixWorld);
+  };
+
+  let rideState: PhoenixRideState = 'orbiting';
+  let orbitTheta = 0;
+  let animTime = 0;
+  let rideFlapPhase = 0;
+  let transElapsed = 0;
+  let transDuration = 2.0;
+  let transStartYaw = 0;
+  let transTargetYaw = 0;
+  let swoopSideSign = 1;
+  let targetOrbitTheta = 0;
+  let landedYaw = 0;
+  let landedFarTimer = 0;
+  let ridePitch = 0;
+  let rideSpeedNorm = 0;
+  let rideBankAngle = 0;
+  let rideYaw = 0;
+
+  const applyFlightWingsAndTail = (
+    flapPhase: number,
+    flapAmp: number,
+    staticPose: boolean,
+    headPitchOffset = 0,
+    headYawOffset = 0
+  ): void => {
+    leftWing.innerPivot.rotation.y = 0;
+    rightWing.innerPivot.rotation.y = 0;
 
     if (staticPose) {
       torsoGroup.position.y = 0;
-      headPivot.rotation.set(0.06, 0, 0);
+      headPivot.rotation.set(0.06 + headPitchOffset, headYawOffset, 0);
       leftWing.innerPivot.rotation.z = 0.22;
       leftWing.outerPivot.rotation.z = -0.14;
       rightWing.innerPivot.rotation.z = -0.22;
@@ -383,29 +440,78 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
         plume.midPivot.rotation.x = -0.06;
         plume.tipPivot.rotation.x = 0.05;
       }
-    } else {
-      const innerFlap = Math.sin(flapPhase) * 0.44 + 0.08;
-      const outerFlap = Math.sin(flapPhase - 0.72) * 0.52;
-
-      // Subtle body counter-heave opposite the wing downstroke
-      torsoGroup.position.y = -Math.sin(flapPhase) * 0.11 * s;
-      headPivot.rotation.set(Math.sin(flapPhase - 0.35) * 0.05, 0, 0);
-
-      leftWing.innerPivot.rotation.z = innerFlap;
-      leftWing.outerPivot.rotation.z = outerFlap;
-      rightWing.innerPivot.rotation.z = -innerFlap;
-      rightWing.outerPivot.rotation.z = -outerFlap;
-
-      for (let i = 0; i < tailPlumes.length; i++) {
-        const plume = tailPlumes[i];
-        const wave1 = Math.sin(flapPhase - 0.45 - plume.phaseOffset) * 0.13;
-        const wave2 = Math.sin(flapPhase - 1.15 - plume.phaseOffset) * 0.16;
-        const wave3 = Math.sin(flapPhase - 1.85 - plume.phaseOffset) * 0.2;
-        plume.basePivot.rotation.x = plume.basePitch + wave1;
-        plume.midPivot.rotation.x = wave2;
-        plume.tipPivot.rotation.x = wave3;
-      }
+      return;
     }
+
+    const innerFlap = Math.sin(flapPhase) * (0.44 * flapAmp) + 0.08;
+    const outerFlap = Math.sin(flapPhase - 0.72) * (0.52 * flapAmp);
+
+    // Subtle body counter-heave opposite the wing downstroke
+    torsoGroup.position.y = -Math.sin(flapPhase) * 0.11 * s * flapAmp;
+    headPivot.rotation.set(Math.sin(flapPhase - 0.35) * 0.05 + headPitchOffset, headYawOffset, 0);
+
+    leftWing.innerPivot.rotation.z = innerFlap;
+    leftWing.outerPivot.rotation.z = outerFlap;
+    rightWing.innerPivot.rotation.z = -innerFlap;
+    rightWing.outerPivot.rotation.z = -outerFlap;
+
+    for (let i = 0; i < tailPlumes.length; i++) {
+      const plume = tailPlumes[i];
+      const wave1 = Math.sin(flapPhase - 0.45 - plume.phaseOffset) * 0.13;
+      const wave2 = Math.sin(flapPhase - 1.15 - plume.phaseOffset) * 0.16;
+      const wave3 = Math.sin(flapPhase - 1.85 - plume.phaseOffset) * 0.2;
+      plume.basePivot.rotation.x = plume.basePitch + wave1;
+      plume.midPivot.rotation.x = wave2;
+      plume.tipPivot.rotation.x = wave3;
+    }
+  };
+
+  const applyPerchedIdlePose = (t: number, staticPose: boolean): void => {
+    const breathe = staticPose ? 0 : Math.sin(t * 2.2);
+    const headLook = staticPose ? 0 : Math.sin(t * 1.15) * 0.14;
+
+    torsoGroup.position.y = breathe * 0.035 * s;
+    headPivot.rotation.set(0.12 + breathe * 0.03, headLook, 0);
+
+    // Relaxed folded wings tucked neatly along the sides
+    const foldInnerZ = -0.62 + breathe * 0.035;
+    const foldOuterZ = -0.48 + breathe * 0.025;
+    const sweepBackY = 0.44;
+    leftWing.innerPivot.rotation.z = foldInnerZ;
+    leftWing.innerPivot.rotation.y = -sweepBackY;
+    leftWing.outerPivot.rotation.z = foldOuterZ;
+    rightWing.innerPivot.rotation.z = -foldInnerZ;
+    rightWing.innerPivot.rotation.y = sweepBackY;
+    rightWing.outerPivot.rotation.z = -foldOuterZ;
+
+    for (let i = 0; i < tailPlumes.length; i++) {
+      const plume = tailPlumes[i];
+      const sway = staticPose ? 0 : Math.sin(t * 1.8 - plume.phaseOffset) * 0.05;
+      plume.basePivot.rotation.x = plume.basePitch - 0.14 + sway;
+      plume.midPivot.rotation.x = -0.08 + sway * 0.8;
+      plume.tipPivot.rotation.x = 0.06 + sway * 0.6;
+    }
+  };
+
+  const applyOrbitPose = (
+    theta: number,
+    yPos: number,
+    verticalBobPhase: number,
+    flapPhase: number,
+    staticPose: boolean
+  ): void => {
+    const px = Math.cos(theta) * ORBIT_RX;
+    const pz = Math.sin(theta) * ORBIT_RZ;
+    const vx = -Math.sin(theta) * ORBIT_RX * ORBIT_SPEED;
+    const vz = Math.cos(theta) * ORBIT_RZ * ORBIT_SPEED;
+
+    const yaw = Math.atan2(vx, vz);
+    const pitch = staticPose ? -0.05 : -Math.cos(verticalBobPhase) * 0.18;
+    const bankRoll = staticPose ? 0.14 : 0.24 + Math.sin(flapPhase) * 0.035;
+
+    phoenixRig.position.set(px, yPos, pz);
+    phoenixRig.rotation.set(pitch, yaw, bankRoll);
+    applyFlightWingsAndTail(flapPhase, 1.0, staticPose);
   };
 
   const getEmitterPos = (emitterIndex: number): THREE.Vector3 => {
@@ -423,7 +529,12 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
     rightWing.tipAnchor.getWorldPosition(_rightTipPos).applyMatrix4(_invGroupMatrix);
   };
 
-  const respawnEmber = (ember: EmberParticle, driftDirX: number, driftDirZ: number, initialAge: number): void => {
+  const respawnEmber = (
+    ember: EmberParticle,
+    driftDirX: number,
+    driftDirZ: number,
+    initialAge: number
+  ): void => {
     const src = getEmitterPos(ember.emitterIndex);
     const spread = 0.14 * s;
     ember.mesh.position.set(
@@ -437,64 +548,12 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
     ember.age = initialAge;
   };
 
-  // Seed initial pose & static ember trail cleanly on construction
-  applyFlightPose(0, BASE_HEIGHT, 0, 0, false);
-  syncEmitterAnchors();
-  for (let i = 0; i < embers.length; i++) {
-    const e = embers[i];
-    const progress = e.age / e.maxAge;
-    respawnEmber(e, 1, -0.35, e.age);
-    e.mesh.position.x += e.vx * e.age;
-    e.mesh.position.y += e.vy * e.age;
-    e.mesh.position.z += e.vz * e.age;
-    e.mesh.scale.setScalar(Math.max(0.001, e.baseScale * (1 - progress)));
-  }
-
-  let prevReducedMotion = false;
-
-  const update = (elapsed: number, dt: number, reducedMotion: boolean): void => {
-    const safeDt = Math.min(Math.max(dt, 0), 0.1);
-
-    if (reducedMotion) {
-      applyFlightPose(REDUCED_MOTION_THETA, BASE_HEIGHT, 0, 0, true);
-      if (!prevReducedMotion) {
-        syncEmitterAnchors();
-        for (let i = 0; i < embers.length; i++) {
-          const e = embers[i];
-          const progress = (i + 0.5) / embers.length;
-          e.age = progress * e.maxAge;
-          const src = getEmitterPos(e.emitterIndex);
-          // Calm static trailing embers behind the hovered Phoenix
-          e.mesh.position.set(
-            src.x + progress * 0.45 * Math.cos(REDUCED_MOTION_THETA),
-            src.y - progress * 0.45,
-            src.z + progress * 0.45 * Math.sin(REDUCED_MOTION_THETA)
-          );
-          e.mesh.scale.setScalar(Math.max(0.001, e.baseScale * (1 - progress)));
-        }
-      }
-      prevReducedMotion = true;
-      return;
-    }
-
-    prevReducedMotion = false;
-
-    const theta = elapsed * ORBIT_SPEED;
-    const yPos = BASE_HEIGHT + Math.sin(elapsed * BOB_FREQ) * BOB_AMPLITUDE;
-    const flapPhase = elapsed * FLAP_FREQ;
-
-    applyFlightPose(theta, yPos, elapsed * BOB_FREQ, flapPhase, false);
-    syncEmitterAnchors();
-
-    // Outward radial + slightly trailing direction for newly spawned embers
-    const outwardX = Math.cos(theta);
-    const outwardZ = Math.sin(theta);
-
+  const stepEmbers = (safeDt: number, driftX: number, driftZ: number): void => {
     for (let i = 0; i < embers.length; i++) {
       const e = embers[i];
       e.age += safeDt;
       if (e.age >= e.maxAge) {
-        respawnEmber(e, outwardX, outwardZ, e.age % e.maxAge);
+        respawnEmber(e, driftX, driftZ, e.age % e.maxAge);
       } else {
         e.mesh.position.x += e.vx * safeDt;
         e.mesh.position.y += e.vy * safeDt;
@@ -510,6 +569,285 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
     }
   };
 
+  const getState = (): PhoenixRideState => rideState;
+
+  const whistleTo = (targetWorldPos: THREE.Vector3, faceYaw: number): void => {
+    if (rideState !== 'orbiting' && rideState !== 'ascending') return;
+    _transStartPos.copy(phoenixRig.position);
+    worldToLocal(targetWorldPos, _transTargetPos);
+    transStartYaw = phoenixRig.rotation.y;
+    transTargetYaw = faceYaw;
+    landedYaw = faceYaw;
+    transElapsed = 0;
+    const dist = _transStartPos.distanceTo(_transTargetPos);
+    transDuration = Math.min(2.7, Math.max(1.35, dist / 8.8));
+    swoopSideSign = _transStartPos.x >= _transTargetPos.x ? 1 : -1;
+    landedFarTimer = 0;
+    rideState = 'descending';
+  };
+
+  const mount = (): void => {
+    if (rideState !== 'landed') return;
+    rideState = 'riding';
+    rideFlapPhase = 0;
+    landedFarTimer = 0;
+  };
+
+  const setRidingPose = (
+    worldPos: THREE.Vector3,
+    yaw: number,
+    pitch: number,
+    speedNorm: number,
+    bankAngle: number
+  ): void => {
+    if (rideState !== 'riding') return;
+    rideYaw = yaw;
+    ridePitch = pitch;
+    rideSpeedNorm = Math.max(0, Math.min(1, speedNorm));
+    rideBankAngle = bankAngle;
+
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    // Position Phoenix underneath and slightly ahead of rider eye so wings frame left/right & crest sits below crosshair
+    const saddleForward = 0.48;
+    const saddleDown = 0.84;
+    _tmpWorld.set(
+      worldPos.x + fwdX * saddleForward,
+      worldPos.y - saddleDown,
+      worldPos.z + fwdZ * saddleForward
+    );
+    worldToLocal(_tmpWorld, _tmpLocal);
+    phoenixRig.position.copy(_tmpLocal);
+    phoenixRig.rotation.set(-pitch * 0.65, yaw + Math.PI, -bankAngle);
+  };
+
+  const dismount = (): void => {
+    if (rideState !== 'riding' && rideState !== 'landed') return;
+    _transStartPos.copy(phoenixRig.position);
+    transStartYaw = phoenixRig.rotation.y;
+    const curTheta = Math.atan2(_transStartPos.z / ORBIT_RZ, _transStartPos.x / ORBIT_RX);
+    targetOrbitTheta = curTheta + 0.85;
+    _transTargetPos.set(
+      Math.cos(targetOrbitTheta) * ORBIT_RX,
+      BASE_HEIGHT,
+      Math.sin(targetOrbitTheta) * ORBIT_RZ
+    );
+    const vx = -Math.sin(targetOrbitTheta) * ORBIT_RX * ORBIT_SPEED;
+    const vz = Math.cos(targetOrbitTheta) * ORBIT_RZ * ORBIT_SPEED;
+    transTargetYaw = Math.atan2(vx, vz);
+    transElapsed = 0;
+    const dist = _transStartPos.distanceTo(_transTargetPos);
+    transDuration = Math.min(2.6, Math.max(1.5, dist / 8.5));
+    landedFarTimer = 0;
+    rideState = 'ascending';
+  };
+
+  const resetToOrbit = (): void => {
+    rideState = 'orbiting';
+    landedFarTimer = 0;
+    transElapsed = 0;
+    leftWing.innerPivot.rotation.y = 0;
+    rightWing.innerPivot.rotation.y = 0;
+    applyOrbitPose(orbitTheta, BASE_HEIGHT, animTime * BOB_FREQ, animTime * FLAP_FREQ, false);
+    syncEmitterAnchors();
+  };
+
+  // Seed initial pose & static ember trail cleanly on construction
+  applyOrbitPose(0, BASE_HEIGHT, 0, 0, false);
+  syncEmitterAnchors();
+  for (let i = 0; i < embers.length; i++) {
+    const e = embers[i];
+    const progress = e.age / e.maxAge;
+    respawnEmber(e, 1, -0.35, e.age);
+    e.mesh.position.x += e.vx * e.age;
+    e.mesh.position.y += e.vy * e.age;
+    e.mesh.position.z += e.vz * e.age;
+    e.mesh.scale.setScalar(Math.max(0.001, e.baseScale * (1 - progress)));
+  }
+
+  let prevReducedMotion = false;
+
+  const update = (
+    elapsed: number,
+    dt: number,
+    reducedMotion: boolean,
+    playerWorldPos?: THREE.Vector3
+  ): void => {
+    const safeDt = Math.min(Math.max(dt, 0), 0.1);
+    animTime += safeDt;
+
+    if (rideState === 'orbiting') {
+      if (reducedMotion) {
+        applyOrbitPose(REDUCED_MOTION_THETA, BASE_HEIGHT, 0, 0, true);
+        if (!prevReducedMotion) {
+          syncEmitterAnchors();
+          for (let i = 0; i < embers.length; i++) {
+            const e = embers[i];
+            const progress = (i + 0.5) / embers.length;
+            e.age = progress * e.maxAge;
+            const src = getEmitterPos(e.emitterIndex);
+            // Calm static trailing embers behind the hovered Phoenix
+            e.mesh.position.set(
+              src.x + progress * 0.45 * Math.cos(REDUCED_MOTION_THETA),
+              src.y - progress * 0.45,
+              src.z + progress * 0.45 * Math.sin(REDUCED_MOTION_THETA)
+            );
+            e.mesh.scale.setScalar(Math.max(0.001, e.baseScale * (1 - progress)));
+          }
+        }
+        prevReducedMotion = true;
+        return;
+      }
+
+      prevReducedMotion = false;
+      orbitTheta += safeDt * ORBIT_SPEED;
+      const yPos = BASE_HEIGHT + Math.sin(elapsed * BOB_FREQ) * BOB_AMPLITUDE;
+      const flapPhase = elapsed * FLAP_FREQ;
+
+      applyOrbitPose(orbitTheta, yPos, elapsed * BOB_FREQ, flapPhase, false);
+      syncEmitterAnchors();
+
+      // Outward radial + slightly trailing direction for newly spawned embers
+      stepEmbers(safeDt, Math.cos(orbitTheta), Math.sin(orbitTheta));
+      return;
+    }
+
+    prevReducedMotion = false;
+
+    if (rideState === 'descending') {
+      transElapsed += reducedMotion ? safeDt * 1.8 : safeDt;
+      const rawT = Math.min(1, transElapsed / Math.max(0.001, transDuration));
+      // Smooth ease-in-out cubic for dramatic swoop & graceful flare landing
+      const ease = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+      _prevPos.copy(phoenixRig.position);
+
+      const dx = _transTargetPos.x - _transStartPos.x;
+      const dz = _transTargetPos.z - _transStartPos.z;
+      const horizLen = Math.hypot(dx, dz) || 1;
+      const perpX = (-dz / horizLen) * swoopSideSign;
+      const perpZ = (dx / horizLen) * swoopSideSign;
+      const arcLateral = Math.sin(rawT * Math.PI) * Math.min(2.6, horizLen * 0.22);
+      // Slight swoop dip mid-flight then flare up gently right before touchdown
+      const arcVert = Math.sin(rawT * Math.PI) * -0.55 + Math.sin(rawT * Math.PI * 2) * 0.22;
+
+      phoenixRig.position.set(
+        _transStartPos.x + dx * ease + perpX * arcLateral,
+        _transStartPos.y + (_transTargetPos.y - _transStartPos.y) * ease + arcVert,
+        _transStartPos.z + dz * ease + perpZ * arcLateral
+      );
+
+      const velX = phoenixRig.position.x - _prevPos.x;
+      const velY = phoenixRig.position.y - _prevPos.y;
+      const velZ = phoenixRig.position.z - _prevPos.z;
+      const velHoriz = Math.hypot(velX, velZ);
+      const flightYaw = velHoriz > 1e-4 ? Math.atan2(velX, velZ) : transStartYaw;
+
+      // Blend from flight tangent yaw to landing faceYaw in the final 30%
+      const yawBlend = rawT > 0.7 ? (rawT - 0.7) / 0.3 : 0;
+      const smoothYawBlend = yawBlend * yawBlend * (3 - 2 * yawBlend);
+      const curYaw = flightYaw + wrapAngleDelta(flightYaw, transTargetYaw) * smoothYawBlend;
+
+      // Pitch dives along path then flares nose-up to brake before landing
+      const divePitch = velHoriz > 1e-4 ? Math.max(-0.45, Math.min(0.45, -Math.atan2(velY, velHoriz) * 0.55)) : 0;
+      const brakeFlare = rawT > 0.65 ? -Math.sin(((rawT - 0.65) / 0.35) * Math.PI) * 0.32 : 0;
+      const curPitch = (divePitch + brakeFlare) * (1 - smoothYawBlend * 0.85);
+      const curBank = Math.sin(rawT * Math.PI) * 0.28 * swoopSideSign * (1 - smoothYawBlend);
+
+      phoenixRig.rotation.set(curPitch, curYaw, curBank);
+
+      const flapPhase = animTime * (FLAP_FREQ * (1.25 - rawT * 0.2));
+      applyFlightWingsAndTail(flapPhase, 1.15 - rawT * 0.25, reducedMotion);
+
+      if (rawT >= 1) {
+        phoenixRig.position.copy(_transTargetPos);
+        phoenixRig.rotation.set(0, landedYaw, 0);
+        applyPerchedIdlePose(animTime, reducedMotion);
+        rideState = 'landed';
+        landedFarTimer = 0;
+      }
+
+      syncEmitterAnchors();
+      stepEmbers(safeDt, -Math.sin(phoenixRig.rotation.y), -Math.cos(phoenixRig.rotation.y));
+      return;
+    }
+
+    if (rideState === 'landed') {
+      phoenixRig.position.copy(_transTargetPos);
+      phoenixRig.rotation.set(0, landedYaw, 0);
+      applyPerchedIdlePose(animTime, reducedMotion);
+      syncEmitterAnchors();
+      stepEmbers(safeDt, 0, 0);
+
+      // Auto-takeoff if player walks far away (> 28 blocks) for > 20 seconds without mounting
+      if (playerWorldPos) {
+        getWorldPosition(_tmpWorld);
+        const horizDist = Math.hypot(playerWorldPos.x - _tmpWorld.x, playerWorldPos.z - _tmpWorld.z);
+        if (horizDist > 28 * s) {
+          landedFarTimer += safeDt;
+          if (landedFarTimer > 20) {
+            dismount();
+          }
+        } else {
+          landedFarTimer = 0;
+        }
+      }
+      return;
+    }
+
+    if (rideState === 'riding') {
+      // Flap faster & stronger when climbing/accelerating, glide smoother when diving/banking
+      const climbBoost = Math.max(0, ridePitch) * 2.6;
+      const diveGlide = ridePitch < -0.22 ? 0.45 : 1.0;
+      const flapRate = 3.2 + rideSpeedNorm * 3.8 + climbBoost;
+      if (!reducedMotion) {
+        rideFlapPhase += safeDt * flapRate;
+      }
+      const flapAmp = (0.52 + rideSpeedNorm * 0.52 + Math.max(0, ridePitch) * 0.25) * diveGlide;
+      applyFlightWingsAndTail(
+        rideFlapPhase,
+        flapAmp,
+        reducedMotion,
+        0.1 - ridePitch * 0.22,
+        -rideBankAngle * 0.35
+      );
+      syncEmitterAnchors();
+      // Embers stream backward behind the flying Phoenix
+      const backX = Math.sin(rideYaw);
+      const backZ = Math.cos(rideYaw);
+      stepEmbers(safeDt, backX * (1.2 + rideSpeedNorm * 1.4), backZ * (1.2 + rideSpeedNorm * 1.4));
+      return;
+    }
+
+    // 'ascending': strong fiery climb back into high-altitude city orbit
+    transElapsed += reducedMotion ? safeDt * 1.8 : safeDt;
+    const rawT = Math.min(1, transElapsed / Math.max(0.001, transDuration));
+    const ease = 1 - Math.pow(1 - rawT, 3);
+
+    const climbArcY = Math.sin(rawT * Math.PI) * 1.4;
+    phoenixRig.position.set(
+      _transStartPos.x + (_transTargetPos.x - _transStartPos.x) * ease,
+      _transStartPos.y + (_transTargetPos.y - _transStartPos.y) * ease + climbArcY,
+      _transStartPos.z + (_transTargetPos.z - _transStartPos.z) * ease
+    );
+
+    const curYaw = transStartYaw + wrapAngleDelta(transStartYaw, transTargetYaw) * ease;
+    const climbPitch = -0.38 * (1 - rawT * 0.8);
+    const climbBank = 0.22 * rawT;
+    phoenixRig.rotation.set(climbPitch, curYaw, climbBank);
+
+    const flapPhase = animTime * (FLAP_FREQ * 1.35);
+    applyFlightWingsAndTail(flapPhase, 1.25 - rawT * 0.25, reducedMotion);
+
+    if (rawT >= 1) {
+      orbitTheta = targetOrbitTheta;
+      rideState = 'orbiting';
+    }
+
+    syncEmitterAnchors();
+    stepEmbers(safeDt, -Math.sin(curYaw), -Math.cos(curYaw));
+  };
+
   const dispose = (): void => {
     group.removeFromParent();
     for (let i = 0; i < geometries.length; i++) {
@@ -522,6 +860,13 @@ export function createMinecraftPhoenixMob(voxelSize: number): MinecraftPhoenixMo
 
   return {
     group,
+    getWorldPosition,
+    getState,
+    whistleTo,
+    mount,
+    setRidingPose,
+    dismount,
+    resetToOrbit,
     update,
     dispose,
   };
