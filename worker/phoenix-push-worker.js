@@ -1677,6 +1677,51 @@ export async function handleMoodleFileGet(request, env) {
     return jsonResponse({ ok: false, error: 'Cross-origin Moodle file URL rejected' }, 403);
   }
 
+  const pathSegment = targetUrl.pathname.split('/').pop() || '';
+  let safeFileName = '';
+  try {
+    safeFileName = decodeURIComponent(pathSegment).replace(/["\r\n\\]/g, '_').trim();
+  } catch {
+    safeFileName = pathSegment.replace(/["\r\n\\]/g, '_').trim();
+  }
+  const disposition = safeFileName ? `inline; filename="${safeFileName}"` : 'inline';
+
+  const lowerName = safeFileName.toLowerCase();
+  const inferredContentType = lowerName.endsWith('.pdf')
+    ? 'application/pdf'
+    : lowerName.endsWith('.pptx')
+      ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      : lowerName.endsWith('.ppt')
+        ? 'application/vnd.ms-powerpoint'
+        : lowerName.endsWith('.docx')
+          ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          : lowerName.endsWith('.doc')
+            ? 'application/msword'
+            : '';
+
+  // Fast-path HEAD probe from iOS Safari PDF viewer without double-hitting UKH Moodle
+  if (request.method === 'HEAD' && inferredContentType) {
+    return new Response(null, {
+      status: 200,
+      headers: {
+        'Content-Type': inferredContentType,
+        'Content-Disposition': disposition,
+        'Cache-Control': 'private, max-age=86400',
+        ...CORS_HEADERS,
+      },
+    });
+  }
+
+  // Free Cloudflare Cache API lookup (0 KV cost)
+  const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+  const cacheKey = new Request(reqUrl.toString(), { method: 'GET' });
+  if (edgeCache && request.method === 'GET') {
+    const cached = await edgeCache.match(cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
   targetUrl.searchParams.delete('forcedownload');
   targetUrl.searchParams.set('token', wstoken);
 
@@ -1689,25 +1734,28 @@ export async function handleMoodleFileGet(request, env) {
       );
     }
 
-    const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
-    const pathSegment = targetUrl.pathname.split('/').pop() || '';
-    let safeFileName = '';
-    try {
-      safeFileName = decodeURIComponent(pathSegment).replace(/["\r\n\\]/g, '_').trim();
-    } catch {
-      safeFileName = pathSegment.replace(/["\r\n\\]/g, '_').trim();
-    }
-    const disposition = safeFileName ? `inline; filename="${safeFileName}"` : 'inline';
+    const contentType =
+      upstream.headers.get('content-type') || inferredContentType || 'application/octet-stream';
 
-    return new Response(request.method === 'HEAD' ? null : upstream.body, {
+    const response = new Response(request.method === 'HEAD' ? null : upstream.body, {
       status: 200,
       headers: {
         'Content-Type': contentType,
         'Content-Disposition': disposition,
-        'Cache-Control': 'private, max-age=300',
+        'Cache-Control': 'private, max-age=86400',
         ...CORS_HEADERS,
       },
     });
+
+    if (edgeCache && request.method === 'GET') {
+      try {
+        await edgeCache.put(cacheKey, response.clone());
+      } catch {
+        // Ignore edge cache put errors on workers.dev
+      }
+    }
+
+    return response;
   } catch (err) {
     return jsonResponse(
       { ok: false, error: err instanceof Error ? err.message : 'Failed to fetch Moodle file' },
