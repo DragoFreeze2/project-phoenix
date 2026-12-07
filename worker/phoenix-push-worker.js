@@ -1677,6 +1677,7 @@ export async function handleMoodleFileGet(request, env) {
     return jsonResponse({ ok: false, error: 'Cross-origin Moodle file URL rejected' }, 403);
   }
 
+  targetUrl.searchParams.delete('forcedownload');
   targetUrl.searchParams.set('token', wstoken);
 
   try {
@@ -1698,7 +1699,7 @@ export async function handleMoodleFileGet(request, env) {
     }
     const disposition = safeFileName ? `inline; filename="${safeFileName}"` : 'inline';
 
-    return new Response(upstream.body, {
+    return new Response(request.method === 'HEAD' ? null : upstream.body, {
       status: 200,
       headers: {
         'Content-Type': contentType,
@@ -1761,7 +1762,7 @@ export default {
       return handleMoodleSyncGet(env);
     }
 
-    if (request.method === 'GET' && url.pathname === '/moodle/file') {
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/moodle/file') {
       return handleMoodleFileGet(request, env);
     }
 

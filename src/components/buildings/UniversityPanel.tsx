@@ -389,7 +389,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [termPickerOpen, setTermPickerOpen] = useState(false);
 
   /* Moodle Calendar & Full API Sync state */
-  const trimmedWorkerUrl = (pushWorkerUrl ?? '').trim().replace(/\/+$/, '');
+  const trimmedWorkerUrl = (() => {
+    const raw = (pushWorkerUrl ?? '').trim().replace(/\/+$/, '');
+    if (!raw) return '';
+    return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  })();
   const [moodleSyncing, setMoodleSyncing] = useState(false);
   const [moodleStatus, setMoodleStatus] = useState<{ text: string; isError?: boolean } | null>(null);
 
