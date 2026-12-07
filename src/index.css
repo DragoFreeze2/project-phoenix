@@ -4271,9 +4271,29 @@ button.cal-ex-card:hover {
   background: #080d0b;
 }
 
-.masjid-shell,
+.masjid-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow: hidden;
+  background: var(--cal-bg);
+}
+
 .masjid-screen {
   background: var(--cal-bg);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.building-sheet.masjid-sheet .cal-navy-close {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .masjid-hero {
@@ -4449,6 +4469,20 @@ button.cal-ex-card:hover {
 }
 
 .masjid-prayer-check {
+  width: 44px;
+  height: 44px;
+  margin: -10px -10px -10px -4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.masjid-prayer-check-box {
   width: 24px;
   height: 24px;
   border-radius: 7px;
@@ -4460,15 +4494,18 @@ button.cal-ex-card:hover {
   justify-content: center;
 }
 
-.masjid-prayer-check.checked {
+.masjid-prayer-check.checked .masjid-prayer-check-box {
   background: #22c55e;
   border-color: #22c55e;
 }
 
 .masjid-prayer-check.disabled {
+  cursor: default;
+}
+
+.masjid-prayer-check.disabled .masjid-prayer-check-box {
   border-color: rgba(255, 255, 255, 0.14);
   opacity: 0.4;
-  cursor: default;
 }
 
 /* 4 Clean Feature Tiles (Quran, Azkar, Qibla, Hadith — IMG_3259 GREEN ONLY) */
@@ -7545,8 +7582,8 @@ button.hud-flame-pill:active {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 30px;
-  padding: 0 10px;
+  min-height: 44px;
+  padding: 0 12px;
   background: rgba(212, 168, 75, 0.1);
   border: 1px solid rgba(212, 168, 75, 0.24);
   border-radius: 999px;
@@ -9750,6 +9787,227 @@ button.hud-flame-pill:active {
     animation: none !important;
   }
 }
+
+/* ============================================================================
+   PITCH-BLACK OLED UNIFICATION — TOWN HALL, DOJO, & ESF
+   Strictly scoped to building-specific selectors; never alters GymPanel/.cal-*
+   ============================================================================ */
+
+.building-sheet[data-building='townhall'],
+.building-sheet[data-building='townhall'] .cal-drag-zone,
+.building-sheet[data-building='dojo'],
+.building-sheet[data-building='dojo'] .cal-drag-zone,
+.building-sheet[data-building='restaurant'],
+.building-sheet[data-building='restaurant'] .cal-drag-zone {
+  background: #000000;
+}
+
+.townhall-oled,
+.dojo-oled,
+.esf-oled {
+  --cal-bg: #000000;
+  --cal-surface: #0c0c0e;
+  --cal-card: #0c0c0e;
+  --cal-card-hover: #141418;
+  --cal-soft: #111114;
+  --cal-input: #08080a;
+  --cal-line: rgba(255, 255, 255, 0.08);
+  --cal-line-strong: rgba(255, 255, 255, 0.14);
+  --cal-ink: #f5f5f7;
+  --cal-ink-soft: #d1d1d6;
+  --cal-muted: #8e8e93;
+  background: #000000;
+  color: #f5f5f7;
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+.townhall-oled *,
+.townhall-oled *::before,
+.townhall-oled *::after,
+.dojo-oled *,
+.dojo-oled *::before,
+.dojo-oled *::after,
+.esf-oled *,
+.esf-oled *::before,
+.esf-oled *::after {
+  box-sizing: border-box;
+}
+
+.townhall-oled .mono,
+.dojo-oled .mono,
+.esf-oled .mono {
+  font-variant-numeric: tabular-nums;
+}
+
+.townhall-oled .chip-scroll-strip,
+.dojo-oled .chip-scroll-strip,
+.esf-oled .chip-scroll-strip {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.townhall-oled .chip-scroll-strip::-webkit-scrollbar,
+.dojo-oled .chip-scroll-strip::-webkit-scrollbar,
+.esf-oled .chip-scroll-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* Town Hall OLED scoped polish (Warm Phoenix Amber-Gold #f59e0b / #fbbf24) */
+.townhall-oled .cal-circle-btn {
+  background: #111114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d1d1d6;
+}
+
+.townhall-oled .cal-circle-btn:hover {
+  background: #18181c;
+  color: #f5f5f7;
+}
+
+.townhall-oled .cal-modal-backdrop {
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.townhall-oled .cal-modal-sheet {
+  background: #0c0c0e;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  box-shadow: none;
+}
+
+.townhall-oled .cal-input {
+  background: #08080a;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #f5f5f7;
+}
+
+.townhall-oled .cal-input:focus {
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.townhall-oled .th-district-btn:hover {
+  background: #121216 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+.townhall-oled button:focus-visible,
+.townhall-oled input:focus-visible {
+  outline: 2px solid #f59e0b;
+  outline-offset: -2px;
+}
+
+/* Dojo OLED scoped polish (Disciplined Crimson #ef4444 / #f43f5e) */
+.dojo-oled .cal-circle-btn {
+  background: #111114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d1d1d6;
+}
+
+.dojo-oled .cal-circle-btn:hover {
+  background: #18181c;
+  color: #f5f5f7;
+}
+
+.dojo-oled .cal-icon-quiet {
+  color: #8e8e93;
+}
+
+.dojo-oled .cal-icon-quiet:hover {
+  color: #f5f5f7;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.dojo-oled button:focus-visible,
+.dojo-oled a:focus-visible,
+.dojo-oled input:focus-visible {
+  outline: 2px solid #ef4444;
+  outline-offset: -2px;
+}
+
+/* ESF (Ember Smoke & Flavor) OLED scoped polish (Ember Orange #f97316 / #fb923c) */
+.esf-oled .cal-circle-btn {
+  background: #111114;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d1d1d6;
+}
+
+.esf-oled .cal-circle-btn:hover {
+  background: #18181c;
+  color: #f5f5f7;
+}
+
+.esf-oled .cal-card {
+  background: #0c0c0e !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: none !important;
+}
+
+.esf-oled .cal-input,
+.esf-oled input,
+.esf-oled textarea,
+.esf-oled select {
+  background-color: #08080a;
+  color: #f5f5f7;
+}
+
+.esf-oled button:focus-visible,
+.esf-oled a:focus-visible,
+.esf-oled input:focus-visible,
+.esf-oled textarea:focus-visible {
+  outline: 2px solid #f97316;
+  outline-offset: -2px;
+}
+
+/* ============================================================================
+   MOBILE LANDSCAPE POLISH (iPhone 844x390 / short-viewport ergonomics)
+   Preserves Phoenix Gym Caliber visual design; maximizes sheet scroll area
+   and adds horizontal Dynamic Island / notch safe-area clearance.
+   ============================================================================ */
+@media (max-height: 500px) and (max-width: 899px) {
+  .top-hud {
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+
+  .bottom-dock-wrap {
+    padding-left: max(8px, env(safe-area-inset-left, 0px));
+    padding-right: max(8px, env(safe-area-inset-right, 0px));
+  }
+
+  .building-sheet,
+  .building-sheet.caliber-sheet {
+    height: calc(100dvh - 10px - var(--safe-top));
+    max-height: calc(100dvh - 10px - var(--safe-top));
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  .cal-drag-zone {
+    padding: 5px 0 3px;
+  }
+
+  .townhall-oled .th-header,
+  .dojo-oled .th-header,
+  .esf-oled .th-header {
+    padding: 6px 16px !important;
+  }
+
+  .dojo-oled .dojo-mastery-strip {
+    display: none !important;
+  }
+
+  .uni-header {
+    min-height: 48px;
+    padding: 2px 12px 2px 16px;
+  }
+
+  .masjid-hero {
+    padding: 6px 16px 12px;
+  }
+}
+
+
 
 
 

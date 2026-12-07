@@ -22,6 +22,7 @@ import {
   type DojoLesson,
   type DojoTrack,
 } from '../../data/dojoCurriculum';
+import { triggerHaptic } from '../../services/haptics';
 import { usePhoenix } from '../../store/phoenixContext';
 import { clampNumber, newId } from '../../utils/safety';
 import { playBoxingBell, playWarmChime, playWarningClapper } from '../../utils/sound';
@@ -95,29 +96,30 @@ const ROUND_PRESETS = [
   { label: '3×2m', rounds: 3, work: 120, rest: 45 },
 ];
 
-/* Caliber Crimson-Ink Martial Arts Obsidian Palette */
+/* Pitch-Black OLED Disciplined Crimson Martial Arts Palette */
 const CAL = {
-  bg: '#0b0e16',
-  surface: '#101420',
-  card: '#151a27',
-  cardHover: '#1b2234',
-  soft: '#1d2436',
-  input: '#0d111b',
+  bg: '#000000',
+  surface: '#0c0c0e',
+  card: '#0c0c0e',
+  cardHover: '#141418',
+  soft: '#111114',
+  input: '#08080a',
   line: 'rgba(255, 255, 255, 0.08)',
   lineStrong: 'rgba(255, 255, 255, 0.14)',
-  ink: '#f2f5fc',
-  inkSoft: '#c7d1e6',
-  muted: '#8693b0',
+  ink: '#f5f5f7',
+  inkSoft: '#d1d1d6',
+  muted: '#8e8e93',
+  mutedLabel: '#636366',
   blue: '#5ea0ff',
   blueSolid: '#2f6fed',
   dojo: '#ef4444',
   dojoSolid: '#dc2626',
-  dojoSoft: 'rgba(239, 68, 68, 0.14)',
-  dojoBorder: 'rgba(239, 68, 68, 0.36)',
-  dojoText: '#fca5a5',
+  dojoSoft: 'rgba(239, 68, 68, 0.12)',
+  dojoBorder: 'rgba(239, 68, 68, 0.3)',
+  dojoText: '#f43f5e',
   ok: '#34d399',
-  okSoft: 'rgba(52, 211, 153, 0.14)',
-  okBorder: 'rgba(52, 211, 153, 0.36)',
+  okSoft: 'rgba(52, 211, 153, 0.12)',
+  okBorder: 'rgba(52, 211, 153, 0.3)',
   warn: '#fbbf24',
   warnSoft: 'rgba(251, 191, 36, 0.12)',
 };
@@ -602,6 +604,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     const order: DojoTab[] = ['lessons', 'timer', 'kickup'];
     const idx = order.indexOf(tab);
     const nextIdx = e.key === 'ArrowRight' ? (idx + 1) % order.length : (idx - 1 + order.length) % order.length;
+    triggerHaptic('light');
     setTab(order[nextIdx]);
   };
 
@@ -630,6 +633,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   const activeLessonDoneDate = completedMap[activeLesson.id];
 
   const handleSelectLesson = (lesson: DojoLesson) => {
+    triggerHaptic('light');
     setSelectedLessonId(lesson.id);
     setShowVideoEmbed(false);
     scrollBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -637,6 +641,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
   const handleToggleActiveLessonDone = () => {
     const wasDone = Boolean(completedMap[activeLesson.id]);
+    triggerHaptic(wasDone ? 'light' : 'success');
     toggleDojoLesson(activeLesson.id);
     if (!wasDone) {
       playWarmChime(state.settings.soundEnabled);
@@ -655,6 +660,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   };
 
   const handlePracticeDrill = (lesson: DojoLesson) => {
+    triggerHaptic('medium');
     const { rounds, workSec, restSec, style: presetStyle, focus: presetFocus } = lesson.drillPreset;
     const mappedStyle: ComboStyleId = presetStyle === 'muaythai' ? 'muay-thai' : presetStyle;
     const sessionStyleLabel =
@@ -698,6 +704,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
   /* ---- Timer Controls ---- */
   const applyPreset = (rounds: number, work: number, rest: number) => {
+    triggerHaptic('light');
     setRunning(false);
     setTotalRounds(rounds);
     setWorkSecs(work);
@@ -725,6 +732,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   };
 
   const selectComboStyle = (nextStyle: ComboStyleId) => {
+    triggerHaptic('light');
     setComboStyle(nextStyle);
     setComboIdx(0);
     const label = COMBO_STYLES.find((s) => s.id === nextStyle)?.sessionStyle ?? 'Boxing';
@@ -740,6 +748,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   };
 
   const toggleVoice = () => {
+    triggerHaptic('light');
     const next = !voiceEnabled;
     setVoiceEnabled(next);
     if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -816,6 +825,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   };
 
   const toggleBell = () => {
+    triggerHaptic('medium');
     const cur = timerRef.current;
     const now = Date.now();
 
@@ -874,6 +884,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
   const logSession = (e: React.FormEvent) => {
     e.preventDefault();
+    triggerHaptic('success');
     playWarmChime(state.settings.soundEnabled);
     updateState((prev) => ({
       ...prev,
@@ -906,7 +917,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
   return (
     <div
-      className="caliber-app th-cal-app"
+      className="caliber-app th-cal-app dojo-oled"
       style={{
         background: CAL.bg,
         color: CAL.ink,
@@ -915,14 +926,14 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
         display: 'flex',
         flexDirection: 'column',
         width: '100%',
+        maxWidth: '100%',
         overflow: 'hidden',
       }}
     >
-      {/* Signature Crimson-Ink Top Hero Gradient + Header + 25-Day Mastery Progress + Segmented Tabs */}
+      {/* Minimal Pitch-Black OLED Header + 25-Day Mastery Progress + Segmented Tabs */}
       <div
         style={{
-          background:
-            'linear-gradient(180deg, rgba(239, 68, 68, 0.15) 0%, rgba(11, 14, 22, 0) 100%)',
+          background: '#000000',
           borderBottom: `1px solid ${CAL.line}`,
           flexShrink: 0,
         }}
@@ -930,7 +941,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
         <header
           className="th-header"
           style={{
-            background: 'transparent',
+            background: '#000000',
             borderBottom: 'none',
             padding: '10px 16px 8px',
             display: 'flex',
@@ -944,7 +955,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
             <div
               className="th-eyebrow"
               style={{
-                color: '#f87171',
+                color: '#ef4444',
                 letterSpacing: '0.09em',
               }}
             >
@@ -962,7 +973,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               style={{
                 height: 34,
                 padding: '0 11px',
-                background: completedCount === DOJO_CURRICULUM.length ? CAL.okSoft : CAL.dojoSoft,
+                background: '#0c0c0e',
                 border: `1px solid ${
                   completedCount === DOJO_CURRICULUM.length ? CAL.okBorder : CAL.dojoBorder
                 }`,
@@ -975,7 +986,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 color={completedCount === DOJO_CURRICULUM.length ? CAL.ok : CAL.dojo}
                 aria-hidden="true"
               />
-              <span className="mono">
+              <span className="mono" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {completedCount}/{DOJO_CURRICULUM.length}
               </span>
             </div>
@@ -985,15 +996,18 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 type="button"
                 className="cal-circle-btn th-close-btn"
                 aria-label="Close The Dojo"
-                onClick={onClose}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onClose();
+                }}
                 style={{
                   width: 44,
                   height: 44,
                   minWidth: 44,
                   minHeight: 44,
                   background: CAL.soft,
-                  border: `1px solid ${CAL.lineStrong}`,
-                  color: CAL.ink,
+                  border: `1px solid ${CAL.line}`,
+                  color: CAL.inkSoft,
                 }}
               >
                 <X size={17} aria-hidden="true" />
@@ -1004,6 +1018,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
         {/* 25-Day Mastery Progress Bar */}
         <div
+          className="dojo-mastery-strip"
           style={{
             padding: '2px 16px 10px',
             display: 'flex',
@@ -1026,6 +1041,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 fontSize: 11.5,
                 fontWeight: 700,
                 color: CAL.inkSoft,
+                fontVariantNumeric: 'tabular-nums',
               }}
             >
               Day {activeLesson.day} of {DOJO_CURRICULUM.length} · {masteryPct}% Complete
@@ -1035,7 +1051,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               style={{
                 fontSize: 11,
                 fontWeight: 600,
-                color: completedCount === DOJO_CURRICULUM.length ? CAL.ok : CAL.muted,
+                color: completedCount === DOJO_CURRICULUM.length ? CAL.ok : CAL.mutedLabel,
+                fontVariantNumeric: 'tabular-nums',
               }}
             >
               {completedCount === DOJO_CURRICULUM.length
@@ -1052,9 +1069,9 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
             aria-valuenow={masteryPct}
             style={{
               width: '100%',
-              height: 7,
+              height: 5,
               borderRadius: 999,
-              background: 'rgba(13, 17, 27, 0.85)',
+              background: '#111114',
               border: `1px solid ${CAL.line}`,
               overflow: 'hidden',
             }}
@@ -1064,14 +1081,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 width: `${Math.max(masteryPct, completedCount > 0 ? 4 : 0)}%`,
                 height: '100%',
                 borderRadius: 999,
-                background:
-                  masteryPct === 100
-                    ? CAL.ok
-                    : 'linear-gradient(90deg, #dc2626 0%, #ef4444 65%, #f87171 100%)',
-                boxShadow:
-                  masteryPct === 100
-                    ? '0 0 10px rgba(52, 211, 153, 0.4)'
-                    : '0 0 10px rgba(239, 68, 68, 0.4)',
+                background: masteryPct === 100 ? CAL.ok : '#ef4444',
                 transition: 'width 0.28s ease',
               }}
             />
@@ -1113,12 +1123,17 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setTab(item.id)}
+                  onClick={() => {
+                    if (tab !== item.id) {
+                      triggerHaptic('light');
+                      setTab(item.id);
+                    }
+                  }}
                   style={{
                     minHeight: 44,
                     padding: '6px 4px',
                     borderRadius: 9,
-                    background: active ? 'rgba(239, 68, 68, 0.16)' : 'transparent',
+                    background: active ? CAL.dojoSoft : 'transparent',
                     border: active ? `1px solid ${CAL.dojoBorder}` : '1px solid transparent',
                     color: active ? CAL.dojoText : CAL.muted,
                     fontSize: 12.5,
@@ -1144,6 +1159,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
         style={{
           flex: 1,
           minHeight: 0,
+          background: '#000000',
           overflowY: 'auto',
           overflowX: 'hidden',
           padding: '12px 14px calc(28px + env(safe-area-inset-bottom, 0px))',
@@ -1163,11 +1179,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               style={{
                 ...cardStyle,
                 padding: 15,
-                background: isActiveLessonDone
-                  ? 'linear-gradient(180deg, rgba(52, 211, 153, 0.07) 0%, #151a27 36%)'
-                  : 'linear-gradient(180deg, rgba(239, 68, 68, 0.08) 0%, #151a27 38%)',
+                background: CAL.card,
                 borderColor: isActiveLessonDone ? CAL.okBorder : CAL.dojoBorder,
-                boxShadow: '0 10px 28px rgba(0, 0, 0, 0.36)',
               }}
             >
               {/* Top Badges */}
@@ -1240,14 +1253,13 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 </div>
               </div>
 
-              {/* Crisp Dark Frame around 16:9 YouTube Thumbnail + Glass-Free Centered Crimson Play Button */}
+              {/* Crisp OLED Frame around 16:9 YouTube Thumbnail + Centered Crimson Play Button */}
               <div
                 style={{
-                  padding: 4,
+                  padding: 3,
                   borderRadius: 14,
-                  background: '#06080f',
-                  border: `1px solid ${CAL.lineStrong}`,
-                  boxShadow: '0 10px 26px rgba(0, 0, 0, 0.5)',
+                  background: '#000000',
+                  border: `1px solid ${CAL.line}`,
                 }}
               >
                 <div
@@ -1257,8 +1269,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     aspectRatio: '16 / 9',
                     borderRadius: 10,
                     overflow: 'hidden',
-                    background: '#080b12',
-                    border: '1px solid rgba(239, 68, 68, 0.22)',
+                    background: '#000000',
                   }}
                 >
                   {showVideoEmbed ? (
@@ -1277,7 +1288,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   ) : (
                     <button
                       type="button"
-                      onClick={() => setShowVideoEmbed(true)}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setShowVideoEmbed(true);
+                      }}
                       aria-label={`Watch ${activeLesson.topic} lesson video by ${activeLesson.author}`}
                       style={{
                         position: 'relative',
@@ -1285,7 +1299,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         height: '100%',
                         padding: 0,
                         display: 'block',
-                        background: '#080b12',
+                        background: '#000000',
                       }}
                     >
                       <img
@@ -1306,7 +1320,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                           position: 'absolute',
                           inset: 0,
                           background:
-                            'linear-gradient(180deg, rgba(11,14,22,0.14) 0%, rgba(11,14,22,0.74) 100%)',
+                            'linear-gradient(180deg, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.72) 100%)',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -1314,16 +1328,15 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       >
                         <span
                           style={{
-                            width: 56,
-                            height: 56,
+                            width: 54,
+                            height: 54,
                             borderRadius: '50%',
-                            background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)',
-                            border: '1.5px solid rgba(255, 255, 255, 0.32)',
+                            background: '#ef4444',
+                            border: '1px solid rgba(255, 255, 255, 0.25)',
                             color: '#ffffff',
                             display: 'inline-flex',
                             alignItems: 'center',
                             justifyContent: 'center',
-                            boxShadow: '0 8px 24px rgba(220, 38, 38, 0.5)',
                           }}
                         >
                           <Play size={22} fill="#ffffff" color="#ffffff" aria-hidden="true" style={{ marginLeft: 2 }} />
@@ -1336,7 +1349,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                           bottom: 10,
                           padding: '4px 10px',
                           borderRadius: 999,
-                          background: '#0b0e16',
+                          background: 'rgba(0, 0, 0, 0.82)',
                           border: `1px solid ${CAL.lineStrong}`,
                           color: CAL.inkSoft,
                           fontSize: 11.5,
@@ -1354,15 +1367,18 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  onClick={() => setShowVideoEmbed((v) => !v)}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setShowVideoEmbed((v) => !v);
+                  }}
                   style={{
                     flex: 1,
                     minWidth: 140,
                     minHeight: 44,
                     padding: '0 12px',
                     borderRadius: 10,
-                    background: showVideoEmbed ? CAL.soft : CAL.surface,
-                    border: `1px solid ${CAL.lineStrong}`,
+                    background: showVideoEmbed ? CAL.cardHover : CAL.soft,
+                    border: `1px solid ${CAL.line}`,
                     color: CAL.ink,
                     fontSize: 13,
                     fontWeight: 600,
@@ -1380,12 +1396,13 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   href={activeLesson.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => triggerHaptic('light')}
                   style={{
                     minHeight: 44,
                     padding: '0 14px',
                     borderRadius: 10,
-                    background: CAL.surface,
-                    border: `1px solid ${CAL.lineStrong}`,
+                    background: CAL.soft,
+                    border: `1px solid ${CAL.line}`,
                     color: CAL.inkSoft,
                     fontSize: 13,
                     fontWeight: 600,
@@ -1402,14 +1419,14 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 </a>
               </div>
 
-              {/* Refined "What This Builds Long-Term" Card with Crimson/Amber Left Accent Border */}
+              {/* Refined "What This Builds Long-Term" Card with Crimson Left Accent Bar */}
               <div
                 style={{
                   position: 'relative',
                   overflow: 'hidden',
-                  padding: '11px 13px 11px 16px',
+                  padding: '11px 13px 11px 15px',
                   borderRadius: 12,
-                  background: 'rgba(239, 68, 68, 0.06)',
+                  background: CAL.soft,
                   border: `1px solid ${CAL.line}`,
                   display: 'flex',
                   flexDirection: 'column',
@@ -1423,8 +1440,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     left: 0,
                     top: 0,
                     bottom: 0,
-                    width: 3.5,
-                    background: 'linear-gradient(180deg, #ef4444 0%, #f59e0b 100%)',
+                    width: 3,
+                    background: '#ef4444',
                   }}
                 />
                 <span
@@ -1432,7 +1449,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     fontSize: 10.5,
                     fontWeight: 700,
                     letterSpacing: '0.08em',
-                    color: '#fca5a5',
+                    color: '#f43f5e',
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1450,7 +1467,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     fontSize: 10.5,
                     fontWeight: 700,
                     letterSpacing: '0.08em',
-                    color: CAL.muted,
+                    color: CAL.mutedLabel,
                     textTransform: 'uppercase',
                   }}
                 >
@@ -1475,8 +1492,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         gap: 10,
                         padding: '8px 10px',
                         borderRadius: 10,
-                        background: 'rgba(13, 17, 27, 0.65)',
-                        border: '1px solid rgba(255, 255, 255, 0.06)',
+                        background: CAL.soft,
+                        border: `1px solid ${CAL.line}`,
                         fontSize: 13,
                         lineHeight: 1.42,
                         color: CAL.ink,
@@ -1507,7 +1524,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 </ul>
               </div>
 
-              {/* Bold Primary Practice Drill + Mark Lesson Done CTA Row */}
+              {/* Primary Practice Drill + Mark Lesson Done CTA Row */}
               <div
                 style={{
                   display: 'grid',
@@ -1523,7 +1540,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     minHeight: 48,
                     padding: '8px 10px',
                     borderRadius: 12,
-                    background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)',
+                    background: '#ef4444',
                     color: '#ffffff',
                     fontSize: 13,
                     fontWeight: 700,
@@ -1533,7 +1550,6 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     gap: 6,
                     textAlign: 'center',
                     lineHeight: 1.25,
-                    boxShadow: '0 6px 18px rgba(220, 38, 38, 0.34)',
                   }}
                 >
                   <Swords size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
@@ -1576,12 +1592,12 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     fontSize: 10.5,
                     fontWeight: 700,
                     letterSpacing: '0.09em',
-                    color: '#f87171',
+                    color: '#ef4444',
                   }}
                 >
                   CURRICULUM PATH
                 </span>
-                <span className="mono" style={{ fontSize: 11.5, color: CAL.muted }}>
+                <span className="mono" style={{ fontSize: 11.5, color: CAL.mutedLabel }}>
                   {completedCount}/{DOJO_CURRICULUM.length} complete
                 </span>
               </div>
@@ -1600,12 +1616,15 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       key={f.id}
                       type="button"
                       aria-pressed={selected}
-                      onClick={() => setTrackFilter(f.id)}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setTrackFilter(f.id);
+                      }}
                       style={{
                         minHeight: 44,
                         padding: '0 14px',
                         borderRadius: 999,
-                        background: selected ? CAL.dojoSoft : CAL.input,
+                        background: selected ? CAL.dojoSoft : CAL.soft,
                         border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
                         color: selected ? CAL.dojoText : CAL.muted,
                         fontSize: 12.5,
@@ -1746,12 +1765,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               style={{
                 ...cardStyle,
                 padding: 15,
-                background:
-                  phase === 'work'
-                    ? 'linear-gradient(180deg, rgba(239, 68, 68, 0.08) 0%, #151a27 40%)'
-                    : 'linear-gradient(180deg, rgba(52, 211, 153, 0.08) 0%, #151a27 40%)',
+                background: CAL.card,
                 borderColor: phase === 'work' ? CAL.dojoBorder : CAL.okBorder,
-                boxShadow: '0 10px 28px rgba(0, 0, 0, 0.36)',
               }}
             >
               {loadedDrillTag && (
@@ -1781,7 +1796,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     color={phase === 'work' ? CAL.dojo : CAL.ok}
                     aria-hidden="true"
                   />
-                  <span style={{ fontWeight: 700, fontSize: 15.5, color: CAL.ink }}>
+                  <span style={{ fontWeight: 700, fontSize: 15.5, color: CAL.ink, fontVariantNumeric: 'tabular-nums' }}>
                     Round {currentRound}/{totalRounds}
                   </span>
                   <span
@@ -1811,7 +1826,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       minHeight: 44,
                       padding: '0 12px',
                       borderRadius: 10,
-                      background: voiceEnabled ? CAL.dojoSolid : CAL.soft,
+                      background: voiceEnabled ? CAL.dojo : CAL.soft,
                       border: `1px solid ${voiceEnabled ? CAL.dojo : CAL.lineStrong}`,
                       color: voiceEnabled ? '#ffffff' : CAL.inkSoft,
                       fontSize: 12.5,
@@ -1828,7 +1843,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     type="button"
                     aria-label="Test boxing bell"
                     title="Test boxing bell"
-                    onClick={() => playBoxingBell(true)}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      playBoxingBell(true);
+                    }}
                     style={{
                       width: 44,
                       height: 44,
@@ -1858,18 +1876,14 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   minHeight: running ? 164 : 132,
                   padding: '16px 10px',
                   borderRadius: 14,
-                  background:
-                    phase === 'work'
-                      ? 'radial-gradient(circle at center, rgba(239, 68, 68, 0.14) 0%, #0b0e16 74%)'
-                      : 'radial-gradient(circle at center, rgba(52, 211, 153, 0.14) 0%, #0b0e16 74%)',
+                  background: '#000000',
                   border: `1px solid ${
                     running
                       ? phase === 'work'
                         ? CAL.dojoBorder
                         : CAL.okBorder
-                      : CAL.lineStrong
+                      : CAL.line
                   }`,
-                  boxShadow: running ? 'inset 0 0 28px rgba(0, 0, 0, 0.45)' : 'none',
                   display: 'flex',
                   flexDirection: 'column',
                   alignItems: 'center',
@@ -1885,7 +1899,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     fontWeight: 800,
                     lineHeight: 1.0,
                     letterSpacing: '-0.03em',
-                    color: phase === 'work' ? '#fca5a5' : CAL.ok,
+                    color: phase === 'work' ? '#ef4444' : CAL.ok,
                     fontVariantNumeric: 'tabular-nums',
                   }}
                 >
@@ -1919,7 +1933,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         minHeight: 44,
                         padding: '0 14px',
                         borderRadius: 10,
-                        background: selected ? CAL.dojoSoft : CAL.input,
+                        background: selected ? CAL.dojoSoft : CAL.soft,
                         border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
                         color: selected ? CAL.dojoText : CAL.muted,
                         fontSize: 12.5,
@@ -1939,16 +1953,16 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 style={{
                   padding: '10px 12px',
                   borderRadius: 11,
-                  background: 'rgba(13, 17, 27, 0.7)',
+                  background: CAL.soft,
                   border: `1px solid ${CAL.line}`,
                 }}
               >
-                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: CAL.muted, textTransform: 'uppercase' }}>
+                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: CAL.mutedLabel, textTransform: 'uppercase' }}>
                   {phase === 'work'
                     ? `Live ${COMBO_STYLES.find((s) => s.id === comboStyle)?.label} callout`
                     : 'Recovery breath'}
                 </div>
-                <div style={{ fontSize: 15.5, fontWeight: 700, color: CAL.warn, marginTop: 3, lineHeight: 1.3 }}>
+                <div style={{ fontSize: 15.5, fontWeight: 700, color: CAL.ink, marginTop: 3, lineHeight: 1.3 }}>
                   {phase === 'work' ? currentComboText : 'Hands loose — double inhale nose, long exhale'}
                 </div>
               </div>
@@ -1967,7 +1981,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       style={{
                         minHeight: 44,
                         borderRadius: 10,
-                        background: isSelected ? CAL.dojoSoft : CAL.input,
+                        background: isSelected ? CAL.dojoSoft : CAL.soft,
                         border: `1px solid ${isSelected ? CAL.dojoBorder : CAL.line}`,
                         color: isSelected ? CAL.dojoText : CAL.muted,
                         fontSize: 12.5,
@@ -1983,7 +1997,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               {/* Non-Snapping Numeric Draft Inputs */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Rounds</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.mutedLabel }}>Rounds</span>
                   <input
                     type="number"
                     className="mono"
@@ -2002,7 +2016,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   />
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Work (s)</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.mutedLabel }}>Work (s)</span>
                   <input
                     type="number"
                     className="mono"
@@ -2026,7 +2040,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   />
                 </label>
                 <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Rest (s)</span>
+                  <span style={{ fontSize: 11, fontWeight: 600, color: CAL.mutedLabel }}>Rest (s)</span>
                   <input
                     type="number"
                     className="mono"
@@ -2057,9 +2071,9 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   onClick={toggleBell}
                   style={{
                     flex: 1,
-                    minHeight: 60,
+                    minHeight: 56,
                     borderRadius: 12,
-                    background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)',
+                    background: '#ef4444',
                     color: '#ffffff',
                     fontSize: 15,
                     fontWeight: 700,
@@ -2067,7 +2081,6 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: 8,
-                    boxShadow: '0 6px 20px rgba(220, 38, 38, 0.34)',
                   }}
                 >
                   {running ? <Pause size={20} aria-hidden="true" /> : <Play size={20} aria-hidden="true" />}
@@ -2078,8 +2091,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   aria-label="Reset round timer"
                   onClick={() => applyPreset(totalRounds, workSecs, restSecs)}
                   style={{
-                    minHeight: 60,
-                    minWidth: 60,
+                    minHeight: 56,
+                    minWidth: 56,
                     borderRadius: 12,
                     background: CAL.soft,
                     border: `1px solid ${CAL.lineStrong}`,
@@ -2099,7 +2112,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               <button
                 type="button"
                 aria-expanded={showLogForm}
-                onClick={() => setShowLogForm((v) => !v)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setShowLogForm((v) => !v);
+                }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -2116,7 +2132,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   <Plus size={15} color={CAL.dojoText} aria-hidden="true" />
                   <span>Log Training Session</span>
                 </span>
-                {showLogForm ? <ChevronUp size={16} aria-hidden="true" /> : <ChevronDown size={16} aria-hidden="true" />}
+                {showLogForm ? <ChevronUp size={16} color={CAL.muted} aria-hidden="true" /> : <ChevronDown size={16} color={CAL.muted} aria-hidden="true" />}
               </button>
 
               {showLogForm && (
@@ -2132,7 +2148,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 >
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Style</span>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: CAL.mutedLabel }}>Style</span>
                       <input
                         style={inputStyle}
                         placeholder="Boxing, Muay Thai"
@@ -2141,7 +2157,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       />
                     </label>
                     <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Drill Focus</span>
+                      <span style={{ fontSize: 11, fontWeight: 600, color: CAL.mutedLabel }}>Drill Focus</span>
                       <input
                         style={inputStyle}
                         placeholder="Footwork, defense"
@@ -2151,7 +2167,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     </label>
                   </div>
                   <label style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-                    <span style={{ fontSize: 11, fontWeight: 600, color: CAL.muted }}>Form Cues / Notes</span>
+                    <span style={{ fontSize: 11, fontWeight: 600, color: CAL.mutedLabel }}>Form Cues / Notes</span>
                     <input
                       style={inputStyle}
                       placeholder="What felt sharp today?"
@@ -2164,7 +2180,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     style={{
                       minHeight: 46,
                       borderRadius: 11,
-                      background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)',
+                      background: '#ef4444',
                       color: '#ffffff',
                       fontSize: 13.5,
                       fontWeight: 700,
@@ -2197,12 +2213,15 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 <div>No dojo rounds logged yet. Ring the bell for 3 crisp shadowboxing rounds.</div>
                 <button
                   type="button"
-                  onClick={() => setShowLogForm(true)}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    setShowLogForm(true);
+                  }}
                   style={{
                     minHeight: 44,
                     padding: '0 16px',
                     borderRadius: 10,
-                    background: 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)',
+                    background: '#ef4444',
                     color: '#ffffff',
                     fontSize: 13,
                     fontWeight: 700,
@@ -2216,7 +2235,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               </div>
             ) : (
               <div style={cardStyle}>
-                <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.09em', color: CAL.muted }}>
+                <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.09em', color: CAL.mutedLabel }}>
                   RECENT DOJO SESSIONS
                 </span>
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -2250,7 +2269,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                           </span>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3, flexWrap: 'wrap' }}>
-                          <span className="mono" style={{ fontSize: 11.5, color: CAL.muted }}>
+                          <span className="mono" style={{ fontSize: 11.5, color: CAL.mutedLabel }}>
                             {s.date}
                           </span>
                           <span style={{ fontSize: 12, color: CAL.inkSoft }}>{s.focus}</span>
@@ -2265,12 +2284,13 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         className="cal-icon-quiet"
                         aria-label={`Delete ${s.style} session`}
                         style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
-                        onClick={() =>
+                        onClick={() => {
+                          triggerHaptic('light');
                           updateState((prev) => ({
                             ...prev,
                             dojoSessions: prev.dojoSessions.filter((x) => x.id !== s.id),
-                          }))
-                        }
+                          }));
+                        }}
                       >
                         <Trash2 size={15} aria-hidden="true" />
                       </button>
@@ -2291,14 +2311,13 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               style={{
                 ...cardStyle,
                 padding: 15,
-                background: 'linear-gradient(180deg, rgba(239, 68, 68, 0.08) 0%, #151a27 45%)',
+                background: CAL.card,
                 borderColor: kuPct === 100 ? CAL.okBorder : CAL.dojoBorder,
-                boxShadow: '0 10px 26px rgba(0, 0, 0, 0.34)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                 <div>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.09em', color: '#f87171' }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.09em', color: '#ef4444' }}>
                     AGILITY &amp; SNAP DRILLS
                   </div>
                   <h3 style={{ margin: '2px 0 0', fontSize: 17, fontWeight: 700, color: CAL.ink }}>
@@ -2315,6 +2334,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     background: kuPct === 100 ? CAL.okSoft : CAL.dojoSoft,
                     border: `1px solid ${kuPct === 100 ? CAL.okBorder : CAL.dojoBorder}`,
                     color: kuPct === 100 ? CAL.ok : CAL.dojoText,
+                    fontVariantNumeric: 'tabular-nums',
                   }}
                 >
                   {kuPct}%
@@ -2329,9 +2349,9 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
               <div
                 style={{
                   width: '100%',
-                  height: 8,
+                  height: 6,
                   borderRadius: 999,
-                  background: CAL.input,
+                  background: CAL.soft,
                   border: `1px solid ${CAL.line}`,
                   overflow: 'hidden',
                 }}
@@ -2341,14 +2361,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     width: `${kuPct}%`,
                     height: '100%',
                     borderRadius: 999,
-                    background:
-                      kuPct === 100
-                        ? CAL.ok
-                        : 'linear-gradient(90deg, #dc2626 0%, #ef4444 65%, #f87171 100%)',
-                    boxShadow:
-                      kuPct === 100
-                        ? '0 0 10px rgba(52, 211, 153, 0.4)'
-                        : '0 0 10px rgba(239, 68, 68, 0.4)',
+                    background: kuPct === 100 ? CAL.ok : '#ef4444',
                     transition: 'width 0.25s ease',
                   }}
                 />
@@ -2360,6 +2373,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   e.preventDefault();
                   const trimmed = newMilestoneTitle.trim();
                   if (!trimmed) return;
+                  triggerHaptic('medium');
                   addKickUpMilestone(trimmed);
                   setNewMilestoneTitle('');
                 }}
@@ -2378,9 +2392,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     minHeight: 44,
                     padding: '0 14px',
                     borderRadius: 10,
-                    background: newMilestoneTitle.trim()
-                      ? 'linear-gradient(180deg, #ef4444 0%, #dc2626 100%)'
-                      : CAL.soft,
+                    background: newMilestoneTitle.trim() ? '#ef4444' : CAL.soft,
                     border: `1px solid ${newMilestoneTitle.trim() ? 'transparent' : CAL.line}`,
                     color: newMilestoneTitle.trim() ? '#ffffff' : CAL.muted,
                     fontSize: 13,
@@ -2415,10 +2427,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
             ) : (
               <div style={cardStyle}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                  <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.09em', color: CAL.muted }}>
+                  <span style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '0.09em', color: CAL.mutedLabel }}>
                     MILESTONES
                   </span>
-                  <span className="mono" style={{ fontSize: 11.5, color: CAL.muted }}>
+                  <span className="mono" style={{ fontSize: 11.5, color: CAL.mutedLabel }}>
                     {kuDone}/{state.kickUpMilestones.length} done
                   </span>
                 </div>
@@ -2432,7 +2444,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         gap: 10,
                         padding: '8px 0',
                         borderTop: idx === 0 ? 'none' : `1px solid ${CAL.line}`,
-                        opacity: m.done ? 0.62 : 1,
+                        opacity: m.done ? 0.56 : 1,
                         transition: 'opacity 0.15s ease',
                       }}
                     >
@@ -2440,7 +2452,12 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         type="button"
                         aria-label={`Toggle milestone ${m.title}`}
                         onClick={() => {
-                          if (!m.done) playWarmChime(state.settings.soundEnabled);
+                          if (!m.done) {
+                            triggerHaptic('success');
+                            playWarmChime(state.settings.soundEnabled);
+                          } else {
+                            triggerHaptic('light');
+                          }
                           toggleKickUpMilestone(m.id);
                         }}
                         style={{
@@ -2488,7 +2505,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         className="cal-icon-quiet"
                         aria-label={`Delete milestone ${m.title}`}
                         style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
-                        onClick={() => deleteKickUpMilestone(m.id)}
+                        onClick={() => {
+                          triggerHaptic('light');
+                          deleteKickUpMilestone(m.id);
+                        }}
                       >
                         <Trash2 size={15} aria-hidden="true" />
                       </button>

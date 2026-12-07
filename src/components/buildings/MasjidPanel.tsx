@@ -1073,7 +1073,9 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                         aria-pressed={isDone}
                         onClick={() => togglePrayer(p.key)}
                       >
-                        {isDone && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                        <span className="masjid-prayer-check-box">
+                          {isDone && <Check size={13} strokeWidth={3} aria-hidden="true" />}
+                        </span>
                       </button>
                     </div>
                   </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Flame, X } from 'lucide-react';
+import { triggerHaptic } from '../../services/haptics';
 import { usePhoenix } from '../../store/phoenixContext';
 import { ReelStudio } from '../restaurant/ReelStudio';
 import { SocialsDashboard } from '../restaurant/SocialsDashboard';
@@ -15,26 +16,33 @@ const TABS: Array<{ id: RestaurantTab; label: string }> = [
   { id: 'reel', label: 'Reel Agent' },
 ];
 
-const CALIBER_FALLBACK_VARS = {
-  '--cal-bg': '#0b0e16',
-  '--cal-surface': '#101420',
-  '--cal-card': '#151a27',
-  '--cal-card-hover': '#1b2234',
-  '--cal-soft': '#1d2436',
-  '--cal-input': '#0d111b',
-  '--cal-line': 'rgba(255, 255, 255, 0.075)',
-  '--cal-line-strong': 'rgba(255, 255, 255, 0.13)',
-  '--cal-ink': '#f2f5fc',
-  '--cal-ink-soft': '#c7d1e6',
-  '--cal-muted': '#8693b0',
-  '--cal-blue': '#5ea0ff',
-  '--cal-blue-solid': '#2f6fed',
-  '--cal-red': '#f44348',
+const ESF_OLED_VARS = {
+  '--cal-bg': '#000000',
+  '--cal-surface': '#0c0c0e',
+  '--cal-card': '#0c0c0e',
+  '--cal-card-hover': '#141418',
+  '--cal-soft': '#111114',
+  '--cal-input': '#08080a',
+  '--cal-line': 'rgba(255, 255, 255, 0.08)',
+  '--cal-line-strong': 'rgba(255, 255, 255, 0.14)',
+  '--cal-ink': '#f5f5f7',
+  '--cal-ink-soft': '#d1d1d6',
+  '--cal-muted': '#8e8e93',
+  '--cal-blue': '#f97316',
+  '--cal-blue-solid': '#f97316',
+  '--cal-red': '#ef4444',
 } as React.CSSProperties;
 
 export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => {
   const { state } = usePhoenix();
   const [tab, setTab] = useState<RestaurantTab>('socials');
+
+  const selectTab = (next: RestaurantTab) => {
+    if (next !== tab) {
+      triggerHaptic('light');
+      setTab(next);
+    }
+  };
 
   const handleTabKeyDown = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
@@ -44,7 +52,7 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
       e.key === 'ArrowRight'
         ? (idx + 1) % TABS.length
         : (idx - 1 + TABS.length) % TABS.length;
-    setTab(TABS[nextIdx].id);
+    selectTab(TABS[nextIdx].id);
   };
 
   const totalFollowers = state.socialChannels
@@ -53,32 +61,34 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
 
   return (
     <div
-      className="caliber-app th-cal-app"
+      className="caliber-app th-cal-app esf-oled"
       style={{
-        ...CALIBER_FALLBACK_VARS,
+        ...ESF_OLED_VARS,
+        background: '#000000',
+        overflowX: 'hidden',
+        maxWidth: '100%',
         ...(onClose
           ? undefined
           : {
-              overflow: 'visible',
+              overflowY: 'visible',
               borderRadius: 16,
-              border: '1px solid var(--cal-line)',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
             }),
       }}
     >
-      {/* Signature Smokehouse Ember Top Hero */}
+      {/* Minimal Pitch-Black OLED Header with Ember Accent */}
       <div
         style={{
-          background:
-            'linear-gradient(180deg, rgba(234, 88, 12, 0.16) 0%, rgba(11, 14, 22, 0) 100%)',
+          background: '#000000',
           flexShrink: 0,
         }}
       >
         <header
           className="th-header"
           style={{
-            background: 'transparent',
+            background: '#000000',
             borderBottom: 'none',
-            padding: '10px 16px 12px',
+            padding: '10px 16px 10px',
           }}
         >
           <div className="th-header-left">
@@ -91,7 +101,10 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
             >
               EMBER SMOKE &amp; FLAVOR · HQ
             </div>
-            <h2 className="th-date-title" style={{ letterSpacing: '-0.02em' }}>
+            <h2
+              className="th-date-title"
+              style={{ color: '#f5f5f7', letterSpacing: '-0.02em' }}
+            >
               Growth &amp; Reels
             </h2>
           </div>
@@ -103,13 +116,16 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
               style={{
                 height: 34,
                 padding: '0 11px',
-                background: 'rgba(234, 88, 12, 0.12)',
-                border: '1px solid rgba(249, 115, 22, 0.32)',
+                background: '#0c0c0e',
+                border: '1px solid rgba(249, 115, 22, 0.28)',
                 gap: 6,
               }}
             >
               <Flame size={14} color="#f97316" aria-hidden="true" />
-              <span className="mono" style={{ color: '#fed7aa' }}>
+              <span
+                className="mono"
+                style={{ color: '#fb923c', fontVariantNumeric: 'tabular-nums' }}
+              >
                 {totalFollowers.toLocaleString()}
               </span>
             </div>
@@ -119,12 +135,18 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
                 type="button"
                 className="cal-circle-btn th-close-btn"
                 aria-label="Close Restaurant HQ"
-                onClick={onClose}
+                onClick={() => {
+                  triggerHaptic('light');
+                  onClose();
+                }}
                 style={{
                   width: 44,
                   height: 44,
                   minWidth: 44,
                   minHeight: 44,
+                  background: '#111114',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  color: '#d1d1d6',
                 }}
               >
                 <X size={17} aria-hidden="true" />
@@ -133,7 +155,7 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
           </div>
         </header>
 
-        {/* Crisp Underline Tabs Highlighted in Warm Ember */}
+        {/* Crisp Underline Tabs Highlighted in Restrained Ember Orange */}
         <div
           role="tablist"
           aria-label="Ember Smoke & Flavor sections"
@@ -142,8 +164,9 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
             display: 'flex',
             alignItems: 'stretch',
             padding: '0 14px',
-            borderBottom: '1px solid var(--cal-line)',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
             gap: 6,
+            background: '#000000',
           }}
         >
           {TABS.map((t) => {
@@ -154,7 +177,7 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setTab(t.id)}
+                onClick={() => selectTab(t.id)}
                 style={{
                   position: 'relative',
                   flex: 1,
@@ -163,7 +186,7 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
                   padding: '10px 12px',
                   background: 'transparent',
                   border: 'none',
-                  color: active ? '#fb923c' : 'var(--cal-muted)',
+                  color: active ? '#fb923c' : '#8e8e93',
                   fontSize: 14.5,
                   fontWeight: active ? 700 : 600,
                   whiteSpace: 'nowrap',
@@ -183,8 +206,12 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
                       fontWeight: 700,
                       padding: '1px 6px',
                       borderRadius: 999,
-                      background: active ? 'rgba(249, 115, 22, 0.16)' : 'rgba(255, 255, 255, 0.06)',
-                      color: active ? '#fdba74' : 'var(--cal-muted)',
+                      background: active ? 'rgba(249, 115, 22, 0.14)' : '#111114',
+                      border: active
+                        ? '1px solid rgba(249, 115, 22, 0.28)'
+                        : '1px solid rgba(255, 255, 255, 0.08)',
+                      color: active ? '#fb923c' : '#8e8e93',
+                      fontVariantNumeric: 'tabular-nums',
                     }}
                   >
                     {state.reelScripts.length}
@@ -198,10 +225,9 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
                       left: 16,
                       right: 16,
                       bottom: 0,
-                      height: 3,
-                      borderRadius: '3px 3px 0 0',
+                      height: 2,
+                      borderRadius: '2px 2px 0 0',
                       background: '#f97316',
-                      boxShadow: '0 0 10px rgba(249, 115, 22, 0.45)',
                     }}
                   />
                 )}
@@ -214,12 +240,17 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
       {/* Main Content */}
       <div
         className="cal-scroll-body th-scroll"
+        onSubmitCapture={() => triggerHaptic('success')}
         style={
           onClose
             ? {
+                background: '#000000',
+                overflowX: 'hidden',
                 padding: '14px 14px calc(24px + env(safe-area-inset-bottom, 0px))',
               }
             : {
+                background: '#000000',
+                overflowX: 'hidden',
                 overflowY: 'visible',
                 padding: '14px 14px calc(20px + env(safe-area-inset-bottom, 0px))',
               }

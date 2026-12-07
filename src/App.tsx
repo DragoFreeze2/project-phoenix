@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   BrainCircuit,
@@ -21,19 +21,7 @@ import {
   type FpsControllerHandle,
   type FpsStateSnapshot,
 } from './components/CityCanvas';
-import { MinecraftFpsHud } from './components/MinecraftFpsHud';
 import { HOTBAR_BLOCKS, type EditableBlockType } from './city/minecraftWorld';
-import { DojoPanel } from './components/buildings/DojoPanel';
-import { GymPanel } from './components/buildings/GymPanel';
-import { MasjidPanel } from './components/buildings/MasjidPanel';
-import { NeuralLabPanel } from './components/buildings/NeuralLabPanel';
-import { RestaurantPanel } from './components/buildings/RestaurantPanel';
-import { TownHallPanel } from './components/buildings/TownHallPanel';
-import { UniversityPanel } from './components/buildings/UniversityPanel';
-import { PhoenixAIModal } from './components/PhoenixAIModal';
-import { ProgressModal } from './components/ProgressModal';
-import { SettingsModal } from './components/SettingsModal';
-import { ShareRouterModal } from './components/ShareRouterModal';
 import { triggerHaptic } from './services/haptics';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
 import {
@@ -55,8 +43,162 @@ type ExtendedCityCanvasProps = React.ComponentProps<typeof CityCanvas> & {
 };
 
 const CityCanvasStage = CityCanvas as React.ComponentType<ExtendedCityCanvasProps>;
-const DojoCaliberPanel = DojoPanel as React.ComponentType<{ onClose?: () => void }>;
-const RestaurantCaliberPanel = RestaurantPanel as React.ComponentType<{ onClose?: () => void }>;
+
+const loadTownHallPanel = () => import('./components/buildings/TownHallPanel');
+const loadMasjidPanel = () => import('./components/buildings/MasjidPanel');
+const loadGymPanel = () => import('./components/buildings/GymPanel');
+const loadRestaurantPanel = () => import('./components/buildings/RestaurantPanel');
+const loadDojoPanel = () => import('./components/buildings/DojoPanel');
+const loadUniversityPanel = () => import('./components/buildings/UniversityPanel');
+const loadNeuralLabPanel = () => import('./components/buildings/NeuralLabPanel');
+const loadMinecraftFpsHud = () => import('./components/MinecraftFpsHud');
+const loadProgressModal = () => import('./components/ProgressModal');
+
+const buildingLoaders: Record<BuildingId, () => Promise<unknown>> = {
+  townhall: loadTownHallPanel,
+  masjid: loadMasjidPanel,
+  gym: loadGymPanel,
+  restaurant: loadRestaurantPanel,
+  dojo: loadDojoPanel,
+  university: loadUniversityPanel,
+  neural: loadNeuralLabPanel,
+};
+
+const preloadedBuildings = new Set<BuildingId>();
+
+function preloadBuilding(id: BuildingId): void {
+  if (preloadedBuildings.has(id)) return;
+  preloadedBuildings.add(id);
+  void buildingLoaders[id]().catch(() => {
+    preloadedBuildings.delete(id);
+  });
+}
+
+const TownHallPanel = lazy(() => loadTownHallPanel().then((m) => ({ default: m.TownHallPanel })));
+const MasjidPanel = lazy(() => loadMasjidPanel().then((m) => ({ default: m.MasjidPanel })));
+const GymPanel = lazy(() => loadGymPanel().then((m) => ({ default: m.GymPanel })));
+const RestaurantPanel = lazy(() =>
+  loadRestaurantPanel().then((m) => ({ default: m.RestaurantPanel }))
+);
+const DojoPanel = lazy(() => loadDojoPanel().then((m) => ({ default: m.DojoPanel })));
+const UniversityPanel = lazy(() =>
+  loadUniversityPanel().then((m) => ({ default: m.UniversityPanel }))
+);
+const NeuralLabPanel = lazy(() =>
+  loadNeuralLabPanel().then((m) => ({ default: m.NeuralLabPanel }))
+);
+const MinecraftFpsHud = lazy(() =>
+  loadMinecraftFpsHud().then((m) => ({ default: m.MinecraftFpsHud }))
+);
+const PhoenixAIModal = lazy(() =>
+  import('./components/PhoenixAIModal').then((m) => ({ default: m.PhoenixAIModal }))
+);
+const ProgressModal = lazy(() => loadProgressModal().then((m) => ({ default: m.ProgressModal })));
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const ShareRouterModal = lazy(() =>
+  import('./components/ShareRouterModal').then((m) => ({ default: m.ShareRouterModal }))
+);
+
+const BuildingSheetFallback: React.FC = () => (
+  <div
+    role="status"
+    aria-label="Loading panel"
+    style={{
+      flex: 1,
+      minHeight: '55dvh',
+      background: '#000000',
+      padding: '18px 18px 28px',
+      display: 'flex',
+      flexDirection: 'column',
+      gap: 14,
+      color: '#71717a',
+    }}
+  >
+    <style>{`@keyframes phoenixOledPulse{0%,100%{opacity:.45}50%{opacity:.85}}`}</style>
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <div
+        style={{
+          width: 148,
+          height: 22,
+          borderRadius: 8,
+          background: '#18181b',
+          animation: 'phoenixOledPulse 1.4s ease-in-out infinite',
+        }}
+      />
+      <div
+        style={{
+          width: 30,
+          height: 30,
+          borderRadius: 999,
+          background: '#18181b',
+          animation: 'phoenixOledPulse 1.4s ease-in-out infinite',
+        }}
+      />
+    </div>
+    <div
+      style={{
+        height: 86,
+        borderRadius: 14,
+        background: '#111113',
+        border: '1px solid #27272a',
+        animation: 'phoenixOledPulse 1.4s ease-in-out 0.12s infinite',
+      }}
+    />
+    <div
+      style={{
+        height: 124,
+        borderRadius: 14,
+        background: '#111113',
+        border: '1px solid #27272a',
+        animation: 'phoenixOledPulse 1.4s ease-in-out 0.24s infinite',
+      }}
+    />
+  </div>
+);
+
+const ModalOverlayFallback: React.FC = () => (
+  <div
+    role="status"
+    aria-label="Loading"
+    style={{
+      position: 'fixed',
+      inset: 0,
+      zIndex: 90,
+      background: 'rgba(0, 0, 0, 0.72)',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      pointerEvents: 'none',
+    }}
+  >
+    <style>{`@keyframes phoenixOledSpin{to{transform:rotate(360deg)}}`}</style>
+    <div
+      style={{
+        width: 36,
+        height: 36,
+        borderRadius: 999,
+        background: '#000000',
+        border: '1px solid #27272a',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <div
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 999,
+          border: '2px solid #27272a',
+          borderTopColor: '#a1a1aa',
+          animation: 'phoenixOledSpin 0.75s linear infinite',
+        }}
+      />
+    </div>
+  </div>
+);
 
 function readInitialShareParams(): { hasShare: boolean; url: string; note: string } {
   const params = new URLSearchParams(window.location.search);
@@ -227,6 +369,9 @@ const PhoenixAppShell: React.FC = () => {
 
   const navigateToBuilding = useCallback((id: BuildingId | null) => {
     triggerHaptic('light');
+    if (id) {
+      preloadBuilding(id);
+    }
     focusedBuildingRef.current = id;
     setOpenedBuilding(null);
     setIsSheetExpanded(false);
@@ -238,6 +383,7 @@ const PhoenixAppShell: React.FC = () => {
   }, []);
 
   const openUniversityForMoodleAlert = useCallback((alertId: string | null) => {
+    preloadBuilding('university');
     focusedBuildingRef.current = 'university';
     setFocusedBuilding('university');
     setOpenedBuilding('university');
@@ -784,6 +930,7 @@ const PhoenixAppShell: React.FC = () => {
   }, []);
 
   const handleOpenBuildingFromFps = useCallback((id: BuildingId) => {
+    preloadBuilding(id);
     if (document.pointerLockElement) {
       document.exitPointerLock?.();
     }
@@ -797,6 +944,12 @@ const PhoenixAppShell: React.FC = () => {
     setFocusedBuilding(id);
     setOpenedBuilding(id);
   }, []);
+
+  useEffect(() => {
+    if (fpsState.nearbyBuilding) {
+      preloadBuilding(fpsState.nearbyBuilding);
+    }
+  }, [fpsState.nearbyBuilding]);
 
   useEffect(() => {
     if (activeFpsMode && isSheetOpen) {
@@ -1066,6 +1219,8 @@ const PhoenixAppShell: React.FC = () => {
           <button
             type="button"
             className="hud-brand"
+            onPointerDown={() => void loadProgressModal()}
+            onMouseEnter={() => void loadProgressModal()}
             onClick={() => setProgressOpen(true)}
             aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
           >
@@ -1107,6 +1262,8 @@ const PhoenixAppShell: React.FC = () => {
               id="btn-walk-minecraft"
               type="button"
               className="stage-ctrl-btn"
+              onPointerDown={() => void loadMinecraftFpsHud()}
+              onMouseEnter={() => void loadMinecraftFpsHud()}
               onClick={enterFpsMode}
               title="Enter First-Person Walk & Build mode"
               aria-label="Enter First-Person Walk and Build mode"
@@ -1194,6 +1351,9 @@ const PhoenixAppShell: React.FC = () => {
                   className={`dock-item ${isSelected ? 'active' : ''}`}
                   aria-pressed={isSelected}
                   aria-label={b.fullName}
+                  onPointerDown={() => preloadBuilding(b.id)}
+                  onMouseEnter={() => preloadBuilding(b.id)}
+                  onFocus={() => preloadBuilding(b.id)}
                   onClick={() => navigateToBuilding(isSelected ? null : b.id)}
                 >
                   <Icon size={18} />
@@ -1207,25 +1367,27 @@ const PhoenixAppShell: React.FC = () => {
 
       {/* First-Person Minecraft Pocket Edition HUD */}
       {activeFpsMode && !isSheetOpen && (
-        <MinecraftFpsHud
-          selectedBlock={selectedBlock}
-          onSelectBlock={setSelectedBlock}
-          flyMode={fpsState.flyMode}
-          onToggleFly={() => fpsActionRef.current?.toggleFly()}
-          onMoveInput={handleFpsMove}
-          onLookInput={handleFpsLook}
-          onJumpPress={() => fpsActionRef.current?.jump()}
-          onDescendChange={handleFpsDescendChange}
-          onAscendChange={handleFpsAscendChange}
-          onBreak={() => fpsActionRef.current?.breakTargeted()}
-          onPlace={() => fpsActionRef.current?.placeTargeted(selectedBlock)}
-          onExit={exitFpsMode}
-          onResetEdits={() => fpsActionRef.current?.resetEdits()}
-          editCount={fpsState.editCount}
-          hasTarget={fpsState.hasTarget}
-          nearbyBuilding={fpsState.nearbyBuilding}
-          onOpenBuilding={handleOpenBuildingFromFps}
-        />
+        <Suspense fallback={null}>
+          <MinecraftFpsHud
+            selectedBlock={selectedBlock}
+            onSelectBlock={setSelectedBlock}
+            flyMode={fpsState.flyMode}
+            onToggleFly={() => fpsActionRef.current?.toggleFly()}
+            onMoveInput={handleFpsMove}
+            onLookInput={handleFpsLook}
+            onJumpPress={() => fpsActionRef.current?.jump()}
+            onDescendChange={handleFpsDescendChange}
+            onAscendChange={handleFpsAscendChange}
+            onBreak={() => fpsActionRef.current?.breakTargeted()}
+            onPlace={() => fpsActionRef.current?.placeTargeted(selectedBlock)}
+            onExit={exitFpsMode}
+            onResetEdits={() => fpsActionRef.current?.resetEdits()}
+            editCount={fpsState.editCount}
+            hasTarget={fpsState.hasTarget}
+            nearbyBuilding={fpsState.nearbyBuilding}
+            onOpenBuilding={handleOpenBuildingFromFps}
+          />
+        </Suspense>
       )}
 
       {/* Mobile Sheet Backdrop */}
@@ -1257,7 +1419,7 @@ const PhoenixAppShell: React.FC = () => {
             ‹
           </div>
         )}
-        {activeMeta?.id === 'gym' ? (
+        {activeMeta && (
           <>
             <div
               className="cal-drag-zone"
@@ -1268,168 +1430,120 @@ const PhoenixAppShell: React.FC = () => {
             >
               <div className="cal-drag-pill" aria-hidden="true" />
             </div>
-            <GymPanel
-              onClose={() => navigateToBuilding(null)}
-              onOpenPhoenixAI={(prompt) => {
-                setAiPrefill(prompt);
-                setAiOpen(true);
-              }}
-            />
+            <Suspense fallback={<BuildingSheetFallback />}>
+              {activeMeta.id === 'gym' ? (
+                <GymPanel
+                  onClose={() => navigateToBuilding(null)}
+                  onOpenPhoenixAI={(prompt) => {
+                    setAiPrefill(prompt);
+                    setAiOpen(true);
+                  }}
+                />
+              ) : activeMeta.id === 'masjid' ? (
+                <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />
+              ) : activeMeta.id === 'townhall' ? (
+                <TownHallPanel
+                  onClose={() => navigateToBuilding(null)}
+                  onSelectBuilding={navigateToBuilding}
+                  onOpenSettings={() => {
+                    navigateToBuilding(null);
+                    setSettingsOpen(true);
+                  }}
+                />
+              ) : activeMeta.id === 'dojo' ? (
+                <DojoPanel onClose={() => navigateToBuilding(null)} />
+              ) : activeMeta.id === 'restaurant' ? (
+                <RestaurantPanel onClose={() => navigateToBuilding(null)} />
+              ) : activeMeta.id === 'university' ? (
+                <UniversityPanel
+                  university={state.university}
+                  pushWorkerUrl={state.settings.pushWorkerUrl}
+                  geminiApiKey={state.settings.geminiApiKey}
+                  pendingMoodleAlertId={pendingMoodleAlertId}
+                  onConsumeMoodleAlert={() => setPendingMoodleAlertId(null)}
+                  onClose={() => navigateToBuilding(null)}
+                  onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
+                    updateState((prev) => ({
+                      ...prev,
+                      university:
+                        typeof updater === 'function' ? updater(prev.university) : updater,
+                    }))
+                  }
+                />
+              ) : activeMeta.id === 'neural' ? (
+                <NeuralLabPanel
+                  neural={state.neural}
+                  geminiApiKey={state.settings.geminiApiKey}
+                  geminiModel={state.settings.geminiModel}
+                  onClose={() => navigateToBuilding(null)}
+                  onUpdateNeural={(updater: NeuralLabState | ((prev: NeuralLabState) => NeuralLabState)) =>
+                    updateState((prev) => ({
+                      ...prev,
+                      neural:
+                        typeof updater === 'function' ? updater(prev.neural) : updater,
+                    }))
+                  }
+                />
+              ) : null}
+            </Suspense>
           </>
-        ) : activeMeta?.id === 'masjid' ? (
-          <>
-            <div
-              className="cal-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="cal-drag-pill" aria-hidden="true" />
-            </div>
-            <MasjidPanel now={now} onClose={() => navigateToBuilding(null)} />
-          </>
-        ) : activeMeta?.id === 'townhall' ? (
-          <>
-            <div
-              className="cal-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="cal-drag-pill" aria-hidden="true" />
-            </div>
-            <TownHallPanel
-              onClose={() => navigateToBuilding(null)}
-              onSelectBuilding={navigateToBuilding}
-              onOpenSettings={() => {
-                navigateToBuilding(null);
-                setSettingsOpen(true);
-              }}
-            />
-          </>
-        ) : activeMeta?.id === 'dojo' ? (
-          <>
-            <div
-              className="cal-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="cal-drag-pill" aria-hidden="true" />
-            </div>
-            <DojoCaliberPanel onClose={() => navigateToBuilding(null)} />
-          </>
-        ) : activeMeta?.id === 'restaurant' ? (
-          <>
-            <div
-              className="cal-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="cal-drag-pill" aria-hidden="true" />
-            </div>
-            <RestaurantCaliberPanel onClose={() => navigateToBuilding(null)} />
-          </>
-        ) : activeMeta?.id === 'university' ? (
-          <>
-            <div
-              className="cal-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="cal-drag-pill" aria-hidden="true" />
-            </div>
-            <UniversityPanel
-              university={state.university}
-              pushWorkerUrl={state.settings.pushWorkerUrl}
-              geminiApiKey={state.settings.geminiApiKey}
-              pendingMoodleAlertId={pendingMoodleAlertId}
-              onConsumeMoodleAlert={() => setPendingMoodleAlertId(null)}
-              onClose={() => navigateToBuilding(null)}
-              onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
-                updateState((prev) => ({
-                  ...prev,
-                  university:
-                    typeof updater === 'function' ? updater(prev.university) : updater,
-                }))
-              }
-            />
-          </>
-        ) : activeMeta?.id === 'neural' ? (
-          <>
-            <div
-              className="cal-drag-zone"
-              onPointerDown={handleSheetPointerDown}
-              onPointerMove={handleSheetPointerMove}
-              onPointerUp={finishSheetDrag}
-              onPointerCancel={finishSheetDrag}
-            >
-              <div className="cal-drag-pill" aria-hidden="true" />
-            </div>
-            <NeuralLabPanel
-              neural={state.neural}
-              geminiApiKey={state.settings.geminiApiKey}
-              geminiModel={state.settings.geminiModel}
-              onClose={() => navigateToBuilding(null)}
-              onUpdateNeural={(updater: NeuralLabState | ((prev: NeuralLabState) => NeuralLabState)) =>
-                updateState((prev) => ({
-                  ...prev,
-                  neural:
-                    typeof updater === 'function' ? updater(prev.neural) : updater,
-                }))
-              }
-            />
-          </>
-        ) : null}
+        )}
       </aside>
       </div>
 
       {/* Global Modals */}
       {shareOpen && (
-        <ShareRouterModal
-          initialUrl={initialShare.url}
-          initialNote={initialShare.note}
-          onClose={() => setShareOpen(false)}
-          onRouted={(dest) => navigateToBuilding(dest)}
-        />
+        <Suspense fallback={<ModalOverlayFallback />}>
+          <ShareRouterModal
+            initialUrl={initialShare.url}
+            initialNote={initialShare.note}
+            onClose={() => setShareOpen(false)}
+            onRouted={(dest) => navigateToBuilding(dest)}
+          />
+        </Suspense>
       )}
 
-      <PhoenixAIModal
-        open={aiOpen}
-        prefillPrompt={aiPrefill}
-        onConsumePrefill={() => setAiPrefill('')}
-        onClose={() => setAiOpen(false)}
-        onOpenSettings={() => {
-          setAiOpen(false);
-          setSettingsOpen(true);
-        }}
-      />
+      {aiOpen && (
+        <Suspense fallback={<ModalOverlayFallback />}>
+          <PhoenixAIModal
+            open={aiOpen}
+            prefillPrompt={aiPrefill}
+            onConsumePrefill={() => setAiPrefill('')}
+            onClose={() => setAiOpen(false)}
+            onOpenSettings={() => {
+              setAiOpen(false);
+              setSettingsOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onMcPackChanged={() => setMcPackRevision((r) => r + 1)}
-      />
+      {settingsOpen && (
+        <Suspense fallback={<ModalOverlayFallback />}>
+          <SettingsModal
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            onMcPackChanged={() => setMcPackRevision((r) => r + 1)}
+          />
+        </Suspense>
+      )}
 
-      <ProgressModal
-        open={progressOpen}
-        onClose={() => setProgressOpen(false)}
-        onSelectBuilding={(id) => {
-          setProgressOpen(false);
-          navigateToBuilding(id);
-        }}
-        onOpenSettings={() => {
-          setProgressOpen(false);
-          setSettingsOpen(true);
-        }}
-      />
+      {progressOpen && (
+        <Suspense fallback={<ModalOverlayFallback />}>
+          <ProgressModal
+            open={progressOpen}
+            onClose={() => setProgressOpen(false)}
+            onSelectBuilding={(id) => {
+              setProgressOpen(false);
+              navigateToBuilding(id);
+            }}
+            onOpenSettings={() => {
+              setProgressOpen(false);
+              setSettingsOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
     </main>
   );
 };

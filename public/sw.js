@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v61';
+const CACHE_NAME = 'project-phoenix-v62';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -41,6 +41,25 @@ self.addEventListener('fetch', (event) => {
           ? caches.match('./index.html').then((cached) => cached || Response.error())
           : Response.error()
       )
+    );
+    return;
+  }
+
+  // Content-hashed Vite code-split chunks (/assets/*.js, /assets/*.css) are immutable:
+  // serve cache-first so repeat opens and lazy building loads are instant (and work offline).
+  const isHashedAsset = /\/assets\/.+\.(?:js|css)$/i.test(url.pathname);
+  if (isHashedAsset) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached;
+        return fetch(request).then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+          }
+          return response;
+        });
+      })
     );
     return;
   }

@@ -14,6 +14,7 @@ export default defineConfig({
               name: 'three-addons',
               test: /node_modules[\\/]three[\\/]examples/,
               priority: 20,
+              includeDependenciesRecursively: false,
             },
             {
               name: 'three-vendor',

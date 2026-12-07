@@ -4063,7 +4063,7 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({
       >
         <div
           style={{
-            padding: '8px 10px 24px',
+            padding: '8px 10px calc(24px + env(safe-area-inset-bottom, 0px))',
             display: 'flex',
             flexDirection: 'column',
             gap: 8,

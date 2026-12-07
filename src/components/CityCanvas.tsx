@@ -253,18 +253,20 @@ vPhoenixCamDist = length(mvPosition.xyz);`
       `uniform float uPhoenixDomeEnabled;
 varying float vPhoenixCamDist;
 void main() {
-  float domeOuter = mix(0.25, 4.4, uPhoenixDomeEnabled);
-  float domeInner = mix(0.05, 1.35, uPhoenixDomeEnabled);
-  float phoenixFade = smoothstep(domeInner, domeOuter, vPhoenixCamDist);
-  if (phoenixFade < 0.995) {
-    vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
-    int idx = int(p.x) + int(p.y) * 4;
-    float thresh = 0.0;
-    if (idx == 0) thresh = 0.0625; else if (idx == 1) thresh = 0.5625; else if (idx == 2) thresh = 0.1875; else if (idx == 3) thresh = 0.6875;
-    else if (idx == 4) thresh = 0.8125; else if (idx == 5) thresh = 0.3125; else if (idx == 6) thresh = 0.9375; else if (idx == 7) thresh = 0.4375;
-    else if (idx == 8) thresh = 0.25; else if (idx == 9) thresh = 0.75; else if (idx == 10) thresh = 0.125; else if (idx == 11) thresh = 0.625;
-    else if (idx == 12) thresh = 1.0; else if (idx == 13) thresh = 0.5; else if (idx == 14) thresh = 0.875; else thresh = 0.375;
-    if (phoenixFade < thresh) discard;
+  if (uPhoenixDomeEnabled > 0.01) {
+    float domeOuter = mix(0.25, 4.4, uPhoenixDomeEnabled);
+    float domeInner = mix(0.05, 1.35, uPhoenixDomeEnabled);
+    float phoenixFade = smoothstep(domeInner, domeOuter, vPhoenixCamDist);
+    if (phoenixFade < 0.995) {
+      vec2 p = mod(floor(gl_FragCoord.xy), 4.0);
+      int idx = int(p.x) + int(p.y) * 4;
+      float thresh = 0.0;
+      if (idx == 0) thresh = 0.0625; else if (idx == 1) thresh = 0.5625; else if (idx == 2) thresh = 0.1875; else if (idx == 3) thresh = 0.6875;
+      else if (idx == 4) thresh = 0.8125; else if (idx == 5) thresh = 0.3125; else if (idx == 6) thresh = 0.9375; else if (idx == 7) thresh = 0.4375;
+      else if (idx == 8) thresh = 0.25; else if (idx == 9) thresh = 0.75; else if (idx == 10) thresh = 0.125; else if (idx == 11) thresh = 0.625;
+      else if (idx == 12) thresh = 1.0; else if (idx == 13) thresh = 0.5; else if (idx == 14) thresh = 0.875; else thresh = 0.375;
+      if (phoenixFade < thresh) discard;
+    }
   }`
     );
   };
@@ -437,7 +439,15 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     }
 
     const isMinecraft = visualMode === 'minecraft';
-    const dprCap = (narrow: boolean) => Math.min(window.devicePixelRatio || 1, narrow ? 2.5 : 2);
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 0);
+    const dprCap = (narrow: boolean) => {
+      const rawDpr = window.devicePixelRatio || 1;
+      if (narrow && isTouchDevice) return Math.min(rawDpr, 1.5);
+      if (narrow || isTouchDevice) return Math.min(rawDpr, 1.75);
+      return Math.min(rawDpr, 2);
+    };
     renderer.setPixelRatio(dprCap(isNarrow0));
     renderer.setSize(width0, height0);
     renderer.shadowMap.enabled = true;
@@ -485,11 +495,15 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     };
 
     // ---- 3D World Landmarks (Erbil Citadel OR Minecraft Voxel World) ----
+    const shadowMapSize = isNarrow0 ? 1024 : 2048;
     const landmarks = isMinecraft ? null : buildAllCityLandmarks(scene);
-    const mcWorld: MinecraftWorldHandle | null = isMinecraft ? createMinecraftWorld(scene) : null;
+    const mcWorld: MinecraftWorldHandle | null = isMinecraft
+      ? createMinecraftWorld(scene, shadowMapSize)
+      : null;
     const buildingGroups: Record<BuildingId, THREE.Group> = mcWorld
       ? mcWorld.buildingGroups
       : landmarks!.groups;
+    const buildingGroupList: THREE.Group[] = Object.values(buildingGroups);
 
     const setSelectionRingOpacity = (id: BuildingId, opacity: number) => {
       if (mcWorld) {
@@ -1037,7 +1051,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(Object.values(buildingGroups), true);
+      const hits = raycaster.intersectObjects(buildingGroupList, true);
       for (let i = 0; i < hits.length; i++) {
         let cur: THREE.Object3D | null = hits[i].object;
         while (cur) {
@@ -1332,18 +1346,40 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let elapsed = 0;
     let prevMood: AtmosphereMood = initialMood;
 
-    // Reusable projected marker structs (zero per-frame GC allocations!)
+    // Reusable projected marker pool & focus vectors (strictly zero per-frame GC allocations!)
+    const tmpFocusTarget = new THREE.Vector3();
+    const tmpFocusCam = new THREE.Vector3();
+    const mcFocusMap: Record<
+      BuildingId,
+      { camOffset: [number, number, number]; targetOffset: [number, number, number] }
+    > = {
+      townhall: { camOffset: [0, 6.8, 15.2], targetOffset: [0, 3.6, 0] },
+      gym: { camOffset: [7.4, 5.2, 7.4], targetOffset: [0.6, 2.8, 0.6] },
+      masjid: { camOffset: [-7.4, 5.8, 7.4], targetOffset: [-0.6, 3.4, 0.6] },
+      dojo: { camOffset: [7.4, 5.4, -7.4], targetOffset: [0.6, 3.0, -0.6] },
+      restaurant: { camOffset: [-7.4, 4.8, -7.4], targetOffset: [-0.6, 2.6, -0.6] },
+      university: { camOffset: [0, 5.4, 11.2], targetOffset: [0, 3.2, 0] },
+      neural: { camOffset: [11.2, 5.4, 0], targetOffset: [0, 3.2, 0] },
+    };
     const projectedMarkers: Array<{
       id: BuildingId;
-      el: HTMLButtonElement;
+      el: HTMLButtonElement | null;
       x: number;
       y: number;
       w: number;
       h: number;
-      visible: boolean;
       depth: number;
       camDist: number;
-    }> = [];
+    }> = BUILDING_LAYOUT.map((spec) => ({
+      id: spec.id,
+      el: null,
+      x: 0,
+      y: 0,
+      w: 96,
+      h: 28,
+      depth: 0,
+      camDist: 0,
+    }));
 
     const ringOpacities: Record<BuildingId, number> = {
       townhall: 0,
@@ -1379,7 +1415,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           controls.enabled = false;
           animatingCamera = false;
           flightTargetBuilding = null;
-          camera.near = 0.08;
+          camera.near = 0.06;
           camera.updateProjectionMatrix();
           domeEnabledUniform.value = 0.0;
           fpsPos.set(0, 0.0, 12.2);
@@ -1645,44 +1681,30 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
               if (mcWorld) {
                 const bx = buildingGroups[spec.id].position.x;
                 const bz = buildingGroups[spec.id].position.z;
-                // Position camera directly along each building's front/45-deg entrance axis,
-                // cleanly outside Town Hall HQ's footprint ([-4.5..4.5]) and facing the doorway & sign.
-                const mcFocusMap: Record<
-                  BuildingId,
-                  { camOffset: [number, number, number]; targetOffset: [number, number, number] }
-                > = {
-                  townhall: { camOffset: [0, 6.8, 15.2], targetOffset: [0, 3.6, 0] },
-                  gym: { camOffset: [7.4, 5.2, 7.4], targetOffset: [0.6, 2.8, 0.6] },
-                  masjid: { camOffset: [-7.4, 5.8, 7.4], targetOffset: [-0.6, 3.4, 0.6] },
-                  dojo: { camOffset: [7.4, 5.4, -7.4], targetOffset: [0.6, 3.0, -0.6] },
-                  restaurant: { camOffset: [-7.4, 4.8, -7.4], targetOffset: [-0.6, 2.6, -0.6] },
-                  university: { camOffset: [0, 5.4, 11.2], targetOffset: [0, 3.2, 0] },
-                  neural: { camOffset: [11.2, 5.4, 0], targetOffset: [0, 3.2, 0] },
-                };
                 const mf = mcFocusMap[spec.id];
-                const targetVec = new THREE.Vector3(
+                tmpFocusTarget.set(
                   bx + mf.targetOffset[0],
                   mf.targetOffset[1],
                   bz + mf.targetOffset[2]
                 );
-                const camVec = new THREE.Vector3(
+                tmpFocusCam.set(
                   bx + mf.camOffset[0],
                   mf.camOffset[1],
                   bz + mf.camOffset[2]
                 );
-                startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+                startCameraFlight(tmpFocusCam, tmpFocusTarget, 0.85, sel, now, true);
               } else {
-                const targetVec = new THREE.Vector3(
+                tmpFocusTarget.set(
                   spec.pos[0],
                   spec.pos[1] + spec.focusTargetY,
                   spec.pos[2]
                 );
-                const camVec = new THREE.Vector3(
+                tmpFocusCam.set(
                   spec.pos[0] + spec.focusOffset[0],
                   spec.pos[1] + spec.focusOffset[1],
                   spec.pos[2] + spec.focusOffset[2]
                 );
-                startCameraFlight(camVec, targetVec, 0.85, sel, now, true);
+                startCameraFlight(tmpFocusCam, tmpFocusTarget, 0.85, sel, now, true);
               }
             }
           } else {
@@ -1931,15 +1953,16 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         renderer.render(scene, camera);
       }
 
-      // ---- Clamped, Collision-Free GPU translate3d 2D Markers ----
+      // ---- Clamped, Collision-Free GPU translate3d 2D Markers (zero per-frame allocations) ----
       const hideMarkers = overlayOpen || isFps || !showLabelsRef.current;
-      projectedMarkers.length = 0;
+      let projectedCount = 0;
 
       const visibleRight = isNarrow ? width : Math.max(320, width - activeDrawerW);
       const topSafe = isNarrow ? 74 : 80;
       const bottomSafe = isNarrow ? 94 : 92;
 
-      for (const spec of BUILDING_LAYOUT) {
+      for (let i = 0; i < BUILDING_LAYOUT.length; i++) {
+        const spec = BUILDING_LAYOUT[i];
         const el = markerElsRef.current[spec.id];
         if (!el) continue;
 
@@ -1961,35 +1984,35 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           continue;
         }
 
-        const sz = markerSizesRef.current[spec.id] ?? { w: isNarrow ? 74 : 122, h: 28 };
-        const halfW = sz.w * 0.5;
+        const sz = markerSizesRef.current[spec.id];
+        const mw = sz ? sz.w : isNarrow ? 74 : 122;
+        const mh = sz ? sz.h : 28;
+        const halfW = mw * 0.5;
         const rawX = (tempVec.x * 0.5 + 0.5) * width;
         const rawY = (-tempVec.y * 0.5 + 0.5) * height;
 
         const clampedX = Math.max(halfW + 10, Math.min(visibleRight - halfW - 10, rawX));
-        const clampedY = Math.max(topSafe + sz.h, Math.min(height - bottomSafe, rawY));
+        const clampedY = Math.max(topSafe + mh, Math.min(height - bottomSafe, rawY));
 
-        projectedMarkers.push({
-          id: spec.id,
-          el,
-          x: clampedX,
-          y: clampedY,
-          w: sz.w,
-          h: sz.h,
-          visible: true,
-          depth: tempVec.z,
-          camDist,
-        });
+        const slot = projectedMarkers[projectedCount++];
+        slot.id = spec.id;
+        slot.el = el;
+        slot.x = clampedX;
+        slot.y = clampedY;
+        slot.w = mw;
+        slot.h = mh;
+        slot.depth = tempVec.z;
+        slot.camDist = camDist;
       }
 
       // Lightweight 3-pass screen-space overlap separation so NO two labels ever collide!
-      if (projectedMarkers.length > 1) {
+      if (projectedCount > 1) {
         const padX = 8;
         const padY = 6;
         for (let pass = 0; pass < 3; pass++) {
-          for (let i = 0; i < projectedMarkers.length; i++) {
+          for (let i = 0; i < projectedCount; i++) {
             const a = projectedMarkers[i];
-            for (let j = i + 1; j < projectedMarkers.length; j++) {
+            for (let j = i + 1; j < projectedCount; j++) {
               const b = projectedMarkers[j];
               const minDx = (a.w + b.w) * 0.5 + padX;
               const minDy = (a.h + b.h) * 0.5 + padY;
@@ -2014,7 +2037,10 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         }
       }
 
-      for (const pm of projectedMarkers) {
+      for (let i = 0; i < projectedCount; i++) {
+        const pm = projectedMarkers[i];
+        const el = pm.el;
+        if (!el) continue;
         const dimmed = sel !== null && sel !== pm.id;
         let op = dimmed ? 0.38 : 1;
         if (pm.camDist < 4.0) {
@@ -2022,9 +2048,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           const smoothT = t * t * (3 - 2 * t);
           op *= 0.15 + smoothT * 0.85;
         }
-        pm.el.style.opacity = op === 1 ? '1' : op.toFixed(2);
-        pm.el.style.pointerEvents = 'auto';
-        pm.el.style.transform = `translate3d(${Math.round(pm.x)}px, ${Math.round(pm.y)}px, 0) translate(-50%, -100%)`;
+        el.style.opacity = op === 1 ? '1' : op.toFixed(2);
+        el.style.pointerEvents = 'auto';
+        el.style.transform = `translate3d(${Math.round(pm.x)}px, ${Math.round(pm.y)}px, 0) translate(-50%, -100%)`;
       }
     };
 

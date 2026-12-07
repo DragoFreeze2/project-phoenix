@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { DOJO_CURRICULUM } from '../../data/dojoCurriculum';
+import { triggerHaptic } from '../../services/haptics';
 import { usePhoenix } from '../../store/phoenixContext';
 import type { DailyPromise, Habit } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
@@ -357,6 +358,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
     e.preventDefault();
     const clean = quickText.trim();
     if (!clean) return;
+    triggerHaptic('medium');
     if (isDailyHabit) {
       updateState((prev) => ({
         ...prev,
@@ -380,14 +382,24 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
   const toggleItem = (item: TodayListItem) => {
     if (item.kind === 'promise') {
       const nextStatus = item.raw.status === 'kept' ? 'pending' : 'kept';
-      if (nextStatus === 'kept') playWarmChime(state.settings.soundEnabled);
+      if (nextStatus === 'kept') {
+        triggerHaptic('success');
+        playWarmChime(state.settings.soundEnabled);
+      } else {
+        triggerHaptic('light');
+      }
       updateState((prev) => ({
         ...prev,
         promises: prev.promises.map((p) => (p.id === item.id ? { ...p, status: nextStatus } : p)),
       }));
     } else {
       const exists = item.raw.completedDates.includes(todayKey);
-      if (!exists) playWarmChime(state.settings.soundEnabled);
+      if (!exists) {
+        triggerHaptic('success');
+        playWarmChime(state.settings.soundEnabled);
+      } else {
+        triggerHaptic('light');
+      }
       updateState((prev) => ({
         ...prev,
         habits: prev.habits.map((h) => {
@@ -404,6 +416,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
   };
 
   const markPromiseMissed = (id: string) => {
+    triggerHaptic('light');
     updateState((prev) => ({
       ...prev,
       promises: prev.promises.map((p) =>
@@ -413,6 +426,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
   };
 
   const deleteItem = (target: MenuTarget) => {
+    triggerHaptic('light');
     if (target.kind === 'promise') {
       updateState((prev) => ({
         ...prev,
@@ -431,6 +445,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
     if (!editingTarget) return;
     const clean = editingTarget.text.trim();
     if (!clean) return;
+    triggerHaptic('light');
     if (editingTarget.kind === 'promise') {
       updatePromiseText(editingTarget.id, clean);
     } else {
@@ -448,6 +463,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       window.clearTimeout(longPressTimerRef.current);
     }
     longPressTimerRef.current = window.setTimeout(() => {
+      triggerHaptic('medium');
       setMenuTarget(target);
       longPressTimerRef.current = null;
     }, 480);
@@ -462,6 +478,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
 
   const saveEveningReview = (e: React.FormEvent) => {
     e.preventDefault();
+    triggerHaptic('success');
     playWarmChime(state.settings.soundEnabled);
     updateState((prev) => ({
       ...prev,
@@ -486,24 +503,24 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
 
   return (
     <div
-      className="caliber-app th-cal-app"
-      style={{ background: '#0b0e16', overflowX: 'hidden', maxWidth: '100%' }}
+      className="caliber-app th-cal-app townhall-oled"
+      style={{ background: '#000000', overflowX: 'hidden', maxWidth: '100%' }}
     >
-      {/* Main scrolling body with Warm Gold/Amber Obsidian HQ Top Hero */}
+      {/* Main scrolling body on Pitch-Black OLED Canvas */}
       <div
         className="cal-scroll-body"
         style={{
+          background: '#000000',
           padding: '0 0 calc(28px + env(safe-area-inset-bottom, 0px))',
           gap: 14,
           overflowX: 'hidden',
         }}
       >
-        {/* 1. Sleek Top Hero Section (Header + Executive Score Hero Card) */}
+        {/* 1. Minimal Pitch-Black Top Header + Executive Score Hero Card */}
         <section
           aria-label="Town Hall City HQ summary"
           style={{
-            background:
-              'linear-gradient(180deg, rgba(245, 158, 11, 0.14) 0%, rgba(11, 14, 22, 0) 100%)',
+            background: '#000000',
             padding: '10px 14px 4px',
             display: 'flex',
             flexDirection: 'column',
@@ -540,7 +557,6 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                     height: 6,
                     borderRadius: '50%',
                     background: '#f59e0b',
-                    boxShadow: '0 0 8px rgba(245, 158, 11, 0.75)',
                     flexShrink: 0,
                   }}
                 />
@@ -552,7 +568,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   fontSize: 20,
                   fontWeight: 700,
                   letterSpacing: '-0.02em',
-                  color: '#f2f5fc',
+                  color: '#f5f5f7',
                   whiteSpace: 'nowrap',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
@@ -577,12 +593,15 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   style={{
                     width: 44,
                     height: 44,
-                    background: 'rgba(21, 26, 39, 0.88)',
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
-                    color: '#c7d1e6',
+                    background: '#111114',
+                    borderColor: 'rgba(255, 255, 255, 0.08)',
+                    color: '#d1d1d6',
                   }}
                   aria-label="Open City Settings"
-                  onClick={onOpenSettings}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onOpenSettings();
+                  }}
                 >
                   <Settings size={17} aria-hidden="true" />
                 </button>
@@ -595,12 +614,15 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   style={{
                     width: 44,
                     height: 44,
-                    background: 'rgba(21, 26, 39, 0.88)',
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
-                    color: '#c7d1e6',
+                    background: '#111114',
+                    borderColor: 'rgba(255, 255, 255, 0.08)',
+                    color: '#d1d1d6',
                   }}
                   aria-label="Close Town Hall"
-                  onClick={onClose}
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onClose();
+                  }}
                 >
                   <X size={17} aria-hidden="true" />
                 </button>
@@ -608,19 +630,16 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             </div>
           </header>
 
-          {/* Elevated Executive Score Hero Card */}
+          {/* Elevated OLED Executive Score Hero Card */}
           <div
             style={{
-              background:
-                'radial-gradient(circle at 0% 0%, rgba(245, 158, 11, 0.09), transparent 55%), #151a27',
+              background: '#0c0c0e',
               border: '1px solid rgba(245, 158, 11, 0.22)',
               borderRadius: 16,
               padding: 16,
               display: 'flex',
               alignItems: 'center',
               gap: 16,
-              boxShadow:
-                '0 12px 28px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(251, 191, 36, 0.08)',
               minWidth: 0,
             }}
           >
@@ -639,8 +658,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
               <svg width="86" height="86" viewBox="0 0 86 86" aria-hidden="true">
                 <defs>
                   <linearGradient id="th-phoenix-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" stopColor="#fde68a" />
-                    <stop offset="50%" stopColor="#fbbf24" />
+                    <stop offset="0%" stopColor="#fbbf24" />
                     <stop offset="100%" stopColor="#f59e0b" />
                   </linearGradient>
                 </defs>
@@ -649,8 +667,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   cy="43"
                   r={ringRadius}
                   fill="none"
-                  stroke="rgba(245, 158, 11, 0.13)"
-                  strokeWidth="7"
+                  stroke="rgba(255, 255, 255, 0.08)"
+                  strokeWidth="6.5"
                 />
                 <circle
                   cx="43"
@@ -658,7 +676,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   r={ringRadius}
                   fill="none"
                   stroke="url(#th-phoenix-ring-grad)"
-                  strokeWidth="7"
+                  strokeWidth="6.5"
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringDashOffset}
@@ -684,6 +702,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                     fontWeight: 800,
                     color: '#fbbf24',
                     lineHeight: 1.1,
+                    fontVariantNumeric: 'tabular-nums',
                   }}
                 >
                   {clampedScore}%
@@ -693,7 +712,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                     fontSize: 8.5,
                     fontWeight: 700,
                     letterSpacing: '0.09em',
-                    color: '#8693b0',
+                    color: '#636366',
                   }}
                 >
                   PHOENIX
@@ -717,7 +736,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   flexDirection: 'column',
                   gap: 5,
                   paddingBottom: 10,
-                  borderBottom: '1px solid rgba(255, 255, 255, 0.075)',
+                  borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
                 }}
               >
                 <div
@@ -728,12 +747,17 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                     gap: 8,
                   }}
                 >
-                  <span style={{ fontSize: 12.5, fontWeight: 500, color: '#8693b0' }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 500, color: '#8e8e93' }}>
                     Kept Today
                   </span>
                   <span
                     className="mono"
-                    style={{ fontSize: 15, fontWeight: 700, color: '#f2f5fc' }}
+                    style={{
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: '#f5f5f7',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
                   >
                     {keptTodayCount}/{totalTodayCount}
                   </span>
@@ -743,7 +767,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                     width: '100%',
                     height: 3.5,
                     borderRadius: 999,
-                    background: 'rgba(255, 255, 255, 0.07)',
+                    background: 'rgba(255, 255, 255, 0.08)',
                     overflow: 'hidden',
                   }}
                 >
@@ -752,7 +776,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                       width: '100%',
                       height: '100%',
                       borderRadius: 999,
-                      background: 'linear-gradient(90deg, #f59e0b, #fbbf24)',
+                      background: '#f59e0b',
                       transformOrigin: 'left center',
                       transform: `scaleX(${keptRatio})`,
                       transition: 'transform 0.3s cubic-bezier(0.22, 1, 0.36, 1)',
@@ -769,7 +793,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   gap: 8,
                 }}
               >
-                <span style={{ fontSize: 12.5, fontWeight: 500, color: '#8693b0' }}>
+                <span style={{ fontSize: 12.5, fontWeight: 500, color: '#8e8e93' }}>
                   Best Streak
                 </span>
                 <span
@@ -780,10 +804,11 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                     gap: 4,
                     fontSize: 15,
                     fontWeight: 700,
-                    color: '#34d399',
+                    color: '#fbbf24',
+                    fontVariantNumeric: 'tabular-nums',
                   }}
                 >
-                  <Flame size={13} color="#34d399" aria-hidden="true" />
+                  <Flame size={13} color="#f59e0b" aria-hidden="true" />
                   <span>{report.bestStreak}d</span>
                 </span>
               </div>
@@ -805,8 +830,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
           <section
             aria-label="7-Day Activity Pulse"
             style={{
-              background: '#151a27',
-              border: '1px solid rgba(255, 255, 255, 0.075)',
+              background: '#0c0c0e',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
               borderRadius: 16,
               padding: '14px 14px 12px',
               display: 'flex',
@@ -816,7 +841,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             }}
           >
             <div className="th-section-head">
-              <span className="th-section-label" style={{ color: '#8693b0' }}>
+              <span className="th-section-label" style={{ color: '#636366' }}>
                 7-DAY ACTIVITY PULSE
               </span>
               <span
@@ -825,10 +850,11 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   fontSize: 11.5,
                   fontWeight: 600,
                   color: '#fbbf24',
-                  background: 'rgba(245, 158, 11, 0.12)',
+                  background: 'rgba(245, 158, 11, 0.1)',
                   border: '1px solid rgba(245, 158, 11, 0.24)',
                   borderRadius: 999,
                   padding: '2px 8px',
+                  fontVariantNumeric: 'tabular-nums',
                 }}
               >
                 {report.total7DayActions} actions
@@ -865,11 +891,12 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                         fontSize: 10.5,
                         lineHeight: 1,
                         fontWeight: day.isToday ? 700 : 500,
+                        fontVariantNumeric: 'tabular-nums',
                         color: day.isToday
                           ? '#fbbf24'
                           : isActive
-                            ? '#c7d1e6'
-                            : '#586480',
+                            ? '#f5f5f7'
+                            : '#636366',
                       }}
                     >
                       {day.total}
@@ -883,10 +910,10 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                         padding: 2,
                         background: day.isToday
                           ? 'rgba(245, 158, 11, 0.10)'
-                          : 'rgba(255, 255, 255, 0.045)',
+                          : '#111114',
                         border: day.isToday
                           ? '1px solid rgba(245, 158, 11, 0.28)'
-                          : '1px solid rgba(255, 255, 255, 0.04)',
+                          : '1px solid rgba(255, 255, 255, 0.06)',
                         display: 'flex',
                         alignItems: 'flex-end',
                         overflow: 'hidden',
@@ -899,14 +926,11 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                           borderRadius: 999,
                           background: day.isToday
                             ? isActive
-                              ? 'linear-gradient(180deg, #fde68a 0%, #f59e0b 100%)'
-                              : 'rgba(245, 158, 11, 0.45)'
+                              ? '#f59e0b'
+                              : 'rgba(245, 158, 11, 0.4)'
                             : isActive
-                              ? 'linear-gradient(180deg, #7db5ff 0%, #3b82f6 100%)'
-                              : 'rgba(255, 255, 255, 0.14)',
-                          boxShadow: day.isToday
-                            ? '0 0 10px rgba(245, 158, 11, 0.55)'
-                            : 'none',
+                              ? 'rgba(245, 158, 11, 0.45)'
+                              : 'rgba(255, 255, 255, 0.1)',
                           transition: 'height 0.28s cubic-bezier(0.22, 1, 0.36, 1)',
                         }}
                       />
@@ -924,7 +948,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                         style={{
                           fontSize: 11,
                           fontWeight: day.isToday ? 700 : 600,
-                          color: day.isToday ? '#fbbf24' : '#8693b0',
+                          color: day.isToday ? '#fbbf24' : '#8e8e93',
                           lineHeight: 1,
                         }}
                       >
@@ -937,7 +961,6 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                           height: 4,
                           borderRadius: '50%',
                           background: day.isToday ? '#fbbf24' : 'transparent',
-                          boxShadow: day.isToday ? '0 0 6px rgba(251, 191, 36, 0.9)' : 'none',
                         }}
                       />
                     </div>
@@ -949,7 +972,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             <div
               style={{
                 fontSize: 11,
-                color: '#6d7a96',
+                color: '#636366',
                 textAlign: 'center',
                 letterSpacing: '0.02em',
               }}
@@ -969,10 +992,10 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             }}
           >
             <div className="th-section-head" style={{ paddingInline: 2 }}>
-              <span className="th-section-label" style={{ color: '#8693b0' }}>
+              <span className="th-section-label" style={{ color: '#636366' }}>
                 CITY DISTRICTS
               </span>
-              <span className="th-section-count" style={{ color: '#6d7a96' }}>
+              <span className="th-section-count" style={{ color: '#636366' }}>
                 Tap to open
               </span>
             </div>
@@ -984,7 +1007,11 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   <button
                     key={d.id}
                     type="button"
-                    onClick={() => onSelectBuilding?.(d.id)}
+                    className="th-district-btn"
+                    onClick={() => {
+                      triggerHaptic('light');
+                      onSelectBuilding?.(d.id);
+                    }}
                     style={{
                       width: '100%',
                       minHeight: 72,
@@ -992,8 +1019,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                       alignItems: 'center',
                       gap: 12,
                       padding: 14,
-                      background: '#151a27',
-                      border: '1px solid rgba(255, 255, 255, 0.075)',
+                      background: '#0c0c0e',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
                       borderRadius: 14,
                       textAlign: 'left',
                       color: 'inherit',
@@ -1041,7 +1068,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                           style={{
                             fontSize: 14.5,
                             fontWeight: 600,
-                            color: '#f2f5fc',
+                            color: '#f5f5f7',
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -1056,6 +1083,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                             fontWeight: 700,
                             color: d.accentColor,
                             flexShrink: 0,
+                            fontVariantNumeric: 'tabular-nums',
                           }}
                         >
                           {Math.round(clampedRatio * 100)}%
@@ -1065,7 +1093,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                       <span
                         style={{
                           fontSize: 12,
-                          color: '#8693b0',
+                          color: '#8e8e93',
                           whiteSpace: 'nowrap',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
@@ -1077,9 +1105,9 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                       <span
                         style={{
                           width: '100%',
-                          height: 3.5,
+                          height: 3,
                           borderRadius: 999,
-                          background: 'rgba(255, 255, 255, 0.07)',
+                          background: 'rgba(255, 255, 255, 0.08)',
                           overflow: 'hidden',
                           display: 'block',
                         }}
@@ -1101,7 +1129,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
 
                     <ChevronRight
                       size={16}
-                      style={{ color: '#6d7a96', flexShrink: 0 }}
+                      style={{ color: '#636366', flexShrink: 0 }}
                       aria-hidden="true"
                     />
                   </button>
@@ -1115,15 +1143,15 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             className="th-quick-form"
             onSubmit={handleQuickAdd}
             style={{
-              background: '#151a27',
-              border: '1px solid rgba(255, 255, 255, 0.11)',
+              background: '#0c0c0e',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
               borderRadius: 14,
             }}
           >
             <input
               type="text"
               className="th-quick-input"
-              style={{ minHeight: 44 }}
+              style={{ minHeight: 44, color: '#f5f5f7' }}
               aria-label={isDailyHabit ? 'Add recurring daily habit' : 'Add promise for today'}
               placeholder={
                 isDailyHabit ? 'New daily habit (repeats daily)...' : 'Add promise for today...'
@@ -1138,14 +1166,21 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                 minHeight: 44,
                 ...(isDailyHabit
                   ? {
-                      background: 'rgba(245, 158, 11, 0.16)',
-                      borderColor: 'rgba(245, 158, 11, 0.45)',
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      borderColor: 'rgba(245, 158, 11, 0.4)',
                       color: '#fbbf24',
                     }
-                  : {}),
+                  : {
+                      background: '#111114',
+                      borderColor: 'rgba(255, 255, 255, 0.08)',
+                      color: '#8e8e93',
+                    }),
               }}
               aria-pressed={isDailyHabit}
-              onClick={() => setIsDailyHabit((v) => !v)}
+              onClick={() => {
+                triggerHaptic('light');
+                setIsDailyHabit((v) => !v);
+              }}
               title="Toggle between one-off promise and recurring daily habit"
             >
               Daily
@@ -1156,8 +1191,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
               style={{
                 width: 44,
                 height: 44,
-                background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)',
-                color: '#0b0e16',
+                background: '#f59e0b',
+                color: '#000000',
               }}
               aria-label="Add"
             >
@@ -1169,23 +1204,26 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             className="cal-card th-section-card"
             aria-label="Today's promises and habits"
             style={{
-              background: '#151a27',
-              border: '1px solid rgba(255, 255, 255, 0.075)',
+              background: '#0c0c0e',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
               borderRadius: 16,
               padding: 14,
             }}
           >
             <div className="th-section-head">
-              <span className="th-section-label" style={{ color: '#8693b0' }}>
+              <span className="th-section-label" style={{ color: '#636366' }}>
                 TODAY&apos;S PROMISES &amp; HABITS
               </span>
-              <span className="th-section-count mono" style={{ color: '#c7d1e6' }}>
+              <span
+                className="th-section-count mono"
+                style={{ color: '#8e8e93', fontVariantNumeric: 'tabular-nums' }}
+              >
                 {keptTodayCount} of {totalTodayCount}
               </span>
             </div>
 
             {unifiedItems.length === 0 ? (
-              <div className="th-empty">
+              <div className="th-empty" style={{ color: '#8e8e93' }}>
                 Add a promise for today or toggle <strong>Daily</strong> for a recurring habit.
               </div>
             ) : (
@@ -1247,9 +1285,12 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                       <button
                         type="button"
                         className="cal-icon-quiet th-more-btn"
-                        style={{ width: 44, height: 44 }}
+                        style={{ width: 44, height: 44, color: '#636366' }}
                         aria-label={`Options for ${item.title}`}
-                        onClick={() => setMenuTarget(targetObj)}
+                        onClick={() => {
+                          triggerHaptic('light');
+                          setMenuTarget(targetObj);
+                        }}
                       >
                         <MoreHorizontal size={16} aria-hidden="true" />
                       </button>
@@ -1265,8 +1306,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
             className="cal-card th-section-card"
             aria-label="Evening Review"
             style={{
-              background: '#151a27',
-              border: '1px solid rgba(255, 255, 255, 0.075)',
+              background: '#0c0c0e',
+              border: '1px solid rgba(255, 255, 255, 0.08)',
               borderRadius: 16,
               padding: 14,
             }}
@@ -1276,24 +1317,29 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
               className="th-collapse-btn"
               style={{ minHeight: 44 }}
               aria-expanded={reviewOpen}
-              onClick={() => setReviewOpen((v) => !v)}
+              onClick={() => {
+                triggerHaptic('light');
+                setReviewOpen((v) => !v);
+              }}
             >
               <span className="th-collapse-left">
                 <BookOpen size={16} color="#fbbf24" aria-hidden="true" />
-                <span>Evening Review</span>
+                <span style={{ color: '#f5f5f7' }}>Evening Review</span>
                 {reflectionFilledToday && <span className="th-pill-done">Saved</span>}
               </span>
               {reviewOpen ? (
-                <ChevronUp size={16} aria-hidden="true" />
+                <ChevronUp size={16} color="#8e8e93" aria-hidden="true" />
               ) : (
-                <ChevronDown size={16} aria-hidden="true" />
+                <ChevronDown size={16} color="#8e8e93" aria-hidden="true" />
               )}
             </button>
 
             {reviewOpen && (
               <form className="th-collapse-body" onSubmit={saveEveningReview}>
                 <label className="cal-field">
-                  <span className="cal-field-label">Win</span>
+                  <span className="cal-field-label" style={{ color: '#8e8e93' }}>
+                    Win
+                  </span>
                   <input
                     type="text"
                     className="cal-input th-single-input"
@@ -1304,7 +1350,9 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   />
                 </label>
                 <label className="cal-field">
-                  <span className="cal-field-label">Slipped</span>
+                  <span className="cal-field-label" style={{ color: '#8e8e93' }}>
+                    Slipped
+                  </span>
                   <input
                     type="text"
                     className="cal-input th-single-input"
@@ -1315,7 +1363,9 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   />
                 </label>
                 <label className="cal-field">
-                  <span className="cal-field-label">Tomorrow’s Focus</span>
+                  <span className="cal-field-label" style={{ color: '#8e8e93' }}>
+                    Tomorrow’s Focus
+                  </span>
                   <input
                     type="text"
                     className="cal-input th-single-input"
@@ -1330,8 +1380,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                   className="cal-blue-btn"
                   style={{
                     minHeight: 44,
-                    background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)',
-                    color: '#0b0e16',
+                    background: '#f59e0b',
+                    color: '#000000',
                     fontWeight: 700,
                   }}
                 >
@@ -1353,6 +1403,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
               className="cal-sheet-row-btn"
               style={{ minHeight: 48 }}
               onClick={() => {
+                triggerHaptic('light');
                 setEditingTarget({
                   kind: menuTarget.kind,
                   id: menuTarget.item.id,
@@ -1405,7 +1456,7 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
           >
             <div className="cal-sheet-grabber" />
             <div className="cal-row-between">
-              <span className="cal-card-title">
+              <span className="cal-card-title" style={{ color: '#f5f5f7' }}>
                 Edit {editingTarget.kind === 'promise' ? 'Promise' : 'Habit'}
               </span>
               <button
@@ -1413,7 +1464,10 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
                 className="cal-icon-quiet"
                 style={{ width: 44, height: 44 }}
                 aria-label="Cancel edit"
-                onClick={() => setEditingTarget(null)}
+                onClick={() => {
+                  triggerHaptic('light');
+                  setEditingTarget(null);
+                }}
               >
                 <X size={16} aria-hidden="true" />
               </button>
@@ -1433,8 +1487,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
               className="cal-blue-btn"
               style={{
                 minHeight: 44,
-                background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)',
-                color: '#0b0e16',
+                background: '#f59e0b',
+                color: '#000000',
                 fontWeight: 700,
               }}
             >

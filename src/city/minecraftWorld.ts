@@ -331,7 +331,7 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterShallowHex: 0x20b4d6,
     cloudTintHex: 0xf4f8ff,
     glowIntensity: 1.05,
-    blockLightStrength: 0.16,
+    blockLightStrength: 0.34,
     starOpacity: 0.0,
     showSun: true,
     showMoon: false,
@@ -356,7 +356,7 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterShallowHex: 0x32647d,
     cloudTintHex: 0xffcaa6,
     glowIntensity: 1.45,
-    blockLightStrength: 0.48,
+    blockLightStrength: 0.58,
     starOpacity: 0.28,
     showSun: true,
     showMoon: false,
@@ -381,7 +381,7 @@ const MOOD_PALETTES: Record<'day' | 'dusk' | 'night', MoodPalette> = {
     waterShallowHex: 0x0f284b,
     cloudTintHex: 0x47597e,
     glowIntensity: 1.85,
-    blockLightStrength: 0.78,
+    blockLightStrength: 0.88,
     starOpacity: 1.0,
     showSun: false,
     showMoon: true,
@@ -888,7 +888,344 @@ if (onBorder) {
   };
 }
 
-export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
+/**
+ * Enriches each walkable building's interior voxel layout with signature furnishings,
+ * warm interior lighting, and floor patterns while guaranteeing wide, unobstructed
+ * doorways (3+ blocks wide, 4+ blocks tall) and flush walkable floors.
+ */
+function enrichBuildingInterior(id: BuildingId, batch: VoxelBatch): void {
+  switch (id) {
+    case 'townhall': {
+      // Grand central Phoenix Strategy Table surrounding the flush beacon shaft (0, y, 0)
+      // Keeps (0, y, 0) 100% open for the sky beam and leaves 7-block-wide walkable corridors on all sides.
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          batch.set('obsidian', sx, 0, sz);
+          batch.set('goldBlock', sx, 1, sz);
+        }
+      }
+      for (const [tx, tz] of [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+      ]) {
+        batch.set('goldBlock', tx, 0, tz);
+        batch.set('glass', tx, 1, tz);
+      }
+      // Four corner command council seats around the strategy table
+      for (const sx of [-3, 3]) {
+        for (const sz of [-3, 3]) {
+          batch.set('darkOakPlanks', sx, 0, sz);
+        }
+      }
+
+      // Regal crimson & gold Phoenix wall banners flanking all 4 grand portals + warm wall sconces
+      for (const wall of [-8, 8]) {
+        for (const offset of [-3, 3]) {
+          // Along X = ±8 walls
+          batch.set('goldBlock', wall, 2, offset);
+          batch.set('netherBrick', wall, 3, offset);
+          batch.set('netherBrick', wall, 4, offset);
+          batch.set('goldBlock', wall, 5, offset);
+          batch.set('glowstone', wall, 6, offset);
+          // Along Z = ±8 walls
+          batch.set('goldBlock', offset, 2, wall);
+          batch.set('netherBrick', offset, 3, wall);
+          batch.set('netherBrick', offset, 4, wall);
+          batch.set('goldBlock', offset, 5, wall);
+          batch.set('glowstone', offset, 6, wall);
+        }
+        for (const sOffset of [-6, 6]) {
+          batch.set('obsidian', wall, 2, sOffset);
+          batch.set('glowstone', wall, 3, sOffset);
+          batch.set('obsidian', sOffset, 2, wall);
+          batch.set('glowstone', sOffset, 3, wall);
+        }
+      }
+
+      // Inner lower glowing chandelier tier above the Phoenix Strategy Table (gy = 7..8)
+      for (const [cx, cz] of [
+        [-2, 0],
+        [2, 0],
+        [0, -2],
+        [0, 2],
+      ]) {
+        batch.set('goldBlock', cx, 8, cz);
+        batch.set('glowstone', cx, 7, cz);
+      }
+      break;
+    }
+
+    case 'masjid': {
+      // Rich woven crimson & gold interior prayer hall carpet with Qibla saf rows (gy = -1)
+      for (let z = -8; z <= 8; z++) {
+        for (let x = -8; x <= 8; x++) {
+          const sum = x + z;
+          if (sum > 9) continue;
+          const isOuterBorder = x === -8 || z === -8 || x === 8 || z === 8 || sum === 9;
+          const isCarpetTrim = x === -7 || z === -7 || x === 7 || z === 7 || sum === 8;
+          if (isOuterBorder) {
+            batch.set('quartz', x, -1, z);
+          } else if (isCarpetTrim) {
+            batch.set(sum % 2 === 0 ? 'goldBlock' : 'sandstone', x, -1, z);
+          } else if (sum === -5 || sum === -1 || sum === 3 || sum === 7) {
+            // Qibla prayer-row divider lines facing (-9, -9)
+            batch.set(x === z ? 'goldBlock' : 'quartz', x, -1, z);
+          } else if (Math.abs(x) + Math.abs(z) <= 2) {
+            // Central woven medallion under the dome
+            batch.set(x === 0 && z === 0 ? 'goldBlock' : 'sandstone', x, -1, z);
+          } else {
+            batch.set('netherBrick', x, -1, z);
+          }
+        }
+      }
+
+      // Enhanced Qibla Mihrab niche framing at (-9, -9) with warm inner glow
+      for (let y = 0; y <= 6; y++) {
+        const frameMat = y === 0 || y === 6 ? 'goldBlock' : 'quartz';
+        batch.set(frameMat, -9, y, -7);
+        batch.set(frameMat, -7, y, -9);
+      }
+      batch.set('glowstone', -9, 2, -9);
+      batch.set('glowstone', -9, 4, -9);
+      batch.set('goldBlock', -8, 5, -9);
+      batch.set('goldBlock', -9, 5, -8);
+
+      // Clean 4-step ascending Minbar pulpit beside Mihrab (-4..-7, gy, -8)
+      batch.set('oakPlanks', -4, 0, -8);
+      batch.set('oakPlanks', -5, 0, -8);
+      batch.set('oakPlanks', -5, 1, -8);
+      batch.set('darkOakPlanks', -6, 0, -8);
+      batch.set('darkOakPlanks', -6, 1, -8);
+      batch.set('oakPlanks', -6, 2, -8);
+      batch.set('darkOakPlanks', -7, 0, -8);
+      batch.set('darkOakPlanks', -7, 1, -8);
+      batch.set('darkOakPlanks', -7, 2, -8);
+      batch.set('goldBlock', -7, 3, -8);
+      batch.set('glowstone', -7, 4, -8);
+
+      // Warm interior column lanterns & lower chandelier tier for serene illumination
+      for (const [lx, lz] of [
+        [-4, -3],
+        [-3, -4],
+        [4, 0],
+        [0, 4],
+        [-5, 3],
+        [3, -5],
+      ]) {
+        batch.set('glowstone', lx, 4, lz);
+      }
+      for (const [cx, cz] of [
+        [-1, 0],
+        [1, 0],
+        [0, -1],
+        [0, 1],
+      ]) {
+        batch.set('glowstone', cx, 5, cz);
+      }
+      break;
+    }
+
+    case 'gym': {
+      // Rubberized dark floor lifting-platform inlays & gold boxing ring corner accents (gy = -1)
+      for (let z = 0; z <= 6; z++) {
+        if (z === 3) continue;
+        batch.set('ironBlock', -7, -1, z);
+        batch.set('obsidian', -6, -1, z);
+        batch.set('obsidian', -5, -1, z);
+      }
+      for (let x = 0; x <= 2; x++) {
+        batch.set('ironBlock', x, -1, -7);
+      }
+
+      // Upgraded Squat / Bench Press silhouettes with barbell shafts + padded crimson benches
+      // Rack 1 (-X wall, gz = 0..2)
+      batch.set('ironBlock', -8, 2, 1);
+      batch.set('obsidian', -7, 2, 0);
+      batch.set('obsidian', -7, 2, 2);
+      batch.set('netherBrick', -6, 0, 1);
+      batch.set('netherBrick', -5, 0, 1);
+      // Rack 2 (-X wall, gz = 4..6)
+      batch.set('ironBlock', -8, 2, 5);
+      batch.set('obsidian', -7, 2, 4);
+      batch.set('obsidian', -7, 2, 6);
+      batch.set('netherBrick', -6, 0, 5);
+      batch.set('netherBrick', -5, 0, 5);
+      // Rack 3 (-Z wall, gx = 0..2)
+      batch.set('ironBlock', 1, 2, -8);
+      batch.set('obsidian', 0, 2, -7);
+      batch.set('obsidian', 2, 2, -7);
+      batch.set('netherBrick', 1, 0, -6);
+      batch.set('netherBrick', 1, 0, -5);
+
+      // Extended Dumbbell Rack along -Z wall (gx = 3..7, gz = -8) with overhead light bar
+      for (let x = 3; x <= 7; x++) {
+        batch.set('ironBlock', x, 0, -8);
+        batch.set(x % 2 === 0 ? 'obsidian' : 'goldBlock', x, 1, -8);
+      }
+      batch.set('glowstone', 4, 4, -8);
+      batch.set('glowstone', 5, 4, -8);
+      batch.set('glowstone', 6, 4, -8);
+
+      // Bright parallel overhead glowstone skylight strips across the gym ceiling (gy = 8)
+      for (const sx of [-5, 0, 4]) {
+        for (let z = -7; z <= 5; z++) {
+          if (sx + z <= 8) {
+            batch.set('glowstone', sx, 8, z);
+          }
+        }
+      }
+      break;
+    }
+
+    case 'university': {
+      // Flush academic stage dais inlay (gy = -1) & professor lectern desk lamp
+      for (let z = -7; z <= -5; z++) {
+        for (let x = -3; x <= 3; x++) {
+          batch.set(Math.abs(x) === 3 || z === -5 ? 'goldBlock' : 'quartz', x, -1, z);
+        }
+      }
+      batch.set('darkOakPlanks', -2, 0, -6);
+      batch.set('glowstone', -2, 1, -6);
+
+      // Smartboard wall gold trim & overhead wash lights
+      for (let x = -3; x <= 3; x++) {
+        batch.set(Math.abs(x) === 2 ? 'glowstone' : 'goldBlock', x, 4, -8);
+      }
+      batch.set('glowstone', -3, 5, -7);
+      batch.set('glowstone', 0, 5, -7);
+      batch.set('glowstone', 3, 5, -7);
+
+      // Additional rear tiered lecture hall desk row (gz = 3, flanking center aisle gx = -2..2)
+      for (const side of [-1, 1]) {
+        for (let dx = 3; dx <= 5; dx++) {
+          const bx = side * dx;
+          batch.set('darkOakPlanks', bx, 0, 3);
+          batch.set('oakPlanks', bx, 1, 3);
+        }
+      }
+      // Subtle recessed floor aisle lights along center walkway
+      for (const az of [-4, -1, 2, 5]) {
+        batch.set('glowstone', -2, -1, az);
+        batch.set('glowstone', 2, -1, az);
+      }
+
+      // Warm suspended ceiling lamps over the lecture hall tiers
+      for (const [lx, lz] of [
+        [-4, -3],
+        [4, -3],
+        [-4, 2],
+        [4, 2],
+      ]) {
+        batch.set('ironBlock', lx, 9, lz);
+        batch.set('ironBlock', lx, 8, lz);
+        batch.set('glowstone', lx, 7, lz);
+      }
+      break;
+    }
+
+    case 'dojo': {
+      // Traditional Tatami Mat center arena with crimson sparring border & gold crest (gy = -1)
+      for (let z = -4; z <= 4; z++) {
+        for (let x = -4; x <= 4; x++) {
+          if (x + z > 6) continue;
+          const ring = Math.max(Math.abs(x), Math.abs(z));
+          if (x === 0 && z === 0) {
+            batch.set('goldBlock', x, -1, z);
+          } else if (ring === 3) {
+            batch.set('netherBrick', x, -1, z);
+          } else if (ring === 4) {
+            batch.set('darkOakPlanks', x, -1, z);
+          } else {
+            batch.set((x + z) % 2 === 0 ? 'sandstone' : 'oakPlanks', x, -1, z);
+          }
+        }
+      }
+
+      // Red & wood trim interior pillars tucked cleanly along the inner walls
+      for (const [px, pz] of [
+        [-5, 2],
+        [2, -5],
+        [-5, -2],
+        [-2, -5],
+      ]) {
+        batch.set('oakLog', px, 0, pz);
+        batch.set('netherBrick', px, 1, pz);
+        batch.set('oakLog', px, 2, pz);
+        batch.set('netherBrick', px, 3, pz);
+        batch.set('goldBlock', px, 4, pz);
+      }
+
+      // Wooden training dummy along -X back wall (gx = -5, gz = 0)
+      batch.set('oakLog', -5, 0, 0);
+      batch.set('oakLog', -5, 1, 0);
+      batch.set('goldBlock', -5, 2, 0);
+      batch.set('oakPlanks', -5, 1, -1);
+      batch.set('oakPlanks', -5, 1, 1);
+
+      // Martial-arts weapon rack along -Z back wall (gz = -5, gx = -1..1)
+      for (let x = -1; x <= 1; x++) {
+        batch.set('darkOakPlanks', x, 0, -5);
+        batch.set('ironBlock', x, 1, -5);
+      }
+      batch.set('netherBrick', 0, 2, -5);
+      batch.set('goldBlock', 0, 3, -5);
+
+      // Warm overhead paper-lantern lighting around the tatami arena
+      for (const [lx, lz] of [
+        [-3, 1],
+        [1, -3],
+        [3, -1],
+        [-1, 3],
+        [-3, -3],
+      ]) {
+        batch.set('glowstone', lx, 5, lz);
+      }
+      break;
+    }
+
+    case 'restaurant': {
+      // Warm glowing BBQ grill counter & overhead iron exhaust hood along -X wall
+      batch.set('glowstone', -7, 0, -1);
+      batch.set('glowstone', -7, 0, 1);
+      for (let z = -2; z <= 2; z++) {
+        batch.set('ironBlock', -7, 3, z);
+      }
+      // Cozy bar stools facing the grill counter (leaving center floor wide open)
+      for (const sz of [-1, 1, 3]) {
+        batch.set('oakLog', -5, 0, sz);
+      }
+      // Warm amber overhead smokehouse lanterns
+      batch.set('glowstone', 2, 5, -1);
+      batch.set('glowstone', -2, 5, 2);
+      batch.set('glowstone', 0, 5, -4);
+      break;
+    }
+
+    case 'neural': {
+      // Central glass-encased Server / Matrix Pillar connecting floor hub (0, -1, 0) to suspended neural core (0, 6, 0)
+      batch.set('obsidian', 0, 0, 0);
+      for (let y = 1; y <= 4; y++) {
+        batch.set('glass', 0, y, 0);
+      }
+      batch.set('goldBlock', 0, 5, 0);
+
+      // Recessed perimeter floor glow nodes for crisp futuristic visibility
+      for (const sx of [-4, 4]) {
+        for (const sz of [-4, 4]) {
+          batch.set('glowstone', sx, -1, sz);
+        }
+      }
+      break;
+    }
+  }
+}
+
+export function createMinecraftWorld(
+  scene: THREE.Scene,
+  shadowMapSize = 2048
+): MinecraftWorldHandle {
   const root = new THREE.Group();
   root.name = 'MinecraftWorldRoot';
   scene.add(root);
@@ -1089,7 +1426,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
   const sunLight = new THREE.DirectionalLight(initPalette.sunColorHex, initPalette.sunIntensity);
   sunLight.position.set(...initPalette.sunPos);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   sunLight.shadow.camera.near = 4;
   sunLight.shadow.camera.far = 110;
   const shadowExtent = 30;
@@ -1737,6 +2074,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
     const batch = new VoxelBatch();
     BUILDING_VOXEL_BUILDERS[spec.id](batch);
+    enrichBuildingInterior(spec.id, batch);
     for (const cell of batch.getCells()) {
       const rx = cell.gx * t.cos + cell.gz * t.sin;
       const rz = -cell.gx * t.sin + cell.gz * t.cos;
@@ -2674,6 +3012,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     }
   }
 
+  let cachedEditCount = Object.keys(edits).length;
+  const syncEdits = (): void => {
+    cachedEditCount = Object.keys(edits).length;
+    saveVoxelEdits(edits);
+  };
+
   for (const [key, voxel] of worldVoxels.entries()) {
     addToBucket(voxel.owner, voxel.type, key, voxel.gx, voxel.gy, voxel.gz);
     if (voxel.type === 'glowstone') {
@@ -2785,6 +3129,86 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
   beaconGroup.add(beaconObsidian, beaconStarMesh, beaconCore, beaconAura);
   buildingGroups.townhall.add(beaconGroup);
+
+  // ---- Neural Lab Glowing Blue Server / Matrix Pillar (inside (0, 1..4, 0) glass column) ----
+  const neuralTransform = buildingTransforms.neural;
+  const neuralMatrixGroup = new THREE.Group();
+  neuralMatrixGroup.name = 'NeuralMatrixPillar';
+  neuralMatrixGroup.position.set(0, neuralTransform.offsetY * S, 0);
+
+  const neuralCoreMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    })
+  );
+  const neuralAuraMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x0ea5e9,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    })
+  );
+  const neuralRingMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+
+  const neuralCoreMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(S * 0.42, S * 4.0, S * 0.42)),
+    neuralCoreMat
+  );
+  neuralCoreMesh.position.y = S * 3.0;
+  neuralCoreMesh.castShadow = false;
+  neuralCoreMesh.receiveShadow = false;
+  neuralCoreMesh.renderOrder = 3;
+  neuralCoreMesh.userData.buildingId = 'neural';
+
+  const neuralAuraMesh = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(S * 0.68, S * 3.9, S * 0.68)),
+    neuralAuraMat
+  );
+  neuralAuraMesh.position.y = S * 3.0;
+  neuralAuraMesh.castShadow = false;
+  neuralAuraMesh.receiveShadow = false;
+  neuralAuraMesh.renderOrder = 4;
+  neuralAuraMesh.userData.buildingId = 'neural';
+
+  const neuralRingGeo = trackGeo(new THREE.RingGeometry(S * 0.56, S * 0.72, 4, 1));
+  neuralRingGeo.rotateX(-Math.PI / 2);
+  const neuralRings: THREE.Mesh[] = [];
+  for (let i = 0; i < 3; i++) {
+    const ring = new THREE.Mesh(neuralRingGeo, neuralRingMat);
+    ring.position.y = S * (1.8 + i * 1.15);
+    ring.castShadow = false;
+    ring.receiveShadow = false;
+    ring.renderOrder = 4;
+    ring.userData.buildingId = 'neural';
+    neuralMatrixGroup.add(ring);
+    neuralRings.push(ring);
+  }
+
+  // Subtle glowing cyan server LED strip along the North Mainframe console (local gz = -7 -> rotated)
+  const mfRx = -6.45 * neuralTransform.sin;
+  const mfRz = -6.45 * neuralTransform.cos;
+  const mfStripGeo = trackGeo(new THREE.BoxGeometry(S * 0.12, S * 1.4, S * 2.4));
+  const mfStrip = new THREE.Mesh(mfStripGeo, neuralCoreMat);
+  mfStrip.position.set(mfRx * S, S * 2.0, mfRz * S);
+  mfStrip.castShadow = false;
+  mfStrip.receiveShadow = false;
+  mfStrip.renderOrder = 3;
+  mfStrip.userData.buildingId = 'neural';
+
+  neuralMatrixGroup.add(neuralCoreMesh, neuralAuraMesh, mfStrip);
+  buildingGroups.neural.add(neuralMatrixGroup);
 
   // ---- ESF BBQ Rising Voxel Smoke Cubes (Single InstancedMesh, local to buildingGroups.restaurant) ----
   const restTransform = buildingTransforms.restaurant;
@@ -2919,7 +3343,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
 
       rebuildWaterMesh();
       markWaterDirty();
-      saveVoxelEdits(edits);
+      syncEdits();
       return true;
     }
 
@@ -2964,7 +3388,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
         }
       }
     }
-    saveVoxelEdits(edits);
+    syncEdits();
     return true;
   };
 
@@ -2987,7 +3411,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       spawnBreakDebris(x, y, z, 'water');
       rebuildWaterMesh();
       markWaterDirty();
-      saveVoxelEdits(edits);
+      syncEdits();
       return true;
     }
 
@@ -3030,7 +3454,7 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       rebuildWaterMesh();
     }
     markWaterDirty();
-    saveVoxelEdits(edits);
+    syncEdits();
     return true;
   };
 
@@ -3110,10 +3534,10 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
     waterTickAccum = 0;
     rebuildWaterMesh();
 
-    saveVoxelEdits(edits);
+    syncEdits();
   };
 
-  const getEditCount = (): number => Object.keys(edits).length;
+  const getEditCount = (): number => cachedEditCount;
 
   const getBlockMaterial = (type: EditableBlockType): THREE.Material | THREE.Material[] =>
     blockMaterials[type];
@@ -3302,6 +3726,12 @@ export function createMinecraftWorld(scene: THREE.Scene): MinecraftWorldHandle {
       beaconCore.rotation.y = elapsed * 1.4;
       beaconAura.rotation.y = -elapsed * 0.9;
       beaconAuraMat.opacity = 0.27 + pulse * 0.06;
+
+      neuralCoreMesh.rotation.y = elapsed * 0.75;
+      neuralAuraMat.opacity = 0.24 + pulse * 0.1;
+      for (let i = 0; i < neuralRings.length; i++) {
+        neuralRings[i].rotation.y = elapsed * (i % 2 === 0 ? 1.15 : -0.95) + i * 0.8;
+      }
     }
 
     // Update transient break debris, place pop-in, and place dust pools
