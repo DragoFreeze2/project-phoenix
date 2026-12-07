@@ -169,6 +169,8 @@ export interface MinecraftFpsHudProps {
   playerX?: number;
   playerZ?: number;
   playerYaw?: number;
+  phoenixLevel?: number;
+  vitalityRatio?: number;
 }
 
 type HudControlId = 'move' | 'look' | 'actions';
@@ -300,9 +302,85 @@ const LOOK_DEADZONE = 0.1;
 const MAX_YAW_RATE = 2.35;
 const MAX_PITCH_RATE = 1.65;
 
-const OBSIDIAN_BG = 'rgba(11, 14, 22, 0.92)';
-const OBSIDIAN_ACTIVE_BG = 'rgba(30, 38, 56, 0.96)';
-const HAIRLINE_BORDER = '1px solid rgba(255, 255, 255, 0.14)';
+const MC_FONT = "'Courier New', ui-monospace, 'Cascadia Mono', monospace";
+const MC_TEXT_SHADOW = '2px 2px 0 #000000';
+const MC_TEXT_SHADOW_SM = '1px 1px 0 #000000';
+const MC_OUTLINE_SHADOW =
+  '1px 0 0 #000000, -1px 0 0 #000000, 0 1px 0 #000000, 0 -1px 0 #000000, 1px 1px 0 #000000';
+
+const MC_BORDER = '2px solid #000000';
+const MC_STONE_BG = 'rgba(111, 111, 111, 0.9)';
+const MC_DARK_STONE_BG = 'rgba(42, 42, 46, 0.86)';
+const MC_DARK_STONE_ACTIVE_BG = 'rgba(72, 72, 78, 0.94)';
+const MC_GUI_BG = 'rgba(42, 42, 46, 0.96)';
+const MC_SLOT_BG = 'rgba(24, 24, 28, 0.88)';
+const MC_BEVEL_SHADOW =
+  'inset 2px 2px 0 rgba(255, 255, 255, 0.28), inset -2px -2px 0 rgba(0, 0, 0, 0.48)';
+const MC_BEVEL_PRESSED =
+  'inset 2px 2px 0 rgba(0, 0, 0, 0.5), inset -2px -2px 0 rgba(255, 255, 255, 0.2)';
+const MC_SLOT_RECESS =
+  'inset 2px 2px 0 rgba(0, 0, 0, 0.65), inset -2px -2px 0 rgba(255, 255, 255, 0.22)';
+
+const MinecraftHeartSvg: React.FC<{ state: 'full' | 'half' | 'empty'; size: number }> = ({
+  state,
+  size,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 9 9"
+    shapeRendering="crispEdges"
+    aria-hidden="true"
+    style={{ display: 'block', flexShrink: 0, imageRendering: 'pixelated' }}
+  >
+    {/* Crisp 1px black pixel outline */}
+    <path
+      d="M1 1h2v1h1v1h1V2h1V1h2v1h1v3H8v1H7v1H6v1H5v1H4V8H3V7H2V6H1V5H0V2h1V1z"
+      fill="#000000"
+    />
+    {/* Dark empty heart cavity */}
+    <path
+      d="M1 2h2v1h1v1h1V3h1V2h2v3H7v1H6v1H5v1H4V7H3V6H2V5H1V2z"
+      fill="#2b1919"
+    />
+    {/* Full red fill */}
+    {state === 'full' && (
+      <>
+        <path
+          d="M1 2h2v1h1v1h1V3h1V2h2v3H7v1H6v1H5v1H4V7H3V6H2V5H1V2z"
+          fill="#e02424"
+        />
+        <path d="M2 5h1v1h1v1h1V6h1V5h1V4H2v1z" fill="#b91616" opacity="0.45" />
+        <rect x="2" y="2" width="1" height="1" fill="#ffffff" />
+      </>
+    )}
+    {/* Half red fill (left half) */}
+    {state === 'half' && (
+      <>
+        <path d="M1 2h2v1h1v5H3V7H2V6H1V2z" fill="#e02424" />
+        <rect x="2" y="2" width="1" height="1" fill="#ffffff" />
+      </>
+    )}
+  </svg>
+);
+
+const MinecraftCrosshairSvg: React.FC = () => (
+  <svg
+    width={16}
+    height={16}
+    viewBox="0 0 16 16"
+    shapeRendering="crispEdges"
+    aria-hidden="true"
+    style={{ display: 'block', imageRendering: 'pixelated' }}
+  >
+    {/* 1px black pixel outline around the 2px crosshair strokes */}
+    <rect x="6" y="0" width="4" height="16" fill="rgba(0, 0, 0, 0.85)" />
+    <rect x="0" y="6" width="16" height="4" fill="rgba(0, 0, 0, 0.85)" />
+    {/* Crisp 2px white pixel + */}
+    <rect x="7" y="1" width="2" height="14" fill="#ffffff" />
+    <rect x="1" y="7" width="14" height="2" fill="#ffffff" />
+  </svg>
+);
 
 export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   selectedBlock,
@@ -325,6 +403,8 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   playerX = 0,
   playerZ = 12.2,
   playerYaw = 0,
+  phoenixLevel = 1,
+  vitalityRatio = 0.8,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [joystickActive, setJoystickActive] = useState(false);
@@ -335,6 +415,9 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     typeof window !== 'undefined'
       ? window.matchMedia('(orientation: landscape)').matches || window.innerWidth > window.innerHeight
       : false
+  );
+  const [isVeryShortViewport, setIsVeryShortViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight < 330 : false
   );
   const [layouts, setLayouts] = useState<SavedHudLayouts>(() => loadHudLayouts());
   const [editHud, setEditHud] = useState(false);
@@ -392,6 +475,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     const mq = window.matchMedia('(orientation: landscape)');
     const syncOrientation = () => {
       setIsLandscape(mq.matches || window.innerWidth > window.innerHeight);
+      setIsVeryShortViewport(window.innerHeight < 330);
     };
     mq.addEventListener('change', syncOrientation);
     window.addEventListener('resize', syncOrientation);
@@ -894,16 +978,16 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
       transformOrigin: 'center center',
       padding: editHud ? 6 : 0,
       borderRadius: editHud ? borderRadius : undefined,
-      border: editHud ? '2px dashed #38bdf8' : 'none',
+      border: editHud ? (isSelected ? '2px solid #ffff55' : '2px dashed #55ffff') : 'none',
       backgroundColor: editHud
         ? isSelected
-          ? 'rgba(56, 189, 248, 0.12)'
-          : 'rgba(11, 14, 22, 0.25)'
+          ? 'rgba(255, 255, 85, 0.14)'
+          : 'rgba(24, 24, 28, 0.35)'
         : 'transparent',
       boxShadow: editHud
         ? isSelected
-          ? '0 0 0 2px rgba(56, 189, 248, 0.28), 0 0 20px rgba(56, 189, 248, 0.36)'
-          : '0 0 12px rgba(56, 189, 248, 0.2)'
+          ? '0 0 0 2px #000000'
+          : '0 0 0 1px rgba(0, 0, 0, 0.75)'
         : 'none',
       opacity: editHud ? extraOpacity : 1,
       pointerEvents: editHud ? 'auto' : 'none',
@@ -921,21 +1005,22 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         aria-hidden="true"
         style={{
           position: 'absolute',
-          top: -12,
+          top: -14,
           left: '50%',
           transform: 'translateX(-50%)',
-          padding: '2px 8px',
-          borderRadius: 999,
-          backgroundColor: isSelected ? '#38bdf8' : '#0b0e16',
-          border: '1px solid #38bdf8',
-          color: isSelected ? '#0b0e16' : '#7dd3fc',
+          padding: '2px 7px',
+          borderRadius: 0,
+          backgroundColor: isSelected ? '#ffff55' : '#2a2a2e',
+          border: MC_BORDER,
+          color: isSelected ? '#000000' : '#55ffff',
+          fontFamily: MC_FONT,
           fontSize: 10.5,
-          fontWeight: 700,
-          letterSpacing: '0.02em',
+          fontWeight: 800,
+          letterSpacing: '0.03em',
           lineHeight: 1.2,
           whiteSpace: 'nowrap',
           pointerEvents: 'none',
-          boxShadow: '0 2px 8px rgba(0, 0, 0, 0.65)',
+          textShadow: isSelected ? 'none' : MC_TEXT_SHADOW_SM,
         }}
       >
         {label}
@@ -947,16 +1032,40 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   const actionBtnBase: React.CSSProperties = {
     width: 52,
     height: 52,
-    borderRadius: 12,
+    borderRadius: 2,
+    border: MC_BORDER,
+    boxShadow: `${MC_BEVEL_SHADOW}, 0 3px 8px rgba(0, 0, 0, 0.5)`,
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    boxShadow: '0 6px 16px rgba(0, 0, 0, 0.5)',
+    fontFamily: MC_FONT,
+    textShadow: MC_TEXT_SHADOW_SM,
     touchAction: 'none',
     userSelect: 'none',
     WebkitUserSelect: 'none',
+  };
+
+  const mcTopStoneBtn: React.CSSProperties = {
+    minWidth: 44,
+    height: 44,
+    borderRadius: 2,
+    border: MC_BORDER,
+    backgroundColor: MC_DARK_STONE_BG,
+    boxShadow: `${MC_BEVEL_SHADOW}, 0 3px 8px rgba(0, 0, 0, 0.45)`,
+    color: '#ffffff',
+    fontFamily: MC_FONT,
+    fontSize: 12,
+    fontWeight: 800,
+    letterSpacing: '0.03em',
+    textShadow: MC_TEXT_SHADOW,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    cursor: 'pointer',
+    touchAction: 'manipulation',
   };
 
   const selectedPlacement = selectedControl ? activeLayout[selectedControl] : null;
@@ -995,6 +1104,13 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
     setPickerOpen(false);
   };
 
+  // Vitality -> 5..10 full Minecraft hearts (10..20 half-hearts) & XP bar fill
+  const clampedVitality = clampNumber(vitalityRatio, 0, 1);
+  const filledHalfHearts = Math.round(clampedVitality * 10) + 10;
+  const xpFillPct = Math.max(10, Math.round(clampedVitality * 100));
+  const displayLevel = Math.max(1, Math.round(phoenixLevel));
+  const showStatusBars = !editHud && !pickerOpen && !isVeryShortViewport;
+
   return (
     <div
       ref={hudRootRef}
@@ -1012,14 +1128,15 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         inset: 0,
         zIndex: 20,
         pointerEvents: editHud ? 'auto' : 'none',
-        backgroundColor: editHud ? 'rgba(6, 9, 15, 0.3)' : 'transparent',
+        backgroundColor: editHud ? 'rgba(6, 9, 15, 0.36)' : 'transparent',
+        fontFamily: MC_FONT,
         userSelect: 'none',
         WebkitUserSelect: 'none',
         overflow: 'hidden',
         transition: 'background-color 140ms ease',
       }}
     >
-      {/* 1. Center Crosshair (16x16 crisp white +) */}
+      {/* 1. Classic Minecraft Center Crosshair (16x16 crisp white + with 1px black pixel outline) */}
       <div
         aria-hidden="true"
         style={{
@@ -1030,39 +1147,17 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           height: 16,
           transform: 'translate(-50%, -50%)',
           pointerEvents: 'none',
-          filter: 'drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9))',
         }}
       >
-        <div
-          style={{
-            position: 'absolute',
-            left: 7,
-            top: 0,
-            width: 2,
-            height: 16,
-            backgroundColor: '#ffffff',
-            borderRadius: 1,
-          }}
-        />
-        <div
-          style={{
-            position: 'absolute',
-            left: 0,
-            top: 7,
-            width: 16,
-            height: 2,
-            backgroundColor: '#ffffff',
-            borderRadius: 1,
-          }}
-        />
+        <MinecraftCrosshairSvg />
       </div>
 
-      {/* 2. Top Bar: Skyrim/Zelda OLED Compass Strip + Fly ON/OFF Pill + Nearby Building 1-Tap Open Pill */}
+      {/* 2. Top Bar: Minecraft Pixel Locator / Boss-Style Compass Bar + Fly Toast + Open Building Action Button */}
       {!editHud && (() => {
         const headingDeg = (((-playerYaw * 180) / Math.PI) % 360 + 360) % 360;
         const compassTop = isLandscape
           ? 'calc(14px + env(safe-area-inset-top, 0px))'
-          : 'calc(64px + env(safe-area-inset-top, 0px))';
+          : 'calc(66px + env(safe-area-inset-top, 0px))';
         return (
           <div
             aria-hidden="true"
@@ -1071,46 +1166,46 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               top: compassTop,
               left: '50%',
               transform: 'translateX(-50%)',
-              width: 'min(260px, 62vw)',
+              width: isLandscape ? 'min(260px, 44vw)' : 'min(272px, 72vw)',
               height: 30,
-              borderRadius: 999,
-              backgroundColor: 'rgba(5, 7, 12, 0.84)',
-              border: '1px solid rgba(255, 255, 255, 0.14)',
-              boxShadow: '0 4px 14px rgba(0, 0, 0, 0.5)',
-              backdropFilter: 'blur(8px)',
-              WebkitBackdropFilter: 'blur(8px)',
+              borderRadius: 0,
+              backgroundColor: 'rgba(24, 24, 28, 0.86)',
+              border: MC_BORDER,
+              boxShadow: `${MC_BEVEL_SHADOW}, 0 3px 10px rgba(0, 0, 0, 0.55)`,
               overflow: 'hidden',
               pointerEvents: 'none',
               zIndex: 26,
             }}
           >
-            {/* Center bearing caret */}
+            {/* Pixel center bearing marker */}
             <div
               style={{
                 position: 'absolute',
                 top: 0,
                 left: '50%',
                 transform: 'translateX(-50%)',
-                width: 0,
-                height: 0,
-                borderLeft: '3.5px solid transparent',
-                borderRight: '3.5px solid transparent',
-                borderTop: '4.5px solid #fbbf24',
+                width: 6,
+                height: 5,
+                backgroundColor: '#ffaa00',
+                borderLeft: '1px solid #000000',
+                borderRight: '1px solid #000000',
+                borderBottom: '1px solid #000000',
                 zIndex: 3,
               }}
             />
 
-            {/* Masked sliding ribbon for cardinals & building pins */}
+            {/* Masked sliding ribbon for pixel cardinals & square building markers */}
             <div
               style={{
                 position: 'relative',
                 width: '100%',
                 height: '100%',
-                maskImage: 'linear-gradient(90deg, transparent 0%, #000 13%, #000 87%, transparent 100%)',
-                WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, #000 13%, #000 87%, transparent 100%)',
+                maskImage: 'linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%)',
+                WebkitMaskImage:
+                  'linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%)',
               }}
             >
-              {/* Sliding cardinal ticks */}
+              {/* Sliding pixel cardinal ticks */}
               {COMPASS_CARDINALS.map((c) => {
                 const delta = normalizeAngleDeltaDeg(c.deg, headingDeg);
                 if (Math.abs(delta) > COMPASS_HALF_FOV_DEG + 8) return null;
@@ -1124,16 +1219,17 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                       left: `${leftPct.toFixed(2)}%`,
                       top: 3,
                       transform: 'translateX(-50%)',
-                      fontSize: c.major ? 9.5 : 8,
-                      fontWeight: c.major ? 800 : 600,
+                      fontSize: c.major ? 10 : 8.5,
+                      fontWeight: 800,
                       letterSpacing: '0.04em',
                       lineHeight: 1,
                       color: isNorth
-                        ? '#fbbf24'
+                        ? '#ffff55'
                         : c.major
-                          ? 'rgba(241, 245, 249, 0.88)'
-                          : 'rgba(148, 163, 184, 0.65)',
-                      fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                          ? '#ffffff'
+                          : '#a0a0a8',
+                      fontFamily: MC_FONT,
+                      textShadow: MC_TEXT_SHADOW_SM,
                       whiteSpace: 'nowrap',
                     }}
                   >
@@ -1142,7 +1238,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                 );
               })}
 
-              {/* Colored building pins positioned by real relative bearing */}
+              {/* Crisp square colored building markers positioned by real relative bearing */}
               {COMPASS_LANDMARKS.map((lm) => {
                 const dx = lm.x - playerX;
                 const dz = lm.z - playerZ;
@@ -1159,32 +1255,32 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                     style={{
                       position: 'absolute',
                       left: `${leftPct.toFixed(2)}%`,
-                      bottom: 3,
+                      bottom: 2,
                       transform: 'translateX(-50%)',
                       display: 'inline-flex',
                       alignItems: 'center',
-                      gap: 2.5,
+                      gap: 3,
                       whiteSpace: 'nowrap',
                     }}
                   >
                     <span
                       style={{
-                        width: isNearby ? 6 : 5,
-                        height: isNearby ? 6 : 5,
-                        borderRadius: '50%',
+                        width: isNearby ? 7 : 6,
+                        height: isNearby ? 7 : 6,
+                        borderRadius: 0,
                         backgroundColor: lm.color,
-                        boxShadow: `0 0 ${isNearby ? 7 : 4}px ${lm.color}`,
+                        border: '1px solid #000000',
                         flexShrink: 0,
                       }}
                     />
                     <span
                       style={{
-                        fontSize: 8,
-                        fontWeight: isNearby ? 800 : 700,
+                        fontSize: 8.5,
+                        fontWeight: 800,
                         lineHeight: 1,
-                        letterSpacing: '0.01em',
-                        color: isNearby ? '#ffffff' : 'rgba(226, 232, 240, 0.82)',
-                        textShadow: '0 1px 2px rgba(0, 0, 0, 0.9)',
+                        fontFamily: MC_FONT,
+                        color: isNearby ? '#ffff55' : '#e5e7eb',
+                        textShadow: MC_TEXT_SHADOW_SM,
                       }}
                     >
                       {lm.label}
@@ -1204,42 +1300,42 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           style={{
             position: 'absolute',
             top: isLandscape
-              ? 'calc(48px + env(safe-area-inset-top, 0px))'
-              : 'calc(100px + env(safe-area-inset-top, 0px))',
+              ? 'calc(50px + env(safe-area-inset-top, 0px))'
+              : 'calc(102px + env(safe-area-inset-top, 0px))',
             left: '50%',
             transform: 'translateX(-50%)',
-            padding: '6px 14px',
-            borderRadius: 999,
-            backgroundColor: 'rgba(11, 14, 22, 0.88)',
-            border:
-              flyBanner === 'on'
-                ? '1px solid rgba(34, 211, 238, 0.45)'
-                : '1px solid rgba(255, 255, 255, 0.14)',
-            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-            color: flyBanner === 'on' ? '#22d3ee' : '#94a3b8',
-            fontSize: 11.5,
-            fontWeight: 700,
-            letterSpacing: '0.03em',
+            padding: '5px 12px',
+            borderRadius: 0,
+            backgroundColor: MC_DARK_STONE_BG,
+            border: MC_BORDER,
+            boxShadow: `${MC_BEVEL_SHADOW}, 0 3px 10px rgba(0, 0, 0, 0.5)`,
+            color: flyBanner === 'on' ? '#55ffff' : '#d4d4d8',
+            fontFamily: MC_FONT,
+            fontSize: 12,
+            fontWeight: 800,
+            letterSpacing: '0.04em',
             lineHeight: 1.2,
+            textShadow: MC_TEXT_SHADOW,
             whiteSpace: 'nowrap',
             pointerEvents: 'none',
             zIndex: 28,
           }}
         >
-          {flyBanner === 'on' ? 'Fly ON' : 'Fly OFF'}
+          {flyBanner === 'on' ? 'FLY MODE: ON' : 'FLY MODE: OFF'}
         </div>
       )}
 
-      {!editHud && nearbyBuilding && onOpenBuilding && (() => {
+      {/* Authentic Minecraft Open <Building> Action Button (centered cleanly above Hearts/XP & Hotbar) */}
+      {!editHud && !pickerOpen && nearbyBuilding && onOpenBuilding && (() => {
         const meta = BUILDING_HUD_META[nearbyBuilding];
         const BuildingIcon = meta.icon;
-        const topOffset = isLandscape
-          ? flyBanner !== null
-            ? 'calc(80px + env(safe-area-inset-top, 0px))'
-            : 'calc(50px + env(safe-area-inset-top, 0px))'
-          : flyBanner !== null
-            ? 'calc(132px + env(safe-area-inset-top, 0px))'
-            : 'calc(100px + env(safe-area-inset-top, 0px))';
+        const bottomOffset = showStatusBars
+          ? isLandscape
+            ? 'calc(90px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(92px + env(safe-area-inset-bottom, 0px))'
+          : isLandscape
+            ? 'calc(64px + env(safe-area-inset-bottom, 0px))'
+            : 'calc(66px + env(safe-area-inset-bottom, 0px))';
         return (
           <button
             id="btn-fps-open-building"
@@ -1250,30 +1346,32 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             title={`Open ${meta.shortName} (E)`}
             style={{
               position: 'absolute',
-              top: topOffset,
+              bottom: bottomOffset,
               left: '50%',
               transform: 'translateX(-50%)',
               minHeight: 44,
               height: 44,
-              padding: '0 18px',
-              borderRadius: 999,
+              padding: isLandscape ? '0 16px' : '0 12px',
+              borderRadius: 0,
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 8,
-              backgroundColor: OBSIDIAN_BG,
-              border: `1.5px solid ${meta.accent}`,
-              boxShadow: `0 8px 24px rgba(0, 0, 0, 0.55), 0 0 18px ${meta.accent}38`,
-              color: '#f8fafc',
-              fontSize: 13.5,
-              fontWeight: 700,
-              letterSpacing: '0.015em',
+              gap: 7,
+              backgroundColor: 'rgba(92, 92, 98, 0.94)',
+              border: MC_BORDER,
+              boxShadow: `inset 2px 2px 0 rgba(255, 232, 138, 0.52), inset -2px -2px 0 rgba(0, 0, 0, 0.55), 0 0 0 1px ${meta.accent}, 0 4px 12px rgba(0, 0, 0, 0.65)`,
+              color: '#ffffff',
+              fontFamily: MC_FONT,
+              fontSize: isLandscape ? 13 : 12,
+              fontWeight: 800,
+              letterSpacing: '0.02em',
               lineHeight: 1,
+              textShadow: MC_TEXT_SHADOW,
               whiteSpace: 'nowrap',
               pointerEvents: 'auto',
               touchAction: 'manipulation',
               cursor: 'pointer',
-              zIndex: 30,
+              zIndex: 31,
             }}
           >
             <span
@@ -1282,9 +1380,24 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                 alignItems: 'center',
                 justifyContent: 'center',
                 color: meta.accent,
+                filter: 'drop-shadow(1px 1px 0 #000000)',
               }}
             >
               <BuildingIcon size={16} aria-hidden={true} />
+            </span>
+            <span
+              style={{
+                padding: '2px 5px',
+                backgroundColor: '#1f1f23',
+                border: '1px solid #000000',
+                color: '#ffff55',
+                fontSize: 10.5,
+                fontWeight: 800,
+                lineHeight: 1,
+                textShadow: MC_TEXT_SHADOW_SM,
+              }}
+            >
+              [E]
             </span>
             <span>Open {meta.shortName}</span>
           </button>
@@ -1308,10 +1421,10 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             justifyContent: 'center',
             gap: 8,
             padding: '6px 8px 6px 12px',
-            borderRadius: isLandscape ? 999 : 18,
-            backgroundColor: OBSIDIAN_BG,
-            border: '1px solid rgba(56, 189, 248, 0.42)',
-            boxShadow: '0 10px 28px rgba(0, 0, 0, 0.6)',
+            borderRadius: 0,
+            backgroundColor: MC_GUI_BG,
+            border: MC_BORDER,
+            boxShadow: `${MC_BEVEL_SHADOW}, 0 8px 20px rgba(0, 0, 0, 0.65)`,
             pointerEvents: 'auto',
             touchAction: 'manipulation',
             zIndex: 30,
@@ -1319,15 +1432,17 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         >
           <span
             style={{
+              fontFamily: MC_FONT,
               fontSize: 11.5,
-              fontWeight: 600,
-              color: '#e2e8f0',
-              letterSpacing: '0.01em',
+              fontWeight: 800,
+              color: '#ffff55',
+              textShadow: MC_TEXT_SHADOW_SM,
+              letterSpacing: '0.02em',
               textAlign: 'center',
               lineHeight: 1.25,
             }}
           >
-            Drag controls to position · Tap a control to resize
+            Drag controls · Tap to resize
           </span>
 
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1338,15 +1453,19 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               style={{
                 height: 36,
                 padding: '0 12px',
-                borderRadius: 999,
+                borderRadius: 0,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 5,
+                fontFamily: MC_FONT,
                 fontSize: 12,
-                fontWeight: 700,
-                backgroundColor: '#151a27',
-                border: HAIRLINE_BORDER,
-                color: '#cbd5e1',
+                fontWeight: 800,
+                backgroundColor: MC_STONE_BG,
+                border: MC_BORDER,
+                boxShadow: MC_BEVEL_SHADOW,
+                color: '#ffffff',
+                textShadow: MC_TEXT_SHADOW_SM,
+                cursor: 'pointer',
               }}
             >
               <RotateCcw size={13} aria-hidden="true" />
@@ -1361,17 +1480,21 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                 height: 44,
                 minHeight: 44,
                 minWidth: 44,
-                padding: '0 16px',
-                borderRadius: 999,
+                padding: '0 14px',
+                borderRadius: 0,
                 display: 'inline-flex',
                 alignItems: 'center',
                 justifyContent: 'center',
                 gap: 5,
+                fontFamily: MC_FONT,
                 fontSize: 12.5,
-                fontWeight: 700,
-                backgroundColor: 'rgba(16, 185, 129, 0.24)',
-                border: '1px solid rgba(16, 185, 129, 0.65)',
-                color: '#6ee7b7',
+                fontWeight: 800,
+                backgroundColor: 'rgba(60, 133, 39, 0.94)',
+                border: MC_BORDER,
+                boxShadow: MC_BEVEL_SHADOW,
+                color: '#ffffff',
+                textShadow: MC_TEXT_SHADOW_SM,
+                cursor: 'pointer',
               }}
             >
               <Check size={15} aria-hidden="true" />
@@ -1380,115 +1503,121 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           </div>
         </div>
       ) : (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          style={{
-            position: 'absolute',
-            top: isLandscape
-              ? 'calc(14px + env(safe-area-inset-top, 0px))'
-              : 'calc(18px + env(safe-area-inset-top, 0px))',
-            right: isLandscape
-              ? 'calc(16px + env(safe-area-inset-right, 0px))'
-              : 'max(14px, calc(12px + env(safe-area-inset-right, 0px)))',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            pointerEvents: 'auto',
-            touchAction: 'manipulation',
-            zIndex: 30,
-          }}
-        >
-          {editCount > 0 && (
+        <>
+          {/* Top-Left Minecraft Stone Buttons: Exit + Fly */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            style={{
+              position: 'absolute',
+              top: isLandscape
+                ? 'calc(14px + env(safe-area-inset-top, 0px))'
+                : 'calc(16px + env(safe-area-inset-top, 0px))',
+              left: isLandscape
+                ? 'calc(16px + env(safe-area-inset-left, 0px))'
+                : 'max(12px, calc(10px + env(safe-area-inset-left, 0px)))',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              pointerEvents: 'auto',
+              touchAction: 'manipulation',
+              zIndex: 30,
+            }}
+          >
             <button
               type="button"
-              onClick={handleResetTap}
-              aria-label={confirmReset ? 'Confirm reset all placed or broken blocks' : 'Reset block edits'}
-              title={confirmReset ? 'Tap again to reset edits' : 'Reset edits'}
-              style={
-                confirmReset
-                  ? {
-                      height: 42,
-                      padding: '0 13px',
-                      borderRadius: 999,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: 5,
-                      fontSize: 12,
-                      fontWeight: 700,
-                      backgroundColor: 'rgba(244, 63, 94, 0.24)',
-                      border: '1px solid rgba(244, 63, 94, 0.6)',
-                      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-                      color: '#fda4af',
-                    }
-                  : {
-                      width: 42,
-                      height: 42,
-                      padding: 0,
-                      borderRadius: '50%',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      backgroundColor: 'rgba(11, 14, 22, 0.86)',
-                      border: HAIRLINE_BORDER,
-                      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-                      color: '#e2e8f0',
-                    }
-              }
+              onClick={onExit}
+              aria-label="Exit first-person mode"
+              title="Exit"
+              style={{
+                ...mcTopStoneBtn,
+                padding: '0 10px',
+              }}
             >
-              <RotateCcw size={confirmReset ? 14 : 17} aria-hidden="true" />
-              {confirmReset && <span>Sure?</span>}
+              <X size={16} aria-hidden="true" />
+              <span>Exit</span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={handleEnterEditHud}
-            aria-label="Customize HUD layout"
-            aria-pressed={editHud}
-            title="Customize HUD"
+            <button
+              type="button"
+              onClick={onToggleFly}
+              aria-label={flyMode ? 'Disable fly mode' : 'Enable fly mode'}
+              aria-pressed={flyMode}
+              title={flyMode ? 'Fly ON (tap to disable)' : 'Fly OFF (tap to enable)'}
+              style={{
+                ...mcTopStoneBtn,
+                padding: '0 10px',
+                backgroundColor: flyMode ? 'rgba(26, 98, 114, 0.92)' : MC_DARK_STONE_BG,
+                color: flyMode ? '#55ffff' : '#e5e7eb',
+                boxShadow: flyMode
+                  ? 'inset 2px 2px 0 rgba(165, 243, 252, 0.4), inset -2px -2px 0 rgba(0, 0, 0, 0.55), 0 3px 8px rgba(0, 0, 0, 0.45)'
+                  : mcTopStoneBtn.boxShadow,
+              }}
+            >
+              <ArrowUp size={15} aria-hidden="true" />
+              <span>Fly</span>
+            </button>
+          </div>
+
+          {/* Top-Right Minecraft Stone Buttons: Reset (if edited) + Edit HUD */}
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
             style={{
-              width: 42,
-              height: 42,
-              padding: 0,
-              borderRadius: '50%',
-              display: 'inline-flex',
+              position: 'absolute',
+              top: isLandscape
+                ? 'calc(14px + env(safe-area-inset-top, 0px))'
+                : 'calc(16px + env(safe-area-inset-top, 0px))',
+              right: isLandscape
+                ? 'calc(16px + env(safe-area-inset-right, 0px))'
+                : 'max(12px, calc(10px + env(safe-area-inset-right, 0px)))',
+              display: 'flex',
               alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(11, 14, 22, 0.86)',
-              border: HAIRLINE_BORDER,
-              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-              color: '#e2e8f0',
+              gap: 6,
+              pointerEvents: 'auto',
+              touchAction: 'manipulation',
+              zIndex: 30,
             }}
           >
-            <SlidersHorizontal size={17} aria-hidden="true" />
-          </button>
+            {editCount > 0 && (
+              <button
+                type="button"
+                onClick={handleResetTap}
+                aria-label={
+                  confirmReset ? 'Confirm reset all placed or broken blocks' : 'Reset block edits'
+                }
+                title={confirmReset ? 'Tap again to reset edits' : 'Reset edits'}
+                style={{
+                  ...mcTopStoneBtn,
+                  padding: confirmReset ? '0 10px' : 0,
+                  width: confirmReset ? 'auto' : 44,
+                  backgroundColor: confirmReset ? 'rgba(153, 27, 27, 0.94)' : MC_DARK_STONE_BG,
+                  color: confirmReset ? '#fecaca' : '#e5e7eb',
+                }}
+              >
+                <RotateCcw size={confirmReset ? 14 : 16} aria-hidden="true" />
+                {confirmReset && <span>Sure?</span>}
+              </button>
+            )}
 
-          <button
-            type="button"
-            onClick={onExit}
-            aria-label="Exit first-person mode"
-            title="Exit"
-            style={{
-              width: 42,
-              height: 42,
-              padding: 0,
-              borderRadius: '50%',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: 'rgba(11, 14, 22, 0.86)',
-              border: HAIRLINE_BORDER,
-              boxShadow: '0 4px 12px rgba(0, 0, 0, 0.35)',
-              color: '#f8fafc',
-            }}
-          >
-            <X size={18} aria-hidden="true" />
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={handleEnterEditHud}
+              aria-label="Customize HUD layout"
+              aria-pressed={editHud}
+              title="Customize HUD"
+              style={{
+                ...mcTopStoneBtn,
+                width: isLandscape ? 'auto' : 44,
+                padding: isLandscape ? '0 10px' : 0,
+              }}
+            >
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              {isLandscape && <span>HUD</span>}
+            </button>
+          </div>
+        </>
       )}
 
-      {/* 3. 360° Analog Virtual Move Joystick */}
+      {/* 3. 360° Analog Virtual Move Pad (Minecraft PE translucent pixel-square bevel) */}
       <div
         role={editHud ? 'group' : undefined}
         aria-label={editHud ? 'Move control layout' : undefined}
@@ -1497,7 +1626,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         onPointerUp={editHud ? handleEditControlUp : undefined}
         onPointerCancel={editHud ? handleEditControlUp : undefined}
         onLostPointerCapture={editHud ? handleEditControlUp : undefined}
-        style={getEditWrapperStyle('move', activeLayout.move, '50%')}
+        style={getEditWrapperStyle('move', activeLayout.move, 2)}
       >
         {renderEditPillLabel('move', 'Move')}
         <div
@@ -1513,13 +1642,14 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             position: 'relative',
             width: JOYSTICK_SIZE,
             height: JOYSTICK_SIZE,
-            borderRadius: '50%',
-            background:
-              'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
-            border: joystickActive ? '1px solid rgba(255, 255, 255, 0.3)' : HAIRLINE_BORDER,
+            borderRadius: 2,
+            backgroundColor: joystickActive
+              ? 'rgba(46, 46, 52, 0.7)'
+              : 'rgba(36, 36, 40, 0.56)',
+            border: '2px solid rgba(0, 0, 0, 0.72)',
             boxShadow: joystickActive
-              ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
-              : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
+              ? 'inset 2px 2px 0 rgba(255, 255, 255, 0.3), inset -2px -2px 0 rgba(0, 0, 0, 0.52), 0 4px 12px rgba(0, 0, 0, 0.5)'
+              : 'inset 2px 2px 0 rgba(255, 255, 255, 0.2), inset -2px -2px 0 rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.42)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -1527,118 +1657,114 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             touchAction: 'none',
             userSelect: 'none',
             WebkitUserSelect: 'none',
-            transition: 'border-color 120ms ease, box-shadow 120ms ease',
+            transition: 'background-color 120ms ease, box-shadow 120ms ease',
           }}
         >
-        {/* Subtle inner travel guide ring */}
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            width: JOYSTICK_MAX_R * 2,
-            height: JOYSTICK_MAX_R * 2,
-            borderRadius: '50%',
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-            pointerEvents: 'none',
-          }}
-        />
-        {/* Cardinal tick marks (N / S / W / E) */}
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            top: 7,
-            left: '50%',
-            width: 2,
-            height: 6,
-            marginLeft: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.24)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            bottom: 7,
-            left: '50%',
-            width: 2,
-            height: 6,
-            marginLeft: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.24)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            left: 7,
-            top: '50%',
-            width: 6,
-            height: 2,
-            marginTop: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.24)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            right: 7,
-            top: '50%',
-            width: 6,
-            height: 2,
-            marginTop: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.24)',
-            pointerEvents: 'none',
-          }}
-        />
-
-        {/* Tactile glowing 52x52 inner thumb knob */}
-        <div
-          ref={knobElRef}
-          aria-hidden="true"
-          style={{
-            width: KNOB_SIZE,
-            height: KNOB_SIZE,
-            borderRadius: '50%',
-            background: joystickActive
-              ? 'radial-gradient(circle at 38% 32%, #2a334a 0%, #151a27 78%, #0b0e16 100%)'
-              : 'radial-gradient(circle at 38% 32%, #232a3e 0%, #151a27 80%, #0b0e16 100%)',
-            border: joystickActive
-              ? '1px solid rgba(255, 255, 255, 0.48)'
-              : '1px solid rgba(255, 255, 255, 0.24)',
-            boxShadow: joystickActive
-              ? '0 6px 18px rgba(0, 0, 0, 0.72), 0 0 18px rgba(240, 136, 67, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28)'
-              : '0 4px 14px rgba(0, 0, 0, 0.65), 0 0 10px rgba(240, 136, 67, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-            willChange: 'transform',
-          }}
-        >
+          {/* Subtle inner pixel travel guide square */}
           <div
+            aria-hidden="true"
             style={{
-              width: 12,
-              height: 12,
-              borderRadius: '50%',
-              backgroundColor: joystickActive ? 'rgba(240, 136, 67, 0.9)' : 'rgba(255, 255, 255, 0.26)',
-              boxShadow: joystickActive ? '0 0 10px rgba(240, 136, 67, 0.7)' : 'none',
-              transition: 'background-color 120ms ease, box-shadow 120ms ease',
+              position: 'absolute',
+              width: JOYSTICK_MAX_R * 2,
+              height: JOYSTICK_MAX_R * 2,
+              borderRadius: 0,
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              pointerEvents: 'none',
             }}
           />
-        </div>
+          {/* Pixel directional markers (N / S / W / E) */}
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              top: 6,
+              left: '50%',
+              width: 8,
+              height: 4,
+              marginLeft: -4,
+              backgroundColor: 'rgba(255, 255, 255, 0.36)',
+              border: '1px solid rgba(0, 0, 0, 0.6)',
+              pointerEvents: 'none',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              bottom: 6,
+              left: '50%',
+              width: 8,
+              height: 4,
+              marginLeft: -4,
+              backgroundColor: 'rgba(255, 255, 255, 0.36)',
+              border: '1px solid rgba(0, 0, 0, 0.6)',
+              pointerEvents: 'none',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              left: 6,
+              top: '50%',
+              width: 4,
+              height: 8,
+              marginTop: -4,
+              backgroundColor: 'rgba(255, 255, 255, 0.36)',
+              border: '1px solid rgba(0, 0, 0, 0.6)',
+              pointerEvents: 'none',
+            }}
+          />
+          <div
+            aria-hidden="true"
+            style={{
+              position: 'absolute',
+              right: 6,
+              top: '50%',
+              width: 4,
+              height: 8,
+              marginTop: -4,
+              backgroundColor: 'rgba(255, 255, 255, 0.36)',
+              border: '1px solid rgba(0, 0, 0, 0.6)',
+              pointerEvents: 'none',
+            }}
+          />
+
+          {/* Tactile beveled 52x52 Minecraft stone thumb square */}
+          <div
+            ref={knobElRef}
+            aria-hidden="true"
+            style={{
+              width: KNOB_SIZE,
+              height: KNOB_SIZE,
+              borderRadius: 2,
+              backgroundColor: joystickActive
+                ? 'rgba(132, 132, 138, 0.9)'
+                : 'rgba(94, 94, 100, 0.8)',
+              border: MC_BORDER,
+              boxShadow: `${MC_BEVEL_SHADOW}, 0 3px 8px rgba(0, 0, 0, 0.6)`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              pointerEvents: 'none',
+              willChange: 'transform',
+            }}
+          >
+            <div
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: 0,
+                backgroundColor: joystickActive ? '#ffaa00' : 'rgba(255, 255, 255, 0.38)',
+                border: '1px solid #000000',
+                transition: 'background-color 120ms ease',
+              }}
+            />
+          </div>
         </div>
       </div>
 
-      {/* 3b. 360° Analog Look Joystick (112x112 ring + 48x48 knob, pointerId-isolated) */}
+      {/* 3b. 360° Analog Look Pad (Minecraft PE translucent pixel-square bevel, pointerId-isolated) */}
       {(editHud || activeLayout.look.visible) && (
         <div
           role={editHud ? 'group' : undefined}
@@ -1651,7 +1777,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           style={getEditWrapperStyle(
             'look',
             activeLayout.look,
-            '50%',
+            2,
             activeLayout.look.visible ? 1 : 0.42
           )}
         >
@@ -1669,13 +1795,14 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               position: 'relative',
               width: LOOK_JOYSTICK_SIZE,
               height: LOOK_JOYSTICK_SIZE,
-              borderRadius: '50%',
-              background:
-                'radial-gradient(circle at 50% 50%, rgba(21, 26, 39, 0.78) 0%, rgba(11, 14, 22, 0.94) 100%)',
-              border: lookActive ? '1px solid rgba(56, 189, 248, 0.42)' : HAIRLINE_BORDER,
+              borderRadius: 2,
+              backgroundColor: lookActive
+                ? 'rgba(34, 62, 74, 0.72)'
+                : 'rgba(36, 36, 40, 0.56)',
+              border: '2px solid rgba(0, 0, 0, 0.72)',
               boxShadow: lookActive
-                ? '0 10px 28px rgba(0, 0, 0, 0.62), inset 0 0 20px rgba(0, 0, 0, 0.5)'
-                : '0 8px 24px rgba(0, 0, 0, 0.55), inset 0 0 18px rgba(0, 0, 0, 0.45)',
+                ? 'inset 2px 2px 0 rgba(165, 243, 252, 0.35), inset -2px -2px 0 rgba(0, 0, 0, 0.52), 0 4px 12px rgba(0, 0, 0, 0.5)'
+                : 'inset 2px 2px 0 rgba(255, 255, 255, 0.2), inset -2px -2px 0 rgba(0, 0, 0, 0.45), 0 3px 10px rgba(0, 0, 0, 0.42)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -1683,116 +1810,112 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               touchAction: 'none',
               userSelect: 'none',
               WebkitUserSelect: 'none',
-              transition: 'border-color 120ms ease, box-shadow 120ms ease',
-            }}
-          >
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            width: LOOK_MAX_R * 2,
-            height: LOOK_MAX_R * 2,
-            borderRadius: '50%',
-            border: '1px solid rgba(255, 255, 255, 0.06)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            top: 7,
-            left: '50%',
-            width: 2,
-            height: 5,
-            marginLeft: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.22)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            bottom: 7,
-            left: '50%',
-            width: 2,
-            height: 5,
-            marginLeft: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.22)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            left: 7,
-            top: '50%',
-            width: 5,
-            height: 2,
-            marginTop: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.22)',
-            pointerEvents: 'none',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            right: 7,
-            top: '50%',
-            width: 5,
-            height: 2,
-            marginTop: -1,
-            borderRadius: 1,
-            backgroundColor: 'rgba(255, 255, 255, 0.22)',
-            pointerEvents: 'none',
-          }}
-        />
-
-        <div
-          ref={lookKnobElRef}
-          aria-hidden="true"
-          style={{
-            width: LOOK_KNOB_SIZE,
-            height: LOOK_KNOB_SIZE,
-            borderRadius: '50%',
-            background: lookActive
-              ? 'radial-gradient(circle at 38% 32%, #2a334a 0%, #151a27 78%, #0b0e16 100%)'
-              : 'radial-gradient(circle at 38% 32%, #232a3e 0%, #151a27 80%, #0b0e16 100%)',
-            border: lookActive
-              ? '1px solid rgba(56, 189, 248, 0.56)'
-              : '1px solid rgba(255, 255, 255, 0.24)',
-            boxShadow: lookActive
-              ? '0 6px 18px rgba(0, 0, 0, 0.72), 0 0 18px rgba(34, 211, 238, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.28)'
-              : '0 4px 14px rgba(0, 0, 0, 0.65), 0 0 10px rgba(34, 211, 238, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            pointerEvents: 'none',
-            willChange: 'transform',
-          }}
-        >
-          <div
-            style={{
-              width: 11,
-              height: 11,
-              borderRadius: '50%',
-              backgroundColor: lookActive ? 'rgba(34, 211, 238, 0.92)' : 'rgba(255, 255, 255, 0.26)',
-              boxShadow: lookActive ? '0 0 10px rgba(34, 211, 238, 0.7)' : 'none',
               transition: 'background-color 120ms ease, box-shadow 120ms ease',
             }}
-          />
-        </div>
+          >
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                width: LOOK_MAX_R * 2,
+                height: LOOK_MAX_R * 2,
+                borderRadius: 0,
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                pointerEvents: 'none',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                top: 6,
+                left: '50%',
+                width: 6,
+                height: 4,
+                marginLeft: -3,
+                backgroundColor: 'rgba(255, 255, 255, 0.34)',
+                border: '1px solid rgba(0, 0, 0, 0.6)',
+                pointerEvents: 'none',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                bottom: 6,
+                left: '50%',
+                width: 6,
+                height: 4,
+                marginLeft: -3,
+                backgroundColor: 'rgba(255, 255, 255, 0.34)',
+                border: '1px solid rgba(0, 0, 0, 0.6)',
+                pointerEvents: 'none',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                left: 6,
+                top: '50%',
+                width: 4,
+                height: 6,
+                marginTop: -3,
+                backgroundColor: 'rgba(255, 255, 255, 0.34)',
+                border: '1px solid rgba(0, 0, 0, 0.6)',
+                pointerEvents: 'none',
+              }}
+            />
+            <div
+              aria-hidden="true"
+              style={{
+                position: 'absolute',
+                right: 6,
+                top: '50%',
+                width: 4,
+                height: 6,
+                marginTop: -3,
+                backgroundColor: 'rgba(255, 255, 255, 0.34)',
+                border: '1px solid rgba(0, 0, 0, 0.6)',
+                pointerEvents: 'none',
+              }}
+            />
+
+            <div
+              ref={lookKnobElRef}
+              aria-hidden="true"
+              style={{
+                width: LOOK_KNOB_SIZE,
+                height: LOOK_KNOB_SIZE,
+                borderRadius: 2,
+                backgroundColor: lookActive
+                  ? 'rgba(84, 134, 148, 0.9)'
+                  : 'rgba(94, 94, 100, 0.8)',
+                border: MC_BORDER,
+                boxShadow: `${MC_BEVEL_SHADOW}, 0 3px 8px rgba(0, 0, 0, 0.6)`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+                willChange: 'transform',
+              }}
+            >
+              <div
+                style={{
+                  width: 9,
+                  height: 9,
+                  borderRadius: 0,
+                  backgroundColor: lookActive ? '#55ffff' : 'rgba(255, 255, 255, 0.38)',
+                  border: '1px solid #000000',
+                  transition: 'background-color 120ms ease',
+                }}
+              />
+            </div>
           </div>
         </div>
       )}
 
-      {/* 4. Action Cluster (Break, Place, Jump/Up + Fly Down) */}
+      {/* 4. Action Cluster (Break, Place, Jump/Up + Fly Down — Minecraft PE square stone buttons) */}
       <div
         role={editHud ? 'group' : undefined}
         aria-label={editHud ? 'Actions control layout' : undefined}
@@ -1801,7 +1924,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         onPointerUp={editHud ? handleEditControlUp : undefined}
         onPointerCancel={editHud ? handleEditControlUp : undefined}
         onLostPointerCapture={editHud ? handleEditControlUp : undefined}
-        style={getEditWrapperStyle('actions', activeLayout.actions, 18)}
+        style={getEditWrapperStyle('actions', activeLayout.actions, 2)}
       >
         {renderEditPillLabel('actions', 'Actions')}
         <div
@@ -1814,108 +1937,128 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             touchAction: 'none',
           }}
         >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button
-            type="button"
-            disabled={!hasTarget}
-            aria-label="Break targeted block"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              if (hasTarget) onBreak();
-            }}
-            onClick={(e) => {
-              if (e.detail === 0 && hasTarget) onBreak();
-            }}
-            style={{
-              ...actionBtnBase,
-              backgroundColor: hasTarget ? 'rgba(244, 63, 94, 0.2)' : OBSIDIAN_BG,
-              border: hasTarget ? '1px solid rgba(244, 63, 94, 0.52)' : HAIRLINE_BORDER,
-              color: hasTarget ? '#fda4af' : '#64748b',
-              opacity: hasTarget ? 1 : 0.42,
-            }}
-          >
-            <Pickaxe size={18} aria-hidden="true" />
-            <span style={{ fontSize: 9.5, fontWeight: 700, lineHeight: 1 }}>Break</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={!hasTarget}
-            aria-label="Place selected block"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              e.preventDefault();
-              if (hasTarget) onPlace();
-            }}
-            onClick={(e) => {
-              if (e.detail === 0 && hasTarget) onPlace();
-            }}
-            style={{
-              ...actionBtnBase,
-              backgroundColor: hasTarget ? 'rgba(16, 185, 129, 0.2)' : OBSIDIAN_BG,
-              border: hasTarget ? '1px solid rgba(16, 185, 129, 0.52)' : HAIRLINE_BORDER,
-              color: hasTarget ? '#6ee7b7' : '#64748b',
-              opacity: hasTarget ? 1 : 0.42,
-            }}
-          >
-            <Box size={18} aria-hidden="true" />
-            <span style={{ fontSize: 9.5, fontWeight: 700, lineHeight: 1 }}>Place</span>
-          </button>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button
-            type="button"
-            aria-label={flyMode ? 'Fly up (double-tap to toggle fly)' : 'Jump (double-tap to fly)'}
-            onPointerDown={handleJumpDown}
-            onPointerUp={(e) => handleJumpRelease(e)}
-            onPointerCancel={(e) => handleJumpRelease(e)}
-            onPointerLeave={(e) => handleJumpRelease(e, true)}
-            style={{
-              ...actionBtnBase,
-              backgroundColor: isAscending
-                ? flyMode
-                  ? 'rgba(34, 211, 238, 0.28)'
-                  : OBSIDIAN_ACTIVE_BG
-                : flyMode
-                  ? 'rgba(34, 211, 238, 0.14)'
-                  : OBSIDIAN_BG,
-              border: flyMode ? '1px solid rgba(34, 211, 238, 0.5)' : HAIRLINE_BORDER,
-              color: flyMode ? '#67e8f9' : '#f8fafc',
-            }}
-          >
-            <ArrowUp size={18} aria-hidden="true" />
-            <span style={{ fontSize: 9.5, fontWeight: 700, lineHeight: 1 }}>
-              {flyMode ? 'Up' : 'Jump'}
-            </span>
-          </button>
-
-          {flyMode && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <button
               type="button"
-              aria-label="Fly down"
-              onPointerDown={handleDescendDown}
-              onPointerUp={(e) => handleDescendRelease(e)}
-              onPointerCancel={(e) => handleDescendRelease(e)}
-              onPointerLeave={(e) => handleDescendRelease(e, true)}
+              disabled={!hasTarget}
+              aria-label="Break targeted block"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (hasTarget) onBreak();
+              }}
+              onClick={(e) => {
+                if (e.detail === 0 && hasTarget) onBreak();
+              }}
               style={{
                 ...actionBtnBase,
-                height: 46,
-                backgroundColor: isDescending ? 'rgba(34, 211, 238, 0.28)' : OBSIDIAN_BG,
-                border: '1px solid rgba(34, 211, 238, 0.4)',
-                color: '#67e8f9',
+                backgroundColor: hasTarget ? 'rgba(132, 42, 46, 0.88)' : MC_DARK_STONE_BG,
+                color: hasTarget ? '#fecaca' : '#71717a',
+                opacity: hasTarget ? 1 : 0.48,
               }}
             >
-              <ArrowDown size={17} aria-hidden="true" />
-              <span style={{ fontSize: 9.5, fontWeight: 700, lineHeight: 1 }}>Down</span>
+              <Pickaxe
+                size={18}
+                aria-hidden="true"
+                style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
+              />
+              <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Break</span>
             </button>
-          )}
-        </div>
+
+            <button
+              type="button"
+              disabled={!hasTarget}
+              aria-label="Place selected block"
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                if (hasTarget) onPlace();
+              }}
+              onClick={(e) => {
+                if (e.detail === 0 && hasTarget) onPlace();
+              }}
+              style={{
+                ...actionBtnBase,
+                backgroundColor: hasTarget ? 'rgba(42, 112, 54, 0.88)' : MC_DARK_STONE_BG,
+                color: hasTarget ? '#bbf7d0' : '#71717a',
+                opacity: hasTarget ? 1 : 0.48,
+              }}
+            >
+              <Box
+                size={18}
+                aria-hidden="true"
+                style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
+              />
+              <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Place</span>
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button
+              type="button"
+              aria-label={flyMode ? 'Fly up (double-tap to toggle fly)' : 'Jump (double-tap to fly)'}
+              onPointerDown={handleJumpDown}
+              onPointerUp={(e) => handleJumpRelease(e)}
+              onPointerCancel={(e) => handleJumpRelease(e)}
+              onPointerLeave={(e) => handleJumpRelease(e, true)}
+              style={{
+                ...actionBtnBase,
+                backgroundColor: isAscending
+                  ? flyMode
+                    ? 'rgba(34, 120, 140, 0.94)'
+                    : MC_DARK_STONE_ACTIVE_BG
+                  : flyMode
+                    ? 'rgba(26, 86, 102, 0.88)'
+                    : MC_DARK_STONE_BG,
+                boxShadow: isAscending
+                  ? `${MC_BEVEL_PRESSED}, 0 2px 6px rgba(0, 0, 0, 0.5)`
+                  : actionBtnBase.boxShadow,
+                color: flyMode ? '#55ffff' : '#ffffff',
+              }}
+            >
+              <ArrowUp
+                size={18}
+                aria-hidden="true"
+                style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
+              />
+              <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>
+                {flyMode ? 'Up' : 'Jump'}
+              </span>
+            </button>
+
+            {flyMode && (
+              <button
+                type="button"
+                aria-label="Fly down"
+                onPointerDown={handleDescendDown}
+                onPointerUp={(e) => handleDescendRelease(e)}
+                onPointerCancel={(e) => handleDescendRelease(e)}
+                onPointerLeave={(e) => handleDescendRelease(e, true)}
+                style={{
+                  ...actionBtnBase,
+                  height: 46,
+                  backgroundColor: isDescending
+                    ? 'rgba(34, 120, 140, 0.94)'
+                    : 'rgba(26, 86, 102, 0.88)',
+                  boxShadow: isDescending
+                    ? `${MC_BEVEL_PRESSED}, 0 2px 6px rgba(0, 0, 0, 0.5)`
+                    : actionBtnBase.boxShadow,
+                  color: '#55ffff',
+                }}
+              >
+                <ArrowDown
+                  size={17}
+                  aria-hidden="true"
+                  style={{ filter: 'drop-shadow(1px 1px 0 #000000)' }}
+                />
+                <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>Down</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* 4b. Edit Mode Bottom Floating Resize / Visibility Pill */}
+      {/* 4b. Edit Mode Bottom Floating Resize / Visibility Bar (Minecraft GUI style) */}
       {editHud && selectedControl && selectedPlacement && (
         <div
           role="toolbar"
@@ -1925,18 +2068,18 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             position: 'absolute',
             left: '50%',
             bottom: isLandscape
-              ? 'calc(58px + env(safe-area-inset-bottom, 0px))'
-              : 'calc(66px + env(safe-area-inset-bottom, 0px))',
+              ? 'calc(64px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(68px + env(safe-area-inset-bottom, 0px))',
             transform: 'translateX(-50%)',
             maxWidth: 'calc(100vw - 16px)',
             display: 'flex',
             alignItems: 'center',
             gap: 4,
             padding: 4,
-            borderRadius: 999,
-            backgroundColor: OBSIDIAN_BG,
-            border: '1px solid rgba(56, 189, 248, 0.45)',
-            boxShadow: '0 8px 24px rgba(0, 0, 0, 0.65)',
+            borderRadius: 0,
+            backgroundColor: MC_GUI_BG,
+            border: MC_BORDER,
+            boxShadow: `${MC_BEVEL_SHADOW}, 0 6px 18px rgba(0, 0, 0, 0.65)`,
             pointerEvents: 'auto',
             touchAction: 'manipulation',
             zIndex: 30,
@@ -1945,9 +2088,11 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           <span
             style={{
               padding: '0 8px',
+              fontFamily: MC_FONT,
               fontSize: 11.5,
-              fontWeight: 700,
-              color: '#7dd3fc',
+              fontWeight: 800,
+              color: '#ffff55',
+              textShadow: MC_TEXT_SHADOW_SM,
               whiteSpace: 'nowrap',
             }}
           >
@@ -1962,14 +2107,18 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             style={{
               height: 36,
               padding: '0 10px',
-              borderRadius: 999,
+              borderRadius: 0,
+              fontFamily: MC_FONT,
               fontSize: 12,
-              fontWeight: 700,
-              backgroundColor: '#151a27',
-              border: HAIRLINE_BORDER,
-              color: selectedPlacement.scale <= MIN_SCALE ? '#475569' : '#f8fafc',
-              opacity: selectedPlacement.scale <= MIN_SCALE ? 0.55 : 1,
+              fontWeight: 800,
+              backgroundColor: MC_STONE_BG,
+              border: MC_BORDER,
+              boxShadow: MC_BEVEL_SHADOW,
+              color: selectedPlacement.scale <= MIN_SCALE ? '#a1a1aa' : '#ffffff',
+              textShadow: MC_TEXT_SHADOW_SM,
+              opacity: selectedPlacement.scale <= MIN_SCALE ? 0.5 : 1,
               whiteSpace: 'nowrap',
+              cursor: 'pointer',
             }}
           >
             Size −
@@ -1981,19 +2130,20 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             aria-label={`Reset ${selectedLabel} size to 100%`}
             style={{
               height: 36,
-              minWidth: 46,
+              minWidth: 48,
               padding: '0 8px',
-              borderRadius: 999,
+              borderRadius: 0,
+              fontFamily: MC_FONT,
               fontSize: 11.5,
-              fontWeight: 700,
+              fontWeight: 800,
               backgroundColor:
-                selectedPlacement.scale === 1 ? 'rgba(56, 189, 248, 0.16)' : '#151a27',
-              border:
-                selectedPlacement.scale === 1
-                  ? '1px solid rgba(56, 189, 248, 0.5)'
-                  : HAIRLINE_BORDER,
-              color: selectedPlacement.scale === 1 ? '#7dd3fc' : '#e2e8f0',
+                selectedPlacement.scale === 1 ? 'rgba(26, 98, 114, 0.9)' : MC_DARK_STONE_BG,
+              border: MC_BORDER,
+              boxShadow: MC_BEVEL_SHADOW,
+              color: selectedPlacement.scale === 1 ? '#55ffff' : '#e5e7eb',
+              textShadow: MC_TEXT_SHADOW_SM,
               whiteSpace: 'nowrap',
+              cursor: 'pointer',
             }}
           >
             {Math.round(selectedPlacement.scale * 100)}%
@@ -2007,14 +2157,18 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             style={{
               height: 36,
               padding: '0 10px',
-              borderRadius: 999,
+              borderRadius: 0,
+              fontFamily: MC_FONT,
               fontSize: 12,
-              fontWeight: 700,
-              backgroundColor: '#151a27',
-              border: HAIRLINE_BORDER,
-              color: selectedPlacement.scale >= MAX_SCALE ? '#475569' : '#f8fafc',
-              opacity: selectedPlacement.scale >= MAX_SCALE ? 0.55 : 1,
+              fontWeight: 800,
+              backgroundColor: MC_STONE_BG,
+              border: MC_BORDER,
+              boxShadow: MC_BEVEL_SHADOW,
+              color: selectedPlacement.scale >= MAX_SCALE ? '#a1a1aa' : '#ffffff',
+              textShadow: MC_TEXT_SHADOW_SM,
+              opacity: selectedPlacement.scale >= MAX_SCALE ? 0.5 : 1,
               whiteSpace: 'nowrap',
+              cursor: 'pointer',
             }}
           >
             Size +
@@ -2029,20 +2183,22 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               style={{
                 height: 36,
                 padding: '0 10px',
-                borderRadius: 999,
+                borderRadius: 0,
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 4,
+                fontFamily: MC_FONT,
                 fontSize: 12,
-                fontWeight: 700,
+                fontWeight: 800,
                 backgroundColor: activeLayout.look.visible
-                  ? 'rgba(56, 189, 248, 0.16)'
-                  : 'rgba(244, 63, 94, 0.18)',
-                border: activeLayout.look.visible
-                  ? '1px solid rgba(56, 189, 248, 0.5)'
-                  : '1px solid rgba(244, 63, 94, 0.5)',
-                color: activeLayout.look.visible ? '#7dd3fc' : '#fda4af',
+                  ? 'rgba(26, 98, 114, 0.9)'
+                  : 'rgba(132, 42, 46, 0.9)',
+                border: MC_BORDER,
+                boxShadow: MC_BEVEL_SHADOW,
+                color: activeLayout.look.visible ? '#55ffff' : '#fecaca',
+                textShadow: MC_TEXT_SHADOW_SM,
                 whiteSpace: 'nowrap',
+                cursor: 'pointer',
               }}
             >
               {activeLayout.look.visible ? (
@@ -2061,7 +2217,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </div>
       )}
 
-      {/* 5. Creative Block Picker Drawer (All 18 Blocks) */}
+      {/* 5. Authentic Minecraft Creative Inventory Modal (All 18 Blocks) */}
       {!editHud && pickerOpen && (
         <>
           <div
@@ -2073,7 +2229,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             style={{
               position: 'absolute',
               inset: 0,
-              backgroundColor: 'rgba(6, 9, 15, 0.3)',
+              backgroundColor: 'rgba(0, 0, 0, 0.45)',
               pointerEvents: 'auto',
               zIndex: 25,
             }}
@@ -2088,22 +2244,23 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               position: 'absolute',
               left: '50%',
               bottom: isLandscape
-                ? 'calc(64px + env(safe-area-inset-bottom, 0px))'
-                : 'calc(68px + env(safe-area-inset-bottom, 0px))',
+                ? 'calc(66px + env(safe-area-inset-bottom, 0px))'
+                : 'calc(70px + env(safe-area-inset-bottom, 0px))',
               transform: 'translateX(-50%)',
               width: isLandscape
                 ? 'min(584px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))'
                 : 'min(374px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))',
               maxHeight:
-                'calc(100vh - 86px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
+                'calc(100vh - 88px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px))',
               overflowY: 'auto',
               overflowX: 'hidden',
               boxSizing: 'border-box',
-              padding: isLandscape ? '8px 10px 10px' : '8px 8px 10px',
-              borderRadius: 12,
-              backgroundColor: 'rgba(11, 14, 22, 0.96)',
-              border: '1px solid rgba(255, 255, 255, 0.16)',
-              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.72)',
+              padding: isLandscape ? '10px 12px 12px' : '9px 9px 11px',
+              borderRadius: 0,
+              backgroundColor: MC_GUI_BG,
+              border: MC_BORDER,
+              boxShadow:
+                'inset 3px 3px 0 rgba(255, 255, 255, 0.24), inset -3px -3px 0 rgba(0, 0, 0, 0.6), 0 14px 36px rgba(0, 0, 0, 0.78)',
               pointerEvents: 'auto',
               touchAction: 'manipulation',
               zIndex: 28,
@@ -2115,31 +2272,35 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                 alignItems: 'center',
                 justifyContent: 'space-between',
                 gap: 8,
-                marginBottom: isLandscape ? 7 : 6,
+                marginBottom: isLandscape ? 8 : 7,
                 padding: '0 2px',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <span
                   style={{
-                    fontSize: 11.5,
-                    fontWeight: 700,
-                    color: '#f8fafc',
-                    letterSpacing: '0.02em',
+                    fontFamily: MC_FONT,
+                    fontSize: 12.5,
+                    fontWeight: 800,
+                    color: '#ffffff',
+                    textShadow: MC_TEXT_SHADOW,
+                    letterSpacing: '0.03em',
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  All Blocks
+                  Creative Inventory
                 </span>
                 <span
                   style={{
+                    fontFamily: MC_FONT,
                     fontSize: 10.5,
-                    fontWeight: 600,
-                    color: '#94a3b8',
+                    fontWeight: 700,
+                    color: '#a1a1aa',
+                    textShadow: MC_TEXT_SHADOW_SM,
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  18 · Slot {activeSlotIdx + 1}
+                  18 Blocks · Slot {activeSlotIdx + 1}
                 </span>
               </div>
 
@@ -2149,19 +2310,21 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                 aria-label="Close creative block picker"
                 style={{
                   minWidth: 44,
-                  height: 32,
+                  height: 34,
                   padding: '0 8px',
-                  borderRadius: 8,
+                  borderRadius: 0,
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: '#151a27',
-                  border: HAIRLINE_BORDER,
-                  color: '#cbd5e1',
+                  backgroundColor: MC_STONE_BG,
+                  border: MC_BORDER,
+                  boxShadow: MC_BEVEL_SHADOW,
+                  color: '#ffffff',
+                  cursor: 'pointer',
                   flexShrink: 0,
                 }}
               >
-                <X size={15} aria-hidden="true" />
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
 
@@ -2171,7 +2334,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                 gridTemplateColumns: isLandscape
                   ? 'repeat(9, minmax(0, 1fr))'
                   : 'repeat(6, minmax(0, 1fr))',
-                gap: isLandscape ? 6 : 5,
+                gap: isLandscape ? 5 : 4,
               }}
             >
               {ALL_CREATIVE_BLOCKS.map((b) => {
@@ -2186,22 +2349,21 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                     title={b.label}
                     style={{
                       width: '100%',
-                      minHeight: isLandscape ? 50 : 52,
+                      minHeight: isLandscape ? 52 : 54,
                       padding: '5px 2px 4px',
-                      borderRadius: 8,
-                      backgroundColor: isSelected ? 'rgba(245, 158, 11, 0.22)' : '#151a27',
-                      border: isSelected
-                        ? '2px solid #f59e0b'
-                        : '1px solid rgba(255, 255, 255, 0.12)',
+                      borderRadius: 0,
+                      backgroundColor: isSelected ? 'rgba(72, 72, 80, 0.95)' : '#18181b',
+                      border: isSelected ? '2px solid #ffffff' : '1px solid #48484f',
                       boxShadow: isSelected
-                        ? '0 0 0 1px rgba(245, 158, 11, 0.4), 0 0 12px rgba(245, 158, 11, 0.24)'
-                        : 'none',
+                        ? '0 0 0 1px #000000, inset 0 0 0 1px rgba(255, 255, 85, 0.45)'
+                        : MC_SLOT_RECESS,
                       display: 'flex',
                       flexDirection: 'column',
                       alignItems: 'center',
                       justifyContent: 'center',
                       gap: 3,
                       minWidth: 0,
+                      cursor: 'pointer',
                     }}
                   >
                     <img
@@ -2210,10 +2372,10 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                       aria-hidden="true"
                       draggable={false}
                       style={{
-                        width: 22,
-                        height: 22,
+                        width: 24,
+                        height: 24,
                         objectFit: 'cover',
-                        borderRadius: 2,
+                        borderRadius: 0,
                         imageRendering: 'pixelated',
                         display: 'block',
                         pointerEvents: 'none',
@@ -2222,10 +2384,12 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                     />
                     <span
                       style={{
+                        fontFamily: MC_FONT,
                         fontSize: 9.5,
-                        fontWeight: isSelected ? 700 : 600,
+                        fontWeight: 800,
                         lineHeight: 1.05,
-                        color: isSelected ? '#fde68a' : '#cbd5e1',
+                        color: isSelected ? '#ffff55' : '#e4e4e7',
+                        textShadow: MC_TEXT_SHADOW_SM,
                         maxWidth: '100%',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
@@ -2242,7 +2406,114 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         </>
       )}
 
-      {/* 6. Bottom 10-Slot Block Hotbar + All Blocks Button */}
+      {/* 5b. Authentic Minecraft Hearts & Green XP Bar (compact, pointer-events: none, right above Hotbar) */}
+      {showStatusBars && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: '50%',
+            bottom: isLandscape
+              ? 'calc(60px + env(safe-area-inset-bottom, 0px))'
+              : 'calc(62px + env(safe-area-inset-bottom, 0px))',
+            transform: 'translateX(-50%)',
+            width: isLandscape
+              ? 'min(426px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))'
+              : 'min(372px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)))',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 3,
+            pointerEvents: 'none',
+            zIndex: 27,
+          }}
+        >
+          {/* Hearts row (left) + Centered green XP level number */}
+          <div
+            style={{
+              position: 'relative',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              height: isLandscape ? 13 : 12,
+            }}
+          >
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 1 }}>
+              {Array.from({ length: 10 }, (_, idx) => {
+                const heartThreshold = (idx + 1) * 2;
+                const state: 'full' | 'half' | 'empty' =
+                  filledHalfHearts >= heartThreshold
+                    ? 'full'
+                    : filledHalfHearts === heartThreshold - 1
+                      ? 'half'
+                      : 'empty';
+                return (
+                  <MinecraftHeartSvg
+                    key={idx}
+                    state={state}
+                    size={isLandscape ? 12 : 11}
+                  />
+                );
+              })}
+            </div>
+
+            {/* Iconic Minecraft Green XP Level Number centered directly above XP bar */}
+            <span
+              style={{
+                position: 'absolute',
+                left: '50%',
+                bottom: -2,
+                transform: 'translateX(-50%)',
+                fontFamily: MC_FONT,
+                fontSize: 13,
+                fontWeight: 900,
+                lineHeight: 1,
+                color: '#80ff20',
+                textShadow: MC_OUTLINE_SHADOW,
+                letterSpacing: '0.02em',
+              }}
+            >
+              {displayLevel}
+            </span>
+          </div>
+
+          {/* Classic Minecraft Green XP Bar (6px tall, #1b1b1b track, 18 pixel tick notches) */}
+          <div
+            style={{
+              position: 'relative',
+              width: '100%',
+              height: 6,
+              backgroundColor: '#1b1b1b',
+              border: '1px solid #000000',
+              boxSizing: 'border-box',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: `${xpFillPct}%`,
+                background:
+                  'linear-gradient(180deg, #80ff20 0%, #80ff20 65%, #4ea812 65%, #4ea812 100%)',
+                transition: 'width 240ms ease',
+              }}
+            />
+            {/* 18 crisp 1px pixel tick notches */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                backgroundImage:
+                  'repeating-linear-gradient(90deg, transparent 0, transparent calc(100% / 18 - 1px), rgba(0, 0, 0, 0.72) calc(100% / 18 - 1px), rgba(0, 0, 0, 0.72) calc(100% / 18))',
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* 6. Authentic Minecraft Hotbar (10 Recessed Stone Slots + Creative Inventory '...' Slot) */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
         role="toolbar"
@@ -2260,12 +2531,13 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           overflowX: 'auto',
           display: 'flex',
           alignItems: 'center',
-          gap: isLandscape ? 3 : 2,
-          padding: isLandscape ? 3 : 4,
-          borderRadius: 10,
-          backgroundColor: OBSIDIAN_BG,
-          border: HAIRLINE_BORDER,
-          boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55)',
+          gap: 2,
+          padding: 3,
+          borderRadius: 0,
+          backgroundColor: 'rgba(26, 26, 30, 0.88)',
+          border: MC_BORDER,
+          boxShadow:
+            'inset 2px 2px 0 rgba(255, 255, 255, 0.22), inset -2px -2px 0 rgba(0, 0, 0, 0.6), 0 4px 14px rgba(0, 0, 0, 0.65)',
           opacity: editHud ? 0.55 : 1,
           pointerEvents: editHud ? 'none' : 'auto',
           touchAction: 'pan-x',
@@ -2284,17 +2556,22 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
               aria-pressed={isSelected}
               title={b.label}
               style={{
-                width: isLandscape ? 34 : 29,
-                height: isLandscape ? 36 : 36,
+                position: 'relative',
+                width: isLandscape ? 36 : 30,
+                height: isLandscape ? 38 : 38,
                 flexShrink: 0,
-                padding: 3,
-                borderRadius: 7,
-                backgroundColor: isSelected ? '#1c2436' : '#151a27',
-                border: isSelected ? '2px solid #ffffff' : '1px solid rgba(255, 255, 255, 0.12)',
+                padding: isSelected ? 2 : 3,
+                borderRadius: 0,
+                backgroundColor: isSelected ? 'rgba(64, 64, 72, 0.92)' : MC_SLOT_BG,
+                border: isSelected ? '3px solid #ffffff' : '1px solid #55555d',
+                boxShadow: isSelected
+                  ? '0 0 0 1px #000000, inset 0 0 0 1px rgba(0, 0, 0, 0.55)'
+                  : MC_SLOT_RECESS,
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                boxShadow: isSelected ? '0 0 0 1px rgba(0, 0, 0, 0.7)' : 'none',
+                zIndex: isSelected ? 2 : 1,
+                cursor: 'pointer',
               }}
             >
               <img
@@ -2305,7 +2582,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
                   width: '100%',
                   height: '100%',
                   objectFit: 'cover',
-                  borderRadius: 2,
+                  borderRadius: 0,
                   imageRendering: 'pixelated',
                   display: 'block',
                   pointerEvents: 'none',
@@ -2328,23 +2605,24 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
             minHeight: 44,
             height: 44,
             flexShrink: 0,
-            padding: '0 6px',
-            borderRadius: 7,
-            backgroundColor: pickerOpen ? 'rgba(245, 158, 11, 0.22)' : '#151a27',
-            border: pickerOpen
-              ? '1px solid rgba(245, 158, 11, 0.8)'
-              : '1px solid rgba(255, 255, 255, 0.18)',
-            color: pickerOpen ? '#fde68a' : '#e2e8f0',
+            padding: '0 4px',
+            borderRadius: 0,
+            backgroundColor: pickerOpen ? 'rgba(130, 102, 34, 0.94)' : MC_DARK_STONE_BG,
+            border: pickerOpen ? '2px solid #ffff55' : '1px solid #55555d',
+            boxShadow: pickerOpen ? '0 0 0 1px #000000' : MC_BEVEL_SHADOW,
+            color: pickerOpen ? '#ffff55' : '#e4e4e7',
+            fontFamily: MC_FONT,
+            textShadow: MC_TEXT_SHADOW_SM,
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
             gap: 2,
-            boxShadow: pickerOpen ? '0 0 10px rgba(245, 158, 11, 0.25)' : 'none',
+            cursor: 'pointer',
           }}
         >
           <LayoutGrid size={15} aria-hidden="true" />
-          <span style={{ fontSize: 9, fontWeight: 700, lineHeight: 1 }}>All</span>
+          <span style={{ fontSize: 9.5, fontWeight: 800, lineHeight: 1 }}>...</span>
         </button>
       </div>
     </div>

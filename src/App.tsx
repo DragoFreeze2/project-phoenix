@@ -1589,6 +1589,8 @@ const PhoenixAppShell: React.FC = () => {
             playerX={fpsState.playerX}
             playerZ={fpsState.playerZ}
             playerYaw={fpsState.playerYaw}
+            phoenixLevel={Math.max(1, Math.round(phoenixScore))}
+            vitalityRatio={Math.min(1, Math.max(cityVitality.phoenixPower, phoenixScore / 100))}
           />
         </Suspense>
       )}
