@@ -195,6 +195,7 @@ const PhoenixAppShell: React.FC = () => {
     flyMode: false,
     hasTarget: false,
     editCount: 0,
+    nearbyBuilding: null,
   });
   const fpsActionRef = useRef<FpsControllerHandle | null>(null);
   const fpsVerticalRef = useRef<{ up: boolean; down: boolean }>({ up: false, down: false });
@@ -782,6 +783,37 @@ const PhoenixAppShell: React.FC = () => {
     fpsActionRef.current?.setVertical(fpsVerticalRef.current.up, down);
   }, []);
 
+  const handleOpenBuildingFromFps = useCallback((id: BuildingId) => {
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    triggerHaptic('light');
+    focusedBuildingRef.current = id;
+    setIsSheetExpanded(false);
+    setDragOffsetY(0);
+    setIsDraggingSheet(false);
+    setSwipeBackX(0);
+    setIsSwipingBack(false);
+    setFocusedBuilding(id);
+    setOpenedBuilding(id);
+  }, []);
+
+  useEffect(() => {
+    if (activeFpsMode && isSheetOpen) {
+      handleFpsMove(0, 0);
+      handleFpsLook(0, 0);
+      handleFpsAscendChange(false);
+      handleFpsDescendChange(false);
+    }
+  }, [
+    activeFpsMode,
+    isSheetOpen,
+    handleFpsMove,
+    handleFpsLook,
+    handleFpsAscendChange,
+    handleFpsDescendChange,
+  ]);
+
   const toggleVisualMode = () => {
     if (isMinecraft) {
       setFpsMode(false);
@@ -1174,7 +1206,7 @@ const PhoenixAppShell: React.FC = () => {
       )}
 
       {/* First-Person Minecraft Pocket Edition HUD */}
-      {activeFpsMode && (
+      {activeFpsMode && !isSheetOpen && (
         <MinecraftFpsHud
           selectedBlock={selectedBlock}
           onSelectBlock={setSelectedBlock}
@@ -1191,6 +1223,8 @@ const PhoenixAppShell: React.FC = () => {
           onResetEdits={() => fpsActionRef.current?.resetEdits()}
           editCount={fpsState.editCount}
           hasTarget={fpsState.hasTarget}
+          nearbyBuilding={fpsState.nearbyBuilding}
+          onOpenBuilding={handleOpenBuildingFromFps}
         />
       )}
 

@@ -3,16 +3,41 @@ import {
   ArrowDown,
   ArrowUp,
   Box,
+  BrainCircuit,
+  Building2,
   Check,
+  Dumbbell,
   Eye,
   EyeOff,
+  Flame,
+  GraduationCap,
+  Landmark,
   LayoutGrid,
   Pickaxe,
   RotateCcw,
   SlidersHorizontal,
+  Swords,
   X,
 } from 'lucide-react';
 import { HOTBAR_BLOCKS, type EditableBlockType } from '../city/minecraftWorld';
+import { triggerHaptic } from '../services/haptics';
+import type { BuildingId } from '../types/phoenix';
+
+interface BuildingHudMeta {
+  shortName: string;
+  icon: React.FC<{ size?: number; 'aria-hidden'?: boolean }>;
+  accent: string;
+}
+
+const BUILDING_HUD_META: Record<BuildingId, BuildingHudMeta> = {
+  townhall: { shortName: 'Town Hall', icon: Building2, accent: '#f59e0b' },
+  masjid: { shortName: 'Masjid', icon: Landmark, accent: '#10b981' },
+  gym: { shortName: 'Gym', icon: Dumbbell, accent: '#ef4444' },
+  restaurant: { shortName: 'ESF', icon: Flame, accent: '#f97316' },
+  dojo: { shortName: 'Dojo', icon: Swords, accent: '#ec4899' },
+  university: { shortName: 'UKH Uni', icon: GraduationCap, accent: '#d4a84b' },
+  neural: { shortName: 'AI Lab', icon: BrainCircuit, accent: '#3b82f6' },
+};
 
 interface CreativeBlockDef {
   type: EditableBlockType;
@@ -57,6 +82,8 @@ export interface MinecraftFpsHudProps {
   onResetEdits: () => void;
   editCount: number;
   hasTarget: boolean;
+  nearbyBuilding?: BuildingId | null;
+  onOpenBuilding?: (id: BuildingId) => void;
 }
 
 type HudControlId = 'move' | 'look' | 'actions';
@@ -208,6 +235,8 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
   onResetEdits,
   editCount,
   hasTarget,
+  nearbyBuilding = null,
+  onOpenBuilding,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
   const [joystickActive, setJoystickActive] = useState(false);
@@ -310,6 +339,34 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
       window.clearTimeout(showTimer);
     };
   }, [flyMode]);
+
+  const handleOpenNearbyBuilding = useCallback(() => {
+    if (!nearbyBuilding || !onOpenBuilding) return;
+    triggerHaptic('light');
+    if (document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
+    onOpenBuilding(nearbyBuilding);
+  }, [nearbyBuilding, onOpenBuilding]);
+
+  // Desktop keyboard shortcut: press E while near/inside a building to open its UI
+  useEffect(() => {
+    if (!nearbyBuilding || !onOpenBuilding || editHud || pickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        handleOpenNearbyBuilding();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [nearbyBuilding, onOpenBuilding, editHud, pickerOpen, handleOpenNearbyBuilding]);
 
   useEffect(() => {
     return () => {
@@ -912,7 +969,7 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
         />
       </div>
 
-      {/* 2. Top Bar: Fly ON/OFF Pill + Edit Layout Banner OR Standalone Top-Right Icon Buttons */}
+      {/* 2. Top Bar: Fly ON/OFF Pill + Nearby Building 1-Tap Open Pill + Edit Layout Banner OR Top-Right Icon Buttons */}
       {!editHud && flyBanner !== null && (
         <div
           role="status"
@@ -945,6 +1002,65 @@ export const MinecraftFpsHud: React.FC<MinecraftFpsHudProps> = ({
           {flyBanner === 'on' ? 'Fly ON' : 'Fly OFF'}
         </div>
       )}
+
+      {!editHud && nearbyBuilding && onOpenBuilding && (() => {
+        const meta = BUILDING_HUD_META[nearbyBuilding];
+        const BuildingIcon = meta.icon;
+        const topOffset = isLandscape
+          ? flyBanner !== null
+            ? 'calc(48px + env(safe-area-inset-top, 0px))'
+            : 'calc(12px + env(safe-area-inset-top, 0px))'
+          : 'calc(68px + env(safe-area-inset-top, 0px))';
+        return (
+          <button
+            id="btn-fps-open-building"
+            type="button"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={handleOpenNearbyBuilding}
+            aria-label={`Open ${meta.shortName} (or press E)`}
+            title={`Open ${meta.shortName} (E)`}
+            style={{
+              position: 'absolute',
+              top: topOffset,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              minHeight: 44,
+              height: 44,
+              padding: '0 18px',
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 8,
+              backgroundColor: OBSIDIAN_BG,
+              border: `1.5px solid ${meta.accent}`,
+              boxShadow: `0 8px 24px rgba(0, 0, 0, 0.55), 0 0 18px ${meta.accent}38`,
+              color: '#f8fafc',
+              fontSize: 13.5,
+              fontWeight: 700,
+              letterSpacing: '0.015em',
+              lineHeight: 1,
+              whiteSpace: 'nowrap',
+              pointerEvents: 'auto',
+              touchAction: 'manipulation',
+              cursor: 'pointer',
+              zIndex: 30,
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: meta.accent,
+              }}
+            >
+              <BuildingIcon size={16} aria-hidden={true} />
+            </span>
+            <span>Open {meta.shortName}</span>
+          </button>
+        );
+      })()}
 
       {editHud ? (
         <div

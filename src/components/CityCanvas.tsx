@@ -45,7 +45,19 @@ export interface FpsStateSnapshot {
   flyMode: boolean;
   hasTarget: boolean;
   editCount: number;
+  nearbyBuilding: BuildingId | null;
 }
+
+/** Horizontal XZ detection radius in Minecraft blocks for entering/approaching each building's interior & doorway. */
+const FPS_BUILDING_DETECT_RADIUS_BLOCKS: Record<BuildingId, number> = {
+  townhall: 10.5,
+  masjid: 10.5,
+  gym: 10.5,
+  university: 10.5,
+  dojo: 9.5,
+  restaurant: 9.5,
+  neural: 9.5,
+};
 
 export interface CityCanvasProps {
   selectedBuilding: BuildingId | null;
@@ -783,6 +795,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let lastReportedFly: boolean | null = null;
     let lastReportedHasTarget: boolean | null = null;
     let lastReportedEditCount: number | null = null;
+    let lastReportedNearbyBuilding: BuildingId | null | undefined = undefined;
     let heldWalkPhase = 0;
     let heldSwingTimer = 0;
     const HELD_SWING_DURATION = 0.2;
@@ -861,22 +874,43 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
     let fpsLookDownTime = 0;
     let fpsLookDidDrag = false;
 
+    const computeNearbyBuilding = (): BuildingId | null => {
+      if (!mcWorld) return null;
+      let nearest: BuildingId | null = null;
+      let bestDistBlocks = Infinity;
+      for (const spec of BUILDING_LAYOUT) {
+        const grp = buildingGroups[spec.id];
+        if (!grp) continue;
+        const distBlocks = Math.hypot(fpsPos.x - grp.position.x, fpsPos.z - grp.position.z) / VOXEL_SIZE;
+        const radius = FPS_BUILDING_DETECT_RADIUS_BLOCKS[spec.id];
+        if (distBlocks <= radius && distBlocks < bestDistBlocks) {
+          bestDistBlocks = distBlocks;
+          nearest = spec.id;
+        }
+      }
+      return nearest;
+    };
+
     const emitFpsState = () => {
       if (!mcWorld) return;
       const hasTarget = fpsAimHit !== null;
       const editCount = mcWorld.getEditCount();
+      const nearbyBuilding = computeNearbyBuilding();
       if (
         fpsFlyMode !== lastReportedFly ||
         hasTarget !== lastReportedHasTarget ||
-        editCount !== lastReportedEditCount
+        editCount !== lastReportedEditCount ||
+        nearbyBuilding !== lastReportedNearbyBuilding
       ) {
         lastReportedFly = fpsFlyMode;
         lastReportedHasTarget = hasTarget;
         lastReportedEditCount = editCount;
+        lastReportedNearbyBuilding = nearbyBuilding;
         onFpsStateChangeRef.current?.({
           flyMode: fpsFlyMode,
           hasTarget,
           editCount,
+          nearbyBuilding,
         });
       }
     };
@@ -1194,6 +1228,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           e.preventDefault();
           fpsController.breakTargeted();
         } else if ((key === 'p' || key === 'e') && !e.repeat) {
+          if (key === 'e' && lastReportedNearbyBuilding) {
+            return;
+          }
           e.preventDefault();
           fpsController.placeTargeted(selectedBlockRef.current);
         } else if (e.key >= '1' && e.key <= '9') {
@@ -1363,6 +1400,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           lastReportedFly = null;
           lastReportedHasTarget = null;
           lastReportedEditCount = null;
+          lastReportedNearbyBuilding = undefined;
           camera.rotation.order = 'YXZ';
           camera.position.set(fpsPos.x, fpsPos.y + EYE_HEIGHT, fpsPos.z);
           camera.rotation.set(fpsPitch, fpsYaw, 0, 'YXZ');
@@ -1383,6 +1421,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           fpsAscend = false;
           fpsDescend = false;
           heldSwingTimer = 0;
+          lastReportedNearbyBuilding = undefined;
           if (heldBlockMesh) heldBlockMesh.visible = false;
           mcWorld?.setTargetHighlight(null);
           runOverviewReset(now);
@@ -1411,6 +1450,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
 
       if (isFps && mcWorld) {
         controls.autoRotate = false;
+        if (overlayOpen && pressedKeys.size > 0) {
+          pressedKeys.clear();
+        }
         const physDt = Math.min(0.05, dt);
         if (fpsLookYawRate !== 0) {
           fpsYaw += fpsLookYawRate * physDt;
