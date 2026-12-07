@@ -37,6 +37,12 @@ const MOODLE_MAX_PUSHES_PER_CYCLE = 3;
 const MOODLE_MAX_SEEN_BELL = 100;
 const MOODLE_MAX_SEEN_ITEMS = 500;
 const MOODLE_MAX_RECENT_ALERTS = 20;
+const MOODLE_DEADLINE_REMINDED_KV_KEY = 'moodle:deadline_reminded_v1';
+const MOODLE_DEADLINE_PRUNE_MS = 7 * 24 * 3600_000;
+const MOODLE_DEADLINE_24H_MIN_MS = 20 * 3600_000;
+const MOODLE_DEADLINE_24H_MAX_MS = 26 * 3600_000;
+const MOODLE_DEADLINE_2H_MIN_MS = 30 * 60_000;
+const MOODLE_DEADLINE_2H_MAX_MS = 2.5 * 3600_000;
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -776,18 +782,15 @@ export function parseMoodleIcs(icsText) {
   return events;
 }
 
-export async function handleMoodleCalendarGet(env) {
+async function fetchMoodleCalendarEvents(env) {
   const icsUrl = typeof env.MOODLE_ICS_URL === 'string' ? env.MOODLE_ICS_URL.trim() : '';
   if (!icsUrl) {
-    return jsonResponse(
-      {
-        ok: false,
-        configured: false,
-        error: 'MOODLE_ICS_URL secret not configured',
-        events: [],
-      },
-      200
-    );
+    return {
+      ok: false,
+      configured: false,
+      error: 'MOODLE_ICS_URL secret not configured',
+      events: [],
+    };
   }
 
   try {
@@ -798,40 +801,67 @@ export async function handleMoodleCalendarGet(env) {
       },
     });
     if (!res.ok) {
-      return jsonResponse(
-        {
-          ok: false,
-          configured: true,
-          error: `Moodle ICS upstream returned HTTP ${res.status}`,
-          events: [],
-        },
-        502
-      );
+      return {
+        ok: false,
+        configured: true,
+        error: `Moodle ICS upstream returned HTTP ${res.status}`,
+        events: [],
+      };
     }
 
     const icsText = await res.text();
     const events = parseMoodleIcs(icsText);
+    return {
+      ok: true,
+      configured: true,
+      events,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      configured: true,
+      error: err instanceof Error ? err.message : 'Failed to fetch Moodle calendar',
+      events: [],
+    };
+  }
+}
+
+export async function handleMoodleCalendarGet(env) {
+  const result = await fetchMoodleCalendarEvents(env);
+  if (!result.configured) {
     return jsonResponse(
       {
-        ok: true,
-        configured: true,
-        fetchedAt: new Date().toISOString(),
-        count: events.length,
-        events,
+        ok: false,
+        configured: false,
+        error: result.error,
+        events: [],
       },
       200
     );
-  } catch (err) {
+  }
+
+  if (!result.ok) {
     return jsonResponse(
       {
         ok: false,
         configured: true,
-        error: err instanceof Error ? err.message : 'Failed to fetch Moodle calendar',
+        error: result.error,
         events: [],
       },
       502
     );
   }
+
+  return jsonResponse(
+    {
+      ok: true,
+      configured: true,
+      fetchedAt: new Date().toISOString(),
+      count: result.events.length,
+      events: result.events,
+    },
+    200
+  );
 }
 
 const DEFAULT_MOODLE_BASE_URL = 'https://moodle.ukh.edu.krd';
@@ -976,7 +1006,7 @@ function stripHtml(str) {
     .trim();
 }
 
-function getErbilTimeParts(nowMs = Date.now()) {
+export function getErbilTimeParts(nowMs = Date.now()) {
   const d = new Date(nowMs + BAGHDAD_OFFSET_MS);
   const hour = d.getUTCHours();
   const minute = d.getUTCMinutes();
@@ -1386,8 +1416,203 @@ async function runMoodleContentDiff(env, subscriptions, baseUrl, wstoken) {
   return { seeded: false, sent };
 }
 
-async function runScheduledMoodleWatcher(env, subscriptions, nowMs) {
-  if (!env.MOODLE_TOKEN || !env.PHOENIX_KV || subscriptions.length === 0) {
+export function getMoodleEventDueMs(ev) {
+  if (!ev || typeof ev.dueDate !== 'string') return null;
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ev.dueDate.trim());
+  if (!dateMatch) return null;
+
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)) return null;
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+  let hour = 23;
+  let minute = 59;
+  if (typeof ev.dueTime === 'string' && ev.dueTime.trim()) {
+    const timeMatch = /^(\d{2}):(\d{2})$/.exec(ev.dueTime.trim());
+    if (!timeMatch) return null;
+    hour = Number(timeMatch[1]);
+    minute = Number(timeMatch[2]);
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  }
+
+  const utcMs = Date.UTC(year, month - 1, day, hour, minute, 0) - BAGHDAD_OFFSET_MS;
+  return Number.isFinite(utcMs) ? utcMs : null;
+}
+
+function formatErbilClock(utcMs) {
+  const d = new Date(utcMs + BAGHDAD_OFFSET_MS);
+  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+}
+
+function formatShortDuration(ms) {
+  const totalMins = Math.max(1, Math.round(ms / 60_000));
+  if (totalMins < 60) {
+    return `${totalMins}m`;
+  }
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+}
+
+export function evaluateMoodleDeadlineReminders(events, remindedMap, nowMs = Date.now()) {
+  if (!Array.isArray(events) || events.length === 0) return [];
+  const seen = remindedMap && typeof remindedMap === 'object' && !Array.isArray(remindedMap) ? remindedMap : {};
+  const queuedKeys = new Set();
+  const dueReminders = [];
+
+  for (const ev of events) {
+    if (!ev || typeof ev.uid !== 'string' || !ev.uid.trim() || typeof ev.title !== 'string' || !ev.title.trim()) {
+      continue;
+    }
+
+    const dueMs = getMoodleEventDueMs(ev);
+    if (dueMs === null || dueMs <= nowMs) {
+      continue;
+    }
+
+    const msUntilDue = dueMs - nowMs;
+    let windowKind = null;
+    if (msUntilDue >= MOODLE_DEADLINE_24H_MIN_MS && msUntilDue <= MOODLE_DEADLINE_24H_MAX_MS) {
+      windowKind = '24h';
+    } else if (msUntilDue >= MOODLE_DEADLINE_2H_MIN_MS && msUntilDue <= MOODLE_DEADLINE_2H_MAX_MS) {
+      windowKind = '2h';
+    }
+
+    if (!windowKind) continue;
+
+    const dedupKey = `${ev.uid}:${windowKind}`;
+    if (Object.prototype.hasOwnProperty.call(seen, dedupKey) || queuedKeys.has(dedupKey)) {
+      continue;
+    }
+    queuedKeys.add(dedupKey);
+
+    const courseLabel = (ev.courseHint || '').trim() || 'Moodle';
+    const erbilTime = formatErbilClock(dueMs);
+    const title =
+      windowKind === '24h'
+        ? `Due Tomorrow · ${courseLabel}`
+        : `Due Soon · ${courseLabel}`;
+    const body =
+      windowKind === '24h'
+        ? `${ev.title} — due in ~${Math.round(msUntilDue / 3600_000)}h (${erbilTime})`
+        : `${ev.title} — due in ${formatShortDuration(msUntilDue)} (${erbilTime})`;
+
+    dueReminders.push({
+      uid: ev.uid,
+      windowKind,
+      dedupKey,
+      dueMs,
+      msUntilDue,
+      payload: {
+        title,
+        body,
+        tag: `moodle-deadline-${dedupKey}`,
+        url: './?building=university',
+      },
+    });
+  }
+
+  return dueReminders;
+}
+
+function pruneDeadlineRemindedMap(remindedMap, nowMs) {
+  const pruned = {};
+  if (!remindedMap || typeof remindedMap !== 'object' || Array.isArray(remindedMap)) {
+    return pruned;
+  }
+  for (const [key, ts] of Object.entries(remindedMap)) {
+    if (typeof ts === 'number' && Number.isFinite(ts) && nowMs - ts <= MOODLE_DEADLINE_PRUNE_MS) {
+      pruned[key] = ts;
+    }
+  }
+  return pruned;
+}
+
+export async function runMoodleDeadlineReminders(env, subscriptions, nowMs = Date.now()) {
+  if (
+    !env ||
+    !env.MOODLE_ICS_URL ||
+    !env.PHOENIX_KV ||
+    !Array.isArray(subscriptions) ||
+    subscriptions.length === 0 ||
+    !getVapidPublicKey(env) ||
+    !env.VAPID_PRIVATE_KEY
+  ) {
+    return { checked: 0, sent: 0 };
+  }
+
+  const fetched = await fetchMoodleCalendarEvents(env);
+  if (!fetched.ok) {
+    throw new Error(fetched.error || 'Failed to fetch Moodle ICS calendar');
+  }
+
+  const events = fetched.events;
+  if (events.length === 0) {
+    return { checked: 0, sent: 0 };
+  }
+
+  // Skip KV read completely when no deadline is currently inside a 24h or 2h window
+  const candidates = evaluateMoodleDeadlineReminders(events, null, nowMs);
+  if (candidates.length === 0) {
+    return { checked: events.length, sent: 0 };
+  }
+
+  let remindedMap = {};
+  const rawReminded = await env.PHOENIX_KV.get(MOODLE_DEADLINE_REMINDED_KV_KEY);
+  if (rawReminded) {
+    try {
+      const parsed = JSON.parse(rawReminded);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        remindedMap = parsed;
+      }
+    } catch {
+      remindedMap = {};
+    }
+  }
+
+  const dueReminders = candidates.filter(
+    (r) => !Object.prototype.hasOwnProperty.call(remindedMap, r.dedupKey)
+  );
+  if (dueReminders.length === 0) {
+    return { checked: events.length, sent: 0 };
+  }
+
+  let sent = 0;
+  for (const reminder of dueReminders) {
+    let anyOk = false;
+    for (const sub of subscriptions) {
+      try {
+        const res = await sendWebPush(sub, reminder.payload, env);
+        if (res.ok) {
+          anyOk = true;
+        } else {
+          console.error(
+            `Moodle deadline Web Push failed for ${reminder.dedupKey}: ${res.status} ${res.statusText}`
+          );
+        }
+      } catch (err) {
+        console.error(`Error sending Moodle deadline Web Push for ${reminder.dedupKey}:`, err);
+      }
+    }
+
+    if (anyOk) {
+      remindedMap[reminder.dedupKey] = nowMs;
+      sent += 1;
+    }
+  }
+
+  if (sent > 0) {
+    const prunedMap = pruneDeadlineRemindedMap(remindedMap, nowMs);
+    await env.PHOENIX_KV.put(MOODLE_DEADLINE_REMINDED_KV_KEY, JSON.stringify(prunedMap));
+  }
+
+  return { checked: events.length, sent };
+}
+
+export async function runScheduledMoodleWatcher(env, subscriptions, nowMs) {
+  if (!env.PHOENIX_KV || !Array.isArray(subscriptions) || subscriptions.length === 0) {
     return;
   }
 
@@ -1402,26 +1627,34 @@ async function runScheduledMoodleWatcher(env, subscriptions, nowMs) {
     return;
   }
 
-  const wstoken = extractMoodleToken(env.MOODLE_TOKEN);
-  if (!wstoken) {
-    return;
-  }
+  if (env.MOODLE_TOKEN) {
+    const wstoken = extractMoodleToken(env.MOODLE_TOKEN);
+    if (wstoken) {
+      const baseUrl = getMoodleBaseUrl(env);
 
-  const baseUrl = getMoodleBaseUrl(env);
+      if (shouldCheckBell) {
+        try {
+          await runMoodleBellCheck(env, subscriptions, baseUrl, wstoken);
+        } catch (err) {
+          console.error('Moodle 5-min bell check failed:', err);
+        }
+      }
 
-  if (shouldCheckBell) {
-    try {
-      await runMoodleBellCheck(env, subscriptions, baseUrl, wstoken);
-    } catch (err) {
-      console.error('Moodle 5-min bell check failed:', err);
+      if (shouldDiffContent) {
+        try {
+          await runMoodleContentDiff(env, subscriptions, baseUrl, wstoken);
+        } catch (err) {
+          console.error('Moodle 30-min content diff failed:', err);
+        }
+      }
     }
   }
 
-  if (shouldDiffContent) {
+  if (shouldDiffContent && env.MOODLE_ICS_URL) {
     try {
-      await runMoodleContentDiff(env, subscriptions, baseUrl, wstoken);
+      await runMoodleDeadlineReminders(env, subscriptions, nowMs);
     } catch (err) {
-      console.error('Moodle 30-min content diff failed:', err);
+      console.error('Moodle 30-min deadline reminder check failed:', err);
     }
   }
 }
@@ -1764,6 +1997,85 @@ export async function handleMoodleFileGet(request, env) {
   }
 }
 
+const VAULT_ID_RE = /^[a-f0-9]{64}$/;
+const VAULT_MAX_BYTES = 512 * 1024;
+
+async function handleBackupPush(request, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body' }, 400);
+  }
+
+  const vaultId = body && typeof body.vaultId === 'string' ? body.vaultId : '';
+  if (!VAULT_ID_RE.test(vaultId)) {
+    return jsonResponse({ ok: false, error: 'Invalid vaultId' }, 400);
+  }
+
+  const payload = body && body.payload;
+  if (
+    !payload ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload) ||
+    payload.v !== 1 ||
+    typeof payload.salt !== 'string' ||
+    payload.salt.length === 0 ||
+    typeof payload.iv !== 'string' ||
+    payload.iv.length === 0 ||
+    typeof payload.ct !== 'string' ||
+    payload.ct.length === 0 ||
+    typeof payload.updatedAt !== 'number' ||
+    !Number.isFinite(payload.updatedAt)
+  ) {
+    return jsonResponse({ ok: false, error: 'Invalid encrypted backup payload' }, 400);
+  }
+
+  const cleanPayload = {
+    v: 1,
+    salt: payload.salt,
+    iv: payload.iv,
+    ct: payload.ct,
+    updatedAt: payload.updatedAt,
+  };
+
+  const serialized = JSON.stringify(cleanPayload);
+  const bytes = textEncoder.encode(serialized).byteLength;
+  if (bytes > VAULT_MAX_BYTES) {
+    return jsonResponse({ ok: false, error: 'Backup payload exceeds 512 KB limit' }, 413);
+  }
+
+  await env.PHOENIX_KV.put(`vault:${vaultId}`, serialized);
+  return jsonResponse({ ok: true, updatedAt: cleanPayload.updatedAt, bytes }, 200);
+}
+
+async function handleBackupPull(url, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+
+  const vaultId = url.searchParams.get('vault') || '';
+  if (!VAULT_ID_RE.test(vaultId)) {
+    return jsonResponse({ ok: false, error: 'Invalid vault ID' }, 400);
+  }
+
+  const raw = await env.PHOENIX_KV.get(`vault:${vaultId}`);
+  if (!raw) {
+    return jsonResponse({ error: 'Not found' }, 404);
+  }
+
+  try {
+    const payload = JSON.parse(raw);
+    return jsonResponse({ ok: true, payload }, 200);
+  } catch {
+    return jsonResponse({ ok: false, error: 'Corrupted vault entry' }, 500);
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -1800,6 +2112,14 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/health') {
       return handleHealthGet(env);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/backup/push') {
+      return handleBackupPush(request, env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/backup/pull') {
+      return handleBackupPull(url, env);
     }
 
     if (request.method === 'GET' && url.pathname === '/moodle/calendar') {

@@ -3,12 +3,16 @@ import {
   Box,
   BrainCircuit,
   Building2,
+  Cloud,
+  CloudLightning,
+  CloudRain,
   Dumbbell,
   Flame,
   Footprints,
   GraduationCap,
   Landmark,
   Moon,
+  Sparkles,
   Sun,
   SunMoon,
   Sunset,
@@ -22,6 +26,7 @@ import {
   type FpsStateSnapshot,
 } from './components/CityCanvas';
 import { HOTBAR_BLOCKS, type EditableBlockType } from './city/minecraftWorld';
+import { fetchErbilWeather, type ErbilWeatherSnapshot } from './services/erbilWeather';
 import { triggerHaptic } from './services/haptics';
 import { applyHealthSyncPayload, parseHealthSyncFromUrl, pullFromSyncEndpoint } from './services/healthSync';
 import {
@@ -53,6 +58,7 @@ const loadUniversityPanel = () => import('./components/buildings/UniversityPanel
 const loadNeuralLabPanel = () => import('./components/buildings/NeuralLabPanel');
 const loadMinecraftFpsHud = () => import('./components/MinecraftFpsHud');
 const loadProgressModal = () => import('./components/ProgressModal');
+const loadBriefingModal = () => import('./components/BriefingModal');
 
 const buildingLoaders: Record<BuildingId, () => Promise<unknown>> = {
   townhall: loadTownHallPanel,
@@ -94,6 +100,7 @@ const PhoenixAIModal = lazy(() =>
   import('./components/PhoenixAIModal').then((m) => ({ default: m.PhoenixAIModal }))
 );
 const ProgressModal = lazy(() => loadProgressModal().then((m) => ({ default: m.ProgressModal })));
+const BriefingModal = lazy(() => loadBriefingModal().then((m) => ({ default: m.BriefingModal })));
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
 );
@@ -302,6 +309,7 @@ const TIME_LABELS: Record<TimeOfDayMode, string> = {
 };
 
 const MOODLE_SYNC_THROTTLE_MS = 5 * 60_000;
+const ERBIL_WEATHER_REFRESH_MS = 30 * 60_000;
 
 const PhoenixCrestSvg: React.FC = () => (
   <img
@@ -342,6 +350,9 @@ const PhoenixAppShell: React.FC = () => {
   const fpsActionRef = useRef<FpsControllerHandle | null>(null);
   const fpsVerticalRef = useRef<{ up: boolean; down: boolean }>({ up: false, down: false });
   const [progressOpen, setProgressOpen] = useState(false);
+  const [briefingOpen, setBriefingOpen] = useState(false);
+  const [liveWeather, setLiveWeather] = useState<ErbilWeatherSnapshot | null>(null);
+  const [liveWeatherEnabled, setLiveWeatherEnabled] = useState(true);
   const [syncToast, setSyncToast] = useState<string | null>(null);
   const [now, setNow] = useState(() => new Date());
   const [isDesktop, setIsDesktop] = useState(() =>
@@ -451,6 +462,28 @@ const PhoenixAppShell: React.FC = () => {
   useEffect(() => {
     const id = window.setInterval(() => setNow(new Date()), 30_000);
     return () => window.clearInterval(id);
+  }, []);
+
+  // Fetch live Erbil weather once on mount and silently refresh every 30 min (Open-Meteo, 30-min cached)
+  useEffect(() => {
+    let cancelled = false;
+    const syncWeather = () => {
+      void fetchErbilWeather()
+        .then((snap) => {
+          if (!cancelled && snap) {
+            setLiveWeather(snap);
+          }
+        })
+        .catch(() => {
+          // Silent offline fallback
+        });
+    };
+    syncWeather();
+    const id = window.setInterval(syncWeather, ERBIL_WEATHER_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
   }, []);
 
   // Auto-ingest Apple Health iOS Shortcut deep-link (?health_sync=1&weight=...&bf=...&steps=...)
@@ -760,7 +793,8 @@ const PhoenixAppShell: React.FC = () => {
         !shareOpen &&
         !aiOpen &&
         !settingsOpen &&
-        !progressOpen
+        !progressOpen &&
+        !briefingOpen
       ) {
         const el = e.target as HTMLElement | null;
         const tag = el?.tagName ?? '';
@@ -773,7 +807,8 @@ const PhoenixAppShell: React.FC = () => {
         }
       }
       if (e.key === 'Escape') {
-        if (progressOpen) setProgressOpen(false);
+        if (briefingOpen) setBriefingOpen(false);
+        else if (progressOpen) setProgressOpen(false);
         else if (shareOpen) setShareOpen(false);
         else if (aiOpen) setAiOpen(false);
         else if (settingsOpen) setSettingsOpen(false);
@@ -785,6 +820,7 @@ const PhoenixAppShell: React.FC = () => {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    briefingOpen,
     progressOpen,
     shareOpen,
     aiOpen,
@@ -887,7 +923,9 @@ const PhoenixAppShell: React.FC = () => {
   const activeMeta = BUILDINGS.find((b) => b.id === focusedBuilding) ?? null;
   const isSheetOpen = Boolean(openedBuilding && focusedBuilding === openedBuilding);
   const isFlyingToBuilding = Boolean(focusedBuilding && !isSheetOpen);
-  const isOverlayOpen = Boolean(focusedBuilding || shareOpen || aiOpen || settingsOpen || progressOpen);
+  const isOverlayOpen = Boolean(
+    focusedBuilding || shareOpen || aiOpen || settingsOpen || progressOpen || briefingOpen
+  );
   const desktopDrawerWidth = isSheetOpen && isDesktop ? 476 : 0;
 
   const isMinecraft = state.settings.visualMode === 'minecraft';
@@ -995,6 +1033,28 @@ const PhoenixAppShell: React.FC = () => {
     if (m === 'night') return <Moon size={17} aria-hidden="true" />;
     if (m === 'dusk') return <Sunset size={17} aria-hidden="true" />;
     return <SunMoon size={17} aria-hidden="true" />;
+  };
+
+  const isLiveWeatherActive = state.settings.timeOfDay === 'auto' && liveWeatherEnabled;
+
+  const toggleLiveWeather = () => {
+    triggerHaptic('light');
+    if (state.settings.timeOfDay !== 'auto') {
+      setLiveWeatherEnabled(true);
+      updateState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, timeOfDay: 'auto' },
+      }));
+      return;
+    }
+    setLiveWeatherEnabled((prev) => !prev);
+  };
+
+  const renderWeatherIcon = (snap: ErbilWeatherSnapshot) => {
+    if (snap.condition === 'storm') return <CloudLightning size={14} aria-hidden="true" />;
+    if (snap.condition === 'rain') return <CloudRain size={14} aria-hidden="true" />;
+    if (snap.condition === 'cloudy') return <Cloud size={14} aria-hidden="true" />;
+    return snap.isDay ? <Sun size={14} aria-hidden="true" /> : <Moon size={14} aria-hidden="true" />;
   };
 
   const handleSheetPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1185,7 +1245,7 @@ const PhoenixAppShell: React.FC = () => {
     return undefined;
   })();
 
-  const anyModalOpen = shareOpen || aiOpen || settingsOpen || progressOpen;
+  const anyModalOpen = shareOpen || aiOpen || settingsOpen || progressOpen || briefingOpen;
 
   return (
     <main className="phoenix-shell">
@@ -1211,6 +1271,7 @@ const PhoenixAppShell: React.FC = () => {
           fpsActionRef={fpsActionRef}
           onFpsStateChange={setFpsState}
           onSelectHotbarBlock={setSelectedBlock}
+          liveWeather={isLiveWeatherActive ? liveWeather : null}
         />
 
       {/* Slim Single-Row Top HUD (<= 56px tall) */}
@@ -1230,6 +1291,94 @@ const PhoenixAppShell: React.FC = () => {
             <h1 className="hud-brand-title">Phoenix</h1>
             <span className="hud-flame-pill">{phoenixScore}%</span>
           </button>
+
+          <div
+            style={{
+              pointerEvents: 'auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              flexShrink: 0,
+            }}
+          >
+            {liveWeather && (
+              <button
+                id="btn-erbil-weather"
+                type="button"
+                className="hud-action-btn"
+                onClick={toggleLiveWeather}
+                aria-pressed={isLiveWeatherActive}
+                aria-label={`Erbil weather ${Math.round(liveWeather.tempC)} degrees, ${liveWeather.label}. Live sky sync ${isLiveWeatherActive ? 'on' : 'off'}. Tap to toggle.`}
+                title={`Erbil · ${Math.round(liveWeather.tempC)}°C ${liveWeather.label} (${isLiveWeatherActive ? 'Live sky on' : 'Live sky paused'} — tap to toggle)`}
+                style={{
+                  height: 44,
+                  minHeight: 44,
+                  minWidth: 0,
+                  padding: '0 10px',
+                  gap: 5,
+                  borderRadius: 999,
+                  background: '#0d111a',
+                  border: isLiveWeatherActive
+                    ? '1px solid rgba(125, 211, 252, 0.34)'
+                    : '1px solid rgba(255, 255, 255, 0.14)',
+                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
+                  color: isLiveWeatherActive ? '#f4f4f5' : '#a1a1aa',
+                  opacity: isLiveWeatherActive ? 1 : 0.72,
+                  fontFamily: 'var(--font-mono)',
+                  fontVariantNumeric: 'tabular-nums',
+                  fontSize: 12,
+                  fontWeight: 600,
+                }}
+              >
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    color:
+                      !isLiveWeatherActive
+                        ? '#a1a1aa'
+                        : liveWeather.condition === 'clear'
+                          ? '#fbbf24'
+                          : liveWeather.condition === 'storm'
+                            ? '#a5b4fc'
+                            : '#7dd3fc',
+                  }}
+                >
+                  {renderWeatherIcon(liveWeather)}
+                </span>
+                <span>{Math.round(liveWeather.tempC)}°</span>
+              </button>
+            )}
+
+            <button
+              id="btn-daily-briefing"
+              type="button"
+              className="hud-action-btn icon-only"
+              onPointerDown={() => void loadBriefingModal()}
+              onMouseEnter={() => void loadBriefingModal()}
+              onFocus={() => void loadBriefingModal()}
+              onClick={() => {
+                triggerHaptic('light');
+                setBriefingOpen(true);
+              }}
+              aria-label="Daily Briefing"
+              title="Daily Briefing"
+              style={{
+                pointerEvents: 'auto',
+                width: 44,
+                height: 44,
+                minWidth: 44,
+                minHeight: 44,
+                borderRadius: 999,
+                background: '#0d111a',
+                border: '1px solid rgba(255, 255, 255, 0.14)',
+                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
+                color: '#fbbf24',
+              }}
+            >
+              <Sparkles size={18} aria-hidden="true" />
+            </button>
+          </div>
         </header>
       )}
 
@@ -1540,6 +1689,19 @@ const PhoenixAppShell: React.FC = () => {
             onOpenSettings={() => {
               setProgressOpen(false);
               setSettingsOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {briefingOpen && (
+        <Suspense fallback={<ModalOverlayFallback />}>
+          <BriefingModal
+            open={briefingOpen}
+            onClose={() => setBriefingOpen(false)}
+            onNavigateBuilding={(id) => {
+              setBriefingOpen(false);
+              navigateToBuilding(id);
             }}
           />
         </Suspense>

@@ -5,19 +5,34 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Cloud,
   Copy,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
+  Lock,
   RefreshCw,
   RotateCcw,
   Send,
   Settings,
+  ShieldCheck,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
+import {
+  formatVaultBytes,
+  loadVaultMeta,
+  pullEncryptedBackup,
+  pushEncryptedBackup,
+  saveVaultMeta,
+  type PullBackupResult,
+  type VaultLocalMeta,
+} from '../services/cloudBackup';
+import { triggerHaptic } from '../services/haptics';
 import {
   clearCustomMcPack,
   getCustomMcPackMeta,
@@ -68,6 +83,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   const [diagEntries, setDiagEntries] = useState<DiagEntry[]>(() => getDiagLog());
   const [diagOpen, setDiagOpen] = useState(false);
   const [diagCopied, setDiagCopied] = useState(false);
+  const [vaultMeta, setVaultMeta] = useState<VaultLocalMeta>(() => loadVaultMeta());
+  const [vaultPassphrase, setVaultPassphrase] = useState<string>(() => {
+    const meta = loadVaultMeta();
+    return meta.rememberPassphrase && meta.savedPassphrase ? meta.savedPassphrase : '';
+  });
+  const [vaultRemember, setVaultRemember] = useState<boolean>(() => Boolean(loadVaultMeta().rememberPassphrase));
+  const [vaultShowPass, setVaultShowPass] = useState(false);
+  const [vaultBusy, setVaultBusy] = useState<'backup' | 'restore' | null>(null);
+  const [vaultStatus, setVaultStatus] = useState<{
+    tone: 'success' | 'warn' | 'error';
+    text: string;
+  } | null>(null);
+  const [pendingRestore, setPendingRestore] = useState<PullBackupResult | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const healthStatusRef = useRef<HTMLDivElement>(null);
 
@@ -348,6 +376,127 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
     } finally {
       setMcImporting(false);
     }
+  };
+
+  const formatVaultDate = (ts: number): string => {
+    const d = new Date(ts);
+    if (Number.isNaN(d.getTime())) return 'unknown date';
+    return d.toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
+
+  const handleVaultPassphraseChange = (next: string) => {
+    setVaultPassphrase(next);
+    if (vaultRemember) {
+      const updatedMeta: VaultLocalMeta = {
+        ...vaultMeta,
+        rememberPassphrase: true,
+        savedPassphrase: next,
+      };
+      setVaultMeta(updatedMeta);
+      saveVaultMeta(updatedMeta);
+    }
+  };
+
+  const handleVaultRememberToggle = () => {
+    triggerHaptic('light');
+    const nextRemember = !vaultRemember;
+    setVaultRemember(nextRemember);
+    const updatedMeta: VaultLocalMeta = {
+      ...vaultMeta,
+      rememberPassphrase: nextRemember,
+      savedPassphrase: nextRemember ? vaultPassphrase : undefined,
+    };
+    setVaultMeta(updatedMeta);
+    saveVaultMeta(updatedMeta);
+  };
+
+  const handleCloudBackupNow = async () => {
+    if (vaultBusy) return;
+    triggerHaptic('light');
+    setPendingRestore(null);
+    setVaultBusy('backup');
+    setVaultStatus(null);
+    try {
+      const res = await pushEncryptedBackup(state.settings.pushWorkerUrl, vaultPassphrase, state);
+      const nextMeta: VaultLocalMeta = {
+        ...vaultMeta,
+        lastBackupAt: res.updatedAt,
+        lastBackupBytes: res.bytes,
+        rememberPassphrase: vaultRemember,
+        savedPassphrase: vaultRemember ? vaultPassphrase : undefined,
+      };
+      setVaultMeta(nextMeta);
+      saveVaultMeta(nextMeta);
+      setVaultStatus({
+        tone: 'success',
+        text: `Backed up • ${formatVaultBytes(res.bytes)} encrypted • Just now`,
+      });
+      logDiag('cloud-vault', 'info', 'Encrypted cloud backup uploaded', formatVaultBytes(res.bytes));
+      triggerHaptic('success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud backup failed.';
+      setVaultStatus({ tone: 'error', text: msg });
+      logDiag('cloud-vault', 'error', 'Encrypted cloud backup failed', msg);
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleCloudPullPreview = async () => {
+    if (vaultBusy) return;
+    triggerHaptic('light');
+    setPendingRestore(null);
+    setVaultBusy('restore');
+    setVaultStatus(null);
+    try {
+      const pulled = await pullEncryptedBackup(state.settings.pushWorkerUrl, vaultPassphrase);
+      setPendingRestore(pulled);
+      logDiag(
+        'cloud-vault',
+        'info',
+        'Encrypted cloud backup decrypted for restore confirmation',
+        formatVaultBytes(pulled.bytes)
+      );
+      triggerHaptic('medium');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Cloud restore failed.';
+      setVaultStatus({ tone: 'error', text: msg });
+      logDiag('cloud-vault', 'error', 'Encrypted cloud restore failed', msg);
+    } finally {
+      setVaultBusy(null);
+    }
+  };
+
+  const handleConfirmCloudRestore = () => {
+    if (!pendingRestore) return;
+    const currentWorkerUrl = state.settings.pushWorkerUrl.trim();
+    const res = importJsonState(JSON.stringify(pendingRestore.state));
+    if (!res.ok) {
+      setVaultStatus({ tone: 'error', text: res.error || 'Failed to apply restored backup.' });
+      setPendingRestore(null);
+      return;
+    }
+    if (currentWorkerUrl && !pendingRestore.state.settings?.pushWorkerUrl?.trim()) {
+      updateState((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, pushWorkerUrl: currentWorkerUrl },
+      }));
+    }
+    const restoredDate = formatVaultDate(pendingRestore.updatedAt);
+    const restoredSize = formatVaultBytes(pendingRestore.bytes);
+    setPendingRestore(null);
+    setVaultStatus({
+      tone: 'success',
+      text: `Restored • ${restoredSize} encrypted • Backup from ${restoredDate}`,
+    });
+    logDiag('cloud-vault', 'info', 'Encrypted cloud backup restored', restoredDate);
+    triggerHaptic('success');
   };
 
   return (
@@ -830,6 +979,250 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 </button>
               </div>
             </div>
+          </div>
+
+          <div
+            className="panel-section"
+            style={{
+              background: '#000000',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 16,
+              padding: 14,
+            }}
+          >
+            <div className="row-between">
+              <div className="settings-key-title">
+                <ShieldCheck size={16} className="settings-key-icon" aria-hidden="true" />
+                <span>Encrypted Cloud Vault</span>
+              </div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(34, 197, 94, 0.12)',
+                  border: '1px solid rgba(74, 222, 128, 0.32)',
+                  color: '#4ade80',
+                }}
+              >
+                AES-256-GCM
+              </span>
+            </div>
+            <p className="modal-help-copy">
+              Zero-knowledge backup encrypted on this device before upload to your Cloudflare Worker. Your passphrase never leaves your browser.
+            </p>
+
+            {!state.settings.pushWorkerUrl.trim() && (
+              <div
+                role="status"
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: '#0b0e16',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
+                  color: '#fde68a',
+                  fontSize: 12,
+                  lineHeight: 1.45,
+                }}
+              >
+                Set your Cloudflare Push Worker URL above to enable Encrypted Cloud Vault backups.
+              </div>
+            )}
+
+            <form onSubmit={(e) => e.preventDefault()} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <label className="field-group" style={{ marginBottom: 0 }}>
+                <span className="field-label">Vault Passphrase (min 6 chars)</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    type={vaultShowPass ? 'text' : 'password'}
+                    name="vault_passphrase"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="input mono"
+                    style={{
+                      flex: 1,
+                      minHeight: 44,
+                      background: '#0b0e16',
+                    }}
+                    placeholder="Enter secret passphrase…"
+                    value={vaultPassphrase}
+                    onChange={(e) => handleVaultPassphraseChange(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label={vaultShowPass ? 'Hide passphrase' : 'Show passphrase'}
+                    aria-pressed={vaultShowPass}
+                    style={{
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
+                      background: '#0b0e16',
+                      borderColor: 'var(--line-subtle)',
+                      flexShrink: 0,
+                    }}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setVaultShowPass((v) => !v);
+                    }}
+                  >
+                    {vaultShowPass ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                  </button>
+                </div>
+              </label>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={vaultRemember}
+                onClick={handleVaultRememberToggle}
+                style={{
+                  minHeight: 44,
+                  width: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  padding: '8px 12px',
+                  borderRadius: 12,
+                  background: '#0b0e16',
+                  border: '1px solid var(--line-subtle)',
+                  color: 'var(--ink-primary)',
+                  cursor: 'pointer',
+                  textAlign: 'left',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                  <Lock size={14} style={{ color: 'var(--ink-secondary)', flexShrink: 0 }} aria-hidden="true" />
+                  <span>Remember passphrase on this device</span>
+                </span>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 38,
+                    height: 22,
+                    borderRadius: 999,
+                    padding: 2,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: vaultRemember ? 'flex-end' : 'flex-start',
+                    background: vaultRemember ? '#22c55e' : 'rgba(255, 255, 255, 0.16)',
+                    transition: 'background 150ms ease',
+                    flexShrink: 0,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: '50%',
+                      background: '#ffffff',
+                    }}
+                  />
+                </span>
+              </button>
+            </form>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 44, flex: '1 1 160px' }}
+                disabled={vaultBusy !== null}
+                onClick={() => void handleCloudBackupNow()}
+              >
+                <Cloud size={15} aria-hidden="true" />
+                <span>{vaultBusy === 'backup' ? 'Encrypting…' : 'Back Up Now'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{
+                  minHeight: 44,
+                  flex: '1 1 160px',
+                  background: '#0b0e16',
+                  borderColor: 'var(--line-subtle)',
+                }}
+                disabled={vaultBusy !== null}
+                onClick={() => void handleCloudPullPreview()}
+              >
+                <Download size={15} aria-hidden="true" />
+                <span>{vaultBusy === 'restore' ? 'Decrypting…' : 'Restore from Cloud'}</span>
+              </button>
+            </div>
+
+            {pendingRestore && (
+              <div
+                role="alert"
+                style={{
+                  padding: 12,
+                  borderRadius: 12,
+                  background: '#0b0e16',
+                  border: '1px solid rgba(251, 191, 36, 0.45)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontSize: 13, lineHeight: 1.45, color: '#fde68a', fontWeight: 600 }}>
+                  Found backup from {formatVaultDate(pendingRestore.updatedAt)} ({formatVaultBytes(pendingRestore.bytes)} encrypted). Replace local data?
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ minHeight: 44, flex: 1 }}
+                    onClick={handleConfirmCloudRestore}
+                  >
+                    <Check size={15} aria-hidden="true" />
+                    <span>Confirm</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    style={{
+                      minHeight: 44,
+                      flex: 1,
+                      background: '#000000',
+                      borderColor: 'var(--line-subtle)',
+                    }}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setPendingRestore(null);
+                    }}
+                  >
+                    <span>Cancel</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {vaultStatus ? (
+              <div
+                className="list-item-meta"
+                role="status"
+                aria-live="polite"
+                style={{
+                  color:
+                    vaultStatus.tone === 'success'
+                      ? '#4ade80'
+                      : vaultStatus.tone === 'warn'
+                        ? '#fde68a'
+                        : '#fca5a5',
+                }}
+              >
+                {vaultStatus.text}
+              </div>
+            ) : vaultMeta.lastBackupAt ? (
+              <div className="list-item-meta" style={{ color: 'var(--ink-secondary)' }}>
+                Last cloud backup •{' '}
+                {vaultMeta.lastBackupBytes !== undefined
+                  ? `${formatVaultBytes(vaultMeta.lastBackupBytes)} encrypted • `
+                  : ''}
+                {formatVaultDate(vaultMeta.lastBackupAt)}
+              </div>
+            ) : null}
           </div>
 
           <div className="panel-section">

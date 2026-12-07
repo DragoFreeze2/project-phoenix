@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
+  FastingLogEntry,
+  FastingType,
   PhoenixState,
   ReelScriptItem,
   SocialChannel,
@@ -22,12 +24,41 @@ import { PhoenixContext } from './phoenixContext';
 const STORAGE_KEY = 'project_phoenix_state_v2';
 const LEGACY_V1_KEY = 'project_phoenix_state_v1';
 
+const VALID_FASTING_TYPES: ReadonlySet<FastingType> = new Set<FastingType>([
+  'voluntary',
+  'sunnah',
+  'qada',
+  'ramadan',
+  'white-days',
+]);
+
+function sanitizeFastingLog(raw: unknown): Record<string, FastingLogEntry> {
+  const clean: Record<string, FastingLogEntry> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clean;
+  for (const [dateKey, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const rec = entry as Record<string, unknown>;
+    const rawType = rec.type;
+    const type: FastingType =
+      typeof rawType === 'string' && VALID_FASTING_TYPES.has(rawType as FastingType)
+        ? (rawType as FastingType)
+        : 'voluntary';
+    const loggedAt =
+      typeof rec.loggedAt === 'number' && Number.isFinite(rec.loggedAt) && rec.loggedAt > 0
+        ? rec.loggedAt
+        : Date.now();
+    clean[dateKey] = { type, loggedAt };
+  }
+  return clean;
+}
+
 function loadPersistedState(): PhoenixState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       // Clean-slate v2 migration: carry over only the user's Gemini API key if previously set
-      const base = createInitialState();
+      const base: PhoenixState = { ...createInitialState(), fastingLog: {} };
       try {
         const legacyRaw = localStorage.getItem(LEGACY_V1_KEY);
         if (legacyRaw) {
@@ -43,11 +74,14 @@ function loadPersistedState(): PhoenixState {
     }
     const parsed = JSON.parse(raw) as Partial<PhoenixState>;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return createInitialState();
+      return { ...createInitialState(), fastingLog: {} };
     }
-    return mergePhoenixState(parsed);
+    return {
+      ...mergePhoenixState(parsed),
+      fastingLog: sanitizeFastingLog(parsed.fastingLog),
+    };
   } catch {
-    return createInitialState();
+    return { ...createInitialState(), fastingLog: {} };
   }
 }
 
@@ -304,7 +338,7 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const resetAllData = useCallback(() => {
-    const fresh = createInitialState();
+    const fresh: PhoenixState = { ...createInitialState(), fastingLog: {} };
     setState(fresh);
     try {
       localStorage.removeItem(STORAGE_KEY);
@@ -323,7 +357,19 @@ export const PhoenixProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (!result.ok) {
         return { ok: false, error: result.error };
       }
-      setState(result.state);
+      let importedFastingLog: Record<string, FastingLogEntry> = {};
+      try {
+        const rawParsed = JSON.parse(jsonStr, (key, val) =>
+          key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : val
+        ) as { fastingLog?: unknown };
+        importedFastingLog = sanitizeFastingLog(rawParsed?.fastingLog);
+      } catch {
+        // Fallback to empty fastingLog if secondary parse fails
+      }
+      setState({
+        ...result.state,
+        fastingLog: importedFastingLog,
+      });
       return { ok: true };
     },
     [state.settings.geminiApiKey]

@@ -337,6 +337,13 @@ export interface PrayerSettings {
   offsets: Record<PrayerName, number>; // minutes offset per prayer
 }
 
+export type FastingType = 'voluntary' | 'sunnah' | 'qada' | 'ramadan' | 'white-days';
+
+export interface FastingLogEntry {
+  type: FastingType;
+  loggedAt: number;
+}
+
 export interface QuranBookmark {
   id: string;
   page: number;
@@ -552,6 +559,7 @@ export interface PhoenixState {
 
   prayerSettings: PrayerSettings;
   prayersCompleted: Record<string, PrayerName[]>; // YYYY-MM-DD -> prayers prayed
+  fastingLog?: Record<string, FastingLogEntry>; // YYYY-MM-DD -> fast logged
   quranProgress: QuranProgressState;
   azkarProgress: Record<string, Record<string, number>>; // YYYY-MM-DD -> dhikrId -> count
   hadithFavorites: HadithFavorite[];

@@ -28,10 +28,11 @@ import {
 } from '../../services/prayerClockScanner';
 import { syncPrayerPushSchedule } from '../../services/pushNotifications';
 import { usePhoenix } from '../../store/phoenixContext';
-import type { PrayerName, PrayerSettings } from '../../types/phoenix';
+import type { FastingType, PrayerName, PrayerSettings } from '../../types/phoenix';
 import { playWarmChime } from '../../utils/sound';
 import { AzkarView } from '../masjid/AzkarView';
 import { HadithLibraryView } from '../masjid/HadithLibraryView';
+import { PrayerHeatmapAndFastingCard } from '../masjid/PrayerHeatmapAndFastingCard';
 import { QiblaCompassView } from '../masjid/QiblaCompassView';
 import { QuranMushafView } from '../masjid/QuranMushafView';
 
@@ -309,6 +310,35 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
       return {
         ...prev,
         prayersCompleted: { ...prev.prayersCompleted, [viewedDateKey]: updated },
+      };
+    });
+  };
+
+  const handleToggleFast = (dateKey: string, type: FastingType) => {
+    updateState((prev) => {
+      const nextLog = { ...(prev.fastingLog ?? {}) };
+      if (nextLog[dateKey]) {
+        delete nextLog[dateKey];
+      } else {
+        nextLog[dateKey] = { type, loggedAt: Date.now() };
+      }
+      return {
+        ...prev,
+        fastingLog: nextLog,
+      };
+    });
+  };
+
+  const handleUpdateFastType = (dateKey: string, type: FastingType) => {
+    updateState((prev) => {
+      const existing = prev.fastingLog?.[dateKey];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        fastingLog: {
+          ...(prev.fastingLog ?? {}),
+          [dateKey]: { ...existing, type },
+        },
       };
     });
   };
@@ -1223,6 +1253,15 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
             </button>
           </div>
 
+          <PrayerHeatmapAndFastingCard
+            todayKey={todayKey}
+            viewedDateKey={viewedDateKey}
+            prayersCompleted={state.prayersCompleted}
+            fastingLog={state.fastingLog ?? {}}
+            soundEnabled={state.settings.soundEnabled}
+            onToggleFast={handleToggleFast}
+            onUpdateFastType={handleUpdateFastType}
+          />
         </div>
       </div>
     </div>

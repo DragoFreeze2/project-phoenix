@@ -9,13 +9,26 @@ import {
   Play,
   Plus,
   RotateCcw,
+  SkipForward,
   Swords,
   Trash2,
   Video,
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
+import {
+  COMBO_PACES,
+  COMBO_PACE_MS,
+  COMBO_STYLES,
+  DOJO_COMBOS,
+  normalizeComboPace,
+  normalizeComboStyle,
+  pickNextComboIndex,
+  type ComboPaceId,
+  type ComboStyleId,
+} from '../../data/dojoCombos';
 import {
   DOJO_CURRICULUM,
   DOJO_TRACK_LABELS,
@@ -33,7 +46,6 @@ interface DojoPanelProps {
 
 type DojoTab = 'lessons' | 'timer' | 'kickup';
 type TrackFilter = 'all' | DojoTrack;
-type ComboStyleId = 'boxing' | 'muay-thai' | 'kicks';
 
 const DOJO_TIMER_STORAGE_KEY = 'phoenix_dojo_timer_v1';
 
@@ -50,45 +62,6 @@ const TRACK_FILTERS: Array<{ id: TrackFilter; label: string }> = [
   { id: 'kicks', label: 'Kicks' },
   { id: 'conditioning', label: 'Conditioning' },
 ];
-
-const COMBO_STYLES: Array<{ id: ComboStyleId; label: string; sessionStyle: string }> = [
-  { id: 'boxing', label: 'Boxing', sessionStyle: 'Boxing' },
-  { id: 'muay-thai', label: 'Muay Thai', sessionStyle: 'Kickboxing / Muay Thai' },
-  { id: 'kicks', label: 'Kicks', sessionStyle: 'Kicks & Footwork' },
-];
-
-const COMBOS_BY_STYLE: Record<ComboStyleId, string[]> = {
-  boxing: [
-    '1 – 2 (Jab, Cross)',
-    '1 – 1 – 2 (Double Jab, Cross)',
-    '1 – 2 – 3 (Jab, Cross, Lead Hook)',
-    '1 – 2 – Slip Right – 2',
-    '1 – 2 – 3 – Roll Under – 2',
-    'Jab to Body – Cross to Head – Pivot Out',
-    '1 – 2 – 5 – 2 (Uppercut Finish)',
-    'Check Hook + Angle Step',
-  ],
-  'muay-thai': [
-    'Jab – Cross – Switch Left Kick',
-    '1 – 2 – 3 – Right Low Kick',
-    'Teep Fake – Cross – Lead Elbow',
-    'Jab – Inside Leg Kick – Cross – Hook',
-    'Catch Kick – Sweep Angle – Right Knee',
-    '1 – 2 – Clinch Entry – Double Knee',
-    'Check Low Kick – Counter Cross – Left Hook',
-    'Double Teep – Step In – 3 – 2 – Roundhouse',
-  ],
-  kicks: [
-    'Lead Teep – Rear Push Kick – Angle Out',
-    'Switch Roundhouse – Step Back – Side Kick',
-    'Inside Low Kick – Outside Calf Kick',
-    'Fake Low Kick – High Roundhouse',
-    'Lead Hook Kick – Spin Back Kick',
-    'Jab – Question Mark Kick',
-    'Pendulum Step – Lead Side Kick – Cross',
-    'Double Rear Roundhouse (Low to Body)',
-  ],
-};
 
 const ROUND_PRESETS = [
   { label: '5×3m', rounds: 5, work: 180, rest: 60 },
@@ -159,8 +132,9 @@ interface PersistedDojoTimer {
   pausedRemainingSecs: number;
   comboStyle: ComboStyleId;
   comboIdx: number;
+  coachEnabled: boolean;
+  comboPace: ComboPaceId;
   voiceEnabled: boolean;
-  lastSpokenSlot: number;
   warnedRound: number;
 }
 
@@ -171,8 +145,6 @@ interface TimerProgress {
   phaseStartedAt: number | null;
   pausedRemainingSecs: number;
   timeLeft: number;
-  comboIdx: number;
-  lastSpokenSlot: number;
   warnedRound: number;
   bellCrossings: number;
   completedSession: boolean;
@@ -186,20 +158,25 @@ function formatRoundDuration(secs: number): string {
   return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
 }
 
-function speakComboCallout(text: string, enabled: boolean) {
+function stopComboSpeech() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore restricted environments
+  }
+}
+
+function speakComboCallout(spokenText: string, enabled: boolean) {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     const synth = window.speechSynthesis;
     if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
-    const spoken = text
-      .replace(/\s*\([^)]*\)/g, '')
-      .replace(/[–—]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const spoken = spokenText.replace(/\s+/g, ' ').trim();
     if (!spoken) return;
     synth.cancel();
     const utter = new SpeechSynthesisUtterance(spoken);
-    utter.rate = 1.05;
+    utter.rate = 1.08;
     utter.pitch = 1.0;
     utter.volume = 0.95;
     synth.speak(utter);
@@ -219,14 +196,10 @@ function advanceWallClockState(
     | 'running'
     | 'phaseStartedAt'
     | 'pausedRemainingSecs'
-    | 'comboStyle'
-    | 'comboIdx'
-    | 'lastSpokenSlot'
     | 'warnedRound'
   >,
   now: number
 ): TimerProgress {
-  const combos = COMBOS_BY_STYLE[state.comboStyle];
   if (!state.running || state.phaseStartedAt === null) {
     const clampedLeft = Math.max(0, Math.ceil(state.pausedRemainingSecs));
     return {
@@ -236,8 +209,6 @@ function advanceWallClockState(
       phaseStartedAt: null,
       pausedRemainingSecs: clampedLeft,
       timeLeft: clampedLeft,
-      comboIdx: state.comboIdx % combos.length,
-      lastSpokenSlot: state.lastSpokenSlot,
       warnedRound: state.warnedRound,
       bellCrossings: 0,
       completedSession: false,
@@ -247,9 +218,7 @@ function advanceWallClockState(
   let currentRound = state.currentRound;
   let phase = state.phase;
   let phaseStartedAt = state.phaseStartedAt;
-  let comboIdx = state.comboIdx % combos.length;
-  let lastSpokenSlot = state.lastSpokenSlot;
-  let warnedRound = state.warnedRound;
+  const warnedRound = state.warnedRound;
   let bellCrossings = 0;
 
   while (true) {
@@ -257,18 +226,6 @@ function advanceWallClockState(
     const elapsedMs = Math.max(0, now - phaseStartedAt);
     if (elapsedMs < phaseDurationMs) {
       const remainingSecs = Math.max(1, Math.ceil((phaseDurationMs - elapsedMs) / 1000));
-      let nextComboIdx = comboIdx;
-      if (phase === 'work') {
-        const slot = Math.floor(elapsedMs / 15000);
-        if (bellCrossings > 0) {
-          lastSpokenSlot = -1;
-        }
-        if (slot > lastSpokenSlot) {
-          nextComboIdx = (comboIdx + 1) % combos.length;
-        }
-      } else {
-        lastSpokenSlot = -1;
-      }
       return {
         currentRound,
         phase,
@@ -276,8 +233,6 @@ function advanceWallClockState(
         phaseStartedAt,
         pausedRemainingSecs: remainingSecs,
         timeLeft: remainingSecs,
-        comboIdx: nextComboIdx,
-        lastSpokenSlot,
         warnedRound,
         bellCrossings,
         completedSession: false,
@@ -287,7 +242,6 @@ function advanceWallClockState(
     // Phase boundary elapsed
     bellCrossings += 1;
     phaseStartedAt += phaseDurationMs;
-    lastSpokenSlot = -1;
 
     if (phase === 'work') {
       if (currentRound >= state.totalRounds) {
@@ -298,8 +252,6 @@ function advanceWallClockState(
           phaseStartedAt: null,
           pausedRemainingSecs: 0,
           timeLeft: 0,
-          comboIdx,
-          lastSpokenSlot: -1,
           warnedRound: -1,
           bellCrossings,
           completedSession: true,
@@ -309,7 +261,6 @@ function advanceWallClockState(
     } else {
       currentRound += 1;
       phase = 'work';
-      comboIdx = (comboIdx + 1) % combos.length;
     }
   }
 }
@@ -329,8 +280,9 @@ function loadInitialDojoTimer(): PersistedDojoTimer & {
     pausedRemainingSecs: 180,
     comboStyle: 'boxing',
     comboIdx: 0,
+    coachEnabled: true,
+    comboPace: 'fight',
     voiceEnabled: true,
-    lastSpokenSlot: -1,
     warnedRound: -1,
   };
   if (typeof window === 'undefined') {
@@ -346,10 +298,8 @@ function loadInitialDojoTimer(): PersistedDojoTimer & {
     const totalRounds = clampNumber(Number(parsed.totalRounds), 1, 20, 5);
     const workSecs = clampNumber(Number(parsed.workSecs), 20, 600, 180);
     const restSecs = clampNumber(Number(parsed.restSecs), 10, 300, 60);
-    const comboStyle: ComboStyleId =
-      parsed.comboStyle === 'boxing' || parsed.comboStyle === 'muay-thai' || parsed.comboStyle === 'kicks'
-        ? parsed.comboStyle
-        : 'boxing';
+    const comboStyle = normalizeComboStyle(parsed.comboStyle);
+    const comboPace = normalizeComboPace(parsed.comboPace);
     const base: PersistedDojoTimer = {
       totalRounds,
       workSecs,
@@ -369,10 +319,11 @@ function loadInitialDojoTimer(): PersistedDojoTimer & {
       ),
       comboStyle,
       comboIdx: Number.isFinite(Number(parsed.comboIdx))
-        ? Math.max(0, Math.floor(Number(parsed.comboIdx))) % COMBOS_BY_STYLE[comboStyle].length
+        ? Math.max(0, Math.floor(Number(parsed.comboIdx))) % DOJO_COMBOS[comboStyle].length
         : 0,
+      coachEnabled: parsed.coachEnabled !== false,
+      comboPace,
       voiceEnabled: parsed.voiceEnabled !== false,
-      lastSpokenSlot: typeof parsed.lastSpokenSlot === 'number' ? parsed.lastSpokenSlot : -1,
       warnedRound: typeof parsed.warnedRound === 'number' ? parsed.warnedRound : -1,
     };
     const resolved = advanceWallClockState(base, Date.now());
@@ -383,8 +334,6 @@ function loadInitialDojoTimer(): PersistedDojoTimer & {
       running: resolved.running,
       phaseStartedAt: resolved.phaseStartedAt,
       pausedRemainingSecs: resolved.pausedRemainingSecs,
-      comboIdx: resolved.comboIdx,
-      lastSpokenSlot: resolved.lastSpokenSlot,
       warnedRound: resolved.warnedRound,
       initialCompleted: resolved.completedSession,
       initialBellCrossings: resolved.bellCrossings,
@@ -430,7 +379,12 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   const [running, setRunning] = useState(initialTimer.running);
   const [comboStyle, setComboStyle] = useState<ComboStyleId>(initialTimer.comboStyle);
   const [comboIdx, setComboIdx] = useState(initialTimer.comboIdx);
+  const [coachEnabled, setCoachEnabled] = useState(initialTimer.coachEnabled);
+  const [comboPace, setComboPace] = useState<ComboPaceId>(initialTimer.comboPace);
   const [voiceEnabled, setVoiceEnabled] = useState(initialTimer.voiceEnabled);
+  const [combosThrown, setCombosThrown] = useState(0);
+  const [calloutFlash, setCalloutFlash] = useState(false);
+  const [manualPaceReset, setManualPaceReset] = useState(0);
 
   // Collapsible Log Session drawer (auto-opens pre-filled if timer finished while away)
   const [showLogForm, setShowLogForm] = useState(initialTimer.initialCompleted);
@@ -459,8 +413,9 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     pausedRemainingSecs: initialTimer.pausedRemainingSecs,
     comboStyle: initialTimer.comboStyle,
     comboIdx: initialTimer.comboIdx,
+    coachEnabled: initialTimer.coachEnabled,
+    comboPace: initialTimer.comboPace,
     voiceEnabled: initialTimer.voiceEnabled,
-    lastSpokenSlot: initialTimer.lastSpokenSlot,
     warnedRound: initialTimer.warnedRound,
   });
 
@@ -468,6 +423,29 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   useEffect(() => {
     soundEnabledRef.current = state.settings.soundEnabled;
   }, [state.settings.soundEnabled]);
+
+  const voiceEnabledRef = useRef(voiceEnabled);
+  useEffect(() => {
+    voiceEnabledRef.current = voiceEnabled;
+  }, [voiceEnabled]);
+
+  const comboStyleRef = useRef(comboStyle);
+  useEffect(() => {
+    comboStyleRef.current = comboStyle;
+  }, [comboStyle]);
+
+  const comboIdxRef = useRef(comboIdx);
+  useEffect(() => {
+    comboIdxRef.current = comboIdx;
+  }, [comboIdx]);
+
+  const combosThrownRef = useRef(combosThrown);
+  useEffect(() => {
+    combosThrownRef.current = combosThrown;
+  }, [combosThrown]);
+
+  const flashTimerRef = useRef<number | null>(null);
+  const suppressNextAutoFireRef = useRef(false);
 
   const persistTimer = useCallback((next: PersistedDojoTimer) => {
     timerRef.current = next;
@@ -478,6 +456,87 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     }
   }, []);
 
+  const triggerCalloutFlash = useCallback(() => {
+    setCalloutFlash(true);
+    if (flashTimerRef.current !== null) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      flashTimerRef.current = null;
+      setCalloutFlash(false);
+    }, 280);
+  }, []);
+
+  const deliverComboCallout = useCallback(
+    (targetStyle: ComboStyleId, targetIdx: number) => {
+      const list = DOJO_COMBOS[targetStyle];
+      const safeIdx = ((targetIdx % list.length) + list.length) % list.length;
+      const combo = list[safeIdx];
+
+      comboIdxRef.current = safeIdx;
+      setComboIdx(safeIdx);
+      setCombosThrown((count) => count + 1);
+      triggerCalloutFlash();
+      triggerHaptic('medium');
+      speakComboCallout(combo.spoken, voiceEnabledRef.current);
+
+      persistTimer({
+        ...timerRef.current,
+        comboStyle: targetStyle,
+        comboIdx: safeIdx,
+      });
+    },
+    [persistTimer, triggerCalloutFlash]
+  );
+
+  // Stop speech synthesis & flash timer cleanly on unmount
+  useEffect(() => {
+    return () => {
+      stopComboSpeech();
+      if (flashTimerRef.current !== null) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Live Combo Coach pace-driven callout engine (active only during running work phase when Coach is On)
+  useEffect(() => {
+    if (!running || phase !== 'work' || !coachEnabled) {
+      stopComboSpeech();
+      return;
+    }
+
+    const paceMs = COMBO_PACE_MS[comboPace];
+    let initialTimeout: number | null = null;
+
+    if (suppressNextAutoFireRef.current) {
+      suppressNextAutoFireRef.current = false;
+    } else {
+      // Slight 320ms beat after bell start / round entry so bell rings cleanly before first callout
+      initialTimeout = window.setTimeout(() => {
+        initialTimeout = null;
+        const activeList = DOJO_COMBOS[comboStyleRef.current];
+        const nextIdx = pickNextComboIndex(activeList.length, comboIdxRef.current);
+        deliverComboCallout(comboStyleRef.current, nextIdx);
+      }, 320);
+    }
+
+    const intervalId = window.setInterval(() => {
+      const activeList = DOJO_COMBOS[comboStyleRef.current];
+      const nextIdx = pickNextComboIndex(activeList.length, comboIdxRef.current);
+      deliverComboCallout(comboStyleRef.current, nextIdx);
+    }, paceMs);
+
+    return () => {
+      if (initialTimeout !== null) {
+        window.clearTimeout(initialTimeout);
+      }
+      window.clearInterval(intervalId);
+      stopComboSpeech();
+    };
+  }, [running, phase, coachEnabled, comboPace, comboStyle, manualPaceReset, deliverComboCallout]);
+
   // Ring a single catch-up bell if a phase boundary passed while closed/backgrounded
   const mountBellRef = useRef(false);
   useEffect(() => {
@@ -485,6 +544,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     mountBellRef.current = true;
     if (initialTimer.initialBellCrossings > 0) {
       playBoxingBell(soundEnabledRef.current);
+      triggerHaptic('success');
     }
   }, [initialTimer.initialBellCrossings]);
 
@@ -492,8 +552,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     (roundsCount: number, workDurationSecs: number, activeStyle: ComboStyleId) => {
       const styleLabel = COMBO_STYLES.find((s) => s.id === activeStyle)?.sessionStyle ?? 'Boxing';
       const totalWorkMins = Math.max(1, Math.round((roundsCount * workDurationSecs) / 60));
+      const thrown = combosThrownRef.current;
+      const comboSuffix = thrown > 0 ? ` · ${thrown} combos` : '';
       setStyle(styleLabel);
-      setFocus(`${roundsCount}×${formatRoundDuration(workDurationSecs)} (${totalWorkMins}m work)`);
+      setFocus(`${roundsCount}×${formatRoundDuration(workDurationSecs)} (${totalWorkMins}m work${comboSuffix})`);
       setShowLogForm(true);
     },
     []
@@ -509,9 +571,11 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
     if (resolved.bellCrossings > 0) {
       playBoxingBell(soundOn);
+      triggerHaptic('success');
     }
 
     if (resolved.completedSession) {
+      stopComboSpeech();
       const nextPersisted: PersistedDojoTimer = {
         ...cur,
         currentRound: resolved.currentRound,
@@ -519,8 +583,6 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
         running: false,
         phaseStartedAt: null,
         pausedRemainingSecs: 0,
-        comboIdx: resolved.comboIdx,
-        lastSpokenSlot: -1,
         warnedRound: -1,
       };
       persistTimer(nextPersisted);
@@ -544,20 +606,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
       playWarningClapper(soundOn);
     }
 
-    // Combo callouts during work: at round start (elapsed ~0s) and every 15s
-    let lastSpokenSlot = resolved.lastSpokenSlot;
-    let nextComboIdx = resolved.comboIdx;
-    if (resolved.phase === 'work' && resolved.phaseStartedAt !== null) {
-      const elapsedMs = Math.max(0, now - resolved.phaseStartedAt);
-      const slot = Math.floor(elapsedMs / 15000);
-      if (slot > cur.lastSpokenSlot || resolved.bellCrossings > 0) {
-        lastSpokenSlot = slot;
-        const list = COMBOS_BY_STYLE[cur.comboStyle];
-        nextComboIdx = resolved.comboIdx % list.length;
-        speakComboCallout(list[nextComboIdx], cur.voiceEnabled);
-      }
-    } else {
-      lastSpokenSlot = -1;
+    if (resolved.phase === 'rest') {
+      stopComboSpeech();
     }
 
     const nextPersisted: PersistedDojoTimer = {
@@ -567,8 +617,6 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
       running: true,
       phaseStartedAt: resolved.phaseStartedAt,
       pausedRemainingSecs: resolved.timeLeft,
-      comboIdx: nextComboIdx,
-      lastSpokenSlot,
       warnedRound,
     };
     persistTimer(nextPersisted);
@@ -576,7 +624,6 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     setCurrentRound(resolved.currentRound);
     setPhase(resolved.phase);
     setTimeLeft(resolved.timeLeft);
-    setComboIdx(nextComboIdx);
   }, [openPrefilledSessionLog, persistTimer]);
 
   useEffect(() => {
@@ -661,8 +708,14 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
 
   const handlePracticeDrill = (lesson: DojoLesson) => {
     triggerHaptic('medium');
+    stopComboSpeech();
     const { rounds, workSec, restSec, style: presetStyle, focus: presetFocus } = lesson.drillPreset;
-    const mappedStyle: ComboStyleId = presetStyle === 'muaythai' ? 'muay-thai' : presetStyle;
+    const mappedStyle: ComboStyleId =
+      presetStyle === 'boxing'
+        ? /slip|roll|parry|defense|guard|block|counter/i.test(`${lesson.topic} ${presetFocus}`)
+          ? 'defense'
+          : 'boxing'
+        : 'kickboxing';
     const sessionStyleLabel =
       COMBO_STYLES.find((s) => s.id === mappedStyle)?.sessionStyle ?? 'Boxing';
 
@@ -677,7 +730,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     setPhase('work');
     setTimeLeft(workSec);
     setComboStyle(mappedStyle);
+    comboStyleRef.current = mappedStyle;
     setComboIdx(0);
+    comboIdxRef.current = 0;
+    setCombosThrown(0);
     setStyle(sessionStyleLabel);
     setFocus(presetFocus);
     setLoadedDrillTag(`Day ${lesson.day} · ${lesson.topic}`);
@@ -694,7 +750,6 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
       pausedRemainingSecs: workSec,
       comboStyle: mappedStyle,
       comboIdx: 0,
-      lastSpokenSlot: -1,
       warnedRound: -1,
     });
 
@@ -705,6 +760,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   /* ---- Timer Controls ---- */
   const applyPreset = (rounds: number, work: number, rest: number) => {
     triggerHaptic('light');
+    stopComboSpeech();
     setRunning(false);
     setTotalRounds(rounds);
     setWorkSecs(work);
@@ -715,6 +771,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     setCurrentRound(1);
     setPhase('work');
     setTimeLeft(work);
+    setCombosThrown(0);
     setLoadedDrillTag(null);
     persistTimer({
       ...timerRef.current,
@@ -726,37 +783,74 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
       running: false,
       phaseStartedAt: null,
       pausedRemainingSecs: work,
-      lastSpokenSlot: -1,
       warnedRound: -1,
     });
   };
 
   const selectComboStyle = (nextStyle: ComboStyleId) => {
-    triggerHaptic('light');
     setComboStyle(nextStyle);
-    setComboIdx(0);
+    comboStyleRef.current = nextStyle;
     const label = COMBO_STYLES.find((s) => s.id === nextStyle)?.sessionStyle ?? 'Boxing';
     setStyle(label);
+
+    if (running && phase === 'work' && coachEnabled) {
+      suppressNextAutoFireRef.current = true;
+      deliverComboCallout(nextStyle, 0);
+      return;
+    }
+
+    triggerHaptic('light');
+    setComboIdx(0);
+    comboIdxRef.current = 0;
     persistTimer({
       ...timerRef.current,
       comboStyle: nextStyle,
       comboIdx: 0,
     });
-    if (running && phase === 'work') {
-      speakComboCallout(COMBOS_BY_STYLE[nextStyle][0], voiceEnabled);
+  };
+
+  const selectComboPace = (nextPace: ComboPaceId) => {
+    triggerHaptic('light');
+    if (running && phase === 'work' && coachEnabled) {
+      suppressNextAutoFireRef.current = true;
     }
+    setComboPace(nextPace);
+    persistTimer({
+      ...timerRef.current,
+      comboPace: nextPace,
+    });
+  };
+
+  const toggleCoach = () => {
+    triggerHaptic('light');
+    const next = !coachEnabled;
+    setCoachEnabled(next);
+    if (!next) {
+      stopComboSpeech();
+    }
+    persistTimer({
+      ...timerRef.current,
+      coachEnabled: next,
+    });
+  };
+
+  const handleNextCombo = () => {
+    const activeList = DOJO_COMBOS[comboStyle];
+    const nextIdx = pickNextComboIndex(activeList.length, comboIdxRef.current);
+    if (running && phase === 'work' && coachEnabled) {
+      suppressNextAutoFireRef.current = true;
+      setManualPaceReset((n) => n + 1);
+    }
+    deliverComboCallout(comboStyle, nextIdx);
   };
 
   const toggleVoice = () => {
     triggerHaptic('light');
     const next = !voiceEnabled;
     setVoiceEnabled(next);
-    if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch {
-        // Ignore
-      }
+    voiceEnabledRef.current = next;
+    if (!next) {
+      stopComboSpeech();
     }
     persistTimer({
       ...timerRef.current,
@@ -825,11 +919,11 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
   };
 
   const toggleBell = () => {
-    triggerHaptic('medium');
     const cur = timerRef.current;
     const now = Date.now();
 
     if (!running) {
+      triggerHaptic('success');
       const restarting = timeLeft <= 0;
       const nextRound = restarting ? 1 : cur.currentRound;
       const nextPhase = restarting ? 'work' : cur.phase;
@@ -842,14 +936,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
         setCurrentRound(1);
         setPhase('work');
         setTimeLeft(cur.workSecs);
+        setCombosThrown(0);
       }
 
       playBoxingBell(state.settings.soundEnabled);
-      const currentSlot = nextPhase === 'work' ? Math.floor(alreadyElapsedMs / 15000) : -1;
-      if (nextPhase === 'work') {
-        const list = COMBOS_BY_STYLE[cur.comboStyle];
-        speakComboCallout(list[cur.comboIdx % list.length], cur.voiceEnabled);
-      }
 
       persistTimer({
         ...cur,
@@ -858,14 +948,15 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
         running: true,
         phaseStartedAt,
         pausedRemainingSecs: nextLeft,
-        lastSpokenSlot: currentSlot,
         warnedRound: restarting ? -1 : cur.warnedRound,
       });
       setRunning(true);
       return;
     }
 
-    // Pause: snapshot exact remaining seconds from wall clock
+    // Pause: snapshot exact remaining seconds from wall clock and halt voice
+    triggerHaptic('light');
+    stopComboSpeech();
     const resolved = advanceWallClockState(cur, now);
     const pausedLeft = Math.max(1, resolved.timeLeft);
     persistTimer({
@@ -905,8 +996,10 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
     setShowLogForm(false);
   };
 
-  const activeCombos = COMBOS_BY_STYLE[comboStyle];
-  const currentComboText = activeCombos[comboIdx % activeCombos.length];
+  const activeCombos = DOJO_COMBOS[comboStyle];
+  const currentCombo = activeCombos[comboIdx % activeCombos.length];
+  const activeStyleLabel = COMBO_STYLES.find((s) => s.id === comboStyle)?.label ?? 'Boxing';
+  const activePaceLabel = COMBO_PACES.find((p) => p.id === comboPace)?.shortLabel ?? '3.5s';
   const mm = String(Math.floor(timeLeft / 60)).padStart(2, '0');
   const ss = String(timeLeft % 60).padStart(2, '0');
   const totalMinutesEstimate = Math.max(1, Math.round((totalRounds * workSecs) / 60));
@@ -1914,57 +2007,297 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                 </span>
               </button>
 
-              {/* Style selector chips for combo callouts */}
-              <div
-                className="chip-scroll-strip"
-                role="group"
-                aria-label="Combo callout style"
-                style={{ paddingRight: 8, maskImage: 'none', WebkitMaskImage: 'none', gap: 6 }}
-              >
-                {COMBO_STYLES.map((cs) => {
-                  const selected = comboStyle === cs.id;
-                  return (
-                    <button
-                      key={cs.id}
-                      type="button"
-                      aria-pressed={selected}
-                      onClick={() => selectComboStyle(cs.id)}
-                      style={{
-                        minHeight: 44,
-                        padding: '0 14px',
-                        borderRadius: 10,
-                        background: selected ? CAL.dojoSoft : CAL.soft,
-                        border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
-                        color: selected ? CAL.dojoText : CAL.muted,
-                        fontSize: 12.5,
-                        fontWeight: selected ? 700 : 600,
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {cs.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Integrated Live Combo Callout */}
+              {/* Live Combo Coach Module */}
               <div
                 style={{
-                  padding: '10px 12px',
-                  borderRadius: 11,
+                  padding: 12,
+                  borderRadius: 14,
                   background: CAL.soft,
-                  border: `1px solid ${CAL.line}`,
+                  border: `1px solid ${coachEnabled && running && phase === 'work' ? CAL.dojoBorder : CAL.line}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                  minWidth: 0,
                 }}
               >
-                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: CAL.mutedLabel, textTransform: 'uppercase' }}>
-                  {phase === 'work'
-                    ? `Live ${COMBO_STYLES.find((s) => s.id === comboStyle)?.label} callout`
-                    : 'Recovery breath'}
+                {/* Coach Header: Label + Combos Thrown + Coach On/Off Toggle */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0, flexWrap: 'wrap' }}>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        fontSize: 10.5,
+                        fontWeight: 800,
+                        letterSpacing: '0.08em',
+                        color: coachEnabled ? '#ef4444' : CAL.mutedLabel,
+                        textTransform: 'uppercase',
+                      }}
+                    >
+                      <Zap size={13} aria-hidden="true" />
+                      Combo Coach
+                    </span>
+                    <span
+                      className="mono"
+                      aria-live="polite"
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 700,
+                        padding: '3px 8px',
+                        borderRadius: 999,
+                        background: '#000000',
+                        border: `1px solid ${combosThrown > 0 ? CAL.dojoBorder : CAL.line}`,
+                        color: combosThrown > 0 ? CAL.dojoText : CAL.muted,
+                        fontVariantNumeric: 'tabular-nums',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {combosThrown} {combosThrown === 1 ? 'combo' : 'combos'}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-pressed={coachEnabled}
+                    onClick={toggleCoach}
+                    style={{
+                      minHeight: 44,
+                      padding: '0 13px',
+                      borderRadius: 10,
+                      background: coachEnabled ? CAL.dojo : '#000000',
+                      border: `1px solid ${coachEnabled ? CAL.dojo : CAL.lineStrong}`,
+                      color: coachEnabled ? '#ffffff' : CAL.muted,
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 5,
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {coachEnabled ? 'Coach On' : 'Coach Off'}
+                  </button>
                 </div>
-                <div style={{ fontSize: 15.5, fontWeight: 700, color: CAL.ink, marginTop: 3, lineHeight: 1.3 }}>
-                  {phase === 'work' ? currentComboText : 'Hands loose — double inhale nose, long exhale'}
-                </div>
+
+                {coachEnabled ? (
+                  <>
+                    {/* Style Pills: Boxing | Kickboxing | Defense */}
+                    <div
+                      role="group"
+                      aria-label="Combo callout style"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: 6,
+                      }}
+                    >
+                      {COMBO_STYLES.map((cs) => {
+                        const selected = comboStyle === cs.id;
+                        return (
+                          <button
+                            key={cs.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => selectComboStyle(cs.id)}
+                            style={{
+                              minHeight: 44,
+                              padding: '0 6px',
+                              borderRadius: 10,
+                              background: selected ? CAL.dojoSoft : '#000000',
+                              border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
+                              color: selected ? CAL.dojoText : CAL.muted,
+                              fontSize: 12.5,
+                              fontWeight: selected ? 700 : 600,
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {cs.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* Pace Selector: Steady 5s | Fight 3.5s | Blitz 2.2s */}
+                    <div
+                      role="group"
+                      aria-label="Combo callout pace"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                        gap: 6,
+                      }}
+                    >
+                      {COMBO_PACES.map((pace) => {
+                        const selected = comboPace === pace.id;
+                        return (
+                          <button
+                            key={pace.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => selectComboPace(pace.id)}
+                            className="mono"
+                            style={{
+                              minHeight: 44,
+                              padding: '0 6px',
+                              borderRadius: 10,
+                              background: selected ? CAL.dojoSoft : '#000000',
+                              border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
+                              color: selected ? CAL.dojoText : CAL.muted,
+                              fontSize: 11.5,
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                            }}
+                          >
+                            {pace.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {/* High-Contrast Pitch-Black OLED Live Callout Stage */}
+                    <div
+                      aria-live="polite"
+                      style={{
+                        padding: '16px 12px 12px',
+                        borderRadius: 12,
+                        background: calloutFlash ? 'rgba(239, 68, 68, 0.14)' : '#000000',
+                        border: `1px solid ${
+                          phase === 'rest'
+                            ? CAL.okBorder
+                            : calloutFlash
+                              ? '#ef4444'
+                              : running
+                                ? CAL.dojoBorder
+                                : CAL.lineStrong
+                        }`,
+                        boxShadow: calloutFlash
+                          ? '0 0 0 1px rgba(239, 68, 68, 0.45), inset 0 0 28px rgba(239, 68, 68, 0.22)'
+                          : 'none',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        textAlign: 'center',
+                        gap: 8,
+                        transition: 'background-color 0.24s ease, border-color 0.24s ease, box-shadow 0.24s ease',
+                        minWidth: 0,
+                      }}
+                    >
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: 700,
+                          letterSpacing: '0.08em',
+                          color: phase === 'rest' ? CAL.ok : running ? '#ef4444' : CAL.mutedLabel,
+                          textTransform: 'uppercase',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {phase === 'rest'
+                          ? 'Recovery Breath'
+                          : running
+                            ? `Live · ${activeStyleLabel} · ${activePaceLabel}`
+                            : `Ready · ${activeStyleLabel} · ${activePaceLabel}`}
+                      </div>
+
+                      {phase === 'work' ? (
+                        <>
+                          <div
+                            className="mono"
+                            style={{
+                              fontSize: 'clamp(1.45rem, 6.4vw, 2.25rem)',
+                              fontWeight: 900,
+                              lineHeight: 1.15,
+                              letterSpacing: '0.03em',
+                              color: calloutFlash ? '#fecaca' : '#ffffff',
+                              fontVariantNumeric: 'tabular-nums',
+                              wordBreak: 'break-word',
+                              maxWidth: '100%',
+                              transition: 'color 0.2s ease',
+                            }}
+                          >
+                            {currentCombo.code}
+                          </div>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: CAL.inkSoft,
+                              lineHeight: 1.35,
+                              maxWidth: '100%',
+                            }}
+                          >
+                            {currentCombo.breakdown}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div
+                            className="mono"
+                            style={{
+                              fontSize: 'clamp(1.35rem, 5.8vw, 1.9rem)',
+                              fontWeight: 800,
+                              lineHeight: 1.15,
+                              letterSpacing: '0.04em',
+                              color: CAL.ok,
+                            }}
+                          >
+                            BREATHE &amp; RESET
+                          </div>
+                          <div style={{ fontSize: 13, fontWeight: 600, color: CAL.inkSoft, lineHeight: 1.35 }}>
+                            Hands loose — double inhale nose, long exhale
+                          </div>
+                        </>
+                      )}
+
+                      {phase === 'work' && (
+                        <button
+                          type="button"
+                          onClick={handleNextCombo}
+                          style={{
+                            width: '100%',
+                            minHeight: 46,
+                            marginTop: 4,
+                            padding: '0 14px',
+                            borderRadius: 10,
+                            background: CAL.soft,
+                            border: `1px solid ${CAL.dojoBorder}`,
+                            color: CAL.ink,
+                            fontSize: 13,
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: 7,
+                          }}
+                        >
+                          <SkipForward size={15} color="#ef4444" aria-hidden="true" />
+                          Next Combo
+                        </button>
+                      )}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: 12.5, color: CAL.muted, lineHeight: 1.4 }}>
+                    Combo callouts paused. Toggle Coach On for live voice &amp; OLED strike callouts.
+                  </div>
+                )}
               </div>
 
               {/* Single-Row Preset Pills */}

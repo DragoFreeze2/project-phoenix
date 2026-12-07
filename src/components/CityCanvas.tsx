@@ -16,6 +16,7 @@ import {
   type EditableBlockType,
   type MinecraftWorldHandle,
 } from '../city/minecraftWorld';
+import type { ErbilWeatherSnapshot } from '../services/erbilWeather';
 import type { BuildingId, TimeOfDayMode, VisualMode } from '../types/phoenix';
 
 export interface BuildingMarkerInfo {
@@ -90,6 +91,8 @@ export interface CityCanvasProps {
   fpsActionRef?: React.MutableRefObject<FpsControllerHandle | null>;
   onFpsStateChange?: (s: FpsStateSnapshot) => void;
   onSelectHotbarBlock?: (b: EditableBlockType) => void;
+  /** Optional live Erbil weather snapshot for atmosphere tinting & rain particles */
+  liveWeather?: ErbilWeatherSnapshot | null;
 }
 
 const OVERVIEW_TARGET = new THREE.Vector3(0, 1.35, 0.1);
@@ -283,6 +286,26 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Lightweight procedural vertical raindrop streak texture for Points rain particles */
+function createRainStreakTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 8;
+  canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const grad = ctx.createLinearGradient(0, 0, 0, 32);
+  grad.addColorStop(0, 'rgba(205, 228, 255, 0)');
+  grad.addColorStop(0.28, 'rgba(215, 236, 255, 0.78)');
+  grad.addColorStop(0.75, 'rgba(235, 246, 255, 0.95)');
+  grad.addColorStop(1, 'rgba(205, 228, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(3, 0, 2, 32);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export const CityCanvas: React.FC<CityCanvasProps> = ({
   selectedBuilding,
   onSelectBuilding,
@@ -307,6 +330,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   fpsActionRef,
   onFpsStateChange,
   onSelectHotbarBlock,
+  liveWeather = null,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const markerElsRef = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -333,6 +357,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   const fpsActionPropRef = useRef(fpsActionRef);
   const onFpsStateChangeRef = useRef(onFpsStateChange);
   const onSelectHotbarBlockRef = useRef(onSelectHotbarBlock);
+  const liveWeatherRef = useRef<ErbilWeatherSnapshot | null>(liveWeather);
 
   useEffect(() => {
     selectedRef.current = selectedBuilding;
@@ -397,6 +422,9 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
   useEffect(() => {
     onSelectHotbarBlockRef.current = onSelectHotbarBlock;
   }, [onSelectHotbarBlock]);
+  useEffect(() => {
+    liveWeatherRef.current = liveWeather;
+  }, [liveWeather]);
 
   // Measure marker pill sizes outside the animation loop whenever marker content changes
   useEffect(() => {
@@ -660,6 +688,47 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       });
       scene.add(new THREE.Points(emberGeo, emberMat));
     }
+
+    // ---- Lightweight Erbil Live Weather Rain Particle System (450 streaks, zero per-frame allocations) ----
+    const RAIN_COUNT = 450;
+    const RAIN_SPAN_XZ = 28;
+    const RAIN_HALF_XZ = RAIN_SPAN_XZ * 0.5;
+    const RAIN_SPAN_Y = 20;
+    const RAIN_HALF_Y = RAIN_SPAN_Y * 0.5;
+    const rainRand = mulberry32(94731);
+    const rainPositions = new Float32Array(RAIN_COUNT * 3);
+    const rainSpeeds = new Float32Array(RAIN_COUNT);
+    for (let i = 0; i < RAIN_COUNT; i++) {
+      rainPositions[i * 3] = (rainRand() - 0.5) * RAIN_SPAN_XZ;
+      rainPositions[i * 3 + 1] = (rainRand() - 0.5) * RAIN_SPAN_Y;
+      rainPositions[i * 3 + 2] = (rainRand() - 0.5) * RAIN_SPAN_XZ;
+      rainSpeeds[i] = 11.5 + rainRand() * 6.0;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    const rainPosAttr = new THREE.BufferAttribute(rainPositions, 3);
+    rainGeo.setAttribute('position', rainPosAttr);
+    const rainStreakTex = createRainStreakTexture();
+    const rainMat = new THREE.PointsMaterial({
+      color: 0xcbe2ff,
+      map: rainStreakTex ?? undefined,
+      size: isMinecraft ? 0.34 : 0.42,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    const rainPoints = new THREE.Points(rainGeo, rainMat);
+    rainPoints.name = 'WeatherRain';
+    rainPoints.visible = false;
+    rainPoints.frustumCulled = false;
+    rainPoints.raycast = () => {};
+    scene.add(rainPoints);
+
+    const overcastDayColor = new THREE.Color(0x74879c);
+    const overcastNightColor = new THREE.Color(0x141d2e);
+    let weatherTintCurrent = 0;
+    let prevWeatherCondition: ErbilWeatherSnapshot['condition'] | null = null;
 
     // ---- Half-Resolution Selective Bloom Post-Processing (Citadel Mode only; Minecraft renders directly for razor-sharp pixels) ----
     let composer: EffectComposer | null = null;
@@ -1465,11 +1534,14 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
 
       // GPU Saver: throttle background 3D redraws while an overlay/drawer is open & camera is settled
+      const activeWeather = timeModeRef.current === 'auto' ? liveWeatherRef.current : null;
+      const weatherCondition = activeWeather?.condition ?? null;
       const stateChanged =
         isFps ||
         animatingCamera ||
         sel !== prevSelected ||
         targetMood !== prevMood ||
+        weatherCondition !== prevWeatherCondition ||
         resetSigRef.current !== prevResetSig ||
         hasNewCmd ||
         pressedKeys.size > 0;
@@ -1479,6 +1551,7 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       }
       lastRenderNow = now;
       prevMood = targetMood;
+      prevWeatherCondition = weatherCondition;
 
       if (!reducedMotion) {
         elapsed += dt;
@@ -1821,6 +1894,51 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
         mcWorld.update(elapsed, dt, mcMode, camera.position, controls.target, reducedMotion);
       }
 
+      // ---- Gentle Erbil Live Weather Overcast Tint (auto mode only; never breaks Day/Dusk/Night overrides) ----
+      const targetWeatherTint =
+        weatherCondition === 'storm'
+          ? 0.56
+          : weatherCondition === 'rain'
+            ? 0.4
+            : weatherCondition === 'cloudy'
+              ? 0.24
+              : 0;
+      const weatherAlpha = reducedMotion ? 1 : 1 - Math.exp(-2.8 * dt);
+      weatherTintCurrent += (targetWeatherTint - weatherTintCurrent) * weatherAlpha;
+      if (targetWeatherTint === 0 && weatherTintCurrent < 0.002) {
+        weatherTintCurrent = 0;
+      }
+      if (weatherTintCurrent > 0.002) {
+        const overcastRef = targetMood === 'night' ? overcastNightColor : overcastDayColor;
+        if (atmosphere) {
+          if (scene.fog instanceof THREE.FogExp2) {
+            scene.fog.color.lerp(overcastRef, weatherTintCurrent * 0.62);
+            scene.fog.density = atmosphere.current.fogDensity * (1 + weatherTintCurrent * 0.52);
+          }
+          if (atmosphere.skyDome.material instanceof THREE.ShaderMaterial) {
+            const u = atmosphere.skyDome.material.uniforms;
+            if (u.uCloudOpacity) {
+              u.uCloudOpacity.value = Math.min(0.92, atmosphere.current.cloudOpacity + weatherTintCurrent * 0.45);
+            }
+            if (u.uSunDiscStrength) {
+              u.uSunDiscStrength.value = atmosphere.current.sunDiscStrength * (1 - weatherTintCurrent * 0.65);
+            }
+          }
+          atmosphere.sunLight.intensity = atmosphere.current.sunIntensity * (1 - weatherTintCurrent * 0.3);
+          atmosphere.hemiLight.color.lerp(overcastRef, weatherTintCurrent * 0.32);
+        } else if (mcWorld) {
+          if (scene.fog instanceof THREE.FogExp2) {
+            scene.fog.color.lerp(overcastRef, weatherTintCurrent * 0.52);
+            scene.fog.density *= 1 + weatherTintCurrent * 0.38;
+          } else if (scene.fog instanceof THREE.Fog) {
+            scene.fog.color.lerp(overcastRef, weatherTintCurrent * 0.52);
+          }
+          if (scene.background instanceof THREE.Color) {
+            scene.background.lerp(overcastRef, weatherTintCurrent * 0.42);
+          }
+        }
+      }
+
       if (landmarks && atmosphere && phoenixLight && masjidUplight && bbqGlow && emberGeo && emberMat) {
         // Local architectural accent lights scale subtly with night/dusk ambiance
         const nightBias = 0.55 + atmosphere.current.lampStrength * 0.45;
@@ -1945,6 +2063,35 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           prevIsTopDown = isTopDownNow;
           onTopDownRef.current?.(isTopDownNow);
         }
+      }
+
+      // ---- Lightweight Erbil Live Weather Rain Streaks (around camera in Orbit & Walking modes) ----
+      const isRaining = weatherCondition === 'rain' || weatherCondition === 'storm';
+      rainPoints.visible = isRaining;
+      if (isRaining) {
+        const isStorm = weatherCondition === 'storm';
+        rainMat.opacity = isStorm ? 0.72 : 0.54;
+        const fallDt = reducedMotion ? 0 : dt;
+        const speedMult = isStorm ? 1.35 : 1.0;
+        const windDx = (isStorm ? 2.4 : 0.65) * fallDt;
+        const camX = camera.position.x;
+        const camY = camera.position.y + 2.0;
+        const camZ = camera.position.z;
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          const i3 = i * 3;
+          let rx = rainPositions[i3] + windDx - camX;
+          let ry = rainPositions[i3 + 1] - rainSpeeds[i] * speedMult * fallDt - camY;
+          let rz = rainPositions[i3 + 2] - camZ;
+
+          rx = ((((rx + RAIN_HALF_XZ) % RAIN_SPAN_XZ) + RAIN_SPAN_XZ) % RAIN_SPAN_XZ) - RAIN_HALF_XZ;
+          ry = ((((ry + RAIN_HALF_Y) % RAIN_SPAN_Y) + RAIN_SPAN_Y) % RAIN_SPAN_Y) - RAIN_HALF_Y;
+          rz = ((((rz + RAIN_HALF_XZ) % RAIN_SPAN_XZ) + RAIN_SPAN_XZ) % RAIN_SPAN_XZ) - RAIN_HALF_XZ;
+
+          rainPositions[i3] = camX + rx;
+          rainPositions[i3 + 1] = camY + ry;
+          rainPositions[i3 + 2] = camZ + rz;
+        }
+        rainPosAttr.needsUpdate = true;
       }
 
       if (composer) {
