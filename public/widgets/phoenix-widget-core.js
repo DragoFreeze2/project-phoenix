@@ -3,16 +3,10 @@
 
 const API_URL = 'https://phoenix-push.muhannedausama-us.workers.dev/widget/summary';
 const APP_URL = 'https://dragofreeze2.github.io/project-phoenix/';
+const NATIVE_APP_SCHEME_URL = 'phoenix://open';
 
-function getWidgetTapUrl(data) {
-  try {
-    if (typeof URLScheme !== 'undefined' && typeof URLScheme.forRunningScript === 'function') {
-      return URLScheme.forRunningScript() + '?open=pwa';
-    }
-  } catch {
-    // Fallback below
-  }
-  return (data && data.appUrl) || APP_URL;
+function getWidgetTapUrl() {
+  return NATIVE_APP_SCHEME_URL;
 }
 const CACHE_FILENAME = 'phoenix-widget-cache-v1.json';
 

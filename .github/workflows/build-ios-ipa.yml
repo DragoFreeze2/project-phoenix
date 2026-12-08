@@ -1,0 +1,103 @@
+name: Build iOS IPA (SideStore)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['main']
+    paths:
+      - 'ios/**'
+      - 'capacitor.config.ts'
+      - '.github/workflows/build-ios-ipa.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: 'ios-ipa-build'
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm ci
+          npm run build
+
+      - name: Sync Capacitor iOS project
+        run: npx cap sync ios
+
+      - name: Generate 1024x1024 iOS AppIcon from Project Phoenix icon
+        run: |
+          ICON_DST="ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+          if [ -f "public/icons/icon-512.png" ] && [ -f "$ICON_DST" ]; then
+            sips -z 1024 1024 public/icons/icon-512.png --out "$ICON_DST"
+          fi
+
+      - name: Build unsigned Release .app (SPM / Workspace)
+        run: |
+          if [ -d "ios/App/App.xcworkspace" ]; then
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath ios/build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              build
+          else
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath ios/build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              AD_HOC_CODE_SIGNING_ALLOWED=YES \
+              build
+          fi
+
+      - name: Package unsigned ProjectPhoenix.ipa for SideStore / AltStore
+        run: |
+          APP_PATH=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: Built .app bundle not found!"
+            exit 1
+          fi
+          echo "Packaging $APP_PATH"
+          rm -rf Payload ProjectPhoenix.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry ProjectPhoenix.ipa Payload
+          ls -lh ProjectPhoenix.ipa
+
+      - name: Upload ProjectPhoenix.ipa as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProjectPhoenix-iOS-IPA
+          path: ProjectPhoenix.ipa
+
+      - name: Publish rolling ios-latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete ios-latest --yes 2>/dev/null || true
+          gh release create ios-latest ProjectPhoenix.ipa \
+            --title "Project Phoenix iOS (SideStore / AltStore)" \
+            --notes "Unsigned iOS .ipa built via Capacitor. Install via SideStore or AltStore on iPhone. Supports phoenix:// URL scheme and instant OTA updates from GitHub Pages." \
+            --latest
