@@ -1,466 +1,50 @@
-// Project Phoenix — Pitch-Black OLED iPhone Home & Lock Screen Widget (Scriptable)
-// 1. Install the free "Scriptable" app from the App Store.
-// 2. Paste this script into a new script named "Phoenix".
-// 3. Add a Scriptable widget (Small, Medium, or Lock Screen) and select "Phoenix".
-
-const API_URL = 'https://phoenix-push.muhannedausama-us.workers.dev/widget/summary';
-const APP_URL = 'https://dragofreeze2.github.io/project-phoenix/';
-const CACHE_FILENAME = 'phoenix-widget-cache-v1.json';
-
-const COLOR_BG = new Color('#000000');
-const COLOR_DIVIDER = new Color('#ffffff', 0.12);
-const COLOR_AMBER = new Color('#f59e0b');
-const COLOR_GOLD = new Color('#fbbf24');
-const COLOR_EMERALD = new Color('#34d399');
-const COLOR_EMERALD_BG = new Color('#10b981', 0.18);
-const COLOR_URGENT = new Color('#fb7185');
-const COLOR_URGENT_BG = new Color('#ef4444', 0.22);
-const COLOR_ZINC_BG = new Color('#27272a');
-const COLOR_WHITE = new Color('#ffffff');
-const COLOR_MUTED = new Color('#a1a1aa');
-const COLOR_DIM = new Color('#71717a');
-
-function getCachePath(fm) {
-  return fm.joinPath(fm.documentsDirectory(), CACHE_FILENAME);
-}
-
-function readCachedData() {
-  try {
-    const fm = FileManager.local();
-    const path = getCachePath(fm);
-    if (!fm.fileExists(path)) return null;
-    const raw = fm.readString(path);
-    if (!raw) return null;
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function writeCachedData(data) {
-  try {
-    const fm = FileManager.local();
-    const path = getCachePath(fm);
-    fm.writeString(path, JSON.stringify(data));
-  } catch {
-    // Ignore local cache write errors
-  }
-}
-
-async function loadSummary() {
-  try {
-    const req = new Request(API_URL);
-    req.timeoutInterval = 8;
-    const data = await req.loadJSON();
-    if (data && typeof data === 'object') {
-      writeCachedData(data);
-      return { data, offline: false };
-    }
-  } catch {
-    // Fall back to cached snapshot when offline
-  }
-
-  const cached = readCachedData();
-  if (cached && typeof cached === 'object') {
-    return { data: cached, offline: true };
-  }
-
-  return {
-    data: {
-      erbilDate: 'Erbil',
-      nextPrayer: null,
-      nextClass: null,
-      nextDeadline: null,
-      weather: null,
-      appUrl: APP_URL,
-      updatedAt: Date.now(),
-    },
-    offline: true,
-  };
-}
-
-function truncateText(text, maxLen) {
-  if (!text || typeof text !== 'string') return '';
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (clean.length <= maxLen) return clean;
-  return `${clean.slice(0, Math.max(1, maxLen - 1)).trim()}…`;
-}
-
-function formatClassSlot(nextClass, compact) {
-  if (!nextClass) return 'No upcoming class';
-  const dayPart = nextClass.isToday ? (compact ? '' : 'Today ') : `${nextClass.day} `;
-  const roomPart = nextClass.room ? ` · ${nextClass.room}` : '';
-  return `${nextClass.code} · ${dayPart}${nextClass.startTime}${roomPart}`;
-}
-
-function buildLockScreenWidget(data) {
-  const w = new ListWidget();
-  w.url = data.appUrl || APP_URL;
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
-  w.setPadding(2, 4, 2, 4);
-
-  const prayer = data.nextPrayer;
-  const line1Text = prayer
-    ? `${prayer.name} ${prayer.time} · ${prayer.inText}`
-    : `Phoenix · ${data.erbilDate || 'Erbil'}`;
-  const line1 = w.addText(line1Text);
-  line1.font = Font.boldSystemFont(13);
-  line1.textColor = COLOR_WHITE;
-  line1.lineLimit = 1;
-  line1.minimumScaleFactor = 0.8;
-
-  w.addSpacer(2);
-
-  const line2Text = data.nextClass
-    ? formatClassSlot(data.nextClass, true)
-    : data.weather
-      ? `Erbil · ${data.weather.tempC}°C ${data.weather.label}`
-      : 'UKH · All clear';
-  const line2 = w.addText(line2Text);
-  line2.font = Font.mediumSystemFont(11.5);
-  line2.textColor = new Color('#ffffff', 0.88);
-  line2.lineLimit = 1;
-  line2.minimumScaleFactor = 0.8;
-
-  w.addSpacer(1);
-
-  const deadline = data.nextDeadline;
-  const line3Text = deadline
-    ? `Due: ${truncateText(deadline.title, 18)} · ${deadline.inText}`
-    : data.weather
-      ? `Erbil · ${data.weather.tempC}°C · ${data.weather.label}`
-      : 'No urgent deadlines';
-  const line3 = w.addText(line3Text);
-  line3.font = Font.regularSystemFont(11);
-  line3.textColor = new Color('#ffffff', 0.72);
-  line3.lineLimit = 1;
-  line3.minimumScaleFactor = 0.8;
-
-  return w;
-}
-
-function addHorizontalDivider(parent) {
-  const line = parent.addStack();
-  line.backgroundColor = COLOR_DIVIDER;
-  line.size = new Size(0, 1);
-  line.addSpacer();
-}
-
-function buildSmallWidget(data, offline) {
-  const w = new ListWidget();
-  w.backgroundColor = COLOR_BG;
-  w.url = data.appUrl || APP_URL;
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
-  w.setPadding(13, 14, 13, 14);
-
-  // Top row: amber dot + PHOENIX + live Erbil temp
-  const header = w.addStack();
-  header.layoutHorizontally();
-  header.centerAlignContent();
-
-  const dot = header.addText('●');
-  dot.font = Font.boldSystemFont(8);
-  dot.textColor = COLOR_AMBER;
-  header.addSpacer(4);
-
-  const brand = header.addText('PHOENIX');
-  brand.font = Font.boldSystemFont(10);
-  brand.textColor = COLOR_MUTED;
-  brand.lineLimit = 1;
-
-  header.addSpacer();
-
-  const rightLabel =
-    data.weather && typeof data.weather.tempC === 'number'
-      ? `${data.weather.tempC}°C`
-      : offline
-        ? 'OFF'
-        : 'ERB';
-  const temp = header.addText(rightLabel);
-  temp.font = Font.semiboldSystemFont(10.5);
-  temp.textColor = COLOR_MUTED;
-  temp.lineLimit = 1;
-
-  w.addSpacer(8);
-
-  // Emerald Next Prayer hero
-  const prayer = data.nextPrayer;
-  if (prayer) {
-    const pName = w.addText(prayer.name);
-    pName.font = Font.boldSystemFont(13);
-    pName.textColor = COLOR_EMERALD;
-    pName.lineLimit = 1;
-
-    const pRow = w.addStack();
-    pRow.layoutHorizontally();
-    pRow.bottomAlignContent();
-
-    const pTime = pRow.addText(prayer.time);
-    pTime.font = Font.boldSystemFont(24);
-    pTime.textColor = COLOR_WHITE;
-    pTime.lineLimit = 1;
-    pTime.minimumScaleFactor = 0.8;
-
-    pRow.addSpacer(5);
-
-    const pIn = pRow.addText(prayer.inText);
-    pIn.font = Font.semiboldSystemFont(10.5);
-    pIn.textColor = COLOR_EMERALD;
-    pIn.lineLimit = 1;
-    pIn.minimumScaleFactor = 0.75;
-  } else {
-    const fallback = w.addText(data.erbilDate || 'Erbil');
-    fallback.font = Font.boldSystemFont(16);
-    fallback.textColor = COLOR_WHITE;
-    fallback.lineLimit = 1;
-  }
-
-  w.addSpacer(8);
-  addHorizontalDivider(w);
-  w.addSpacer(8);
-
-  // Bottom: urgent Moodle deadline if <=48h, otherwise Next UKH Class
-  const deadline = data.nextDeadline;
-  if (deadline && deadline.isUrgent) {
-    const badgeRow = w.addStack();
-    badgeRow.layoutHorizontally();
-    badgeRow.centerAlignContent();
-
-    const tag = badgeRow.addText('DUE');
-    tag.font = Font.boldSystemFont(9.5);
-    tag.textColor = COLOR_URGENT;
-
-    badgeRow.addSpacer();
-
-    const dueIn = badgeRow.addText(deadline.inText);
-    dueIn.font = Font.boldSystemFont(9.5);
-    dueIn.textColor = COLOR_URGENT;
-
-    w.addSpacer(2);
-
-    const dTitle = w.addText(truncateText(deadline.title, 26));
-    dTitle.font = Font.semiboldSystemFont(11.5);
-    dTitle.textColor = COLOR_WHITE;
-    dTitle.lineLimit = 2;
-    dTitle.minimumScaleFactor = 0.85;
-  } else if (data.nextClass) {
-    const cCode = w.addText(
-      `${data.nextClass.code} · ${data.nextClass.isToday ? 'Today' : data.nextClass.day}`
-    );
-    cCode.font = Font.boldSystemFont(11);
-    cCode.textColor = COLOR_GOLD;
-    cCode.lineLimit = 1;
-
-    w.addSpacer(2);
-
-    const cDetail = w.addText(`${data.nextClass.startTime} · Room ${data.nextClass.room}`);
-    cDetail.font = Font.mediumSystemFont(11);
-    cDetail.textColor = COLOR_MUTED;
-    cDetail.lineLimit = 1;
-    cDetail.minimumScaleFactor = 0.85;
-  } else {
-    const clearText = w.addText('All clear today');
-    clearText.font = Font.mediumSystemFont(11.5);
-    clearText.textColor = COLOR_MUTED;
-    clearText.lineLimit = 1;
-  }
-
-  w.addSpacer();
-  return w;
-}
-
-function buildMediumWidget(data, offline) {
-  const w = new ListWidget();
-  w.backgroundColor = COLOR_BG;
-  w.url = data.appUrl || APP_URL;
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
-  w.setPadding(14, 16, 14, 16);
-
-  const root = w.addStack();
-  root.layoutHorizontally();
-  root.topAlignContent();
-
-  // LEFT COLUMN — Phoenix · Erbil · Weather · Next Prayer
-  const left = root.addStack();
-  left.layoutVertically();
-  left.size = new Size(138, 0);
-
-  const brandRow = left.addStack();
-  brandRow.layoutHorizontally();
-  brandRow.centerAlignContent();
-
-  const dot = brandRow.addText('●');
-  dot.font = Font.boldSystemFont(8);
-  dot.textColor = COLOR_AMBER;
-  brandRow.addSpacer(4);
-
-  const brandLabel = brandRow.addText('PHOENIX · ERBIL');
-  brandLabel.font = Font.boldSystemFont(9.5);
-  brandLabel.textColor = COLOR_MUTED;
-  brandLabel.lineLimit = 1;
-  brandLabel.minimumScaleFactor = 0.8;
-
-  left.addSpacer(3);
-
-  const metaParts = [];
-  if (data.erbilDate) metaParts.push(data.erbilDate);
-  if (data.weather && typeof data.weather.tempC === 'number') {
-    metaParts.push(`${data.weather.tempC}°C`);
-  } else if (offline) {
-    metaParts.push('Cached');
-  }
-  const metaLine = left.addText(metaParts.join(' · ') || 'Erbil');
-  metaLine.font = Font.mediumSystemFont(11);
-  metaLine.textColor = COLOR_DIM;
-  metaLine.lineLimit = 1;
-  metaLine.minimumScaleFactor = 0.8;
-
-  left.addSpacer(10);
-
-  const prayer = data.nextPrayer;
-  if (prayer) {
-    const pName = left.addText(prayer.name.toUpperCase());
-    pName.font = Font.boldSystemFont(11);
-    pName.textColor = COLOR_EMERALD;
-    pName.lineLimit = 1;
-
-    left.addSpacer(1);
-
-    const pTime = left.addText(prayer.time);
-    pTime.font = Font.boldSystemFont(28);
-    pTime.textColor = COLOR_WHITE;
-    pTime.lineLimit = 1;
-    pTime.minimumScaleFactor = 0.8;
-
-    left.addSpacer(5);
-
-    const pill = left.addStack();
-    pill.layoutHorizontally();
-    pill.centerAlignContent();
-    pill.backgroundColor = COLOR_EMERALD_BG;
-    pill.cornerRadius = 999;
-    pill.setPadding(3, 8, 3, 8);
-
-    const pillText = pill.addText(prayer.inText);
-    pillText.font = Font.boldSystemFont(10.5);
-    pillText.textColor = COLOR_EMERALD;
-    pillText.lineLimit = 1;
-  } else {
-    const noPrayer = left.addText('Prayer times');
-    noPrayer.font = Font.boldSystemFont(15);
-    noPrayer.textColor = COLOR_WHITE;
-    const sub = left.addText('Unavailable offline');
-    sub.font = Font.regularSystemFont(11);
-    sub.textColor = COLOR_DIM;
-  }
-
-  left.addSpacer();
-
-  // VERTICAL DIVIDER
-  root.addSpacer(12);
-  const vDiv = root.addStack();
-  vDiv.backgroundColor = COLOR_DIVIDER;
-  vDiv.size = new Size(1, 118);
-  root.addSpacer(12);
-
-  // RIGHT COLUMN — Next UKH Class + Nearest Moodle Deadline
-  const right = root.addStack();
-  right.layoutVertically();
-
-  // Block 1: Next UKH Class
-  const classLabel = right.addText('NEXT UKH CLASS');
-  classLabel.font = Font.boldSystemFont(9.5);
-  classLabel.textColor = COLOR_DIM;
-  classLabel.lineLimit = 1;
-
-  right.addSpacer(3);
-
-  if (data.nextClass) {
-    const cTop = right.addText(formatClassSlot(data.nextClass, false));
-    cTop.font = Font.boldSystemFont(12.5);
-    cTop.textColor = COLOR_GOLD;
-    cTop.lineLimit = 1;
-    cTop.minimumScaleFactor = 0.8;
-
-    right.addSpacer(2);
-
-    const cName = right.addText(truncateText(data.nextClass.name, 34));
-    cName.font = Font.regularSystemFont(11);
-    cName.textColor = COLOR_MUTED;
-    cName.lineLimit = 1;
-    cName.minimumScaleFactor = 0.85;
-  } else {
-    const cNone = right.addText('No classes scheduled');
-    cNone.font = Font.mediumSystemFont(12);
-    cNone.textColor = COLOR_MUTED;
-    cNone.lineLimit = 1;
-  }
-
-  right.addSpacer(10);
-  addHorizontalDivider(right);
-  right.addSpacer(9);
-
-  // Block 2: Nearest Moodle Deadline
-  const deadlineHeader = right.addStack();
-  deadlineHeader.layoutHorizontally();
-  deadlineHeader.centerAlignContent();
-
-  const dLabel = deadlineHeader.addText('MOODLE DEADLINE');
-  dLabel.font = Font.boldSystemFont(9.5);
-  dLabel.textColor = COLOR_DIM;
-  dLabel.lineLimit = 1;
-
-  deadlineHeader.addSpacer();
-
-  const deadline = data.nextDeadline;
-  if (deadline) {
-    const badge = deadlineHeader.addStack();
-    badge.backgroundColor = deadline.isUrgent ? COLOR_URGENT_BG : COLOR_ZINC_BG;
-    badge.cornerRadius = 999;
-    badge.setPadding(2, 6, 2, 6);
-
-    const badgeTxt = badge.addText(deadline.inText);
-    badgeTxt.font = Font.boldSystemFont(9.5);
-    badgeTxt.textColor = deadline.isUrgent ? COLOR_URGENT : COLOR_MUTED;
-    badgeTxt.lineLimit = 1;
-
-    right.addSpacer(3);
-
-    const dTitle = right.addText(truncateText(deadline.title, 44));
-    dTitle.font = Font.semiboldSystemFont(12);
-    dTitle.textColor = COLOR_WHITE;
-    dTitle.lineLimit = 2;
-    dTitle.minimumScaleFactor = 0.85;
-  } else {
-    right.addSpacer(3);
-    const dNone = right.addText('No upcoming deadlines');
-    dNone.font = Font.mediumSystemFont(11.5);
-    dNone.textColor = COLOR_MUTED;
-    dNone.lineLimit = 1;
-  }
-
-  right.addSpacer();
-  return w;
-}
+// Project Phoenix — Auto-Updating iPhone Widget Loader (Scriptable)
+// Paste this ONCE into Scriptable (name it "Phoenix").
+// Every future widget update deploys automatically from GitHub Pages with zero re-pasting!
+
+const CORE_URL = 'https://dragofreeze2.github.io/project-phoenix/widgets/phoenix-widget-core.js';
+const MODULE_NAME = 'phoenix-widget-core';
 
 (async () => {
-  const { data, offline } = await loadSummary();
-  const family = config.widgetFamily || 'medium';
+  const fm = FileManager.local().isFileStoredIniCloud(module.filename)
+    ? FileManager.iCloud()
+    : FileManager.local();
+  const corePath = fm.joinPath(fm.documentsDirectory(), `${MODULE_NAME}.js`);
 
-  let widget;
-  if (family === 'accessoryRectangular') {
-    widget = buildLockScreenWidget(data);
-  } else if (family === 'small') {
-    widget = buildSmallWidget(data, offline);
-  } else {
-    widget = buildMediumWidget(data, offline);
+  // Fast-path when tapped from widget to open the app immediately
+  const qp = typeof args !== 'undefined' && args && args.queryParameters ? args.queryParameters : {};
+  const skipUpdateCheck = !config.runsInWidget && qp.open === 'pwa' && fm.fileExists(corePath);
+
+  if (!skipUpdateCheck) {
+    try {
+      const req = new Request(`${CORE_URL}?v=${Math.floor(Date.now() / 60000)}`);
+      req.timeoutInterval = 6;
+      const code = await req.loadString();
+      if (code && code.includes('module.exports')) {
+        fm.writeString(corePath, code);
+      }
+    } catch {
+      // Offline or timeout — use cached local core module
+    }
   }
 
-  if (config.runsInWidget) {
-    Script.setWidget(widget);
+  if (fm.fileExists(corePath)) {
+    if (fm.isFileStoredIniCloud(corePath)) {
+      await fm.downloadFileFromiCloud(corePath);
+    }
+    const core = importModule(MODULE_NAME);
+    await core.run();
   } else {
-    await widget.presentMedium();
+    const w = new ListWidget();
+    w.backgroundColor = new Color('#000000');
+    const t = w.addText('Phoenix Widget: connect once to download');
+    t.textColor = new Color('#ffffff');
+    t.font = Font.mediumSystemFont(12);
+    if (config.runsInWidget) {
+      Script.setWidget(w);
+    } else {
+      await w.presentSmall();
+    }
+    Script.complete();
   }
-
-  Script.complete();
 })();
