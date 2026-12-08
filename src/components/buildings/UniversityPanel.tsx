@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   BookOpen,
@@ -50,6 +50,7 @@ import {
 } from '../../services/moodleSync';
 import { getCourseStudyStats } from '../../services/ukhStudyAi';
 import { StudyPrepModal } from '../university/StudyPrepModal';
+import type { InAppFileItem } from '../university/InAppFileViewer';
 import type {
   UniDay,
   UniDeadline,
@@ -63,6 +64,27 @@ import type {
   UniversityState,
 } from '../../types/phoenix';
 import { clampNumber, newId, sanitizeHttpUrl } from '../../utils/safety';
+
+const LazyInAppFileViewer = React.lazy(() => import('../university/InAppFileViewer'));
+
+const IN_APP_FILE_EXT_RE = /\.(pdf|docx?|pptx?|xlsx?|png|jpe?g|webp|gif)(?:[?#]|$)/i;
+
+function isInAppViewableFile(
+  url: string,
+  materialType?: UniMoodleMaterialType,
+  isPluginFile?: boolean
+): boolean {
+  if (materialType === 'link' && !isPluginFile && !IN_APP_FILE_EXT_RE.test(url)) {
+    return false;
+  }
+  if (isPluginFile || url.includes('pluginfile.php')) {
+    return true;
+  }
+  if (materialType === 'pdf' || materialType === 'doc' || materialType === 'slides') {
+    return true;
+  }
+  return IN_APP_FILE_EXT_RE.test(url);
+}
 
 export interface UniversityPanelProps {
   university: UniversityState;
@@ -609,6 +631,12 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   const [expandedPathwayNodeId, setExpandedPathwayNodeId] = useState<string | null>(null);
   const [studyPrepOpen, setStudyPrepOpen] = useState(false);
   const [, setStudyPrepVersion] = useState(0);
+  const [activeViewerFile, setActiveViewerFile] = useState<InAppFileItem | null>(null);
+
+  const openInAppFile = (file: InAppFileItem) => {
+    triggerHaptic('light');
+    setActiveViewerFile(file);
+  };
 
   /* Class Day Overview state */
   const [checkInFeedback, setCheckInFeedback] = useState<{
@@ -1031,6 +1059,35 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     [university.projectStatuses]
   );
 
+  const viewerOverlay = activeViewerFile ? (
+    <Suspense
+      fallback={
+        <div
+          role="status"
+          aria-live="polite"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 90,
+            background: '#000000',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#d7d3c8',
+            fontSize: '14px',
+          }}
+        >
+          Loading file viewer...
+        </div>
+      }
+    >
+      <LazyInAppFileViewer
+        file={activeViewerFile}
+        onClose={() => setActiveViewerFile(null)}
+      />
+    </Suspense>
+  ) : null;
+
   /* ============================================================================
      RENDER: MOODLE PUSH ALERT -> ON-DEMAND GEMINI AI OVERVIEW (PITCH-BLACK OLED)
      ============================================================================ */
@@ -1038,8 +1095,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   if (activeMoodleAlertId !== null) {
     const safeAlertUrl = moodleAlertData?.url ? sanitizeHttpUrl(moodleAlertData.url) : '';
     const isPluginFileUrl = Boolean(safeAlertUrl && safeAlertUrl.includes('pluginfile.php'));
+    const isAlertInAppFile = Boolean(
+      safeAlertUrl && isInAppViewableFile(safeAlertUrl, undefined, isPluginFileUrl)
+    );
     const isMoodleAppDeepLink = Boolean(
-      safeAlertUrl && !isPluginFileUrl && /moodle\.ukh\.edu\.krd/i.test(safeAlertUrl)
+      safeAlertUrl && !isAlertInAppFile && /moodle\.ukh\.edu\.krd/i.test(safeAlertUrl)
     );
     const resolvedActionUrl =
       safeAlertUrl && isPluginFileUrl && trimmedWorkerUrl
@@ -1047,7 +1107,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
         : isMoodleAppDeepLink
           ? `moodlemobile://link=${safeAlertUrl}`
           : safeAlertUrl;
-    const actionLabel = isPluginFileUrl
+    const actionLabel = isAlertInAppFile
       ? 'Open PDF / File'
       : moodleAlertData?.kind === 'material'
         ? 'Open Material'
@@ -1195,17 +1255,33 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
           ) : null}
 
           <div className="uni-alert-actions">
-            {resolvedActionUrl && (
-              <a
-                href={resolvedActionUrl}
-                target={isMoodleAppDeepLink ? undefined : '_blank'}
-                rel={isMoodleAppDeepLink ? undefined : 'noopener noreferrer'}
-                className="uni-alert-btn-primary"
-              >
-                <span>{actionLabel}</span>
-                <ExternalLink size={15} aria-hidden="true" />
-              </a>
-            )}
+            {resolvedActionUrl &&
+              (isAlertInAppFile ? (
+                <button
+                  type="button"
+                  className="uni-alert-btn-primary"
+                  onClick={() =>
+                    openInAppFile({
+                      title: moodleAlertData?.title || 'Moodle File',
+                      url: resolvedActionUrl,
+                      originalUrl: safeAlertUrl,
+                    })
+                  }
+                >
+                  <span>{actionLabel}</span>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              ) : (
+                <a
+                  href={resolvedActionUrl}
+                  target={isMoodleAppDeepLink ? undefined : '_blank'}
+                  rel={isMoodleAppDeepLink ? undefined : 'noopener noreferrer'}
+                  className="uni-alert-btn-primary"
+                >
+                  <span>{actionLabel}</span>
+                  <ExternalLink size={15} aria-hidden="true" />
+                </a>
+              ))}
             <button
               type="button"
               className={resolvedActionUrl ? 'uni-alert-btn-secondary' : 'uni-alert-btn-primary'}
@@ -1215,6 +1291,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             </button>
           </div>
         </div>
+        {viewerOverlay}
       </div>
     );
   }
@@ -1900,6 +1977,42 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                                     ? `${trimmedWorkerUrl}/moodle/file?url=${encodeURIComponent(mat.fileUrl)}`
                                     : sanitizeHttpUrl(mat.fileUrl);
                                 if (!targetHref) return null;
+                                const openInApp = isInAppViewableFile(
+                                  mat.fileUrl,
+                                  mat.type,
+                                  isPlugin
+                                );
+                                if (openInApp) {
+                                  return (
+                                    <button
+                                      key={mat.id}
+                                      type="button"
+                                      onClick={() =>
+                                        openInAppFile({
+                                          title: mat.title,
+                                          url: targetHref,
+                                          originalUrl: mat.fileUrl,
+                                          materialType: mat.type,
+                                        })
+                                      }
+                                      className="uni-material-row uni-pathway-mat-row"
+                                      aria-label={`Open ${mat.title}`}
+                                    >
+                                      <span
+                                        className="uni-material-badge"
+                                        style={{ color: badge.color }}
+                                      >
+                                        {badge.label}
+                                      </span>
+                                      <span className="uni-row-title">{mat.title}</span>
+                                      <ChevronRight
+                                        size={14}
+                                        className="uni-material-ext"
+                                        aria-hidden="true"
+                                      />
+                                    </button>
+                                  );
+                                }
                                 return (
                                   <a
                                     key={mat.id}
@@ -2358,6 +2471,37 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                       ? `${trimmedWorkerUrl}/moodle/file?url=${encodeURIComponent(mat.fileUrl)}`
                       : sanitizeHttpUrl(mat.fileUrl);
                   if (!targetHref) return null;
+                  const openInApp = isInAppViewableFile(mat.fileUrl, mat.type, isPlugin);
+                  if (openInApp) {
+                    return (
+                      <button
+                        key={mat.id}
+                        type="button"
+                        onClick={() =>
+                          openInAppFile({
+                            title: mat.title,
+                            url: targetHref,
+                            originalUrl: mat.fileUrl,
+                            materialType: mat.type,
+                          })
+                        }
+                        className="uni-material-row"
+                        aria-label={`Open ${mat.title}`}
+                      >
+                        <span
+                          className="uni-material-badge"
+                          style={{ color: badge.color }}
+                        >
+                          {badge.label}
+                        </span>
+                        <div className="uni-row-main">
+                          <span className="uni-row-title">{mat.title}</span>
+                          {mat.section && <span className="uni-row-sub">{mat.section}</span>}
+                        </div>
+                        <ChevronRight size={14} className="uni-material-ext" aria-hidden="true" />
+                      </button>
+                    );
+                  }
                   return (
                     <a
                       key={mat.id}
@@ -2458,6 +2602,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
             </section>
           )}
         </div>
+        {viewerOverlay}
       </div>
     );
   }

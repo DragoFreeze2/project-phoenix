@@ -31,6 +31,11 @@ export default defineConfig({
               test: /node_modules[\\/]adhan/,
               priority: 10,
             },
+            {
+              name: 'pdfjs-vendor',
+              test: /node_modules[\\/]pdfjs-dist/,
+              priority: 15,
+            },
           ],
         },
       },

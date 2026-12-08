@@ -1,4 +1,5 @@
-const CACHE_NAME = 'project-phoenix-v67';
+const CACHE_NAME = 'project-phoenix-v68';
+const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1']);
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -19,7 +20,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => !PRESERVED_CACHES.has(k)).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -45,9 +46,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Content-hashed Vite code-split chunks (/assets/*.js, /assets/*.css) are immutable:
-  // serve cache-first so repeat opens and lazy building loads are instant (and work offline).
-  const isHashedAsset = /\/assets\/.+\.(?:js|css)$/i.test(url.pathname);
+  // Content-hashed Vite code-split chunks (/assets/*.js, /assets/*.mjs, /assets/*.css) are immutable:
+  // serve cache-first so repeat opens and lazy building/PDF loads are instant (and work offline).
+  const isHashedAsset = /\/assets\/.+\.(?:m?js|css)$/i.test(url.pathname);
   if (isHashedAsset) {
     event.respondWith(
       caches.match(request).then((cached) => {
