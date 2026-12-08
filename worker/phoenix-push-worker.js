@@ -1154,9 +1154,10 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
   const settledCourses = await Promise.allSettled(
     courseList.map(async (course) => {
       const courseid = course.id;
-      const [gradesRes, contentsRes] = await Promise.allSettled([
+      const [gradesRes, contentsRes, assignsRes] = await Promise.allSettled([
         callMoodleWs(baseUrl, wstoken, 'gradereport_user_get_grade_items', { courseid, userid }),
         callMoodleWs(baseUrl, wstoken, 'core_course_get_contents', { courseid }),
+        callMoodleWs(baseUrl, wstoken, 'mod_assign_get_assignments', { 'courseids[0]': courseid }),
       ]);
 
       const grades = [];
@@ -1191,6 +1192,7 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
       }
 
       const materials = [];
+      const seenMaterialUrls = new Set();
       if (contentsRes.status === 'fulfilled' && Array.isArray(contentsRes.value)) {
         for (const section of contentsRes.value) {
           if (!section || !Array.isArray(section.modules)) continue;
@@ -1212,6 +1214,7 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
                 if (!isFile && !isUrlMod) return;
 
                 const fileUrl = stripMoodleTokenFromUrl(item.fileurl.trim());
+                seenMaterialUrls.add(fileUrl);
                 const fileName =
                   typeof item.filename === 'string' ? decodeHtmlEntities(item.filename.trim()) : '';
                 const mimeType = typeof item.mimetype === 'string' ? item.mimetype.trim() : '';
@@ -1236,6 +1239,7 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
               });
             } else if (mod.modname === 'url' && typeof mod.url === 'string' && mod.url.trim()) {
               const fileUrl = stripMoodleTokenFromUrl(mod.url.trim());
+              seenMaterialUrls.add(fileUrl);
               materials.push({
                 id: `${modId}-0`,
                 title: modName || 'Link',
@@ -1247,6 +1251,37 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
                 isPluginFile: fileUrl.includes('pluginfile.php'),
               });
             }
+          }
+        }
+      }
+
+      if (assignsRes.status === 'fulfilled' && assignsRes.value && Array.isArray(assignsRes.value.courses)) {
+        for (const aCourse of assignsRes.value.courses) {
+          const assignments = Array.isArray(aCourse && aCourse.assignments) ? aCourse.assignments : [];
+          for (const assign of assignments) {
+            if (!assign) continue;
+            const assignName =
+              typeof assign.name === 'string' ? decodeHtmlEntities(assign.name.trim()) : 'Assignment';
+            const attachments = Array.isArray(assign.introattachments) ? assign.introattachments : [];
+            attachments.forEach((att, idx) => {
+              if (!att || typeof att.fileurl !== 'string' || !att.fileurl.trim()) return;
+              const fileUrl = stripMoodleTokenFromUrl(att.fileurl.trim());
+              if (seenMaterialUrls.has(fileUrl)) return;
+              seenMaterialUrls.add(fileUrl);
+              const fileName =
+                typeof att.filename === 'string' ? decodeHtmlEntities(att.filename.trim()) : '';
+              const mimeType = typeof att.mimetype === 'string' ? att.mimetype.trim() : '';
+              materials.push({
+                id: `assign-${assign.id}-${idx}`,
+                title: fileName || `${assignName} Attachment`,
+                section: `Assignment · ${assignName}`,
+                fileName,
+                mimeType,
+                type: classifyMoodleMaterialType(fileName, mimeType, false),
+                fileUrl,
+                isPluginFile: fileUrl.includes('pluginfile.php'),
+              });
+            });
           }
         }
       }
