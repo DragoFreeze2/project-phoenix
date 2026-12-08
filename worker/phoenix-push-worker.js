@@ -2111,6 +2111,363 @@ async function handleBackupPull(url, env) {
   }
 }
 
+const WIDGET_APP_URL = 'https://dragofreeze2.github.io/project-phoenix/';
+const WIDGET_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const WIDGET_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WIDGET_PRAYER_ORDER = ['Fajr', 'Dhuhr', 'Asr', 'Maghrib', 'Isha'];
+const WIDGET_ALADHAN_URL = 'https://api.aladhan.com/v1/timingsByCity?city=Erbil&country=Iraq&method=3';
+const WIDGET_OPEN_METEO_URL =
+  'https://api.open-meteo.com/v1/forecast?latitude=36.1911&longitude=44.0092&current=temperature_2m,weather_code&timezone=Asia%2FBaghdad';
+
+// Exact UKH Fall 2026 UG-1 Group 2 timetable (mirrors src/data/universityData.ts)
+const WIDGET_UKH_TIMETABLE = [
+  {
+    day: 'Sat',
+    dayOfWeek: 6,
+    startTime: '11:00',
+    endTime: '12:30',
+    code: 'CSE109',
+    name: 'Computer Fundamentals & Digital Logic',
+    room: 'T24',
+  },
+  {
+    day: 'Sat',
+    dayOfWeek: 6,
+    startTime: '13:00',
+    endTime: '14:30',
+    code: 'ENG103',
+    name: 'Public Speaking',
+    room: 'S15',
+  },
+  {
+    day: 'Mon',
+    dayOfWeek: 1,
+    startTime: '09:00',
+    endTime: '10:30',
+    code: 'CSE109',
+    name: 'Computer Fundamentals & Digital Logic',
+    room: 'F11',
+  },
+  {
+    day: 'Mon',
+    dayOfWeek: 1,
+    startTime: '11:00',
+    endTime: '12:30',
+    code: 'MAT119',
+    name: 'Mathematics for AI',
+    room: 'F16',
+  },
+  {
+    day: 'Mon',
+    dayOfWeek: 1,
+    startTime: '13:00',
+    endTime: '14:30',
+    code: 'CSE102',
+    name: 'Problem Solving Techniques',
+    room: 'F23',
+  },
+  {
+    day: 'Mon',
+    dayOfWeek: 1,
+    startTime: '15:00',
+    endTime: '16:30',
+    code: 'ENG103',
+    name: 'Public Speaking',
+    room: 'S15',
+  },
+  {
+    day: 'Tue',
+    dayOfWeek: 2,
+    startTime: '11:00',
+    endTime: '12:30',
+    code: 'MAT119',
+    name: 'Mathematics for AI',
+    room: 'W8',
+  },
+  {
+    day: 'Tue',
+    dayOfWeek: 2,
+    startTime: '13:00',
+    endTime: '14:30',
+    code: 'CSE102',
+    name: 'Problem Solving Techniques',
+    room: 'G15',
+  },
+];
+
+function parseClockMinutes(hhmm) {
+  if (typeof hhmm !== 'string') return null;
+  const match = hhmm.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return null;
+  }
+  return {
+    minutes: h * 60 + m,
+    formatted: `${pad2(h)}:${pad2(m)}`,
+  };
+}
+
+function formatWidgetMinutesInText(minutesUntil) {
+  const mins = Math.max(1, Math.round(minutesUntil));
+  if (mins < 60) {
+    return `in ${mins}m`;
+  }
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `in ${h}h ${m}m` : `in ${h}h`;
+}
+
+function formatWidgetDeadlineInText(msUntilDue) {
+  const totalMins = Math.max(1, Math.round(msUntilDue / 60_000));
+  if (totalMins < 60) {
+    return `in ${totalMins}m`;
+  }
+  const totalHours = Math.floor(totalMins / 60);
+  if (totalHours < 6) {
+    const remMins = totalMins % 60;
+    return remMins > 0 ? `in ${totalHours}h ${remMins}m` : `in ${totalHours}h`;
+  }
+  if (totalHours < 48) {
+    return `in ${Math.round(totalMins / 60)}h`;
+  }
+  return `in ${Math.round(totalHours / 24)}d`;
+}
+
+function wmoWeatherLabel(code) {
+  if (typeof code !== 'number' || !Number.isFinite(code)) return 'Clear';
+  if (code === 0) return 'Clear';
+  if (code === 1 || code === 2) return 'Partly Cloudy';
+  if (code === 3) return 'Overcast';
+  if (code === 45 || code === 48) return 'Fog';
+  if (code >= 51 && code <= 57) return 'Drizzle';
+  if (code >= 61 && code <= 67) return 'Rain';
+  if (code >= 71 && code <= 77) return 'Snow';
+  if (code >= 80 && code <= 82) return 'Showers';
+  if (code >= 85 && code <= 86) return 'Snow Showers';
+  if (code >= 95) return 'Storm';
+  return 'Clear';
+}
+
+function computeNextUkhClass(erbilDateObj) {
+  const todayDow = erbilDateObj.getUTCDay();
+  const currentMinutes = erbilDateObj.getUTCHours() * 60 + erbilDateObj.getUTCMinutes();
+
+  let best = null;
+  let bestDelta = Infinity;
+
+  for (const slot of WIDGET_UKH_TIMETABLE) {
+    const startParsed = parseClockMinutes(slot.startTime);
+    const endParsed = parseClockMinutes(slot.endTime);
+    if (!startParsed || !endParsed) continue;
+
+    let dayOffset = (slot.dayOfWeek - todayDow + 7) % 7;
+    if (dayOffset === 0 && endParsed.minutes <= currentMinutes) {
+      dayOffset = 7;
+    }
+
+    const delta = dayOffset * 1440 + startParsed.minutes - currentMinutes;
+    if (delta < bestDelta) {
+      bestDelta = delta;
+      best = {
+        code: slot.code,
+        name: slot.name,
+        day: slot.day,
+        startTime: slot.startTime,
+        endTime: slot.endTime,
+        room: slot.room,
+        isToday: dayOffset === 0,
+      };
+    }
+  }
+
+  return best;
+}
+
+async function fetchCachedJson(cacheKeyUrl, upstreamUrl, maxAgeSeconds) {
+  const edgeCache = typeof caches !== 'undefined' && caches.default ? caches.default : null;
+  const cacheReq = new Request(cacheKeyUrl, { method: 'GET' });
+
+  if (edgeCache) {
+    try {
+      const hit = await edgeCache.match(cacheReq);
+      if (hit && hit.ok) {
+        return await hit.json();
+      }
+    } catch {
+      // Ignore edge cache read errors
+    }
+  }
+
+  const fetchInit = {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  };
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    fetchInit.signal = AbortSignal.timeout(5000);
+  }
+
+  const res = await fetch(upstreamUrl, fetchInit);
+  if (!res.ok) {
+    return null;
+  }
+
+  const data = await res.json();
+
+  if (edgeCache) {
+    try {
+      await edgeCache.put(
+        cacheReq,
+        new Response(JSON.stringify(data), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': `public, max-age=${maxAgeSeconds}`,
+          },
+        })
+      );
+    } catch {
+      // Ignore edge cache put errors
+    }
+  }
+
+  return data;
+}
+
+async function fetchErbilNextPrayer(erbilDateObj) {
+  try {
+    const isoDate = `${erbilDateObj.getUTCFullYear()}-${pad2(erbilDateObj.getUTCMonth() + 1)}-${pad2(erbilDateObj.getUTCDate())}`;
+    const cacheKey = `https://phoenix-widget-cache.internal/aladhan/erbil/${isoDate}`;
+    const payload = await fetchCachedJson(cacheKey, WIDGET_ALADHAN_URL, 21600);
+    const timings = payload && payload.data && payload.data.timings;
+    if (!timings || typeof timings !== 'object') {
+      return null;
+    }
+
+    const currentMinutes = erbilDateObj.getUTCHours() * 60 + erbilDateObj.getUTCMinutes();
+    const parsedPrayers = [];
+    for (const name of WIDGET_PRAYER_ORDER) {
+      const parsed = parseClockMinutes(timings[name]);
+      if (parsed) {
+        parsedPrayers.push({ name, minutes: parsed.minutes, time: parsed.formatted });
+      }
+    }
+    if (parsedPrayers.length === 0) {
+      return null;
+    }
+
+    for (const p of parsedPrayers) {
+      if (p.minutes > currentMinutes) {
+        const minutesUntil = p.minutes - currentMinutes;
+        return {
+          name: p.name,
+          time: p.time,
+          inText: formatWidgetMinutesInText(minutesUntil),
+          minutesUntil,
+        };
+      }
+    }
+
+    const tomorrowFajr = parsedPrayers[0];
+    const minutesUntil = 24 * 60 - currentMinutes + tomorrowFajr.minutes;
+    return {
+      name: tomorrowFajr.name,
+      time: tomorrowFajr.time,
+      inText: formatWidgetMinutesInText(minutesUntil),
+      minutesUntil,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchErbilWeather() {
+  try {
+    const cacheKey = 'https://phoenix-widget-cache.internal/open-meteo/erbil';
+    const payload = await fetchCachedJson(cacheKey, WIDGET_OPEN_METEO_URL, 1800);
+    const current = payload && payload.current;
+    if (!current || typeof current.temperature_2m !== 'number' || !Number.isFinite(current.temperature_2m)) {
+      return null;
+    }
+    return {
+      tempC: Math.round(current.temperature_2m),
+      label: wmoWeatherLabel(current.weather_code),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchNextMoodleDeadline(env, nowMs) {
+  try {
+    const result = await fetchMoodleCalendarEvents(env);
+    if (!result || !result.ok || !Array.isArray(result.events) || result.events.length === 0) {
+      return null;
+    }
+
+    let nearest = null;
+    let nearestDueMs = Infinity;
+
+    for (const ev of result.events) {
+      if (!ev || typeof ev.title !== 'string' || !ev.title.trim()) continue;
+      const dueMs = getMoodleEventDueMs(ev);
+      if (dueMs === null || dueMs <= nowMs) continue;
+      if (dueMs < nearestDueMs) {
+        nearestDueMs = dueMs;
+        nearest = ev;
+      }
+    }
+
+    if (!nearest) {
+      return null;
+    }
+
+    const msUntilDue = nearestDueMs - nowMs;
+    return {
+      title: nearest.title,
+      dueDate: nearest.dueDate,
+      dueTime: nearest.dueTime || null,
+      inText: formatWidgetDeadlineInText(msUntilDue),
+      isUrgent: msUntilDue <= 48 * 3600_000,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function handleWidgetSummaryGet(env, nowMs = Date.now()) {
+  const erbilNow = new Date(nowMs + BAGHDAD_OFFSET_MS);
+  const erbilDate = `${WIDGET_WEEKDAYS[erbilNow.getUTCDay()]}, ${WIDGET_MONTHS[erbilNow.getUTCMonth()]} ${erbilNow.getUTCDate()}`;
+  const nextClass = computeNextUkhClass(erbilNow);
+
+  const [nextPrayer, nextDeadline, weather] = await Promise.all([
+    fetchErbilNextPrayer(erbilNow),
+    fetchNextMoodleDeadline(env, nowMs),
+    fetchErbilWeather(),
+  ]);
+
+  const body = {
+    erbilDate,
+    nextPrayer,
+    nextClass,
+    nextDeadline,
+    weather,
+    appUrl: WIDGET_APP_URL,
+    updatedAt: nowMs,
+  };
+
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=180',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -2131,6 +2488,10 @@ export default {
         hasMoodleApi: Boolean(env.MOODLE_TOKEN),
         hasCallMeBot: Boolean(env.CALLMEBOT_USER),
       });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/widget/summary') {
+      return handleWidgetSummaryGet(env);
     }
 
     if (request.method === 'POST' && url.pathname === '/subscribe') {

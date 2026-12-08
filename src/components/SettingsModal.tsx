@@ -18,6 +18,7 @@ import {
   Send,
   Settings,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
   X,
@@ -96,6 +97,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
     text: string;
   } | null>(null);
   const [pendingRestore, setPendingRestore] = useState<PullBackupResult | null>(null);
+  const [widgetCopyBusy, setWidgetCopyBusy] = useState(false);
+  const [widgetCopied, setWidgetCopied] = useState(false);
+  const [widgetCopyError, setWidgetCopyError] = useState('');
   const dialogRef = useRef<HTMLDivElement>(null);
   const healthStatusRef = useRef<HTMLDivElement>(null);
 
@@ -497,6 +501,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
     });
     logDiag('cloud-vault', 'info', 'Encrypted cloud backup restored', restoredDate);
     triggerHaptic('success');
+  };
+
+  const handleCopyWidgetScript = async () => {
+    if (widgetCopyBusy) return;
+    setWidgetCopyBusy(true);
+    setWidgetCopyError('');
+    try {
+      const res = await fetch('./widgets/phoenix-widget.js', { cache: 'no-cache' });
+      if (!res.ok) {
+        throw new Error(`Failed to load widget script (HTTP ${res.status})`);
+      }
+      const scriptText = await res.text();
+      await navigator.clipboard.writeText(scriptText);
+      triggerHaptic('success');
+      setWidgetCopied(true);
+      window.setTimeout(() => setWidgetCopied(false), 3000);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not copy widget script to clipboard.';
+      setWidgetCopyError(msg);
+      logDiag('runtime', 'warn', 'Widget script copy failed', msg);
+    } finally {
+      setWidgetCopyBusy(false);
+    }
   };
 
   return (
@@ -1223,6 +1250,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 {formatVaultDate(vaultMeta.lastBackupAt)}
               </div>
             ) : null}
+          </div>
+
+          <div
+            className="panel-section"
+            style={{
+              background: '#000000',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: 16,
+              padding: 14,
+            }}
+          >
+            <div className="row-between">
+              <div className="settings-key-title">
+                <Smartphone size={16} className="settings-key-icon" aria-hidden="true" />
+                <span>iPhone Home &amp; Lock Screen Widgets</span>
+              </div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '3px 8px',
+                  borderRadius: 999,
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(251, 191, 36, 0.35)',
+                  color: '#fbbf24',
+                }}
+              >
+                OLED · $0/mo
+              </span>
+            </div>
+            <p className="modal-help-copy">
+              Live Erbil prayer countdown, next UKH class, nearest Moodle deadline, and weather right on your iPhone Home &amp; Lock Screen.
+            </p>
+            <ol
+              style={{
+                margin: 0,
+                paddingLeft: 18,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                fontSize: 12.5,
+                lineHeight: 1.45,
+                color: 'var(--ink-secondary)',
+              }}
+            >
+              <li>
+                Install the free <strong style={{ color: 'var(--ink-primary)' }}>Scriptable</strong> app from the App Store.
+              </li>
+              <li>
+                Tap <strong style={{ color: 'var(--ink-primary)' }}>Copy Widget Script</strong> below &amp; paste into a new script named{' '}
+                <code style={{ color: '#fbbf24' }}>Phoenix</code>.
+              </li>
+              <li>
+                Long-press your iPhone Home or Lock Screen → Add <strong style={{ color: 'var(--ink-primary)' }}>Scriptable</strong> widget → choose{' '}
+                <code style={{ color: '#fbbf24' }}>Phoenix</code>.
+              </li>
+            </ol>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 44, width: '100%' }}
+                disabled={widgetCopyBusy}
+                onClick={() => void handleCopyWidgetScript()}
+              >
+                {widgetCopied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+                <span>
+                  {widgetCopyBusy
+                    ? 'Loading Script…'
+                    : widgetCopied
+                      ? 'Copied! Paste in Scriptable'
+                      : 'Copy Widget Script'}
+                </span>
+              </button>
+
+              <a
+                className="btn btn-secondary"
+                href="https://phoenix-push.muhannedausama-us.workers.dev/widget/summary"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  minHeight: 44,
+                  width: '100%',
+                  background: '#0b0e16',
+                  borderColor: 'var(--line-subtle)',
+                  textDecoration: 'none',
+                }}
+              >
+                <ExternalLink size={14} aria-hidden="true" />
+                <span>Preview Live Widget Data</span>
+              </a>
+            </div>
+
+            {widgetCopyError && (
+              <div className="list-item-meta" role="status" aria-live="polite" style={{ color: '#fca5a5' }}>
+                {widgetCopyError}
+              </div>
+            )}
           </div>
 
           <div className="panel-section">

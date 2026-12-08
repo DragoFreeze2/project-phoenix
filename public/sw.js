@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v66';
+const CACHE_NAME = 'project-phoenix-v67';
 const CORE_ASSETS = [
   './',
   './index.html',
