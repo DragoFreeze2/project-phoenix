@@ -29,7 +29,15 @@ export interface InAppFileViewerProps {
   onClose: () => void;
 }
 
-type ViewerMode = 'pdf' | 'image' | 'docx' | 'pptx' | 'xlsx' | 'text' | 'office';
+type ViewerMode =
+  | 'pdf'
+  | 'image'
+  | 'office-embed'
+  | 'docx'
+  | 'pptx'
+  | 'xlsx'
+  | 'text'
+  | 'office';
 
 const MOODLE_FILE_CACHE_NAME = 'phoenix-moodle-files-v1';
 const MIN_ZOOM = 0.75;
@@ -38,6 +46,8 @@ const ZOOM_STEP = 0.25;
 const RELEASE_PAGE_DISTANCE = 4;
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
+const OFFICE_EMBED_EXTENSIONS = new Set(['pptx', 'ppt', 'docx', 'doc', 'xlsx', 'xls']);
+const LOCAL_OFFICE_READER_EXTENSIONS = new Set(['docx', 'pptx', 'xlsx']);
 const TEXT_EXTENSIONS = new Set([
   'txt',
   'md',
@@ -59,6 +69,14 @@ const TEXT_EXTENSIONS = new Set([
   'sql',
 ]);
 const LEGACY_OFFICE_EXTENSIONS = new Set(['doc', 'ppt', 'xls', 'rtf']);
+
+function canUseOfficeEmbed(url: string): boolean {
+  return /^https:\/\//i.test(url.trim());
+}
+
+function buildOfficeEmbedUrl(url: string): string {
+  return `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(url)}`;
+}
 
 function extractFileExtension(file: InAppFileItem): string {
   const candidates: string[] = [];
@@ -97,9 +115,23 @@ function extractFileExtension(file: InAppFileItem): string {
   return '';
 }
 
-function detectInitialMode(file: InAppFileItem, ext: string): ViewerMode | 'sniff' {
+function detectInitialMode(
+  file: InAppFileItem,
+  ext: string,
+  preferLocalReader: boolean
+): ViewerMode | 'sniff' {
   if (ext === 'pdf') return 'pdf';
   if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+
+  const isOfficeDoc =
+    OFFICE_EMBED_EXTENSIONS.has(ext) ||
+    file.materialType === 'slides' ||
+    file.materialType === 'doc';
+
+  if (isOfficeDoc && canUseOfficeEmbed(file.url) && !preferLocalReader) {
+    return 'office-embed';
+  }
+
   if (ext === 'docx') return 'docx';
   if (ext === 'pptx') return 'pptx';
   if (ext === 'xlsx' || ext === 'csv') return 'xlsx';
@@ -413,12 +445,29 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   onRetry,
 }) => {
   const fileExt = useMemo(() => extractFileExtension(file), [file]);
-  const initialMode = useMemo(() => detectInitialMode(file, fileExt), [file, fileExt]);
+  const canUseLocalReader = LOCAL_OFFICE_READER_EXTENSIONS.has(fileExt);
+  const canEmbedOffice =
+    (OFFICE_EMBED_EXTENSIONS.has(fileExt) ||
+      file.materialType === 'slides' ||
+      file.materialType === 'doc') &&
+    canUseOfficeEmbed(file.url);
+
+  const [preferLocalReader, setPreferLocalReader] = useState<boolean>(
+    () => typeof navigator !== 'undefined' && navigator.onLine === false && canUseLocalReader
+  );
+  const [embedLoaded, setEmbedLoaded] = useState<boolean>(false);
+
+  const initialMode = useMemo(
+    () => detectInitialMode(file, fileExt, preferLocalReader),
+    [file, fileExt, preferLocalReader]
+  );
 
   const [resolvedMode, setResolvedMode] = useState<ViewerMode>(
     initialMode === 'sniff' ? 'pdf' : initialMode
   );
-  const [loading, setLoading] = useState<boolean>(initialMode !== 'office');
+  const [loading, setLoading] = useState<boolean>(
+    initialMode !== 'office' && initialMode !== 'office-embed'
+  );
   const [loadingLabel, setLoadingLabel] = useState<string>(() => {
     if (initialMode === 'image') return 'Loading image...';
     if (initialMode === 'docx') return 'Opening document...';
@@ -448,6 +497,11 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   const [sheets, setSheets] = useState<ParsedSheet[]>([]);
   const [activeSheetIdx, setActiveSheetIdx] = useState<number>(0);
   const [textContent, setTextContent] = useState<string | null>(null);
+
+  const officeEmbedUrl = useMemo(
+    () => (canEmbedOffice ? buildOfficeEmbedUrl(file.url) : null),
+    [canEmbedOffice, file.url]
+  );
 
   // Layout measurement
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -506,6 +560,12 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
     let activeLoadingTask: PDFDocumentLoadingTask | null = null;
     let createdObjectUrl: string | null = null;
     let revokePptxUrls: (() => void) | null = null;
+
+    if (initialMode === 'office-embed') {
+      return () => {
+        controller.abort();
+      };
+    }
 
     if (initialMode === 'office') {
       // Optional non-blocking HEAD check for legacy binary office file size
@@ -1019,7 +1079,7 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
             ) : null}
           </div>
 
-          {/* Right controls: Zoom (- / +) & Share / External */}
+          {/* Right controls: Mode toggle, Zoom (- / +) & Share / External */}
           <div
             style={{
               display: 'flex',
@@ -1028,6 +1088,49 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
               flexShrink: 0,
             }}
           >
+            {canEmbedOffice && canUseLocalReader && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  const nextLocal = !preferLocalReader;
+                  setPreferLocalReader(nextLocal);
+                  setErrorMsg(null);
+                  if (nextLocal) {
+                    setLoading(true);
+                  } else {
+                    setResolvedMode('office-embed');
+                    setLoading(false);
+                    setEmbedLoaded(false);
+                  }
+                }}
+                aria-label={
+                  resolvedMode === 'office-embed'
+                    ? 'Switch to offline Reader view'
+                    : 'Switch to original Microsoft Office view'
+                }
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  minHeight: '36px',
+                  padding: '0 10px',
+                  marginRight: '4px',
+                  background: 'rgba(212, 168, 75, 0.14)',
+                  border: '1px solid rgba(212, 168, 75, 0.45)',
+                  borderRadius: '9px',
+                  color: '#f4f1ea',
+                  fontSize: '11.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  WebkitTapHighlightColor: 'transparent',
+                }}
+              >
+                {resolvedMode === 'office-embed' ? 'Reader' : 'Original'}
+              </button>
+            )}
+
             {showZoomControls && (
               <>
                 <button
@@ -1330,6 +1433,62 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
                 cursor: zoom > 1 ? 'zoom-out' : 'zoom-in',
                 userSelect: 'none',
                 WebkitUserSelect: 'none',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Microsoft Office Online Full-Fidelity Embed (PowerPoint / Word / Excel) */}
+        {!loading && !errorMsg && resolvedMode === 'office-embed' && officeEmbedUrl && (
+          <div
+            style={{
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              minHeight: '100%',
+              background: '#000000',
+              overflow: 'hidden',
+            }}
+          >
+            {!embedLoaded && (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 2,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '12px',
+                  background: '#000000',
+                  pointerEvents: 'none',
+                }}
+              >
+                <Loader2
+                  size={28}
+                  style={{
+                    color: '#d4a84b',
+                    animation: 'phoenixViewerSpin 0.9s linear infinite',
+                  }}
+                  aria-hidden="true"
+                />
+                <span style={{ fontSize: '13.5px', fontWeight: 500, color: '#d1d5db' }}>
+                  Loading original {officeBadge.label} layout...
+                </span>
+              </div>
+            )}
+            <iframe
+              src={officeEmbedUrl}
+              title={file.title}
+              onLoad={() => setEmbedLoaded(true)}
+              allowFullScreen
+              style={{
+                display: 'block',
+                width: '100%',
+                height: '100%',
+                border: 'none',
+                background: '#ffffff',
               }}
             />
           </div>
