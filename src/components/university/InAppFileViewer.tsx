@@ -15,6 +15,7 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist';
 import { triggerHaptic } from '../../services/haptics';
 import type { UniMoodleMaterialType } from '../../types/phoenix';
+import type { ParsedSheet, ParsedSlide } from './officeParser';
 
 export interface InAppFileItem {
   title: string;
@@ -28,7 +29,7 @@ export interface InAppFileViewerProps {
   onClose: () => void;
 }
 
-type ViewerMode = 'pdf' | 'image' | 'office';
+type ViewerMode = 'pdf' | 'image' | 'docx' | 'pptx' | 'xlsx' | 'text' | 'office';
 
 const MOODLE_FILE_CACHE_NAME = 'phoenix-moodle-files-v1';
 const MIN_ZOOM = 0.75;
@@ -37,7 +38,27 @@ const ZOOM_STEP = 0.25;
 const RELEASE_PAGE_DISTANCE = 4;
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
-const OFFICE_EXTENSIONS = new Set(['docx', 'doc', 'pptx', 'ppt', 'xlsx', 'xls', 'csv', 'rtf']);
+const TEXT_EXTENSIONS = new Set([
+  'txt',
+  'md',
+  'java',
+  'py',
+  'js',
+  'ts',
+  'tsx',
+  'jsx',
+  'json',
+  'xml',
+  'fprg',
+  'html',
+  'css',
+  'c',
+  'cpp',
+  'h',
+  'sh',
+  'sql',
+]);
+const LEGACY_OFFICE_EXTENSIONS = new Set(['doc', 'ppt', 'xls', 'rtf']);
 
 function extractFileExtension(file: InAppFileItem): string {
   const candidates: string[] = [];
@@ -79,10 +100,13 @@ function extractFileExtension(file: InAppFileItem): string {
 function detectInitialMode(file: InAppFileItem, ext: string): ViewerMode | 'sniff' {
   if (ext === 'pdf') return 'pdf';
   if (IMAGE_EXTENSIONS.has(ext)) return 'image';
-  if (OFFICE_EXTENSIONS.has(ext)) return 'office';
+  if (ext === 'docx') return 'docx';
+  if (ext === 'pptx') return 'pptx';
+  if (ext === 'xlsx' || ext === 'csv') return 'xlsx';
+  if (TEXT_EXTENSIONS.has(ext)) return 'text';
+  if (LEGACY_OFFICE_EXTENSIONS.has(ext)) return 'office';
 
   if (file.materialType === 'pdf') return 'pdf';
-  if (file.materialType === 'doc' || file.materialType === 'slides') return 'office';
 
   return 'sniff';
 }
@@ -395,9 +419,14 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
     initialMode === 'sniff' ? 'pdf' : initialMode
   );
   const [loading, setLoading] = useState<boolean>(initialMode !== 'office');
-  const [loadingLabel, setLoadingLabel] = useState<string>(
-    initialMode === 'image' ? 'Loading image...' : 'Loading lecture PDF...'
-  );
+  const [loadingLabel, setLoadingLabel] = useState<string>(() => {
+    if (initialMode === 'image') return 'Loading image...';
+    if (initialMode === 'docx') return 'Opening document...';
+    if (initialMode === 'pptx') return 'Opening slides...';
+    if (initialMode === 'xlsx') return 'Opening spreadsheet...';
+    if (initialMode === 'text') return 'Opening file...';
+    return 'Loading lecture PDF...';
+  });
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState<boolean>(false);
   const [fileSizeBytes, setFileSizeBytes] = useState<number | null>(null);
@@ -412,6 +441,13 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
 
   // Image state
   const [imageObjectUrl, setImageObjectUrl] = useState<string | null>(null);
+
+  // Office / Text in-app state
+  const [docxHtml, setDocxHtml] = useState<string | null>(null);
+  const [pptxSlides, setPptxSlides] = useState<ParsedSlide[]>([]);
+  const [sheets, setSheets] = useState<ParsedSheet[]>([]);
+  const [activeSheetIdx, setActiveSheetIdx] = useState<number>(0);
+  const [textContent, setTextContent] = useState<string | null>(null);
 
   // Layout measurement
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
@@ -464,14 +500,15 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
     return () => window.removeEventListener('resize', updateWidth);
   }, []);
 
-  // Load file bytes / PDF / image / office metadata
+  // Load file bytes / PDF / image / DOCX / PPTX / XLSX / text / office metadata
   useEffect(() => {
     const controller = new AbortController();
     let activeLoadingTask: PDFDocumentLoadingTask | null = null;
     let createdObjectUrl: string | null = null;
+    let revokePptxUrls: (() => void) | null = null;
 
     if (initialMode === 'office') {
-      // Optional non-blocking HEAD check for file size
+      // Optional non-blocking HEAD check for legacy binary office file size
       void (async () => {
         try {
           const headRes = await fetch(file.url, {
@@ -517,6 +554,29 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
           hasPdfMagicBytes(fetched.buffer)
         ) {
           mode = 'pdf';
+        } else if (
+          initialMode === 'docx' ||
+          ct.includes('wordprocessingml')
+        ) {
+          mode = 'docx';
+        } else if (
+          initialMode === 'pptx' ||
+          ct.includes('presentationml')
+        ) {
+          mode = 'pptx';
+        } else if (
+          initialMode === 'xlsx' ||
+          ct.includes('spreadsheetml') ||
+          ct.includes('text/csv')
+        ) {
+          mode = 'xlsx';
+        } else if (
+          initialMode === 'text' ||
+          ct.startsWith('text/') ||
+          ct.includes('application/json') ||
+          ct.includes('application/xml')
+        ) {
+          mode = 'text';
         } else {
           mode = 'office';
         }
@@ -524,6 +584,75 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
         setResolvedMode(mode);
 
         if (mode === 'office') {
+          setLoading(false);
+          return;
+        }
+
+        if (mode === 'docx') {
+          try {
+            const { parseDocxBuffer } = await import('./officeParser');
+            const html = await parseDocxBuffer(fetched.buffer);
+            if (controller.signal.aborted) return;
+            setDocxHtml(html);
+            setLoading(false);
+          } catch {
+            if (controller.signal.aborted) return;
+            setResolvedMode('office');
+            setLoading(false);
+          }
+          return;
+        }
+
+        if (mode === 'pptx') {
+          try {
+            const { parsePptxBuffer } = await import('./officeParser');
+            const parsed = await parsePptxBuffer(fetched.buffer);
+            if (controller.signal.aborted) {
+              parsed.revokeUrls();
+              return;
+            }
+            revokePptxUrls = parsed.revokeUrls;
+            if (parsed.slides.length === 0) {
+              setResolvedMode('office');
+            } else {
+              setPptxSlides(parsed.slides);
+            }
+            setLoading(false);
+          } catch {
+            if (controller.signal.aborted) return;
+            setResolvedMode('office');
+            setLoading(false);
+          }
+          return;
+        }
+
+        if (mode === 'xlsx') {
+          try {
+            const { parseCsvText, parseXlsxBuffer } = await import('./officeParser');
+            const isCsv = fileExt === 'csv' || ct.includes('text/csv');
+            const parsedSheets = isCsv
+              ? [parseCsvText(new TextDecoder('utf-8').decode(fetched.buffer))]
+              : await parseXlsxBuffer(fetched.buffer);
+            if (controller.signal.aborted) return;
+            if (parsedSheets.length === 0) {
+              setResolvedMode('office');
+            } else {
+              setSheets(parsedSheets);
+              setActiveSheetIdx(0);
+            }
+            setLoading(false);
+          } catch {
+            if (controller.signal.aborted) return;
+            setResolvedMode('office');
+            setLoading(false);
+          }
+          return;
+        }
+
+        if (mode === 'text') {
+          const decoded = new TextDecoder('utf-8').decode(fetched.buffer);
+          if (controller.signal.aborted) return;
+          setTextContent(decoded);
           setLoading(false);
           return;
         }
@@ -603,6 +732,9 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
       }
       if (createdObjectUrl) {
         URL.revokeObjectURL(createdObjectUrl);
+      }
+      if (revokePptxUrls) {
+        revokePptxUrls();
       }
     };
   }, [file.url, fileExt, initialMode]);
@@ -719,7 +851,14 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   const officeBadge = getOfficeBadge(fileExt, file.materialType);
   const formattedSize = formatFileSize(fileSizeBytes);
   const showZoomControls =
-    !loading && !errorMsg && (resolvedMode === 'pdf' || resolvedMode === 'image');
+    !loading &&
+    !errorMsg &&
+    (resolvedMode === 'pdf' ||
+      resolvedMode === 'image' ||
+      resolvedMode === 'docx' ||
+      resolvedMode === 'pptx' ||
+      resolvedMode === 'xlsx' ||
+      resolvedMode === 'text');
 
   const pageNumbers = useMemo(() => {
     if (numPages <= 0) return [];
@@ -1193,6 +1332,377 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
                 WebkitUserSelect: 'none',
               }}
             />
+          </div>
+        )}
+
+        {/* DOCX Native In-App OLED Viewer */}
+        {!loading && !errorMsg && resolvedMode === 'docx' && docxHtml !== null && (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '760px',
+              margin: '0 auto',
+              padding: '16px 14px 36px',
+              boxSizing: 'border-box',
+              fontSize: `${Math.round(14.5 * zoom * 10) / 10}px`,
+            }}
+          >
+            <style>{`
+              .phoenix-docx-body {
+                color: #f4f1ea;
+                line-height: 1.65;
+                word-break: break-word;
+              }
+              .phoenix-docx-body h1,
+              .phoenix-docx-body h2,
+              .phoenix-docx-body h3,
+              .phoenix-docx-body h4 {
+                color: #f9f6ef;
+                margin: 1.15em 0 0.45em;
+                line-height: 1.3;
+                font-weight: 700;
+              }
+              .phoenix-docx-body h1 { font-size: 1.45em; border-bottom: 1px solid rgba(255,255,255,0.12); padding-bottom: 0.25em; }
+              .phoenix-docx-body h2 { font-size: 1.22em; color: #e8c775; }
+              .phoenix-docx-body h3 { font-size: 1.08em; }
+              .phoenix-docx-body p { margin: 0.55em 0; }
+              .phoenix-docx-body ul, .phoenix-docx-body ol { margin: 0.5em 0 0.7em; padding-left: 1.35em; }
+              .phoenix-docx-body li { margin: 0.25em 0; }
+              .phoenix-docx-body a { color: #d4a84b; text-decoration: underline; }
+              .phoenix-docx-body img { max-width: 100%; height: auto; border-radius: 8px; margin: 10px 0; display: block; }
+              .phoenix-docx-body table {
+                width: 100%;
+                border-collapse: collapse;
+                margin: 12px 0;
+                display: block;
+                overflow-x: auto;
+                -webkit-overflow-scrolling: touch;
+                font-size: 0.92em;
+              }
+              .phoenix-docx-body th, .phoenix-docx-body td {
+                border: 1px solid rgba(255,255,255,0.16);
+                padding: 7px 9px;
+                text-align: left;
+                vertical-align: top;
+              }
+              .phoenix-docx-body th {
+                background: rgba(212,168,75,0.14);
+                color: #f4f1ea;
+                font-weight: 700;
+              }
+              .phoenix-docx-body pre, .phoenix-docx-body code {
+                font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);
+                background: rgba(255,255,255,0.07);
+                border-radius: 5px;
+              }
+              .phoenix-docx-body code { padding: 1px 4px; font-size: 0.92em; }
+              .phoenix-docx-body pre { padding: 10px 12px; overflow-x: auto; }
+              .phoenix-docx-body blockquote {
+                margin: 10px 0;
+                padding: 6px 12px;
+                border-left: 3px solid #d4a84b;
+                background: rgba(255,255,255,0.04);
+                color: #d1d5db;
+              }
+            `}</style>
+            <div
+              className="phoenix-docx-body"
+              style={{
+                background: '#08080b',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: '14px',
+                padding: '18px 16px',
+              }}
+              dangerouslySetInnerHTML={{
+                __html:
+                  docxHtml.trim().length > 0
+                    ? docxHtml
+                    : '<p>This document appears to be empty.</p>',
+              }}
+            />
+          </div>
+        )}
+
+        {/* PPTX Native In-App OLED Slide Deck */}
+        {!loading && !errorMsg && resolvedMode === 'pptx' && pptxSlides.length > 0 && (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '760px',
+              margin: '0 auto',
+              padding: '14px 12px 36px',
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px',
+              fontSize: `${Math.round(14.5 * zoom * 10) / 10}px`,
+            }}
+          >
+            {pptxSlides.map((slide) => (
+              <section
+                key={slide.index}
+                aria-label={`Slide ${slide.index}`}
+                style={{
+                  background: '#08080b',
+                  border: '1px solid rgba(255, 255, 255, 0.12)',
+                  borderRadius: '14px',
+                  padding: '16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '10px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '8px',
+                    borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
+                    paddingBottom: '8px',
+                  }}
+                >
+                  <h2
+                    style={{
+                      margin: 0,
+                      fontSize: '1.15em',
+                      fontWeight: 700,
+                      color: '#f4f1ea',
+                      lineHeight: 1.3,
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {slide.title}
+                  </h2>
+                  <span
+                    style={{
+                      flexShrink: 0,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#d4a84b',
+                      padding: '2px 7px',
+                      borderRadius: '999px',
+                      background: 'rgba(212, 168, 75, 0.12)',
+                      border: '1px solid rgba(212, 168, 75, 0.3)',
+                      fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, monospace)',
+                    }}
+                  >
+                    {slide.index} / {pptxSlides.length}
+                  </span>
+                </div>
+
+                {slide.blocks.map((block, bIdx) => {
+                  if (block.kind === 'paragraph') {
+                    return (
+                      <p
+                        key={bIdx}
+                        style={{
+                          margin: 0,
+                          lineHeight: 1.55,
+                          color: '#e5e7eb',
+                          paddingLeft: block.isBullet ? '14px' : 0,
+                          textIndent: block.isBullet ? '-10px' : 0,
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {block.isBullet ? `• ${block.text}` : block.text}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div key={bIdx} style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
+                      <table
+                        style={{
+                          width: '100%',
+                          borderCollapse: 'collapse',
+                          fontSize: '0.9em',
+                        }}
+                      >
+                        <tbody>
+                          {block.rows.map((row, rIdx) => (
+                            <tr key={rIdx}>
+                              {row.map((cell, cIdx) => (
+                                <td
+                                  key={cIdx}
+                                  style={{
+                                    border: '1px solid rgba(255,255,255,0.14)',
+                                    padding: '6px 8px',
+                                    background:
+                                      rIdx === 0 ? 'rgba(212,168,75,0.12)' : 'transparent',
+                                    fontWeight: rIdx === 0 ? 700 : 400,
+                                    color: '#f4f1ea',
+                                  }}
+                                >
+                                  {cell}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })}
+
+                {slide.images.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
+                    {slide.images.map((src, imgIdx) => (
+                      <img
+                        key={imgIdx}
+                        src={src}
+                        alt={`Slide ${slide.index} visual ${imgIdx + 1}`}
+                        style={{
+                          maxWidth: '100%',
+                          height: 'auto',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(255,255,255,0.08)',
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </section>
+            ))}
+          </div>
+        )}
+
+        {/* XLSX / CSV Native In-App OLED Spreadsheet Viewer */}
+        {!loading && !errorMsg && resolvedMode === 'xlsx' && sheets.length > 0 && (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '960px',
+              margin: '0 auto',
+              padding: '12px 10px 36px',
+              boxSizing: 'border-box',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              fontSize: `${Math.round(13.5 * zoom * 10) / 10}px`,
+            }}
+          >
+            {sheets.length > 1 && (
+              <div
+                role="tablist"
+                aria-label="Spreadsheet tabs"
+                style={{
+                  display: 'flex',
+                  gap: '6px',
+                  overflowX: 'auto',
+                  WebkitOverflowScrolling: 'touch',
+                  paddingBottom: '4px',
+                }}
+              >
+                {sheets.map((sh, idx) => {
+                  const active = idx === activeSheetIdx;
+                  return (
+                    <button
+                      key={sh.name + idx}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setActiveSheetIdx(idx);
+                      }}
+                      style={{
+                        minHeight: '40px',
+                        padding: '0 14px',
+                        borderRadius: '10px',
+                        border: active
+                          ? '1px solid rgba(212, 168, 75, 0.7)'
+                          : '1px solid rgba(255, 255, 255, 0.14)',
+                        background: active ? 'rgba(212, 168, 75, 0.18)' : '#0a0a0e',
+                        color: active ? '#f4f1ea' : '#9ca3af',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {sh.name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div
+              style={{
+                background: '#08080b',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: '12px',
+                overflowX: 'auto',
+                WebkitOverflowScrolling: 'touch',
+              }}
+            >
+              <table
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                }}
+              >
+                <tbody>
+                  {(sheets[activeSheetIdx]?.rows ?? []).map((row, rIdx) => (
+                    <tr key={rIdx}>
+                      {row.map((cell, cIdx) => (
+                        <td
+                          key={cIdx}
+                          style={{
+                            border: '1px solid rgba(255, 255, 255, 0.1)',
+                            padding: '7px 10px',
+                            background:
+                              rIdx === 0
+                                ? 'rgba(212, 168, 75, 0.14)'
+                                : rIdx % 2 === 1
+                                  ? 'rgba(255, 255, 255, 0.02)'
+                                  : 'transparent',
+                            fontWeight: rIdx === 0 ? 700 : 400,
+                            color: '#f4f1ea',
+                            whiteSpace: 'pre-wrap',
+                            minWidth: '72px',
+                          }}
+                        >
+                          {cell}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Plain Text / Code Native In-App OLED Viewer */}
+        {!loading && !errorMsg && resolvedMode === 'text' && textContent !== null && (
+          <div
+            style={{
+              width: '100%',
+              maxWidth: '820px',
+              margin: '0 auto',
+              padding: '14px 12px 36px',
+              boxSizing: 'border-box',
+            }}
+          >
+            <pre
+              style={{
+                margin: 0,
+                background: '#08080b',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: '14px',
+                padding: '16px 14px',
+                color: '#f4f1ea',
+                fontSize: `${Math.round(13 * zoom * 10) / 10}px`,
+                lineHeight: 1.55,
+                fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, monospace)',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                overflowX: 'auto',
+              }}
+            >
+              {textContent}
+            </pre>
           </div>
         )}
 

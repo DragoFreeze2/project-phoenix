@@ -67,7 +67,8 @@ import { clampNumber, newId, sanitizeHttpUrl } from '../../utils/safety';
 
 const LazyInAppFileViewer = React.lazy(() => import('../university/InAppFileViewer'));
 
-const IN_APP_FILE_EXT_RE = /\.(pdf|docx?|pptx?|xlsx?|png|jpe?g|webp|gif)(?:[?#]|$)/i;
+const IN_APP_FILE_EXT_RE =
+  /\.(pdf|docx?|pptx?|xlsx?|csv|txt|md|java|py|json|xml|fprg|png|jpe?g|webp|gif)(?:[?#]|$)/i;
 
 function isInAppViewableFile(
   url: string,
