@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
@@ -17,6 +17,13 @@ import { triggerHaptic } from '../../services/haptics';
 import type { UniMoodleMaterialType } from '../../types/phoenix';
 import type { ParsedSheet, ParsedSlide } from './officeParser';
 
+const LazyNativePptxView = lazy(() =>
+  import('./NativeOfficeView').then((m) => ({ default: m.NativePptxView }))
+);
+const LazyNativeDocxView = lazy(() =>
+  import('./NativeOfficeView').then((m) => ({ default: m.NativeDocxView }))
+);
+
 export interface InAppFileItem {
   title: string;
   url: string;
@@ -32,6 +39,8 @@ export interface InAppFileViewerProps {
 type ViewerMode =
   | 'pdf'
   | 'image'
+  | 'pptx-native'
+  | 'docx-native'
   | 'office-embed'
   | 'docx'
   | 'pptx'
@@ -46,8 +55,8 @@ const ZOOM_STEP = 0.25;
 const RELEASE_PAGE_DISTANCE = 4;
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif']);
-const OFFICE_EMBED_EXTENSIONS = new Set(['pptx', 'ppt', 'docx', 'doc', 'xlsx', 'xls']);
-const LOCAL_OFFICE_READER_EXTENSIONS = new Set(['docx', 'pptx', 'xlsx']);
+const LEGACY_EMBED_EXTENSIONS = new Set(['ppt', 'doc', 'xls']);
+const NATIVE_TOGGLE_EXTENSIONS = new Set(['docx', 'pptx']);
 const TEXT_EXTENSIONS = new Set([
   'txt',
   'md',
@@ -118,24 +127,19 @@ function extractFileExtension(file: InAppFileItem): string {
 function detectInitialMode(
   file: InAppFileItem,
   ext: string,
-  preferLocalReader: boolean
+  preferDarkReader: boolean
 ): ViewerMode | 'sniff' {
   if (ext === 'pdf') return 'pdf';
   if (IMAGE_EXTENSIONS.has(ext)) return 'image';
 
-  const isOfficeDoc =
-    OFFICE_EMBED_EXTENSIONS.has(ext) ||
-    file.materialType === 'slides' ||
-    file.materialType === 'doc';
-
-  if (isOfficeDoc && canUseOfficeEmbed(file.url) && !preferLocalReader) {
-    return 'office-embed';
-  }
-
-  if (ext === 'docx') return 'docx';
-  if (ext === 'pptx') return 'pptx';
+  if (ext === 'pptx') return preferDarkReader ? 'pptx' : 'pptx-native';
+  if (ext === 'docx') return preferDarkReader ? 'docx' : 'docx-native';
   if (ext === 'xlsx' || ext === 'csv') return 'xlsx';
   if (TEXT_EXTENSIONS.has(ext)) return 'text';
+
+  if (LEGACY_EMBED_EXTENSIONS.has(ext) && canUseOfficeEmbed(file.url)) {
+    return 'office-embed';
+  }
   if (LEGACY_OFFICE_EXTENSIONS.has(ext)) return 'office';
 
   if (file.materialType === 'pdf') return 'pdf';
@@ -445,21 +449,15 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   onRetry,
 }) => {
   const fileExt = useMemo(() => extractFileExtension(file), [file]);
-  const canUseLocalReader = LOCAL_OFFICE_READER_EXTENSIONS.has(fileExt);
-  const canEmbedOffice =
-    (OFFICE_EMBED_EXTENSIONS.has(fileExt) ||
-      file.materialType === 'slides' ||
-      file.materialType === 'doc') &&
-    canUseOfficeEmbed(file.url);
+  const canToggleDarkReader = NATIVE_TOGGLE_EXTENSIONS.has(fileExt);
+  const canLegacyEmbed = LEGACY_EMBED_EXTENSIONS.has(fileExt) && canUseOfficeEmbed(file.url);
 
-  const [preferLocalReader, setPreferLocalReader] = useState<boolean>(
-    () => typeof navigator !== 'undefined' && navigator.onLine === false && canUseLocalReader
-  );
+  const [preferDarkReader, setPreferDarkReader] = useState<boolean>(false);
   const [embedLoaded, setEmbedLoaded] = useState<boolean>(false);
 
   const initialMode = useMemo(
-    () => detectInitialMode(file, fileExt, preferLocalReader),
-    [file, fileExt, preferLocalReader]
+    () => detectInitialMode(file, fileExt, preferDarkReader),
+    [file, fileExt, preferDarkReader]
   );
 
   const [resolvedMode, setResolvedMode] = useState<ViewerMode>(
@@ -470,8 +468,8 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   );
   const [loadingLabel, setLoadingLabel] = useState<string>(() => {
     if (initialMode === 'image') return 'Loading image...';
-    if (initialMode === 'docx') return 'Opening document...';
-    if (initialMode === 'pptx') return 'Opening slides...';
+    if (initialMode === 'docx' || initialMode === 'docx-native') return 'Opening document...';
+    if (initialMode === 'pptx' || initialMode === 'pptx-native') return 'Opening slides...';
     if (initialMode === 'xlsx') return 'Opening spreadsheet...';
     if (initialMode === 'text') return 'Opening file...';
     return 'Loading lecture PDF...';
@@ -492,6 +490,8 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   const [imageObjectUrl, setImageObjectUrl] = useState<string | null>(null);
 
   // Office / Text in-app state
+  const [officeBuffer, setOfficeBuffer] = useState<ArrayBuffer | null>(null);
+  const [nativeSlideCount, setNativeSlideCount] = useState<number>(0);
   const [docxHtml, setDocxHtml] = useState<string | null>(null);
   const [pptxSlides, setPptxSlides] = useState<ParsedSlide[]>([]);
   const [sheets, setSheets] = useState<ParsedSheet[]>([]);
@@ -499,8 +499,8 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
   const [textContent, setTextContent] = useState<string | null>(null);
 
   const officeEmbedUrl = useMemo(
-    () => (canEmbedOffice ? buildOfficeEmbedUrl(file.url) : null),
-    [canEmbedOffice, file.url]
+    () => (canLegacyEmbed ? buildOfficeEmbedUrl(file.url) : null),
+    [canLegacyEmbed, file.url]
   );
 
   // Layout measurement
@@ -614,16 +614,14 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
           hasPdfMagicBytes(fetched.buffer)
         ) {
           mode = 'pdf';
-        } else if (
-          initialMode === 'docx' ||
-          ct.includes('wordprocessingml')
-        ) {
-          mode = 'docx';
-        } else if (
-          initialMode === 'pptx' ||
-          ct.includes('presentationml')
-        ) {
-          mode = 'pptx';
+        } else if (initialMode === 'docx-native') {
+          mode = 'docx-native';
+        } else if (initialMode === 'pptx-native') {
+          mode = 'pptx-native';
+        } else if (initialMode === 'docx' || ct.includes('wordprocessingml')) {
+          mode = preferDarkReader ? 'docx' : 'docx-native';
+        } else if (initialMode === 'pptx' || ct.includes('presentationml')) {
+          mode = preferDarkReader ? 'pptx' : 'pptx-native';
         } else if (
           initialMode === 'xlsx' ||
           ct.includes('spreadsheetml') ||
@@ -644,6 +642,12 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
         setResolvedMode(mode);
 
         if (mode === 'office') {
+          setLoading(false);
+          return;
+        }
+
+        if (mode === 'pptx-native' || mode === 'docx-native') {
+          setOfficeBuffer(fetched.buffer);
           setLoading(false);
           return;
         }
@@ -797,7 +801,7 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
         revokePptxUrls();
       }
     };
-  }, [file.url, fileExt, initialMode]);
+  }, [file.url, fileExt, initialMode, preferDarkReader]);
 
   const registerPageEl = useCallback((pageNumber: number, el: HTMLDivElement | null) => {
     if (el) {
@@ -915,6 +919,8 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
     !errorMsg &&
     (resolvedMode === 'pdf' ||
       resolvedMode === 'image' ||
+      resolvedMode === 'pptx-native' ||
+      resolvedMode === 'docx-native' ||
       resolvedMode === 'docx' ||
       resolvedMode === 'pptx' ||
       resolvedMode === 'xlsx' ||
@@ -1019,7 +1025,9 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
               {file.title}
             </div>
 
-            {(resolvedMode === 'pdf' && numPages > 0) || fromCache ? (
+            {(resolvedMode === 'pdf' && numPages > 0) ||
+            (resolvedMode === 'pptx-native' && nativeSlideCount > 0) ||
+            fromCache ? (
               <div
                 style={{
                   display: 'flex',
@@ -1046,6 +1054,27 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
                     }}
                   >
                     Page {currentPage} / {numPages}
+                  </span>
+                )}
+
+                {resolvedMode === 'pptx-native' && nativeSlideCount > 0 && (
+                  <span
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      padding: '1px 7px',
+                      borderRadius: '6px',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      border: '1px solid rgba(255, 255, 255, 0.12)',
+                      color: '#d7d3c8',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      fontFamily: 'var(--font-mono, ui-monospace, SFMono-Regular, monospace)',
+                      lineHeight: 1.4,
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {nativeSlideCount} slides
                   </span>
                 )}
 
@@ -1088,26 +1117,20 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
               flexShrink: 0,
             }}
           >
-            {canEmbedOffice && canUseLocalReader && (
+            {canToggleDarkReader && (
               <button
                 type="button"
                 onClick={() => {
                   triggerHaptic('light');
-                  const nextLocal = !preferLocalReader;
-                  setPreferLocalReader(nextLocal);
+                  const nextDark = !preferDarkReader;
+                  setPreferDarkReader(nextDark);
                   setErrorMsg(null);
-                  if (nextLocal) {
-                    setLoading(true);
-                  } else {
-                    setResolvedMode('office-embed');
-                    setLoading(false);
-                    setEmbedLoaded(false);
-                  }
+                  setLoading(true);
                 }}
                 aria-label={
-                  resolvedMode === 'office-embed'
-                    ? 'Switch to offline Reader view'
-                    : 'Switch to original Microsoft Office view'
+                  preferDarkReader
+                    ? 'Switch to high-res Original view'
+                    : 'Switch to OLED Dark Reader view'
                 }
                 style={{
                   display: 'inline-flex',
@@ -1118,7 +1141,7 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
                   marginRight: '4px',
                   background: 'rgba(212, 168, 75, 0.14)',
                   border: '1px solid rgba(212, 168, 75, 0.45)',
-                  borderRadius: '9px',
+                  borderRadius: '8px',
                   color: '#f4f1ea',
                   fontSize: '11.5px',
                   fontWeight: 600,
@@ -1127,7 +1150,7 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
                   WebkitTapHighlightColor: 'transparent',
                 }}
               >
-                {resolvedMode === 'office-embed' ? 'Reader' : 'Original'}
+                {preferDarkReader ? 'Original' : 'Dark'}
               </button>
             )}
 
@@ -1438,7 +1461,50 @@ const InAppFileViewerSession: React.FC<InAppFileViewerSessionProps> = ({
           </div>
         )}
 
-        {/* Microsoft Office Online Full-Fidelity Embed (PowerPoint / Word / Excel) */}
+        {/* Native High-Res Client-Side PowerPoint Renderer (Zero Watermark, Offline-Ready) */}
+        {!loading && !errorMsg && resolvedMode === 'pptx-native' && officeBuffer && (
+          <Suspense
+            fallback={
+              <div style={{ padding: '24px', textAlign: 'center', color: '#9ca3af', fontSize: '13px' }}>
+                Loading high-res slide engine...
+              </div>
+            }
+          >
+            <LazyNativePptxView
+              buffer={officeBuffer}
+              containerWidth={containerWidth}
+              zoom={zoom}
+              onSlideCount={setNativeSlideCount}
+              onError={() => {
+                setPreferDarkReader(true);
+                setLoading(true);
+              }}
+            />
+          </Suspense>
+        )}
+
+        {/* Native High-Res Client-Side Word Renderer (Zero Watermark, Offline-Ready) */}
+        {!loading && !errorMsg && resolvedMode === 'docx-native' && officeBuffer && (
+          <Suspense
+            fallback={
+              <div style={{ padding: '24px', textAlign: 'center', color: '#9ca3af', fontSize: '13px' }}>
+                Loading high-res document engine...
+              </div>
+            }
+          >
+            <LazyNativeDocxView
+              buffer={officeBuffer}
+              containerWidth={containerWidth}
+              zoom={zoom}
+              onError={() => {
+                setPreferDarkReader(true);
+                setLoading(true);
+              }}
+            />
+          </Suspense>
+        )}
+
+        {/* Microsoft Office Online Full-Fidelity Embed (Legacy .ppt/.doc/.xls) */}
         {!loading && !errorMsg && resolvedMode === 'office-embed' && officeEmbedUrl && (
           <div
             style={{
