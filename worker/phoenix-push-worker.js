@@ -2609,6 +2609,104 @@ export async function handleWidgetSummaryGet(env, nowMs = Date.now()) {
   });
 }
 
+function isPrivateOrBlockedHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h === '::1' ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^0\./.test(h) || /^169\.254\./.test(h)) return true;
+  if (/^192\.168\./.test(h)) return true;
+  if (/^172\.(1[6-9]|2\d|3[01])\./.test(h)) return true;
+  if (/^(fc|fd|fe80)/i.test(h)) return true;
+  return false;
+}
+
+async function handleAiFetchGet(workerUrl) {
+  const rawTarget = (workerUrl.searchParams.get('url') || '').trim();
+  if (!rawTarget) {
+    return jsonResponse({ ok: false, error: 'Missing url query parameter' }, 400);
+  }
+
+  let target;
+  try {
+    target = new URL(rawTarget);
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid URL' }, 400);
+  }
+
+  if (target.protocol !== 'https:' && target.protocol !== 'http:') {
+    return jsonResponse({ ok: false, error: 'Only http/https URLs are allowed' }, 400);
+  }
+  if (isPrivateOrBlockedHost(target.hostname)) {
+    return jsonResponse({ ok: false, error: 'Private or local addresses are blocked' }, 403);
+  }
+
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(target.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (compatible; ProjectPhoenixBot/1.0; +https://dragofreeze2.github.io/project-phoenix/)',
+        Accept: 'text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5',
+      },
+      signal: ctrl.signal,
+    });
+
+    if (!res.ok) {
+      return jsonResponse(
+        { ok: false, status: res.status, error: `Upstream HTTP ${res.status}` },
+        502
+      );
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const rawText = (await res.text()).slice(0, 300_000);
+
+    let title = '';
+    let text = rawText;
+
+    if (contentType.includes('text/html') || /<html[\s>]/i.test(rawText.slice(0, 500))) {
+      const titleMatch = rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (titleMatch && titleMatch[1]) {
+        title = decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim());
+      }
+      const cleanedHtml = rawText
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+        .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+      text = decodeHtmlEntities(stripHtml(cleanedHtml)).replace(/\s+/g, ' ').trim();
+    } else {
+      text = rawText.trim();
+    }
+
+    return jsonResponse({
+      ok: true,
+      url: res.url || target.toString(),
+      title: title || target.hostname,
+      contentType,
+      text: text.slice(0, 12_000),
+    });
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err instanceof Error ? err.message : 'Fetch failed' },
+      502
+    );
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -2700,6 +2798,10 @@ export default {
       }
       const result = await triggerCallMeBotCall(env, text);
       return jsonResponse(result, result.skipped ? 400 : result.ok ? 200 : 502);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/ai/fetch') {
+      return handleAiFetchGet(url);
     }
 
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);

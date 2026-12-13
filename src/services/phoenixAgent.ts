@@ -1,4 +1,9 @@
 import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
+import {
+  runJsInSandbox,
+  visitWebsiteViaWorker,
+  watchYouTubeVideoWithGemini,
+} from './phoenixSandbox';
 import type {
   BuildingId,
   ChatActionLog,
@@ -316,14 +321,118 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
       required: ['title', 'area'],
     },
   },
+  {
+    name: 'watch_youtube_video',
+    description:
+      'Watch a YouTube video (visuals + audio) natively with Gemini to summarize lectures, extract code/formulas, pull timestamps, or analyze recipes/macros.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        url: {
+          type: 'STRING',
+          description: 'YouTube URL (youtube.com/watch?v=..., youtu.be/..., youtube.com/shorts/...)',
+        },
+        question: {
+          type: 'STRING',
+          description: 'Optional specific question or focus for watching the video',
+        },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'visit_website',
+    description:
+      'Fetch and read the text content of a public http/https webpage (articles, docs, product listings, UKH pages).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        url: { type: 'STRING', description: 'Public http/https URL to visit and read' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'run_js_sandbox',
+    description:
+      'Run JavaScript inside an isolated no-network Web Worker sandbox (3s timeout) for calculations, algorithm verification, data processing, or testing logic. Return a value or use console.log.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        code: {
+          type: 'STRING',
+          description: 'JavaScript function body to execute (e.g. "let s=0; for(let i=1;i<=10;i++) s+=i; return s;")',
+        },
+      },
+      required: ['code'],
+    },
+  },
 ];
 
-function executePhoenixTool(
+async function executePhoenixTool(
   name: string,
   args: Record<string, unknown>,
   todayKey: string,
-  updateState: (updater: (prev: PhoenixState) => PhoenixState) => void
-): { log: ChatActionLog; result: Record<string, unknown> } {
+  updateState: (updater: (prev: PhoenixState) => PhoenixState) => void,
+  runtime: { apiKey: string; model: string; workerUrl: string }
+): Promise<{ log: ChatActionLog; result: Record<string, unknown> }> {
+  if (name === 'watch_youtube_video') {
+    const url = String(args.url ?? '').trim();
+    const question = typeof args.question === 'string' ? args.question : undefined;
+    const res = await watchYouTubeVideoWithGemini({
+      url,
+      question,
+      apiKey: runtime.apiKey,
+      model: runtime.model,
+    });
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Video watch failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+    return {
+      log: { tool: name, label: `Watched YouTube video (${res.normalizedUrl})`, ok: true },
+      result: { ok: true, url: res.normalizedUrl, analysis: res.analysis },
+    };
+  }
+
+  if (name === 'visit_website') {
+    const url = String(args.url ?? '').trim();
+    const res = await visitWebsiteViaWorker(url, runtime.workerUrl);
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Failed to visit ${url}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+    return {
+      log: { tool: name, label: `Visited ${res.title || url}`, ok: true },
+      result: { ok: true, url: res.url, title: res.title, text: res.text },
+    };
+  }
+
+  if (name === 'run_js_sandbox') {
+    const code = String(args.code ?? '');
+    if (!code.trim()) {
+      return {
+        log: { tool: name, label: 'Empty sandbox code', ok: false },
+        result: { ok: false, error: 'Missing code' },
+      };
+    }
+    const res = await runJsInSandbox(code, 3000);
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Sandbox error: ${res.error || 'failed'}`, ok: false },
+        result: { ok: false, error: res.error, logs: res.logs, durationMs: res.durationMs },
+      };
+    }
+    return {
+      log: { tool: name, label: `Ran JS sandbox (${res.durationMs}ms)`, ok: true },
+      result: { ok: true, result: res.result, logs: res.logs, durationMs: res.durationMs },
+    };
+  }
+
   switch (name) {
     case 'add_uni_deadline': {
       const title = String(args.title ?? '').trim();
@@ -763,89 +872,90 @@ The user is a UKH (Erbil) CS & AI student building discipline across 7 buildings
 RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
+- You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks. You can chain them (e.g. watch a recipe video -> then call log_food).
 - For food/meals where the user doesn't specify exact macros (e.g. "I had 3 eggs and toast"), estimate realistic calories, protein, carbs, and fat and call log_food immediately.
 - Convert relative dates ("tomorrow", "Tuesday", "Friday") accurately using the current date below.
 
 LIVE APP STATE:
 ${context}`;
 
-  const baseTurns = sanitizeGeminiChatHistory(state.chatHistory, userPrompt) as unknown as Array<
-    Record<string, unknown>
-  >;
+  const runtime = {
+    apiKey,
+    model,
+    workerUrl: state.settings.pushWorkerUrl || '',
+  };
 
-  const firstRes = await callGeminiWithTools(apiKey, model, sys, baseTurns, true);
-  const candidates = Array.isArray(firstRes.candidates) ? firstRes.candidates : [];
-  const firstContent = (candidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined)
-    ?.content;
-  const firstParts = Array.isArray(firstContent?.parts) ? firstContent.parts : [];
-
-  const functionCalls = firstParts.filter((p) => p && typeof p.functionCall === 'object' && p.functionCall);
-
-  if (functionCalls.length === 0) {
-    const text = firstParts
-      .map((p) => (typeof p.text === 'string' ? p.text : ''))
-      .join('')
-      .trim();
-    return {
-      reply: text || 'Done.',
-      actions: [],
-    };
-  }
+  const contents: Array<Record<string, unknown>> = sanitizeGeminiChatHistory(
+    state.chatHistory,
+    userPrompt
+  ) as unknown as Array<Record<string, unknown>>;
 
   const actionLogs: ChatActionLog[] = [];
-  const functionResponseParts: Array<Record<string, unknown>> = [];
+  const MAX_TOOL_ROUNDS = 3;
 
-  for (const part of functionCalls) {
-    const fc = part.functionCall as { name?: string; args?: Record<string, unknown> };
-    const toolName = String(fc.name ?? '');
-    const toolArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
-    const { log, result } = executePhoenixTool(toolName, toolArgs, todayKey, updateState);
-    actionLogs.push(log);
-    functionResponseParts.push({
-      functionResponse: {
-        name: toolName,
-        response: result,
-      },
-    });
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+    const allowMoreTools = round < MAX_TOOL_ROUNDS - 1;
+    const res = await callGeminiWithTools(apiKey, model, sys, contents, allowMoreTools);
+    const candidates = Array.isArray(res.candidates) ? res.candidates : [];
+    const content = (
+      candidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined
+    )?.content;
+    const parts = Array.isArray(content?.parts) ? content.parts : [];
+
+    const functionCalls = parts.filter(
+      (p) => p && typeof p.functionCall === 'object' && p.functionCall
+    );
+
+    if (functionCalls.length === 0 || !allowMoreTools) {
+      const finalText = parts
+        .map((p) => (typeof p.text === 'string' ? p.text : ''))
+        .join('')
+        .trim();
+      return {
+        reply:
+          finalText ||
+          actionLogs
+            .filter((a) => a.ok)
+            .map((a) => a.label)
+            .join('\n') ||
+          'Done.',
+        actions: actionLogs,
+      };
+    }
+
+    const functionResponseParts: Array<Record<string, unknown>> = [];
+    for (const part of functionCalls) {
+      const fc = part.functionCall as { name?: string; args?: Record<string, unknown> };
+      const toolName = String(fc.name ?? '');
+      const toolArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+      const { log, result } = await executePhoenixTool(
+        toolName,
+        toolArgs,
+        todayKey,
+        updateState,
+        runtime
+      );
+      actionLogs.push(log);
+      functionResponseParts.push({
+        functionResponse: {
+          name: toolName,
+          response: result,
+        },
+      });
+    }
+
+    contents.push({ role: 'model', parts });
+    contents.push({ role: 'user', parts: functionResponseParts });
   }
 
-  // Send tool execution results back to Gemini for a crisp final confirmation
-  const followUpContents: Array<Record<string, unknown>> = [
-    ...baseTurns,
-    { role: 'model', parts: firstParts },
-    { role: 'user', parts: functionResponseParts },
-  ];
-
-  try {
-    const secondRes = await callGeminiWithTools(apiKey, model, sys, followUpContents, false);
-    const secondCandidates = Array.isArray(secondRes.candidates) ? secondRes.candidates : [];
-    const secondParts =
-      (secondCandidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined)
-        ?.content?.parts ?? [];
-    const finalText = secondParts
-      .map((p) => (typeof p.text === 'string' ? p.text : ''))
-      .join('')
-      .trim();
-
-    return {
-      reply:
-        finalText ||
-        actionLogs
-          .filter((a) => a.ok)
-          .map((a) => a.label)
-          .join('\n') ||
-        'Updated.',
-      actions: actionLogs,
-    };
-  } catch {
-    return {
-      reply: actionLogs
+  return {
+    reply:
+      actionLogs
         .filter((a) => a.ok)
         .map((a) => a.label)
-        .join('\n'),
-      actions: actionLogs,
-    };
-  }
+        .join('\n') || 'Done.',
+    actions: actionLogs,
+  };
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {

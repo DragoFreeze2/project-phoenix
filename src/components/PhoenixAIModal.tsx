@@ -36,6 +36,11 @@ const QUICK_PROMPTS: QuickActionPrompt[] = [
     autoSend: true,
   },
   {
+    label: 'Watch Video',
+    prompt: 'Watch this YouTube video and summarize the key points: ',
+    autoSend: false,
+  },
+  {
     label: 'Log Meal',
     prompt: 'Log my meal: ',
     autoSend: false,
