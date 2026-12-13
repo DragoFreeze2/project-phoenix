@@ -808,7 +808,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                 gap: 8,
                 minHeight: 38,
                 padding: '6px 14px',
-                borderRadius: 999,
+                borderRadius: 8,
                 background: 'rgba(34, 197, 94, 0.16)',
                 border: '1px solid rgba(74, 222, 128, 0.36)',
                 color: '#4ade80',

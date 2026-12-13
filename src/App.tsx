@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   Box,
   BrainCircuit,
   Building2,
@@ -1405,6 +1406,32 @@ const PhoenixAppShell: React.FC = () => {
             )}
 
             <button
+              id="btn-phoenix-ai"
+              type="button"
+              className="hud-action-btn icon-only"
+              onClick={() => {
+                triggerHaptic('light');
+                setAiOpen(true);
+              }}
+              aria-label="Phoenix AI"
+              title="Phoenix AI"
+              style={{
+                pointerEvents: 'auto',
+                width: 44,
+                height: 44,
+                minWidth: 44,
+                minHeight: 44,
+                borderRadius: 10,
+                background: '#0d111a',
+                border: '1px solid rgba(212, 168, 75, 0.35)',
+                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
+                color: '#f4f1ea',
+              }}
+            >
+              <Bot size={18} aria-hidden="true" />
+            </button>
+
+            <button
               id="btn-daily-briefing"
               type="button"
               className="hud-action-btn icon-only"
@@ -1423,7 +1450,7 @@ const PhoenixAppShell: React.FC = () => {
                 height: 44,
                 minWidth: 44,
                 minHeight: 44,
-                borderRadius: 999,
+                borderRadius: 10,
                 background: '#0d111a',
                 border: '1px solid rgba(255, 255, 255, 0.14)',
                 boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
@@ -1673,8 +1700,13 @@ const PhoenixAppShell: React.FC = () => {
                   university={state.university}
                   pushWorkerUrl={state.settings.pushWorkerUrl}
                   geminiApiKey={state.settings.geminiApiKey}
+                  geminiModel={state.settings.geminiModel}
                   pendingMoodleAlertId={pendingMoodleAlertId}
                   onConsumeMoodleAlert={() => setPendingMoodleAlertId(null)}
+                  onOpenPhoenixAI={(prompt?: string) => {
+                    if (prompt) setAiPrefill(prompt);
+                    setAiOpen(true);
+                  }}
                   onClose={() => navigateToBuilding(null)}
                   onUpdateUniversity={(updater: UniversityState | ((prev: UniversityState) => UniversityState)) =>
                     updateState((prev) => ({
@@ -1767,6 +1799,11 @@ const PhoenixAppShell: React.FC = () => {
             onNavigateBuilding={(id) => {
               setBriefingOpen(false);
               navigateToBuilding(id);
+            }}
+            onOpenPhoenixAI={(prompt?: string) => {
+              setBriefingOpen(false);
+              if (prompt) setAiPrefill(prompt);
+              setAiOpen(true);
             }}
           />
         </Suspense>

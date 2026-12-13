@@ -618,7 +618,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                     color: '#fbbf24',
                     background: 'rgba(245, 158, 11, 0.12)',
                     border: '1px solid rgba(245, 158, 11, 0.24)',
-                    borderRadius: 999,
+                    borderRadius: 6,
                     padding: '2px 8px',
                   }}
                 >

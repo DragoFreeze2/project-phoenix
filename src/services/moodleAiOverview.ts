@@ -1,6 +1,21 @@
 import { UKH_MDH_WEEKLY_PLAN } from '../data/universityData';
 import { decodeHtmlEntities, matchMoodleCourseModule } from './moodleSync';
+import {
+  summarizeMoodleAlertWithAI,
+  type MoodleAlertAiSummary,
+} from './phoenixAgent';
+import { DEFAULT_GEMINI_MODEL } from './gemini';
 import { sanitizeHttpUrl } from '../utils/safety';
+
+export interface MoodleAlertOverview {
+  summary: string;
+  impact: string;
+  nextStep: string;
+  usedGemini: boolean;
+  analyzedFile?: boolean;
+  keyPoints?: string[];
+  detectedDeadlines?: MoodleAlertAiSummary['detectedDeadlines'];
+}
 
 export interface MoodleAlert {
   id: string;
@@ -10,18 +25,15 @@ export interface MoodleAlert {
   body: string;
   url: string;
   createdAt: string;
-}
-
-export interface MoodleAlertOverview {
-  summary: string;
-  impact: string;
-  nextStep: string;
-  usedGemini: boolean;
+  aiPreview?: string;
+  aiOverview?: MoodleAlertOverview;
 }
 
 export interface GenerateMoodleOverviewParams {
   alert: MoodleAlert;
   geminiApiKey?: string;
+  geminiModel?: string;
+  workerUrl?: string;
   mdhContext?: string;
 }
 
@@ -30,8 +42,6 @@ export interface FetchMoodleAlertResult {
   alert?: MoodleAlert;
   error?: string;
 }
-
-const GEMINI_OVERVIEW_MODEL = 'gemini-3.5-flash-lite';
 
 export function buildMdhContextForAlert(alert: MoodleAlert): string {
   const matchedMod = matchMoodleCourseModule(alert.course, `${alert.title} ${alert.body}`);
@@ -204,63 +214,108 @@ function parseGeminiOverviewJson(rawText: string): { summary: string; impact: st
 export async function generateMoodleAlertOverview({
   alert,
   geminiApiKey,
+  geminiModel,
+  workerUrl,
   mdhContext,
 }: GenerateMoodleOverviewParams): Promise<MoodleAlertOverview> {
   const resolvedContext = mdhContext ?? buildMdhContextForAlert(alert);
   const trimmedKey = (geminiApiKey ?? '').trim();
 
-  if (!trimmedKey) {
-    return buildOfflineOverview(alert, resolvedContext);
+  const hasAttachedFile = Boolean(
+    alert.url &&
+      (alert.url.includes('pluginfile.php') ||
+        /\.(pdf|docx?|pptx?|xlsx?|csv|txt)(?:[?#]|$)/i.test(alert.url))
+  );
+
+  // If the Cloudflare Worker already summarized this alert (and read the file if applicable), return instantly
+  if (
+    alert.aiOverview &&
+    alert.aiOverview.summary &&
+    (!hasAttachedFile || alert.aiOverview.analyzedFile || !trimmedKey)
+  ) {
+    return alert.aiOverview;
   }
 
-  const prompt = [
-    'You are an academic assistant for a UKH (University of Kurdistan Hewler) CS & AI student.',
-    'Analyze this Moodle alert and return ONLY valid JSON with exact keys: {"summary": string, "impact": string, "nextStep": string}.',
-    'Constraints:',
-    '- Max ~60 words total across all 3 fields combined.',
-    '- Tight, direct, student-friendly tone. No markdown, no bullet symbols.',
-    '- Reference the course MDH grading weights or UKH 60% pass / 80% attendance rules ONLY when directly relevant.',
-    '',
-    `Course: ${alert.course || 'Unknown'}`,
-    `Kind: ${alert.kind}`,
-    `Title: ${alert.title}`,
-    `Details: ${alert.body || '(none)'}`,
-    `Academic Context: ${resolvedContext}`,
-  ].join('\n');
+  if (!trimmedKey) {
+    return alert.aiOverview ?? buildOfflineOverview(alert, resolvedContext);
+  }
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_OVERVIEW_MODEL}:generateContent?key=${encodeURIComponent(trimmedKey)}`;
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: {
-          temperature: 0.25,
-          maxOutputTokens: 220,
-          responseMimeType: 'application/json',
-        },
-      }),
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const rich = await summarizeMoodleAlertWithAI({
+      title: alert.title,
+      course: alert.course,
+      body: alert.body,
+      fileUrl: hasAttachedFile ? alert.url : undefined,
+      workerUrl,
+      apiKey: trimmedKey,
+      model: geminiModel || DEFAULT_GEMINI_MODEL,
+      todayKey,
     });
 
-    if (!res.ok) {
-      return buildOfflineOverview(alert, resolvedContext);
-    }
-
-    const data = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    };
-    const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
-    const parsed = parseGeminiOverviewJson(rawText);
-    if (!parsed) {
-      return buildOfflineOverview(alert, resolvedContext);
-    }
-
     return {
-      ...parsed,
+      summary: rich.tldr,
+      impact:
+        rich.keyPoints.length > 0
+          ? rich.keyPoints.join(' · ')
+          : resolvedContext.split('\n')[0] || 'Relevant to your UKH coursework.',
+      nextStep:
+        rich.actionItems.length > 0
+          ? rich.actionItems.join(' · ')
+          : 'Open the file or announcement to review full details.',
       usedGemini: true,
+      analyzedFile: hasAttachedFile,
+      keyPoints: rich.keyPoints,
+      detectedDeadlines: rich.detectedDeadlines,
     };
   } catch {
-    return buildOfflineOverview(alert, resolvedContext);
+    // Fallback to quick text-only Gemini overview or offline summary
+    const prompt = [
+      'You are an academic assistant for a UKH (University of Kurdistan Hewler) CS & AI student.',
+      'Analyze this Moodle alert and return ONLY valid JSON with exact keys: {"summary": string, "impact": string, "nextStep": string}.',
+      'Constraints:',
+      '- Max ~60 words total across all 3 fields combined.',
+      '- Tight, direct, student-friendly tone. No markdown, no bullet symbols.',
+      '',
+      `Course: ${alert.course || 'Unknown'}`,
+      `Kind: ${alert.kind}`,
+      `Title: ${alert.title}`,
+      `Details: ${alert.body || '(none)'}`,
+      `Academic Context: ${resolvedContext}`,
+    ].join('\n');
+
+    try {
+      const safeModel = (geminiModel || DEFAULT_GEMINI_MODEL).replace(/[^a-zA-Z0-9._-]/g, '');
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': trimmedKey,
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.25,
+            maxOutputTokens: 220,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+        const parsed = parseGeminiOverviewJson(rawText);
+        if (parsed) {
+          return { ...parsed, usedGemini: true };
+        }
+      }
+    } catch {
+      // Fall through to offline summary
+    }
+
+    return alert.aiOverview ?? buildOfflineOverview(alert, resolvedContext);
   }
 }

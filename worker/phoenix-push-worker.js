@@ -1108,16 +1108,154 @@ export async function triggerCallMeBotCall(env, messageText) {
   }
 }
 
+function arrayBufferToBase64Worker(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+async function enrichMoodleAlertWithAI(alert, env) {
+  const apiKey = env && typeof env.GEMINI_API_KEY === 'string' ? env.GEMINI_API_KEY.trim() : '';
+  if (!apiKey || !alert) return alert;
+
+  const model =
+    (env && typeof env.GEMINI_MODEL === 'string' && env.GEMINI_MODEL.trim()) ||
+    'gemini-2.5-flash';
+  const parts = [];
+  let analyzedFile = false;
+
+  // If this alert links to a Moodle PDF upload (<= 4 MB), fetch and send inline to Gemini
+  const rawUrl = typeof alert.url === 'string' ? alert.url.trim() : '';
+  const isMoodlePdf =
+    rawUrl.includes('pluginfile.php') &&
+    (/\.pdf(?:[?#]|$)/i.test(rawUrl) || /\.pdf$/i.test(String(alert.title || '')));
+
+  if (isMoodlePdf && env.MOODLE_TOKEN) {
+    const fileCtrl = new AbortController();
+    const fileTimeout = setTimeout(() => fileCtrl.abort(), 7000);
+    try {
+      const target = new URL(rawUrl);
+      if (!target.searchParams.has('token')) {
+        target.searchParams.set('token', env.MOODLE_TOKEN);
+      }
+      const fRes = await fetch(target.toString(), { signal: fileCtrl.signal });
+      if (fRes.ok) {
+        const ct = (fRes.headers.get('content-type') || '').toLowerCase();
+        const buf = await fRes.arrayBuffer();
+        if (
+          buf.byteLength > 0 &&
+          buf.byteLength <= 4 * 1024 * 1024 &&
+          (ct.includes('application/pdf') || ct.includes('octet-stream'))
+        ) {
+          parts.push({
+            inlineData: {
+              mimeType: 'application/pdf',
+              data: arrayBufferToBase64Worker(buf),
+            },
+          });
+          analyzedFile = true;
+        }
+      }
+    } catch {
+      // Proceed with metadata/body summary if PDF fetch fails or times out
+    } finally {
+      clearTimeout(fileTimeout);
+    }
+  }
+
+  parts.push({
+    text: [
+      'You summarize UKH University Moodle announcements and uploaded files before a push notification is sent.',
+      'Return ONLY valid JSON with keys: {"pushPreview": string, "summary": string, "impact": string, "nextStep": string}.',
+      'Rules:',
+      '- pushPreview: <= 115 chars, crisp lock-screen preview of the key takeaway or deadline.',
+      '- summary: 2-3 tight sentences explaining what this announcement or file contains.',
+      '- impact: 1-2 sentences on why it matters (deadlines, exam weight, attendance, etc.).',
+      '- nextStep: 1 concrete action for the student.',
+      '',
+      `Course: ${alert.course || 'UKH Moodle'}`,
+      `Kind: ${alert.kind || 'announcement'}`,
+      `Title: ${alert.title || ''}`,
+      alert.body ? `Body:\n${String(alert.body).slice(0, 4000)}` : '',
+      analyzedFile ? 'The attached PDF file is provided inline above. Summarize its actual contents.' : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  });
+
+  const aiCtrl = new AbortController();
+  const aiTimeout = setTimeout(() => aiCtrl.abort(), 9000);
+  try {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts }],
+        generationConfig: {
+          temperature: 0.25,
+          maxOutputTokens: 320,
+          responseMimeType: 'application/json',
+        },
+      }),
+      signal: aiCtrl.signal,
+    });
+    if (!res.ok) return alert;
+
+    const data = await res.json();
+    const rawText =
+      data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleaned);
+    if (!parsed || typeof parsed !== 'object') return alert;
+
+    const pushPreview =
+      typeof parsed.pushPreview === 'string' && parsed.pushPreview.trim()
+        ? parsed.pushPreview.trim().slice(0, 140)
+        : '';
+    const summary =
+      typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim() : '';
+    const impact =
+      typeof parsed.impact === 'string' && parsed.impact.trim() ? parsed.impact.trim() : '';
+    const nextStep =
+      typeof parsed.nextStep === 'string' && parsed.nextStep.trim() ? parsed.nextStep.trim() : '';
+
+    if (pushPreview) alert.aiPreview = pushPreview;
+    if (summary) {
+      alert.aiOverview = {
+        summary,
+        impact: impact || 'Review this update in UKH Uni.',
+        nextStep: nextStep || 'Open the file or announcement to check details.',
+        usedGemini: true,
+        analyzedFile,
+      };
+    }
+  } catch {
+    // Never block or delay push notifications if AI fails
+  } finally {
+    clearTimeout(aiTimeout);
+  }
+
+  return alert;
+}
+
 async function sendMoodleAlertPush(subscriptions, alert, env) {
   const payload = {
     title: alert.course ? `UKH · ${alert.course}` : 'UKH Moodle',
-    body: alert.title,
+    body: alert.aiPreview || alert.title,
     tag: `moodle-${alert.id}`,
     url: `./?building=university&moodleAlert=${encodeURIComponent(alert.id)}`,
   };
 
   if (env && env.CALLMEBOT_USER) {
-    const spoken = `U K H Moodle alert. ${alert.course ? `${alert.course}. ` : ''}${alert.title}`;
+    const spoken = `U K H Moodle alert. ${alert.course ? `${alert.course}. ` : ''}${alert.aiPreview || alert.title}`;
     await triggerCallMeBotCall(env, spoken);
   }
 
@@ -1352,6 +1490,7 @@ async function runMoodleBellCheck(env, subscriptions, baseUrl, wstoken) {
       createdAt: new Date().toISOString(),
     };
 
+    await enrichMoodleAlertWithAI(alert, env);
     await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
     if (subscriptions.length > 0 && getVapidPublicKey(env) && env.VAPID_PRIVATE_KEY) {
       const pushRes = await sendMoodleAlertPush(subscriptions, alert, env);
@@ -1435,6 +1574,7 @@ async function runMoodleContentDiff(env, subscriptions, baseUrl, wstoken) {
   let sent = 0;
 
   for (const entry of toProcess) {
+    await enrichMoodleAlertWithAI(entry.alert, env);
     await storeMoodleAlertInKv(env.PHOENIX_KV, entry.alert);
     if (subscriptions.length > 0 && getVapidPublicKey(env) && env.VAPID_PRIVATE_KEY) {
       const pushRes = await sendMoodleAlertPush(subscriptions, entry.alert, env);
@@ -1778,6 +1918,7 @@ export async function handleMoodleWebhookPost(request, env) {
     createdAt: new Date().toISOString(),
   };
 
+  await enrichMoodleAlertWithAI(alert, env);
   await storeMoodleAlertInKv(env.PHOENIX_KV, alert);
 
   let push = { ok: false, status: 0, statusText: 'No active subscription' };
@@ -2487,6 +2628,7 @@ export default {
         hasMoodle: Boolean(env.MOODLE_ICS_URL),
         hasMoodleApi: Boolean(env.MOODLE_TOKEN),
         hasCallMeBot: Boolean(env.CALLMEBOT_USER),
+        hasGemini: Boolean(env.GEMINI_API_KEY),
       });
     }
 

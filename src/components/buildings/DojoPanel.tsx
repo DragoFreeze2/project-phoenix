@@ -1288,7 +1288,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     background: CAL.dojoSoft,
                     border: `1px solid ${CAL.dojoBorder}`,
                     padding: '4px 10px',
-                    borderRadius: 999,
+                    borderRadius: 6,
                     maxWidth: '100%',
                     lineHeight: 1.35,
                   }}
@@ -1309,7 +1309,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       background: CAL.okSoft,
                       border: `1px solid ${CAL.okBorder}`,
                       padding: '4px 9px',
-                      borderRadius: 999,
+                      borderRadius: 6,
                     }}
                   >
                     <Check size={12} strokeWidth={2.8} aria-hidden="true" />
@@ -1441,7 +1441,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                           left: 10,
                           bottom: 10,
                           padding: '4px 10px',
-                          borderRadius: 999,
+                          borderRadius: 6,
                           background: 'rgba(0, 0, 0, 0.82)',
                           border: `1px solid ${CAL.lineStrong}`,
                           color: CAL.inkSoft,
@@ -1716,7 +1716,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       style={{
                         minHeight: 44,
                         padding: '0 14px',
-                        borderRadius: 999,
+                        borderRadius: 8,
                         background: selected ? CAL.dojoSoft : CAL.soft,
                         border: `1px solid ${selected ? CAL.dojoBorder : CAL.line}`,
                         color: selected ? CAL.dojoText : CAL.muted,
@@ -1870,7 +1870,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                     alignSelf: 'flex-start',
                     gap: 6,
                     padding: '4px 10px',
-                    borderRadius: 999,
+                    borderRadius: 6,
                     background: CAL.dojoSoft,
                     border: `1px solid ${CAL.dojoBorder}`,
                     color: CAL.dojoText,
@@ -1899,7 +1899,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                       fontWeight: 800,
                       letterSpacing: '0.05em',
                       padding: '3px 9px',
-                      borderRadius: 999,
+                      borderRadius: 6,
                       background: phase === 'work' ? CAL.dojoSoft : CAL.okSoft,
                       border: `1px solid ${phase === 'work' ? CAL.dojoBorder : CAL.okBorder}`,
                       color: phase === 'work' ? CAL.dojoText : CAL.ok,
@@ -2053,7 +2053,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                         fontSize: 11,
                         fontWeight: 700,
                         padding: '3px 8px',
-                        borderRadius: 999,
+                        borderRadius: 6,
                         background: '#000000',
                         border: `1px solid ${combosThrown > 0 ? CAL.dojoBorder : CAL.line}`,
                         color: combosThrown > 0 ? CAL.dojoText : CAL.muted,
@@ -2593,7 +2593,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                               fontSize: 11,
                               fontWeight: 700,
                               padding: '2px 7px',
-                              borderRadius: 999,
+                              borderRadius: 6,
                               background: CAL.dojoSoft,
                               color: CAL.dojoText,
                             }}
@@ -2661,7 +2661,7 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   className="mono"
                   style={{
                     padding: '4px 10px',
-                    borderRadius: 999,
+                    borderRadius: 6,
                     fontWeight: 700,
                     fontSize: 13,
                     background: kuPct === 100 ? CAL.okSoft : CAL.dojoSoft,

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bot,
   Check,
   ChevronRight,
   Dumbbell,
@@ -22,6 +23,7 @@ export interface BriefingModalProps {
   open: boolean;
   onClose: () => void;
   onNavigateBuilding: (id: BuildingId) => void;
+  onOpenPhoenixAI?: (prompt?: string) => void;
 }
 
 type BriefingMode = 'morning' | 'night';
@@ -94,6 +96,7 @@ export const BriefingModal: React.FC<BriefingModalProps> = ({
   open,
   onClose,
   onNavigateBuilding,
+  onOpenPhoenixAI,
 }) => {
   const { state, todayKey, updateState } = usePhoenix();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -387,31 +390,63 @@ export const BriefingModal: React.FC<BriefingModalProps> = ({
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic('light');
-                onClose();
-              }}
-              aria-label="Close daily briefing"
-              style={{
-                width: 44,
-                height: 44,
-                minWidth: 44,
-                minHeight: 44,
-                borderRadius: 999,
-                background: '#0c0c0e',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                color: '#f5f5f7',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                flexShrink: 0,
-                cursor: 'pointer',
-              }}
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+              {onOpenPhoenixAI && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    onOpenPhoenixAI();
+                  }}
+                  aria-label="Open Phoenix AI"
+                  title="Chat with Phoenix AI"
+                  style={{
+                    height: 44,
+                    minHeight: 44,
+                    padding: '0 12px',
+                    borderRadius: 10,
+                    background: 'rgba(212, 168, 75, 0.14)',
+                    border: '1px solid rgba(212, 168, 75, 0.35)',
+                    color: '#f4f1ea',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Bot size={16} aria-hidden="true" />
+                  <span>AI</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('light');
+                  onClose();
+                }}
+                aria-label="Close daily briefing"
+                style={{
+                  width: 44,
+                  height: 44,
+                  minWidth: 44,
+                  minHeight: 44,
+                  borderRadius: 10,
+                  background: '#0c0c0e',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  color: '#f5f5f7',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                  cursor: 'pointer',
+                }}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </div>
           </div>
 
           {/* Segmented Pill Switch */}
@@ -571,7 +606,7 @@ export const BriefingModal: React.FC<BriefingModalProps> = ({
                     <span
                       style={{
                         padding: '4px 9px',
-                        borderRadius: 999,
+                        borderRadius: 6,
                         background: 'rgba(52, 211, 153, 0.12)',
                         border: '1px solid rgba(52, 211, 153, 0.24)',
                         color: '#34d399',
@@ -791,7 +826,7 @@ export const BriefingModal: React.FC<BriefingModalProps> = ({
                   <span
                     style={{
                       padding: '4px 9px',
-                      borderRadius: 999,
+                      borderRadius: 6,
                       fontSize: 12,
                       fontWeight: 700,
                       background: trainingSummary.done

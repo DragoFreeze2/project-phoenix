@@ -303,7 +303,7 @@ const STUDY_PREP_STYLES = `
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: rgba(212, 168, 75, 0.12);
   border: 1px solid rgba(212, 168, 75, 0.3);
   color: #e7c16e;
@@ -429,7 +429,7 @@ const STUDY_PREP_STYLES = `
   align-items: center;
   gap: 5px;
   padding: 4px 10px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: #0c0c0e;
   border: 1px solid rgba(255, 255, 255, 0.08);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, monospace);

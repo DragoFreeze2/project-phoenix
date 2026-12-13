@@ -92,8 +92,10 @@ export interface UniversityPanelProps {
   onUpdateUniversity: (updater: (prev: UniversityState) => UniversityState) => void;
   pushWorkerUrl?: string;
   geminiApiKey?: string;
+  geminiModel?: string;
   pendingMoodleAlertId?: string | null;
   onConsumeMoodleAlert?: () => void;
+  onOpenPhoenixAI?: (prompt?: string) => void;
   onClose?: () => void;
 }
 
@@ -402,8 +404,10 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
   onUpdateUniversity,
   pushWorkerUrl,
   geminiApiKey,
+  geminiModel,
   pendingMoodleAlertId,
   onConsumeMoodleAlert,
+  onOpenPhoenixAI,
   onClose,
 }) => {
   const scrollBodyRef = useRef<HTMLDivElement>(null);
@@ -496,6 +500,8 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       const overview = await generateMoodleAlertOverview({
         alert: fetchedAlert,
         geminiApiKey,
+        geminiModel,
+        workerUrl: trimmedWorkerUrl,
         mdhContext,
       });
 
@@ -514,7 +520,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeMoodleAlertId, trimmedWorkerUrl, geminiApiKey]);
+  }, [activeMoodleAlertId, trimmedWorkerUrl, geminiApiKey, geminiModel]);
 
   useEffect(() => {
     if (!moodleStatus) return;
@@ -1197,7 +1203,11 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   </span>
                   {!moodleOverviewLoading && moodleOverview && (
                     <span className="uni-alert-model-tag">
-                      {moodleOverview.usedGemini ? 'Gemini 3.5 Flash-Lite' : 'Quick Overview'}
+                      {moodleOverview.analyzedFile
+                        ? 'Analyzed File · Gemini'
+                        : moodleOverview.usedGemini
+                          ? 'Gemini AI'
+                          : 'Quick Overview'}
                     </span>
                   )}
                 </div>
@@ -1215,7 +1225,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                       <p className="uni-alert-section-text">{moodleOverview.summary}</p>
                     </div>
                     <div className="uni-alert-section">
-                      <span className="uni-alert-section-kicker">Impact</span>
+                      <span className="uni-alert-section-kicker">Key Details</span>
                       <p className="uni-alert-section-text">{moodleOverview.impact}</p>
                     </div>
                     <div className="uni-alert-section">
@@ -1224,6 +1234,86 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                         {moodleOverview.nextStep}
                       </p>
                     </div>
+
+                    {moodleOverview.detectedDeadlines &&
+                      moodleOverview.detectedDeadlines.length > 0 && (
+                        <div className="uni-alert-section">
+                          <span className="uni-alert-section-kicker">Detected Dates</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
+                            {moodleOverview.detectedDeadlines.map((dl, idx) => {
+                              const alreadyAdded = university.deadlines.some(
+                                (existing) =>
+                                  existing.date === dl.date &&
+                                  existing.title.toLowerCase() === dl.title.toLowerCase()
+                              );
+                              return (
+                                <div
+                                  key={`${dl.title}-${dl.date}-${idx}`}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: '10px',
+                                    padding: '8px 10px',
+                                    borderRadius: '8px',
+                                    background: 'rgba(255, 255, 255, 0.03)',
+                                    border: '1px solid rgba(255, 255, 255, 0.1)',
+                                  }}
+                                >
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: '13px', fontWeight: 600, color: '#f4f1ea' }}>
+                                      {dl.title}
+                                    </div>
+                                    <div className="mono" style={{ fontSize: '11.5px', color: '#9ca3af' }}>
+                                      {dl.date}
+                                      {dl.time ? ` · ${dl.time}` : ''} · {dl.kind}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={alreadyAdded}
+                                    onClick={() => {
+                                      onUpdateUniversity((prev) => ({
+                                        ...prev,
+                                        deadlines: [
+                                          {
+                                            id: newId('dl'),
+                                            title: dl.title,
+                                            date: dl.date,
+                                            time: dl.time,
+                                            moduleTitle: dl.moduleTitle || moodleAlertData.course || undefined,
+                                            kind: dl.kind,
+                                            completed: false,
+                                          },
+                                          ...prev.deadlines,
+                                        ],
+                                      }));
+                                    }}
+                                    style={{
+                                      minHeight: '36px',
+                                      padding: '0 12px',
+                                      borderRadius: '8px',
+                                      border: alreadyAdded
+                                        ? '1px solid rgba(52, 211, 153, 0.35)'
+                                        : '1px solid rgba(212, 168, 75, 0.45)',
+                                      background: alreadyAdded
+                                        ? 'rgba(52, 211, 153, 0.12)'
+                                        : 'rgba(212, 168, 75, 0.14)',
+                                      color: alreadyAdded ? '#34d399' : '#f4f1ea',
+                                      fontSize: '12px',
+                                      fontWeight: 600,
+                                      cursor: alreadyAdded ? 'default' : 'pointer',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {alreadyAdded ? 'Added' : '+ Add'}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                   </div>
                 )}
               </section>
@@ -1283,6 +1373,22 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                   <ExternalLink size={15} aria-hidden="true" />
                 </a>
               ))}
+            {onOpenPhoenixAI && moodleAlertData && (
+              <button
+                type="button"
+                className="uni-alert-btn-secondary"
+                onClick={() => {
+                  const summaryCtx = moodleOverview?.summary
+                    ? ` Summary: ${moodleOverview.summary}`
+                    : '';
+                  onOpenPhoenixAI(
+                    `Help me with this UKH Moodle update (${moodleAlertData.course || 'UKH'} — ${moodleAlertData.title}).${summaryCtx}`
+                  );
+                }}
+              >
+                Ask Phoenix AI
+              </button>
+            )}
             <button
               type="button"
               className={resolvedActionUrl ? 'uni-alert-btn-secondary' : 'uni-alert-btn-primary'}
@@ -1779,7 +1885,7 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
                 <span
                   style={{
                     padding: '3px 8px',
-                    borderRadius: 999,
+                    borderRadius: 6,
                     background: 'rgba(52, 211, 153, 0.12)',
                     border: '1px solid rgba(52, 211, 153, 0.32)',
                     color: '#34d399',

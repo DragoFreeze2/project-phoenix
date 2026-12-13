@@ -1,0 +1,1026 @@
+import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
+import type {
+  BuildingId,
+  ChatActionLog,
+  FastingType,
+  FoodEntry,
+  PhoenixState,
+  PrayerName,
+  RestaurantTask,
+  UniDeadlineKind,
+} from '../types/phoenix';
+import { newId } from '../utils/safety';
+
+export interface PhoenixAgentResult {
+  reply: string;
+  actions: ChatActionLog[];
+}
+
+export interface MoodleAlertAiSummary {
+  tldr: string;
+  keyPoints: string[];
+  actionItems: string[];
+  detectedDeadlines: Array<{
+    title: string;
+    date: string;
+    time?: string;
+    kind: UniDeadlineKind;
+    moduleTitle?: string;
+  }>;
+}
+
+const VALID_PRAYERS = new Set<PrayerName>(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']);
+const VALID_MEALS = new Set<FoodEntry['meal']>(['breakfast', 'lunch', 'dinner', 'snack']);
+const VALID_DEADLINE_KINDS = new Set<UniDeadlineKind>([
+  'exam',
+  'project',
+  'homework',
+  'announcement',
+  'event',
+]);
+
+function normalizeDeadlineKind(raw: unknown): UniDeadlineKind {
+  const s = String(raw ?? 'homework').trim().toLowerCase();
+  if (s === 'quiz' || s === 'test' || s === 'midterm' || s === 'final') return 'exam';
+  if (s === 'assignment' || s === 'tutorial' || s === 'lab' || s === 'report') return 'homework';
+  return VALID_DEADLINE_KINDS.has(s as UniDeadlineKind) ? (s as UniDeadlineKind) : 'homework';
+}
+const VALID_BUILDINGS = new Set<BuildingId>([
+  'townhall',
+  'masjid',
+  'gym',
+  'restaurant',
+  'dojo',
+  'university',
+  'neural',
+]);
+const VALID_FASTING_TYPES = new Set<FastingType>([
+  'voluntary',
+  'sunnah',
+  'qada',
+  'ramadan',
+  'white-days',
+]);
+const VALID_REST_AREAS = new Set<RestaurantTask['area']>(['marketing', 'sales', 'voice', 'ops']);
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function safeDate(raw: unknown, fallback: string): string {
+  if (typeof raw === 'string' && DATE_RE.test(raw.trim())) {
+    return raw.trim();
+  }
+  return fallback;
+}
+
+function safeNum(raw: unknown, fallback = 0): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function buildFullAppContext(state: PhoenixState, todayKey: string): string {
+  const now = new Date();
+  const weekday = now.toLocaleDateString('en-US', { weekday: 'long' });
+  const localTime = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+
+  const todayPromises = state.promises.filter((p) => p.date === todayKey);
+  const promisesSummary =
+    todayPromises.length > 0
+      ? todayPromises.map((p) => `[${p.status}] ${p.text} (${p.category})`).join('; ')
+      : 'none';
+
+  const habitsSummary =
+    state.habits.length > 0
+      ? state.habits
+          .map((h) => `${h.name}: ${h.completedDates.includes(todayKey) ? 'done' : 'pending'}`)
+          .join('; ')
+      : 'none';
+
+  const prayersToday = state.prayersCompleted[todayKey] ?? [];
+  const fastingToday = state.fastingLog?.[todayKey]?.type ?? 'none';
+
+  const todayFoods = state.foodEntries.filter((f) => f.date === todayKey);
+  const cals = Math.round(todayFoods.reduce((s, f) => s + f.calories, 0));
+  const protein = Math.round(todayFoods.reduce((s, f) => s + f.protein, 0));
+  const carbs = Math.round(todayFoods.reduce((s, f) => s + f.carbs, 0));
+  const fat = Math.round(todayFoods.reduce((s, f) => s + f.fat, 0));
+  const water = Number((state.dailyWater[todayKey] ?? 0).toFixed(2));
+  const steps = state.dailySteps[todayKey] ?? 0;
+  const latestWeight = state.measurements.find((m) => typeof m.weightKg === 'number')?.weightKg;
+
+  const upcomingDeadlines = state.university.deadlines
+    .filter((d) => !d.completed)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(0, 12)
+    .map(
+      (d) =>
+        `${d.date}${d.time ? ` ${d.time}` : ''} [${d.kind}] ${d.moduleTitle ? `${d.moduleTitle}: ` : ''}${d.title}`
+    );
+
+  const moodleCourses = Object.keys(state.university.moodleMaterials ?? {});
+  const openRestTasks = state.restaurantTasks
+    .filter((t) => !t.done)
+    .slice(0, 8)
+    .map((t) => `[${t.area}] ${t.title}`);
+
+  const recentDojo = state.dojoSessions[0]
+    ? `${state.dojoSessions[0].date} ${state.dojoSessions[0].style} (${state.dojoSessions[0].rounds} rds)`
+    : 'none';
+
+  return [
+    `Current Date & Time: ${weekday}, ${todayKey} ${localTime} (Erbil / Asia/Baghdad)`,
+    `--- UKH UNIVERSITY (${state.university.currentYear} Sem ${state.university.currentSemester}) ---`,
+    `Active Courses: ${moodleCourses.length > 0 ? moodleCourses.join(', ') : 'CSE102, CSE109, ENG103, MAT119m'}`,
+    `Upcoming Deadlines (${upcomingDeadlines.length}): ${upcomingDeadlines.length > 0 ? upcomingDeadlines.join(' | ') : 'none'}`,
+    `--- MASJID ---`,
+    `Prayers logged today (${prayersToday.length}/5): ${prayersToday.length > 0 ? prayersToday.join(', ') : 'none'}`,
+    `Fasting today: ${fastingToday}`,
+    `--- GYM & NUTRITION ---`,
+    `Nutrition today: ${cals}/${state.nutritionTargets.calories} kcal | P ${protein}/${state.nutritionTargets.protein}g | C ${carbs}/${state.nutritionTargets.carbs}g | F ${fat}/${state.nutritionTargets.fat}g`,
+    `Meals logged today: ${todayFoods.length > 0 ? todayFoods.map((f) => `${f.name} (${f.calories}kcal, ${f.protein}g P)`).join('; ') : 'none'}`,
+    `Water today: ${water}/${state.nutritionTargets.waterLiters}L | Steps: ${steps}/${state.settings.stepGoal}${latestWeight ? ` | Weight: ${latestWeight}kg` : ''}`,
+    `Workouts logged total: ${state.workouts.length}`,
+    `--- TOWN HALL ---`,
+    `Today's Promises: ${promisesSummary}`,
+    `Habits: ${habitsSummary}`,
+    `--- DOJO & EMBER SMOKE & FLAVOR ---`,
+    `Dojo sessions: ${state.dojoSessions.length} (last: ${recentDojo})`,
+    `ESF open tasks (${openRestTasks.length}): ${openRestTasks.length > 0 ? openRestTasks.join('; ') : 'none'} | Sales reps today: ${state.salesRepsLogged}`,
+  ].join('\n');
+}
+
+const PHOENIX_FUNCTION_DECLARATIONS = [
+  {
+    name: 'add_uni_deadline',
+    description:
+      'Add a new exam, quiz, assignment, project, homework, announcement, or event to UKH University deadlines.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Short clear title (e.g. "Chapter 2 Exam" or "Tutorial 7")' },
+        date: { type: 'STRING', description: 'Due date in YYYY-MM-DD format' },
+        time: { type: 'STRING', description: 'Optional time in HH:MM 24h format (e.g. "11:00")' },
+        moduleTitle: { type: 'STRING', description: 'Optional course code/name (e.g. "MAT119m", "CSE102", "ENG103", "CSE109")' },
+        kind: {
+          type: 'STRING',
+          description: 'One of: exam, quiz, assignment, project, homework, announcement, event',
+        },
+        notes: { type: 'STRING', description: 'Optional short notes' },
+      },
+      required: ['title', 'date', 'kind'],
+    },
+  },
+  {
+    name: 'complete_uni_deadline',
+    description: 'Mark an existing university deadline/exam/quiz as completed or incomplete by matching its title.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        titleQuery: { type: 'STRING', description: 'Part of the deadline title to match' },
+        completed: { type: 'BOOLEAN', description: 'True to mark done, false to reopen (default true)' },
+      },
+      required: ['titleQuery'],
+    },
+  },
+  {
+    name: 'log_prayer',
+    description: 'Log or unlog one of the 5 daily prayers (fajr, dhuhr, asr, maghrib, isha) in The Masjid.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        prayer: { type: 'STRING', description: 'One of: fajr, dhuhr, asr, maghrib, isha' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+        completed: { type: 'BOOLEAN', description: 'True to mark prayed, false to unmark (default true)' },
+      },
+      required: ['prayer'],
+    },
+  },
+  {
+    name: 'log_fasting',
+    description: 'Log a fasting day in The Masjid fasting log.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+        type: { type: 'STRING', description: 'One of: voluntary, sunnah, qada, ramadan, white-days (default voluntary)' },
+      },
+    },
+  },
+  {
+    name: 'log_food',
+    description:
+      'Log a meal or food item in Phoenix Gym Nutrition. Estimate realistic calories, protein, carbs, and fat if the user does not specify exact numbers.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        name: { type: 'STRING', description: 'Food or meal name (e.g. "3 Boiled Eggs & Toast")' },
+        meal: { type: 'STRING', description: 'One of: breakfast, lunch, dinner, snack' },
+        calories: { type: 'NUMBER', description: 'Total kcal' },
+        protein: { type: 'NUMBER', description: 'Protein in grams' },
+        carbs: { type: 'NUMBER', description: 'Carbs in grams' },
+        fat: { type: 'NUMBER', description: 'Fat in grams' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['name', 'meal', 'calories', 'protein'],
+    },
+  },
+  {
+    name: 'log_water',
+    description: 'Add water intake in liters to today (e.g. 0.5 for 500ml, 1 for 1L).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        liters: { type: 'NUMBER', description: 'Amount of water in liters to add (e.g. 0.5)' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['liters'],
+    },
+  },
+  {
+    name: 'log_bodyweight',
+    description: 'Log a body weight measurement in kg.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        weightKg: { type: 'NUMBER', description: 'Body weight in kilograms' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['weightKg'],
+    },
+  },
+  {
+    name: 'add_promise',
+    description: 'Add a daily promise / task to Town Hall HQ.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        text: { type: 'STRING', description: 'The promise or task description' },
+        category: {
+          type: 'STRING',
+          description: 'Optional building category: townhall, masjid, gym, restaurant, dojo, university, neural',
+        },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'toggle_promise',
+    description: 'Update status of an existing Town Hall promise (kept, pending, missed).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        textQuery: { type: 'STRING', description: 'Part of the promise text to match' },
+        status: { type: 'STRING', description: 'One of: kept, pending, missed' },
+      },
+      required: ['textQuery', 'status'],
+    },
+  },
+  {
+    name: 'toggle_habit',
+    description: 'Mark an existing Town Hall habit done or undone for today (or a specified date).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        nameQuery: { type: 'STRING', description: 'Part of the habit name to match' },
+        completed: { type: 'BOOLEAN', description: 'True for done, false for undone (default true)' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['nameQuery'],
+    },
+  },
+  {
+    name: 'log_dojo_session',
+    description: 'Log a martial arts / boxing training session in The Dojo.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        style: { type: 'STRING', description: 'e.g. Boxing, Muay Thai, Shadowboxing, Kick-up' },
+        rounds: { type: 'NUMBER', description: 'Number of rounds' },
+        roundSeconds: { type: 'NUMBER', description: 'Seconds per round (default 180)' },
+        focus: { type: 'STRING', description: 'Main focus or drill' },
+        notes: { type: 'STRING', description: 'Optional notes' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['style', 'rounds', 'focus'],
+    },
+  },
+  {
+    name: 'add_restaurant_task',
+    description: 'Add a task to Ember Smoke & Flavor HQ.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Task title' },
+        area: { type: 'STRING', description: 'One of: marketing, sales, voice, ops' },
+      },
+      required: ['title', 'area'],
+    },
+  },
+];
+
+function executePhoenixTool(
+  name: string,
+  args: Record<string, unknown>,
+  todayKey: string,
+  updateState: (updater: (prev: PhoenixState) => PhoenixState) => void
+): { log: ChatActionLog; result: Record<string, unknown> } {
+  switch (name) {
+    case 'add_uni_deadline': {
+      const title = String(args.title ?? '').trim();
+      const date = safeDate(args.date, todayKey);
+      const time = typeof args.time === 'string' && args.time.trim() ? args.time.trim() : undefined;
+      const moduleTitle =
+        typeof args.moduleTitle === 'string' && args.moduleTitle.trim()
+          ? args.moduleTitle.trim()
+          : undefined;
+      const kind: UniDeadlineKind = normalizeDeadlineKind(args.kind);
+      const notes =
+        typeof args.notes === 'string' && args.notes.trim() ? args.notes.trim() : undefined;
+
+      if (!title) {
+        return {
+          log: { tool: name, label: 'Skipped empty deadline title', ok: false },
+          result: { ok: false, error: 'Missing title' },
+        };
+      }
+
+      updateState((prev) => ({
+        ...prev,
+        university: {
+          ...prev.university,
+          deadlines: [
+            {
+              id: newId('dl'),
+              title,
+              date,
+              time,
+              moduleTitle,
+              kind,
+              completed: false,
+              notes,
+            },
+            ...prev.university.deadlines,
+          ],
+        },
+      }));
+
+      const label = `Added ${kind}: ${moduleTitle ? `${moduleTitle} — ` : ''}${title} (${date}${time ? ` ${time}` : ''})`;
+      return {
+        log: { tool: name, label, ok: true },
+        result: { ok: true, title, date, time, moduleTitle, kind },
+      };
+    }
+
+    case 'complete_uni_deadline': {
+      const query = String(args.titleQuery ?? '').trim().toLowerCase();
+      const completed = args.completed !== false;
+      let matchedTitle = '';
+
+      updateState((prev) => ({
+        ...prev,
+        university: {
+          ...prev.university,
+          deadlines: prev.university.deadlines.map((d) => {
+            if (
+              !matchedTitle &&
+              (d.title.toLowerCase().includes(query) ||
+                (d.moduleTitle ?? '').toLowerCase().includes(query))
+            ) {
+              matchedTitle = d.title;
+              return { ...d, completed };
+            }
+            return d;
+          }),
+        },
+      }));
+
+      if (!matchedTitle) {
+        return {
+          log: { tool: name, label: `No deadline matching "${query}"`, ok: false },
+          result: { ok: false, error: 'No matching deadline found' },
+        };
+      }
+      return {
+        log: {
+          tool: name,
+          label: `${completed ? 'Completed' : 'Reopened'} deadline: ${matchedTitle}`,
+          ok: true,
+        },
+        result: { ok: true, title: matchedTitle, completed },
+      };
+    }
+
+    case 'log_prayer': {
+      const rawPrayer = String(args.prayer ?? '').trim().toLowerCase() as PrayerName;
+      if (!VALID_PRAYERS.has(rawPrayer)) {
+        return {
+          log: { tool: name, label: `Invalid prayer "${String(args.prayer)}"`, ok: false },
+          result: { ok: false, error: 'Prayer must be fajr, dhuhr, asr, maghrib, or isha' },
+        };
+      }
+      const date = safeDate(args.date, todayKey);
+      const completed = args.completed !== false;
+
+      updateState((prev) => {
+        const existing = prev.prayersCompleted[date] ?? [];
+        const next = completed
+          ? Array.from(new Set([...existing, rawPrayer]))
+          : existing.filter((p) => p !== rawPrayer);
+        return {
+          ...prev,
+          prayersCompleted: {
+            ...prev.prayersCompleted,
+            [date]: next,
+          },
+        };
+      });
+
+      const pretty = rawPrayer.charAt(0).toUpperCase() + rawPrayer.slice(1);
+      return {
+        log: {
+          tool: name,
+          label: `${completed ? 'Logged' : 'Unlogged'} ${pretty} prayer (${date})`,
+          ok: true,
+        },
+        result: { ok: true, prayer: rawPrayer, date, completed },
+      };
+    }
+
+    case 'log_fasting': {
+      const date = safeDate(args.date, todayKey);
+      const rawType = String(args.type ?? 'voluntary').trim().toLowerCase() as FastingType;
+      const type: FastingType = VALID_FASTING_TYPES.has(rawType) ? rawType : 'voluntary';
+
+      updateState((prev) => ({
+        ...prev,
+        fastingLog: {
+          ...(prev.fastingLog ?? {}),
+          [date]: { type, loggedAt: Date.now() },
+        },
+      }));
+
+      return {
+        log: { tool: name, label: `Logged ${type} fast (${date})`, ok: true },
+        result: { ok: true, date, type },
+      };
+    }
+
+    case 'log_food': {
+      const foodName = String(args.name ?? '').trim();
+      const rawMeal = String(args.meal ?? 'snack').trim().toLowerCase() as FoodEntry['meal'];
+      const meal: FoodEntry['meal'] = VALID_MEALS.has(rawMeal) ? rawMeal : 'snack';
+      const calories = Math.max(0, Math.round(safeNum(args.calories, 0)));
+      const protein = Math.max(0, Math.round(safeNum(args.protein, 0)));
+      const carbs = Math.max(0, Math.round(safeNum(args.carbs, 0)));
+      const fat = Math.max(0, Math.round(safeNum(args.fat, 0)));
+      const date = safeDate(args.date, todayKey);
+
+      if (!foodName) {
+        return {
+          log: { tool: name, label: 'Skipped empty food entry', ok: false },
+          result: { ok: false, error: 'Missing food name' },
+        };
+      }
+
+      updateState((prev) => ({
+        ...prev,
+        foodEntries: [
+          {
+            id: newId('food'),
+            date,
+            meal,
+            name: foodName,
+            calories,
+            protein,
+            carbs,
+            fat,
+          },
+          ...prev.foodEntries,
+        ],
+      }));
+
+      return {
+        log: {
+          tool: name,
+          label: `Logged ${foodName} (${calories} kcal · ${protein}g P · ${meal})`,
+          ok: true,
+        },
+        result: { ok: true, name: foodName, meal, calories, protein, carbs, fat, date },
+      };
+    }
+
+    case 'log_water': {
+      const liters = Math.max(0, Number(safeNum(args.liters, 0).toFixed(2)));
+      const date = safeDate(args.date, todayKey);
+      if (liters <= 0) {
+        return {
+          log: { tool: name, label: 'Invalid water amount', ok: false },
+          result: { ok: false, error: 'Liters must be positive' },
+        };
+      }
+
+      updateState((prev) => {
+        const cur = prev.dailyWater[date] ?? 0;
+        return {
+          ...prev,
+          dailyWater: {
+            ...prev.dailyWater,
+            [date]: Number((cur + liters).toFixed(2)),
+          },
+        };
+      });
+
+      return {
+        log: { tool: name, label: `Added +${liters}L water (${date})`, ok: true },
+        result: { ok: true, addedLiters: liters, date },
+      };
+    }
+
+    case 'log_bodyweight': {
+      const weightKg = Number(safeNum(args.weightKg, 0).toFixed(1));
+      const date = safeDate(args.date, todayKey);
+      if (weightKg <= 20 || weightKg > 300) {
+        return {
+          log: { tool: name, label: `Invalid weight: ${weightKg}kg`, ok: false },
+          result: { ok: false, error: 'Weight out of reasonable range' },
+        };
+      }
+
+      updateState((prev) => ({
+        ...prev,
+        measurements: [
+          { id: newId('meas'), date, weightKg, source: 'manual' },
+          ...prev.measurements,
+        ],
+      }));
+
+      return {
+        log: { tool: name, label: `Logged bodyweight ${weightKg} kg (${date})`, ok: true },
+        result: { ok: true, weightKg, date },
+      };
+    }
+
+    case 'add_promise': {
+      const text = String(args.text ?? '').trim();
+      const rawCat = String(args.category ?? 'townhall').trim().toLowerCase() as BuildingId;
+      const category: BuildingId = VALID_BUILDINGS.has(rawCat) ? rawCat : 'townhall';
+      const date = safeDate(args.date, todayKey);
+      if (!text) {
+        return {
+          log: { tool: name, label: 'Skipped empty promise', ok: false },
+          result: { ok: false, error: 'Missing text' },
+        };
+      }
+
+      updateState((prev) => ({
+        ...prev,
+        promises: [
+          { id: newId('prom'), date, text, status: 'pending', category },
+          ...prev.promises,
+        ],
+      }));
+
+      return {
+        log: { tool: name, label: `Added promise: ${text}`, ok: true },
+        result: { ok: true, text, category, date },
+      };
+    }
+
+    case 'toggle_promise': {
+      const query = String(args.textQuery ?? '').trim().toLowerCase();
+      const rawStatus = String(args.status ?? 'kept').trim().toLowerCase();
+      const status: 'kept' | 'pending' | 'missed' =
+        rawStatus === 'pending' || rawStatus === 'missed' ? rawStatus : 'kept';
+      let matched = '';
+
+      updateState((prev) => ({
+        ...prev,
+        promises: prev.promises.map((p) => {
+          if (!matched && p.text.toLowerCase().includes(query)) {
+            matched = p.text;
+            return { ...p, status };
+          }
+          return p;
+        }),
+      }));
+
+      if (!matched) {
+        return {
+          log: { tool: name, label: `No promise matching "${query}"`, ok: false },
+          result: { ok: false, error: 'No matching promise found' },
+        };
+      }
+      return {
+        log: { tool: name, label: `Promise "${matched}" → ${status}`, ok: true },
+        result: { ok: true, text: matched, status },
+      };
+    }
+
+    case 'toggle_habit': {
+      const query = String(args.nameQuery ?? '').trim().toLowerCase();
+      const completed = args.completed !== false;
+      const date = safeDate(args.date, todayKey);
+      let matched = '';
+
+      updateState((prev) => ({
+        ...prev,
+        habits: prev.habits.map((h) => {
+          if (!matched && h.name.toLowerCase().includes(query)) {
+            matched = h.name;
+            const dates = completed
+              ? Array.from(new Set([...h.completedDates, date]))
+              : h.completedDates.filter((d) => d !== date);
+            return { ...h, completedDates: dates };
+          }
+          return h;
+        }),
+      }));
+
+      if (!matched) {
+        return {
+          log: { tool: name, label: `No habit matching "${query}"`, ok: false },
+          result: { ok: false, error: 'No matching habit found' },
+        };
+      }
+      return {
+        log: { tool: name, label: `Habit "${matched}" ${completed ? 'done' : 'undone'}`, ok: true },
+        result: { ok: true, habit: matched, completed, date },
+      };
+    }
+
+    case 'log_dojo_session': {
+      const style = String(args.style ?? 'Boxing').trim() || 'Boxing';
+      const rounds = Math.max(1, Math.round(safeNum(args.rounds, 3)));
+      const roundSeconds = Math.max(30, Math.round(safeNum(args.roundSeconds, 180)));
+      const focus = String(args.focus ?? 'General training').trim() || 'General training';
+      const notes = String(args.notes ?? '').trim();
+      const date = safeDate(args.date, todayKey);
+
+      updateState((prev) => ({
+        ...prev,
+        dojoSessions: [
+          { id: newId('dojo'), date, style, rounds, roundSeconds, focus, notes },
+          ...prev.dojoSessions,
+        ],
+      }));
+
+      return {
+        log: { tool: name, label: `Logged Dojo: ${style} · ${rounds} rds (${focus})`, ok: true },
+        result: { ok: true, style, rounds, roundSeconds, focus, date },
+      };
+    }
+
+    case 'add_restaurant_task': {
+      const title = String(args.title ?? '').trim();
+      const rawArea = String(args.area ?? 'ops').trim().toLowerCase() as RestaurantTask['area'];
+      const area: RestaurantTask['area'] = VALID_REST_AREAS.has(rawArea) ? rawArea : 'ops';
+      if (!title) {
+        return {
+          log: { tool: name, label: 'Skipped empty ESF task', ok: false },
+          result: { ok: false, error: 'Missing title' },
+        };
+      }
+
+      updateState((prev) => ({
+        ...prev,
+        restaurantTasks: [{ id: newId('rt'), title, area, done: false }, ...prev.restaurantTasks],
+      }));
+
+      return {
+        log: { tool: name, label: `Added ESF task [${area}]: ${title}`, ok: true },
+        result: { ok: true, title, area },
+      };
+    }
+
+    default:
+      return {
+        log: { tool: name, label: `Unknown action: ${name}`, ok: false },
+        result: { ok: false, error: 'Unknown tool' },
+      };
+  }
+}
+
+async function callGeminiWithTools(
+  apiKey: string,
+  model: string,
+  systemInstruction: string,
+  contents: Array<Record<string, unknown>>,
+  includeTools: boolean
+): Promise<Record<string, unknown>> {
+  const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
+
+  const payload: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents,
+    generationConfig: { temperature: 0.45 },
+  };
+  if (includeTools) {
+    payload.tools = [{ functionDeclarations: PHOENIX_FUNCTION_DECLARATIONS }];
+  }
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': apiKey,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (res.status === 404 && safeModel !== DEFAULT_GEMINI_MODEL) {
+    return callGeminiWithTools(apiKey, DEFAULT_GEMINI_MODEL, systemInstruction, contents, includeTools);
+  }
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 180) || res.statusText}`);
+  }
+
+  return (await res.json()) as Record<string, unknown>;
+}
+
+export async function runPhoenixAgentTurn(
+  userPrompt: string,
+  state: PhoenixState,
+  todayKey: string,
+  updateState: (updater: (prev: PhoenixState) => PhoenixState) => void
+): Promise<PhoenixAgentResult> {
+  const apiKey = state.settings.geminiApiKey.trim();
+  const context = buildFullAppContext(state, todayKey);
+
+  if (!apiKey) {
+    return {
+      reply: `Gemini API key isn't connected yet — open Settings and paste your free Google AI Studio key to unlock live actions and coaching.\n\nCurrent snapshot:\n${context}`,
+      actions: [],
+    };
+  }
+
+  const model = state.settings.geminiModel || DEFAULT_GEMINI_MODEL;
+  const sys = `You are Phoenix, the direct, sharp personal AI assistant built into the user's 3D city OS ("Project Phoenix").
+The user is a UKH (Erbil) CS & AI student building discipline across 7 buildings: Town Hall HQ (promises, habits, skills), The Masjid (5 prayers, fasting, Quran, Azkar, Hadith), Phoenix Gym (workouts, nutrition/macros, water, bodyweight, steps), UKH University (timetable, exams, quizzes, assignments, Moodle files), The Dojo (boxing/martial arts), Ember Smoke & Flavor HQ (restaurant tasks/sales), and Neural Lab.
+
+RULES:
+- Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
+- Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
+- For food/meals where the user doesn't specify exact macros (e.g. "I had 3 eggs and toast"), estimate realistic calories, protein, carbs, and fat and call log_food immediately.
+- Convert relative dates ("tomorrow", "Tuesday", "Friday") accurately using the current date below.
+
+LIVE APP STATE:
+${context}`;
+
+  const baseTurns = sanitizeGeminiChatHistory(state.chatHistory, userPrompt) as unknown as Array<
+    Record<string, unknown>
+  >;
+
+  const firstRes = await callGeminiWithTools(apiKey, model, sys, baseTurns, true);
+  const candidates = Array.isArray(firstRes.candidates) ? firstRes.candidates : [];
+  const firstContent = (candidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined)
+    ?.content;
+  const firstParts = Array.isArray(firstContent?.parts) ? firstContent.parts : [];
+
+  const functionCalls = firstParts.filter((p) => p && typeof p.functionCall === 'object' && p.functionCall);
+
+  if (functionCalls.length === 0) {
+    const text = firstParts
+      .map((p) => (typeof p.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+    return {
+      reply: text || 'Done.',
+      actions: [],
+    };
+  }
+
+  const actionLogs: ChatActionLog[] = [];
+  const functionResponseParts: Array<Record<string, unknown>> = [];
+
+  for (const part of functionCalls) {
+    const fc = part.functionCall as { name?: string; args?: Record<string, unknown> };
+    const toolName = String(fc.name ?? '');
+    const toolArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+    const { log, result } = executePhoenixTool(toolName, toolArgs, todayKey, updateState);
+    actionLogs.push(log);
+    functionResponseParts.push({
+      functionResponse: {
+        name: toolName,
+        response: result,
+      },
+    });
+  }
+
+  // Send tool execution results back to Gemini for a crisp final confirmation
+  const followUpContents: Array<Record<string, unknown>> = [
+    ...baseTurns,
+    { role: 'model', parts: firstParts },
+    { role: 'user', parts: functionResponseParts },
+  ];
+
+  try {
+    const secondRes = await callGeminiWithTools(apiKey, model, sys, followUpContents, false);
+    const secondCandidates = Array.isArray(secondRes.candidates) ? secondRes.candidates : [];
+    const secondParts =
+      (secondCandidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined)
+        ?.content?.parts ?? [];
+    const finalText = secondParts
+      .map((p) => (typeof p.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+
+    return {
+      reply:
+        finalText ||
+        actionLogs
+          .filter((a) => a.ok)
+          .map((a) => a.label)
+          .join('\n') ||
+        'Updated.',
+      actions: actionLogs,
+    };
+  } catch {
+    return {
+      reply: actionLogs
+        .filter((a) => a.ok)
+        .map((a) => a.label)
+        .join('\n'),
+      actions: actionLogs,
+    };
+  }
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function summarizeMoodleAlertWithAI(params: {
+  title: string;
+  course?: string;
+  body?: string;
+  fileUrl?: string;
+  workerUrl?: string;
+  apiKey: string;
+  model: string;
+  todayKey: string;
+}): Promise<MoodleAlertAiSummary> {
+  const { title, course, body, fileUrl, workerUrl, apiKey, model, todayKey } = params;
+  if (!apiKey.trim()) {
+    throw new Error('Add your Gemini API key in Settings to generate AI summaries.');
+  }
+
+  const parts: Array<Record<string, unknown>> = [];
+  let fileContextNote = '';
+
+  if (fileUrl) {
+    const cleanWorker = (workerUrl ?? '').trim().replace(/\/+$/, '');
+    const isPlugin = fileUrl.includes('pluginfile.php');
+    const fetchUrl =
+      isPlugin && cleanWorker
+        ? `${cleanWorker}/moodle/file?url=${encodeURIComponent(fileUrl)}`
+        : fileUrl;
+
+    try {
+      const res = await fetch(fetchUrl, { credentials: 'omit' });
+      if (res.ok) {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        const buf = await res.arrayBuffer();
+        const lowerPath = `${fileUrl} ${title}`.toLowerCase();
+
+        if (ct.includes('application/pdf') || /\.pdf(?:[?#]|$)/i.test(lowerPath)) {
+          if (buf.byteLength <= 7 * 1024 * 1024) {
+            parts.push({
+              inlineData: {
+                mimeType: 'application/pdf',
+                data: arrayBufferToBase64(buf),
+              },
+            });
+            fileContextNote = 'Attached PDF file is provided inline above.';
+          } else {
+            fileContextNote = `PDF file is too large (${(buf.byteLength / (1024 * 1024)).toFixed(1)} MB) for inline analysis.`;
+          }
+        } else if (ct.includes('wordprocessingml') || /\.docx(?:[?#]|$)/i.test(lowerPath)) {
+          const { parseDocxBuffer } = await import('../components/university/officeParser');
+          const html = await parseDocxBuffer(buf);
+          const plain = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          fileContextNote = `Extracted DOCX content:\n${plain.slice(0, 14000)}`;
+        } else if (ct.includes('presentationml') || /\.pptx(?:[?#]|$)/i.test(lowerPath)) {
+          const { parsePptxBuffer } = await import('../components/university/officeParser');
+          const parsed = await parsePptxBuffer(buf);
+          const slideText = parsed.slides
+            .map(
+              (s) =>
+                `Slide ${s.index}: ${s.title}\n` +
+                s.blocks
+                  .map((b) =>
+                    b.kind === 'paragraph'
+                      ? b.text
+                      : b.rows.map((r) => r.join(' | ')).join('\n')
+                  )
+                  .join('\n')
+            )
+            .join('\n\n');
+          parsed.revokeUrls();
+          fileContextNote = `Extracted PPTX slides:\n${slideText.slice(0, 14000)}`;
+        } else if (ct.includes('spreadsheetml') || /\.xlsx(?:[?#]|$)/i.test(lowerPath)) {
+          const { parseXlsxBuffer } = await import('../components/university/officeParser');
+          const sheets = await parseXlsxBuffer(buf);
+          const sheetText = sheets
+            .map((sh) => `Sheet ${sh.name}:\n${sh.rows.slice(0, 40).map((r) => r.join(' | ')).join('\n')}`)
+            .join('\n\n');
+          fileContextNote = `Extracted XLSX content:\n${sheetText.slice(0, 14000)}`;
+        } else if (ct.startsWith('text/') || /\.(txt|md|csv|java|py|json)(?:[?#]|$)/i.test(lowerPath)) {
+          const decoded = new TextDecoder('utf-8').decode(buf);
+          fileContextNote = `File text content:\n${decoded.slice(0, 14000)}`;
+        }
+      }
+    } catch {
+      // Proceed with metadata/body summary if file fetch fails
+    }
+  }
+
+  parts.push({
+    text: [
+      `Today's date: ${todayKey}`,
+      `Course: ${course || 'UKH University'}`,
+      `Title: ${title}`,
+      body ? `Announcement / Message:\n${body.slice(0, 6000)}` : '',
+      fileContextNote,
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+  });
+
+  const sys = `You summarize UKH University Moodle announcements, lecture slides, PDFs, and assignment files for a CS & AI student.
+Return ONLY valid JSON (no markdown fences) matching:
+{
+  "tldr": "2-3 crisp sentences explaining what this is and why it matters",
+  "keyPoints": ["up to 5 concise bullet points covering the core info/topics"],
+  "actionItems": ["concrete things the student needs to do, bring, or prepare"],
+  "detectedDeadlines": [
+    {
+      "title": "short deadline/exam/quiz title",
+      "date": "YYYY-MM-DD",
+      "time": "optional HH:MM 24h",
+      "kind": "exam" | "quiz" | "assignment" | "project" | "homework" | "event",
+      "moduleTitle": "course code if known"
+    }
+  ]
+}
+Only include detectedDeadlines if specific dates/deadlines/exams are actually mentioned in the content.`;
+
+  const res = await callGeminiWithTools(
+    apiKey.trim(),
+    model || DEFAULT_GEMINI_MODEL,
+    sys,
+    [{ role: 'user', parts }],
+    false
+  );
+
+  const candidates = Array.isArray(res.candidates) ? res.candidates : [];
+  const respParts =
+    (candidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined)?.content
+      ?.parts ?? [];
+  const rawText = respParts
+    .map((p) => (typeof p.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleaned) as Record<string, unknown>;
+
+  const rawDeadlines = Array.isArray(parsed.detectedDeadlines) ? parsed.detectedDeadlines : [];
+  const detectedDeadlines: MoodleAlertAiSummary['detectedDeadlines'] = [];
+  for (const item of rawDeadlines) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const dTitle = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const dDate = typeof obj.date === 'string' && DATE_RE.test(obj.date.trim()) ? obj.date.trim() : '';
+    if (!dTitle || !dDate) continue;
+    detectedDeadlines.push({
+      title: dTitle,
+      date: dDate,
+      time: typeof obj.time === 'string' && obj.time.trim() ? obj.time.trim() : undefined,
+      kind: normalizeDeadlineKind(obj.kind),
+      moduleTitle:
+        typeof obj.moduleTitle === 'string' && obj.moduleTitle.trim()
+          ? obj.moduleTitle.trim()
+          : course || undefined,
+    });
+  }
+
+  return {
+    tldr: typeof parsed.tldr === 'string' && parsed.tldr.trim() ? parsed.tldr.trim() : title,
+    keyPoints: Array.isArray(parsed.keyPoints)
+      ? parsed.keyPoints.map(String).filter((s) => s.trim().length > 0).slice(0, 6)
+      : [],
+    actionItems: Array.isArray(parsed.actionItems)
+      ? parsed.actionItems.map(String).filter((s) => s.trim().length > 0).slice(0, 5)
+      : [],
+    detectedDeadlines: detectedDeadlines.slice(0, 4),
+  };
+}

@@ -492,11 +492,18 @@ export interface NeuralLabState {
 
 /* ---- AI Chat & Settings ---- */
 
+export interface ChatActionLog {
+  tool: string;
+  label: string;
+  ok: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
+  actions?: ChatActionLog[];
 }
 
 export interface FoodStaple {
