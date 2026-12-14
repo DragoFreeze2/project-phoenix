@@ -10061,20 +10061,55 @@ button.hud-flame-pill:active {
     0 6px 18px rgba(0, 0, 0, 0.42);
 }
 
-/* Liquid Glass HUD, Stage, Sheet & Action Buttons */
+/* Liquid Glass HUD, Dock, Sheet, Tab & Action Buttons (all non-Gym panels) */
 .hud-action-btn,
 .stage-ctrl-btn,
 .sheet-close-btn,
+.sheet-quick-btn,
+.sheet-swipe-back-pill,
+.building-marker,
+.flight-pill,
+.phoenix-toast-close,
+.prog-header-btn,
+.btn,
 .btn-secondary,
+.btn-ghost,
+.offset-btn,
+.tab-btn,
 .ai-prompt-chip,
 .uni-icon-btn,
+.uni-back-btn,
 .uni-term-btn,
 .uni-jump-day-btn,
+.uni-day-edit-btn,
+.uni-day-tab,
+.uni-checkin-btn,
+.uni-preset-btn,
+.uni-btn-ghost,
+.uni-stepper-btn,
+.uni-status-cycle-btn,
+.uni-pathway-done-btn,
+.uni-alert-raw-toggle,
 .uni-alert-btn-secondary,
 .masjid-ctrl-pill,
+.masjid-ctrl-circle,
 .masjid-pill-tab,
+.masjid-loc-pill,
+.th-close-btn,
+.th-daily-toggle,
+.th-add-btn,
+.th-more-btn,
+.th-min-btn,
+.th-collapse-btn,
 .th-pill-btn,
+.th-preset-btn,
+.tr-icon-btn,
+.tr-prev-loader-btn,
 .tr-pill-btn,
+.tr-circle-btn,
+.hd-isnad-master-btn,
+.hd-action-btn,
+.hd-dorar-btn,
 .hd-filter-chip,
 .hd-isnad-toggle,
 .hd-wisdom-btn {
@@ -10093,16 +10128,39 @@ button.hud-flame-pill:active {
 .hud-action-btn:hover:not(:disabled),
 .stage-ctrl-btn:hover:not(:disabled),
 .sheet-close-btn:hover:not(:disabled),
+.sheet-quick-btn:hover:not(:disabled),
+.building-marker:hover:not(:disabled),
+.prog-header-btn:hover:not(:disabled),
+.btn:hover:not(:disabled),
 .btn-secondary:hover:not(:disabled),
+.btn-ghost:hover:not(:disabled),
+.offset-btn:hover:not(:disabled),
+.tab-btn:hover:not(:disabled),
 .ai-prompt-chip:hover:not(:disabled),
 .uni-icon-btn:hover:not(:disabled),
+.uni-back-btn:hover:not(:disabled),
 .uni-term-btn:hover:not(:disabled),
 .uni-jump-day-btn:hover:not(:disabled),
+.uni-day-tab:hover:not(:disabled),
+.uni-checkin-btn:hover:not(:disabled),
+.uni-preset-btn:hover:not(:disabled),
+.uni-btn-ghost:hover:not(:disabled),
+.uni-stepper-btn:hover:not(:disabled),
+.uni-status-cycle-btn:hover:not(:disabled),
+.uni-pathway-done-btn:hover:not(:disabled),
 .uni-alert-btn-secondary:hover:not(:disabled),
 .masjid-ctrl-pill:hover:not(:disabled),
+.masjid-ctrl-circle:hover:not(:disabled),
 .masjid-pill-tab:hover:not(:disabled),
+.th-close-btn:hover:not(:disabled),
+.th-daily-toggle:hover:not(:disabled),
+.th-add-btn:hover:not(:disabled),
 .th-pill-btn:hover:not(:disabled),
+.th-preset-btn:hover:not(:disabled),
+.tr-icon-btn:hover:not(:disabled),
 .tr-pill-btn:hover:not(:disabled),
+.tr-circle-btn:hover:not(:disabled),
+.hd-action-btn:hover:not(:disabled),
 .hd-filter-chip:hover:not(:disabled) {
   background: var(--lg-surface-hover);
   border-color: rgba(255, 255, 255, 0.34);
@@ -10111,26 +10169,55 @@ button.hud-flame-pill:active {
 .hud-action-btn:active:not(:disabled),
 .stage-ctrl-btn:active:not(:disabled),
 .sheet-close-btn:active:not(:disabled),
+.sheet-quick-btn:active:not(:disabled),
+.building-marker:active:not(:disabled),
+.prog-header-btn:active:not(:disabled),
+.btn:active:not(:disabled),
 .btn-secondary:active:not(:disabled),
+.btn-ghost:active:not(:disabled),
+.offset-btn:active:not(:disabled),
+.tab-btn:active:not(:disabled),
 .ai-prompt-chip:active:not(:disabled),
 .uni-icon-btn:active:not(:disabled),
+.uni-back-btn:active:not(:disabled),
 .uni-term-btn:active:not(:disabled),
 .uni-jump-day-btn:active:not(:disabled),
+.uni-day-tab:active:not(:disabled),
+.uni-checkin-btn:active:not(:disabled),
+.uni-preset-btn:active:not(:disabled),
+.uni-btn-ghost:active:not(:disabled),
+.uni-stepper-btn:active:not(:disabled),
+.uni-status-cycle-btn:active:not(:disabled),
+.uni-pathway-done-btn:active:not(:disabled),
 .uni-alert-btn-secondary:active:not(:disabled),
 .masjid-ctrl-pill:active:not(:disabled),
+.masjid-ctrl-circle:active:not(:disabled),
 .masjid-pill-tab:active:not(:disabled),
+.th-close-btn:active:not(:disabled),
+.th-daily-toggle:active:not(:disabled),
+.th-add-btn:active:not(:disabled),
 .th-pill-btn:active:not(:disabled),
+.th-preset-btn:active:not(:disabled),
+.tr-icon-btn:active:not(:disabled),
 .tr-pill-btn:active:not(:disabled),
+.tr-circle-btn:active:not(:disabled),
+.hd-action-btn:active:not(:disabled),
 .hd-filter-chip:active:not(:disabled) {
   transform: scale(0.95);
   background: var(--lg-surface-active);
   box-shadow: var(--lg-shadow-active);
 }
 
-/* Primary Luminous Gold Liquid Glass Buttons */
+/* Primary Luminous Gold Liquid Glass Buttons & Active Tabs */
 .btn-primary,
 .hud-action-btn.primary,
-.uni-alert-btn-primary {
+.uni-btn-primary,
+.uni-alert-btn-primary,
+.masjid-primary-btn,
+.tab-btn.active,
+.uni-day-tab.active,
+.th-seg-btn.active,
+.dock-item.active {
   background: var(--lg-gold-surface);
   border: 1px solid rgba(251, 191, 36, 0.52);
   color: #fffbeb;
@@ -10146,7 +10233,9 @@ button.hud-flame-pill:active {
 
 .btn-primary:hover:not(:disabled),
 .hud-action-btn.primary:hover:not(:disabled),
-.uni-alert-btn-primary:hover:not(:disabled) {
+.uni-btn-primary:hover:not(:disabled),
+.uni-alert-btn-primary:hover:not(:disabled),
+.masjid-primary-btn:hover:not(:disabled) {
   background: linear-gradient(
     180deg,
     rgba(251, 191, 36, 0.44) 0%,
@@ -10158,7 +10247,9 @@ button.hud-flame-pill:active {
 
 .btn-primary:active:not(:disabled),
 .hud-action-btn.primary:active:not(:disabled),
-.uni-alert-btn-primary:active:not(:disabled) {
+.uni-btn-primary:active:not(:disabled),
+.uni-alert-btn-primary:active:not(:disabled),
+.masjid-primary-btn:active:not(:disabled) {
   transform: scale(0.95);
   box-shadow:
     inset 0 1px 1px rgba(254, 243, 199, 0.8),
@@ -10166,22 +10257,68 @@ button.hud-flame-pill:active {
     0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
-/* Frosted Liquid Glass HUD Clusters & Bottom Dock */
-.hud-brand,
-.hud-actions,
-.stage-controls {
+/* Danger / Stop Liquid Glass Buttons */
+.btn-danger,
+.th-stop-btn {
   background: linear-gradient(
     180deg,
-    rgba(22, 24, 30, 0.56) 0%,
+    rgba(239, 68, 68, 0.32) 0%,
+    rgba(185, 28, 28, 0.18) 100%
+  );
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(254, 202, 202, 0.45),
+    0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+/* Frosted Liquid Glass HUD Clusters, Bottom Dock, Segmented Bars & Floating Docks */
+.hud-brand,
+.hud-actions,
+.stage-controls,
+.bottom-dock,
+.tab-bar,
+.th-seg,
+.uni-day-tabs,
+.tr-floating-dock,
+.masjid-hide-cluster,
+.tr-hide-cluster {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 26, 34, 0.54) 0%,
     rgba(10, 12, 16, 0.68) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  backdrop-filter: blur(24px) saturate(190%);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.19);
+  backdrop-filter: blur(24px) saturate(195%);
+  -webkit-backdrop-filter: blur(24px) saturate(195%);
   box-shadow:
-    inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.3),
     inset 0 -1px 0.5px rgba(255, 255, 255, 0.06),
     0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.dock-item {
+  border-radius: 10px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease;
+}
+
+.dock-item:active {
+  transform: scale(0.93);
+}
+
+/* iOS 26 Liquid Glass Toggle Switches (excluding Gym Caliber switches) */
+[role='switch']:not(.cal-switch) {
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.45),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.18);
+  transition: background 0.2s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[role='switch']:not(.cal-switch):active {
+  transform: scale(0.95);
 }
 
 /* ============================================================================
