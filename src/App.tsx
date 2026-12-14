@@ -1422,9 +1422,7 @@ const PhoenixAppShell: React.FC = () => {
                 minWidth: 44,
                 minHeight: 44,
                 borderRadius: 10,
-                background: '#0d111a',
-                border: '1px solid rgba(212, 168, 75, 0.35)',
-                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
+                borderColor: 'rgba(251, 191, 36, 0.38)',
                 color: '#f4f1ea',
               }}
             >
@@ -1451,9 +1449,6 @@ const PhoenixAppShell: React.FC = () => {
                 minWidth: 44,
                 minHeight: 44,
                 borderRadius: 10,
-                background: '#0d111a',
-                border: '1px solid rgba(255, 255, 255, 0.14)',
-                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
                 color: '#fbbf24',
               }}
             >
