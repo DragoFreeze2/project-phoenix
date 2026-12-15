@@ -939,7 +939,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                 border: 'none',
                 outline: 'none',
                 color: '#e3e3e3',
-                fontSize: '15px',
+                fontSize: '16px',
                 lineHeight: 1.4,
                 padding: '2px 4px 2px 0',
                 boxShadow: 'none',

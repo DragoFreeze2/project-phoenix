@@ -923,7 +923,6 @@ async function callGeminiWithTools(
   includeTools: boolean
 ): Promise<Record<string, unknown>> {
   const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(safeModel)}:generateContent`;
 
   const payload: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -934,22 +933,22 @@ async function callGeminiWithTools(
     payload.tools = [{ functionDeclarations: PHOENIX_FUNCTION_DECLARATIONS }];
   }
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey,
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (res.status === 404 && safeModel !== DEFAULT_GEMINI_MODEL) {
-    return callGeminiWithTools(apiKey, DEFAULT_GEMINI_MODEL, systemInstruction, contents, includeTools);
+  const cascade: string[] = [safeModel];
+  if (!cascade.includes('gemini-3.8-flash') && safeModel !== 'gemini-3.5-flash-lite') {
+    cascade.push('gemini-3.8-flash');
+  }
+  if (!cascade.includes('gemini-3.5-flash-lite')) {
+    cascade.push('gemini-3.5-flash-lite');
   }
 
-  if (res.status === 503) {
-    await new Promise((resolve) => setTimeout(resolve, 650));
-    const retryRes = await fetch(endpoint, {
+  let lastStatus = 0;
+  let lastErrText = '';
+
+  for (let i = 0; i < cascade.length; i += 1) {
+    const candidate = cascade[i];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
+
+    const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -957,33 +956,32 @@ async function callGeminiWithTools(
       },
       body: JSON.stringify(payload),
     });
-    if (retryRes.ok) {
-      return (await retryRes.json()) as Record<string, unknown>;
+
+    if (res.ok) {
+      return (await res.json()) as Record<string, unknown>;
     }
-    const fallbackModel = safeModel === 'gemini-2.5-flash' ? 'gemini-2.5-flash-lite' : 'gemini-2.5-flash';
-    if (retryRes.status === 503 && safeModel !== fallbackModel) {
-      const fbEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(fallbackModel)}:generateContent`;
-      const fbRes = await fetch(fbEndpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify(payload),
-      });
-      if (fbRes.ok) {
-        return (await fbRes.json()) as Record<string, unknown>;
+
+    lastStatus = res.status;
+    lastErrText = await res.text().catch(() => res.statusText);
+
+    // On 503 (temporary spike), 429 (free-tier RPM/RPD limit), or 404, seamlessly cascade to next model
+    if (res.status === 503 || res.status === 429 || res.status === 404) {
+      if (res.status === 503 && i === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
       }
+      continue;
     }
+
+    throw new Error(`Gemini API ${res.status}: ${lastErrText.slice(0, 180) || res.statusText}`);
+  }
+
+  if (lastStatus === 503) {
     throw new Error('Gemini servers are temporarily busy (503). Tap send to try again.');
   }
-
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 180) || res.statusText}`);
+  if (lastStatus === 429) {
+    throw new Error('Free-tier rate limit hit across models (429). Wait a moment and try again.');
   }
-
-  return (await res.json()) as Record<string, unknown>;
+  throw new Error(`Gemini API ${lastStatus}: ${lastErrText.slice(0, 180)}`);
 }
 
 export async function runPhoenixAgentTurn(

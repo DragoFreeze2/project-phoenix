@@ -667,9 +667,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   }))
                 }
               >
-                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest &amp; Cheapest)</option>
-                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Stable)</option>
-                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen</option>
+                <option value="gemini-4-hydrogen">Gemini 4 Hydrogen (Smartest · Auto-Fallback)</option>
+                <option value="gemini-3.8-flash">Gemini 3.8 Flash (Balanced)</option>
+                <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (Fastest · 500/day Free)</option>
+                <option value="gemini-4-carbon">Gemini 4 Carbon (Deep Reasoning)</option>
               </select>
             </label>
           </div>
