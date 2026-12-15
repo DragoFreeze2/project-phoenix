@@ -100,6 +100,11 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [copiedCtx, setCopiedCtx] = useState(false);
   const [attachedShot, setAttachedShot] = useState<string | null>(null);
+  const [lastRagStats, setLastRagStats] = useState<{
+    retrievedCount: number;
+    totalChunks: number;
+    retrievalMs: number;
+  } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -155,9 +160,22 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     setLoading(true);
 
     try {
-      const { reply, actions } = await runPhoenixAgentTurn(prompt, state, todayKey, updateState, {
-        attachedScreenshotDataUrl: shotToSend,
-      });
+      const { reply, actions, ragStats } = await runPhoenixAgentTurn(
+        prompt,
+        state,
+        todayKey,
+        updateState,
+        {
+          attachedScreenshotDataUrl: shotToSend,
+        }
+      );
+      if (ragStats) {
+        setLastRagStats({
+          retrievedCount: ragStats.retrievedCount,
+          totalChunks: ragStats.totalChunks,
+          retrievalMs: ragStats.retrievalMs,
+        });
+      }
       if (actions.some((a) => a.ok)) {
         triggerHaptic('success');
       }
@@ -236,6 +254,11 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                   <>
                     <span>Agent Ready</span>
                     <span className="mono">{state.settings.geminiModel}</span>
+                    <span className="mono" style={{ opacity: 0.78 }}>
+                      {lastRagStats
+                        ? `RAG · ${lastRagStats.retrievedCount}/${lastRagStats.totalChunks} chunks · ${lastRagStats.retrievalMs}ms`
+                        : 'Vector RAG'}
+                    </span>
                   </>
                 ) : (
                   <span>Connect Gemini key in Settings</span>

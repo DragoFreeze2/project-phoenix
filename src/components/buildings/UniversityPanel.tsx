@@ -48,6 +48,7 @@ import {
   syncMoodleApiFromWorker,
   syncMoodleCalendarFromWorker,
 } from '../../services/moodleSync';
+import { syncMoodleAlertsToDeadlines } from '../../services/moodleAutoExam';
 import { getCourseStudyStats } from '../../services/ukhStudyAi';
 import { StudyPrepModal } from '../university/StudyPrepModal';
 import type { InAppFileItem } from '../university/InAppFileViewer';
@@ -532,17 +533,27 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
     if (!trimmedWorkerUrl || moodleSyncing) return;
     setMoodleSyncing(true);
     try {
-      const [calSettled, apiSettled] = await Promise.allSettled([
+      const [calSettled, apiSettled, alertExamSettled] = await Promise.allSettled([
         syncMoodleCalendarFromWorker(trimmedWorkerUrl),
         syncMoodleApiFromWorker(trimmedWorkerUrl),
+        syncMoodleAlertsToDeadlines({
+          workerUrl: trimmedWorkerUrl,
+          geminiApiKey,
+          geminiModel,
+          university,
+          todayKey: toDateKey(new Date()),
+        }),
       ]);
 
       const calRes = calSettled.status === 'fulfilled' ? calSettled.value : null;
       const apiRes = apiSettled.status === 'fulfilled' ? apiSettled.value : null;
+      const alertExamRes =
+        alertExamSettled.status === 'fulfilled' ? alertExamSettled.value : null;
       const calOk = Boolean(calRes?.ok);
       const apiOk = Boolean(apiRes?.ok);
+      const addedExams = alertExamRes?.addedDeadlines ?? [];
 
-      if (!calOk && !apiOk) {
+      if (!calOk && !apiOk && addedExams.length === 0) {
         const errText =
           (apiRes && apiRes.configured && apiRes.error) ||
           (calRes && calRes.configured && calRes.error) ||
@@ -568,12 +579,31 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
           const mergedApi = mergeMoodleApiData(next, apiRes.courses);
           next = mergedApi.university;
         }
+        if (addedExams.length > 0) {
+          const existingKeys = new Set(
+            next.deadlines.map((d) => `${d.date}|${d.title.trim().toLowerCase().slice(0, 28)}`)
+          );
+          const fresh = addedExams.filter(
+            (d) => !existingKeys.has(`${d.date}|${d.title.trim().toLowerCase().slice(0, 28)}`)
+          );
+          if (fresh.length > 0) {
+            next = {
+              ...next,
+              deadlines: [...next.deadlines, ...fresh],
+            };
+          }
+        }
         return next;
       });
 
       const parts: string[] = [];
       if (calOk && calRes) {
         parts.push(`${calRes.events.length} ${calRes.events.length === 1 ? 'task' : 'tasks'}`);
+      }
+      if (addedExams.length > 0) {
+        parts.push(
+          `${addedExams.length} announced ${addedExams.length === 1 ? 'exam' : 'exams'}`
+        );
       }
       if (apiOk && apiPreview) {
         parts.push(

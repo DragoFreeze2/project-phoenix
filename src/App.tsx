@@ -38,6 +38,7 @@ import {
   syncMoodleApiFromWorker,
   syncMoodleCalendarFromWorker,
 } from './services/moodleSync';
+import { syncMoodleAlertsToDeadlines } from './services/moodleAutoExam';
 import { fetchWorkerHealthData } from './services/pushNotifications';
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
@@ -679,17 +680,27 @@ const PhoenixAppShell: React.FC = () => {
       }
       moodlePullInFlightRef.current = true;
       try {
-        const [calSettled, apiSettled] = await Promise.allSettled([
+        const [calSettled, apiSettled, alertExamSettled] = await Promise.allSettled([
           syncMoodleCalendarFromWorker(workerUrl),
           syncMoodleApiFromWorker(workerUrl),
+          syncMoodleAlertsToDeadlines({
+            workerUrl,
+            geminiApiKey: stateRef.current.settings.geminiApiKey,
+            geminiModel: stateRef.current.settings.geminiModel,
+            university: stateRef.current.university,
+            todayKey,
+          }),
         ]);
 
         const calRes =
           calSettled.status === 'fulfilled' && calSettled.value.ok ? calSettled.value : null;
         const apiRes =
           apiSettled.status === 'fulfilled' && apiSettled.value.ok ? apiSettled.value : null;
+        const alertExamRes =
+          alertExamSettled.status === 'fulfilled' ? alertExamSettled.value : null;
+        const addedExams = alertExamRes?.addedDeadlines ?? [];
 
-        if (!calRes && !apiRes) return;
+        if (!calRes && !apiRes && addedExams.length === 0) return;
         lastMoodleSyncMsRef.current = Date.now();
 
         const currentUni = stateRef.current.university;
@@ -706,7 +717,8 @@ const PhoenixAppShell: React.FC = () => {
         const hasApiChanges = Boolean(
           apiPreview && (apiPreview.gradesSynced > 0 || apiPreview.filesSynced > 0)
         );
-        if (!hasCalChanges && !hasApiChanges) return;
+        const hasAlertExams = addedExams.length > 0;
+        if (!hasCalChanges && !hasApiChanges && !hasAlertExams) return;
 
         updateState((prev) => {
           let nextUni = prev.university;
@@ -731,6 +743,22 @@ const PhoenixAppShell: React.FC = () => {
             }
           }
 
+          if (addedExams.length > 0) {
+            const existingKeys = new Set(
+              nextUni.deadlines.map((d) => `${d.date}|${d.title.trim().toLowerCase().slice(0, 28)}`)
+            );
+            const fresh = addedExams.filter(
+              (d) => !existingKeys.has(`${d.date}|${d.title.trim().toLowerCase().slice(0, 28)}`)
+            );
+            if (fresh.length > 0) {
+              nextUni = {
+                ...nextUni,
+                deadlines: [...nextUni.deadlines, ...fresh],
+              };
+              changed = true;
+            }
+          }
+
           if (!changed) return prev;
           return {
             ...prev,
@@ -738,9 +766,12 @@ const PhoenixAppShell: React.FC = () => {
           };
         });
 
-        if (calPreview && calPreview.added > 0) {
+        const totalNewDue = (calPreview?.added ?? 0) + addedExams.length;
+        if (totalNewDue > 0) {
           setSyncToast(
-            `Synced ${calPreview.added} new Moodle ${calPreview.added === 1 ? 'event' : 'events'}`
+            addedExams.length > 0
+              ? `AI added ${addedExams.length} announced ${addedExams.length === 1 ? 'exam' : 'exams'} with study steps`
+              : `Synced ${totalNewDue} new Moodle ${totalNewDue === 1 ? 'event' : 'events'}`
           );
         }
       } catch {
@@ -749,7 +780,7 @@ const PhoenixAppShell: React.FC = () => {
         moodlePullInFlightRef.current = false;
       }
     },
-    [updateState]
+    [todayKey, updateState]
   );
 
   // Auto-sync Apple Health (/health) and Moodle (/moodle/calendar + /moodle/sync) from Cloudflare Push Worker on launch & iPhone app resume

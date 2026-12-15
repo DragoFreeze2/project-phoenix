@@ -1170,13 +1170,15 @@ async function enrichMoodleAlertWithAI(alert, env) {
   parts.push({
     text: [
       'You summarize UKH University Moodle announcements and uploaded files before a push notification is sent.',
-      'Return ONLY valid JSON with keys: {"pushPreview": string, "summary": string, "impact": string, "nextStep": string}.',
+      'Return ONLY valid JSON with keys: {"pushPreview": string, "summary": string, "impact": string, "nextStep": string, "detectedDeadlines": [{"title": string, "date": "YYYY-MM-DD", "time": "optional HH:MM", "kind": "exam"|"homework"|"project"|"event", "moduleTitle": string}]}.',
       'Rules:',
       '- pushPreview: <= 115 chars, crisp lock-screen preview of the key takeaway or deadline.',
       '- summary: 2-3 tight sentences explaining what this announcement or file contains.',
       '- impact: 1-2 sentences on why it matters (deadlines, exam weight, attendance, etc.).',
-      '- nextStep: 1 concrete action for the student.',
+      '- nextStep: 1 concrete study/prep action for the student.',
+      '- detectedDeadlines: extract any announced exam, quiz, worksheet, assignment, or presentation with a date (else []).',
       '',
+      `Today: ${new Date().toISOString().slice(0, 10)}`,
       `Course: ${alert.course || 'UKH Moodle'}`,
       `Kind: ${alert.kind || 'announcement'}`,
       `Title: ${alert.title || ''}`,
@@ -1201,7 +1203,7 @@ async function enrichMoodleAlertWithAI(alert, env) {
         contents: [{ role: 'user', parts }],
         generationConfig: {
           temperature: 0.25,
-          maxOutputTokens: 320,
+          maxOutputTokens: 420,
           responseMimeType: 'application/json',
         },
       }),
@@ -1226,6 +1228,19 @@ async function enrichMoodleAlertWithAI(alert, env) {
       typeof parsed.impact === 'string' && parsed.impact.trim() ? parsed.impact.trim() : '';
     const nextStep =
       typeof parsed.nextStep === 'string' && parsed.nextStep.trim() ? parsed.nextStep.trim() : '';
+    const detectedDeadlines = Array.isArray(parsed.detectedDeadlines)
+      ? parsed.detectedDeadlines
+          .filter(
+            (d) =>
+              d &&
+              typeof d === 'object' &&
+              typeof d.title === 'string' &&
+              d.title.trim() &&
+              typeof d.date === 'string' &&
+              /^\d{4}-\d{2}-\d{2}$/.test(d.date.trim())
+          )
+          .slice(0, 4)
+      : [];
 
     if (pushPreview) alert.aiPreview = pushPreview;
     if (summary) {
@@ -1235,6 +1250,7 @@ async function enrichMoodleAlertWithAI(alert, env) {
         nextStep: nextStep || 'Open the file or announcement to check details.',
         usedGemini: true,
         analyzedFile,
+        detectedDeadlines,
       };
     }
   } catch {

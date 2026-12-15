@@ -1,5 +1,6 @@
 import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
 import { sendDevTicketToWorker } from './devBridge';
+import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
 import {
   runJsInSandbox,
   visitWebsiteViaWorker,
@@ -20,6 +21,7 @@ import { newId } from '../utils/safety';
 export interface PhoenixAgentResult {
   reply: string;
   actions: ChatActionLog[];
+  ragStats?: Pick<RagRetrievalResult, 'retrievedCount' | 'totalChunks' | 'retrievalMs' | 'topSources'>;
 }
 
 export interface MoodleAlertAiSummary {
@@ -923,29 +925,36 @@ export async function runPhoenixAgentTurn(
   options?: { attachedScreenshotDataUrl?: string | null }
 ): Promise<PhoenixAgentResult> {
   const apiKey = state.settings.geminiApiKey.trim();
-  const context = buildFullAppContext(state, todayKey);
+  const rag = await retrieveRagContext(userPrompt, state, todayKey, 5);
+  const ragStats = {
+    retrievedCount: rag.retrievedCount,
+    totalChunks: rag.totalChunks,
+    retrievalMs: rag.retrievalMs,
+    topSources: rag.topSources,
+  };
 
   if (!apiKey) {
     return {
-      reply: `Gemini API key isn't connected yet — open Settings and paste your free Google AI Studio key to unlock live actions and coaching.\n\nCurrent snapshot:\n${context}`,
+      reply: `Gemini API key isn't connected yet — open Settings and paste your free Google AI Studio key to unlock live actions and coaching.\n\nRetrieved snapshot:\n${rag.contextText}`,
       actions: [],
+      ragStats,
     };
   }
 
   const model = state.settings.geminiModel || DEFAULT_GEMINI_MODEL;
   const sys = `You are Phoenix, the direct, sharp personal AI assistant built into the user's 3D city OS ("Project Phoenix").
-The user is a UKH (Erbil) CS & AI student building discipline across 7 buildings: Town Hall HQ (promises, habits, skills), The Masjid (5 prayers, fasting, Quran, Azkar, Hadith), Phoenix Gym (workouts, nutrition/macros, water, bodyweight, steps), UKH University (timetable, exams, quizzes, assignments, Moodle files), The Dojo (boxing/martial arts), Ember Smoke & Flavor HQ (restaurant tasks/sales), and Neural Lab.
+The user is a UKH (Erbil) CS & AI student building discipline across 7 buildings: Town Hall HQ, The Masjid, Phoenix Gym, UKH University, The Dojo, Ember Smoke & Flavor HQ, and Neural Lab.
 
 RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
-- You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks. You can chain them (e.g. watch a recipe video -> then call log_food).
-- Whenever the user says they don't like something in the app, spots a bug/UI issue, or asks to tell Antigravity (the developer AI), IMMEDIATELY call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. Then tell them it's in the Dev Inbox so they can tell Antigravity "check dev inbox".
-- For food/meals where the user doesn't specify exact macros (e.g. "I had 3 eggs and toast"), estimate realistic calories, protein, carbs, and fat and call log_food immediately.
+- You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks.
+- Whenever the user says they don't like something in the app, spots a bug/UI issue, or asks to tell Antigravity (the developer AI), IMMEDIATELY call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true.
+- For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.
 - Convert relative dates ("tomorrow", "Tuesday", "Friday") accurately using the current date below.
 
-LIVE APP STATE:
-${context}`;
+RETRIEVED VECTOR CONTEXT:
+${rag.contextText}`;
 
   const runtime = {
     apiKey,
@@ -989,6 +998,7 @@ ${context}`;
             .join('\n') ||
           'Done.',
         actions: actionLogs,
+        ragStats,
       };
     }
 
@@ -1024,6 +1034,7 @@ ${context}`;
         .map((a) => a.label)
         .join('\n') || 'Done.',
     actions: actionLogs,
+    ragStats,
   };
 }
 
