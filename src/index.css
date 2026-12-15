@@ -10432,8 +10432,86 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
   transform: scale(1.14);
 }
 
+/* ============================================================================
+   APPLE CONTINUOUS SQUIRCLE CORNERS (Not sharp square, not pill/circle)
+   Concentric iOS geometry: 18px outer bar -> 14px button -> 11px compact chip
+   Progressive superellipse curvature via CSS `corner-shape: squircle`
+   ============================================================================ */
 
+/* Standard buttons, icon buttons & glisse Liquid Glass buttons */
+.lg-button,
+.btn:not(.cal-btn),
+.btn-primary,
+.btn-secondary,
+.btn-ghost,
+.btn-danger,
+.hud-action-btn,
+.stage-ctrl-btn,
+.sheet-close-btn,
+.sheet-quick-btn,
+.building-marker,
+.prog-header-btn,
+.dock-item,
+.uni-icon-btn,
+.uni-back-btn,
+.uni-term-btn,
+.uni-jump-day-btn,
+.uni-btn-primary,
+.uni-btn-ghost,
+.uni-alert-btn-primary,
+.uni-alert-btn-secondary,
+.masjid-primary-btn,
+.masjid-ctrl-pill,
+.masjid-ctrl-circle,
+.th-close-btn,
+.th-add-btn,
+.th-stop-btn,
+.tr-icon-btn,
+.tr-pill-btn,
+.tr-circle-btn,
+.hd-action-btn {
+  border-radius: 14px !important;
+  corner-shape: squircle;
+}
 
+/* Compact buttons, tabs, chips & segmented thumbs */
+.btn-sm:not(.cal-btn),
+.offset-btn,
+.tab-btn,
+.ai-prompt-chip,
+.uni-day-tab,
+.uni-checkin-btn,
+.uni-preset-btn,
+.uni-stepper-btn,
+.uni-status-cycle-btn,
+.uni-pathway-done-btn,
+.masjid-pill-tab,
+.th-daily-toggle,
+.th-seg-btn,
+.th-pill-btn,
+.th-preset-btn,
+.hd-filter-chip,
+.lg-tab,
+.lg-tab-lens,
+.lg-tab-tint,
+.lg-segmented-thumb {
+  border-radius: 11px !important;
+  corner-shape: squircle;
+}
 
-
+/* Outer glass bars, HUD clusters, docks & glisse tab bars (concentric +4px) */
+.hud-brand,
+.hud-actions,
+.stage-controls,
+.bottom-dock,
+.tab-bar,
+.th-seg,
+.uni-day-tabs,
+.tr-floating-dock,
+.masjid-hide-cluster,
+.tr-hide-cluster,
+.lg-tab-bar {
+  border-radius: 18px !important;
+  corner-shape: squircle;
+}
 
