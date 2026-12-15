@@ -10574,27 +10574,31 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
   corner-shape: squircle;
 }
 
-/* Native iOS 26 glisse <TabBar> Bottom City Dock — 7 tabs fit 390px+ with zero overflow */
-.phoenix-dock-tabbar {
-  --lg-tab-width: clamp(46px, calc((100vw - 32px) / 7), 78px);
-  --lg-tab-height: 50px;
+/* Native iOS 26 glisse <TabBar> Bottom City Dock — beats .lg-tab-bar[data-icons] specificity */
+.lg-tab-bar[data-icons].phoenix-dock-tabbar {
+  --lg-tab-width: clamp(46px, calc((100vw - 32px) / 7), 76px);
+  --lg-tab-height: 52px;
   --lg-tab-inset: 4px;
-  --lg-lens-grow-x: 16px;
-  --lg-lens-grow-y: 12px;
+  --lg-lens-grow-x: 18px;
+  --lg-lens-grow-y: 14px;
   pointer-events: auto;
-  max-width: calc(100vw - 16px);
   border-radius: 22px !important;
   corner-shape: squircle;
 }
 
-.phoenix-dock-tabbar .lg-tab,
-.phoenix-dock-tabbar .lg-tab-lens,
-.phoenix-dock-tabbar .lg-tab-tint {
+.lg-tab-bar[data-icons].phoenix-dock-tabbar .lg-tab,
+.lg-tab-bar[data-icons].phoenix-dock-tabbar .lg-tab-lens,
+.lg-tab-bar[data-icons].phoenix-dock-tabbar .lg-tab-tint {
   border-radius: 18px !important;
   corner-shape: squircle;
 }
 
-.phoenix-dock-tabbar .lg-tab-text {
+.lg-tab-bar[data-icons].phoenix-dock-tabbar .lg-tab-icon > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.lg-tab-bar[data-icons].phoenix-dock-tabbar .lg-tab-text {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -10611,19 +10615,19 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
 }
 
 /* Responsive glisse <SegmentedControl> inside building panels */
-.phoenix-uni-day-seg {
+.lg-segmented.phoenix-uni-day-seg,
+.lg-segmented[data-size].phoenix-uni-day-seg {
   --lg-tab-width: clamp(50px, calc((100vw - 104px) / 5), 76px);
-  max-width: 100%;
 }
 
-.phoenix-seg-3 {
+.lg-segmented.phoenix-seg-3,
+.lg-segmented[data-size].phoenix-seg-3 {
   --lg-tab-width: clamp(94px, calc((100vw - 44px) / 3), 156px);
-  max-width: 100%;
 }
 
-.phoenix-seg-2 {
+.lg-segmented.phoenix-seg-2,
+.lg-segmented[data-size].phoenix-seg-2 {
   --lg-tab-width: clamp(132px, calc((100vw - 44px) / 2), 210px);
-  max-width: 100%;
 }
 
 

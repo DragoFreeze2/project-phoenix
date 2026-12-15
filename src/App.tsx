@@ -387,6 +387,14 @@ const PhoenixAppShell: React.FC = () => {
   } | null>(null);
 
   const focusedBuildingRef = useRef<BuildingId | null>(null);
+  const dockWrapRef = useRef<HTMLDivElement | null>(null);
+  const dockDragActiveRef = useRef(false);
+  const [dockStretch, setDockStretch] = useState<{ sx: number; sy: number; tx: number; origin: string }>({
+    sx: 1,
+    sy: 1,
+    tx: 0,
+    origin: 'center center',
+  });
 
   const navigateToBuilding = useCallback((id: BuildingId | null) => {
     triggerHaptic('light');
@@ -1624,26 +1632,86 @@ const PhoenixAppShell: React.FC = () => {
         </div>
       )}
 
-      {/* Native iOS 26 Liquid Glass TabBar Bottom City Dock */}
+      {/* Native iOS 26 Liquid Glass TabBar Bottom City Dock with Rubber-Band Edge Stretch */}
       {!activeFpsMode && (
         <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
-          <GlassTabBar
-            className="phoenix-dock-tabbar"
-            value={focusedBuilding}
-            onValueChange={(val) => {
-              const target = val as BuildingId;
-              preloadBuilding(target);
-              navigateToBuilding(target);
-            }}
-            items={BUILDINGS.map((b) => {
-              const Icon = b.icon;
-              return {
-                value: b.id,
-                label: b.shortName,
-                icon: <Icon size={17} aria-hidden="true" />,
+          <div
+            ref={dockWrapRef}
+            onPointerDownCapture={() => {
+              dockDragActiveRef.current = true;
+              const onMove = (ev: PointerEvent) => {
+                if (!dockDragActiveRef.current || !dockWrapRef.current) return;
+                const rect = dockWrapRef.current.getBoundingClientRect();
+                const edgeZone = 22;
+                const leftOvershoot = rect.left + edgeZone - ev.clientX;
+                const rightOvershoot = ev.clientX - (rect.right - edgeZone);
+
+                if (leftOvershoot > 0) {
+                  const pull = Math.min(0.085, (1 - Math.exp(-leftOvershoot / 90)) * 0.085);
+                  const tx = -Math.min(7, leftOvershoot * 0.08);
+                  setDockStretch({
+                    sx: 1 + pull,
+                    sy: 1 - pull * 0.36,
+                    tx,
+                    origin: 'right center',
+                  });
+                } else if (rightOvershoot > 0) {
+                  const pull = Math.min(0.085, (1 - Math.exp(-rightOvershoot / 90)) * 0.085);
+                  const tx = Math.min(7, rightOvershoot * 0.08);
+                  setDockStretch({
+                    sx: 1 + pull,
+                    sy: 1 - pull * 0.36,
+                    tx,
+                    origin: 'left center',
+                  });
+                } else {
+                  setDockStretch((prev) =>
+                    prev.sx === 1 && prev.tx === 0
+                      ? prev
+                      : { sx: 1, sy: 1, tx: 0, origin: 'center center' }
+                  );
+                }
               };
-            })}
-          />
+              const onEnd = () => {
+                dockDragActiveRef.current = false;
+                setDockStretch({ sx: 1, sy: 1, tx: 0, origin: 'center center' });
+                window.removeEventListener('pointermove', onMove);
+                window.removeEventListener('pointerup', onEnd);
+                window.removeEventListener('pointercancel', onEnd);
+              };
+              window.addEventListener('pointermove', onMove, { passive: true });
+              window.addEventListener('pointerup', onEnd, { passive: true });
+              window.addEventListener('pointercancel', onEnd, { passive: true });
+            }}
+            style={{
+              display: 'inline-flex',
+              transformOrigin: dockStretch.origin,
+              transform: `translate3d(${dockStretch.tx}px, 0, 0) scale(${dockStretch.sx}, ${dockStretch.sy})`,
+              transition:
+                dockStretch.sx === 1 && dockStretch.tx === 0
+                  ? 'transform 380ms cubic-bezier(0.22, 1.45, 0.36, 1)'
+                  : 'transform 60ms linear',
+              willChange: 'transform',
+            }}
+          >
+            <GlassTabBar
+              className="phoenix-dock-tabbar"
+              value={focusedBuilding}
+              onValueChange={(val) => {
+                const target = val as BuildingId;
+                preloadBuilding(target);
+                navigateToBuilding(target);
+              }}
+              items={BUILDINGS.map((b) => {
+                const Icon = b.icon;
+                return {
+                  value: b.id,
+                  label: b.shortName,
+                  icon: <Icon size={20} aria-hidden="true" />,
+                };
+              })}
+            />
+          </div>
         </nav>
       )}
 
