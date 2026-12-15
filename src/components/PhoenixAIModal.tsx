@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Button as GlassButton } from 'glisse';
 import {
   AlertCircle,
   ArrowUp,
@@ -932,24 +933,26 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               )}
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#f4f1ea"
                   disabled={Boolean(pendingTicket.sending)}
                   onClick={cancelPendingTicket}
-                  style={{ flex: 1, minHeight: 42 }}
+                  style={{ flex: 1, height: 42, minHeight: 42, fontWeight: 600 }}
                 >
                   Cancel
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
+                </GlassButton>
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#fbbf24"
                   disabled={Boolean(pendingTicket.sending)}
                   onClick={() => void confirmPendingTicket()}
-                  style={{ flex: 1.4, minHeight: 42 }}
+                  style={{ flex: 1.4, height: 42, minHeight: 42, fontWeight: 600 }}
                 >
                   {pendingTicket.sending ? 'Sending...' : 'Send to Antigravity'}
-                </button>
+                </GlassButton>
               </div>
             </div>
           )}

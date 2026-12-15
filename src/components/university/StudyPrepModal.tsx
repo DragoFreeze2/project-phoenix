@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import {
   BookOpen,
   Check,
@@ -1119,79 +1120,82 @@ export const StudyPrepModal: React.FC<StudyPrepModalProps> = ({
         <style>{STUDY_PREP_STYLES}</style>
 
         <header className="usp-header">
-          <button
-            type="button"
-            className="usp-back-btn"
+          <GlassButton
+            variant="glass"
+            size="md"
+            tint="#f4f1ea"
             onClick={() => {
               triggerHaptic('light');
               setOpenPackSourceId(null);
               setGenError(null);
             }}
             aria-label="Back to Sources"
+            style={{ height: 38, minHeight: 38, padding: '0 10px 0 6px', gap: 3, fontSize: 13 }}
           >
             <ChevronLeft size={18} aria-hidden="true" />
             <span>Sources</span>
-          </button>
+          </GlassButton>
 
           <div className="usp-title-wrap">
             <span className="usp-title-code">{courseCode}</span>
             <h2 className="usp-title-main">{packTitle}</h2>
           </div>
 
-          <button
-            type="button"
-            className="usp-icon-btn"
+          <GlassButton
+            variant="glass"
+            size="lg"
+            tint="#f4f1ea"
+            icon={<RefreshCw size={17} className={generating ? 'usp-spin' : ''} aria-hidden="true" />}
             onClick={() => handleGeneratePack(activeSourceForOpenPack)}
             disabled={generating || !activeSourceForOpenPack}
             aria-label="Regenerate AI Study Pack"
             title="Regenerate AI Study Pack"
-          >
-            <RefreshCw size={17} className={generating ? 'usp-spin' : ''} aria-hidden="true" />
-          </button>
+            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+          />
         </header>
 
         <div className="usp-scroll" ref={scrollRef}>
           {/* 3-Tab Switcher */}
-          <div className="usp-seg-bar usp-tabs-3" role="tablist" aria-label="Study modes">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'flashcards'}
-              className={`usp-seg-btn ${activeTab === 'flashcards' ? 'active' : ''}`}
-              onClick={() => {
+          <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 12 }}>
+            <GlassSegmented
+              className="phoenix-seg-3"
+              size="lg"
+              aria-label="Study modes"
+              value={activeTab}
+              onValueChange={(val) => {
                 triggerHaptic('light');
-                setActiveTab('flashcards');
+                setActiveTab(val as typeof activeTab);
               }}
-            >
-              <Layers size={14} aria-hidden="true" />
-              <span>Cards</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'quiz'}
-              className={`usp-seg-btn ${activeTab === 'quiz' ? 'active' : ''}`}
-              onClick={() => {
-                triggerHaptic('light');
-                setActiveTab('quiz');
-              }}
-            >
-              <Sparkles size={14} aria-hidden="true" />
-              <span>Quiz</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'cheatsheet'}
-              className={`usp-seg-btn ${activeTab === 'cheatsheet' ? 'active' : ''}`}
-              onClick={() => {
-                triggerHaptic('light');
-                setActiveTab('cheatsheet');
-              }}
-            >
-              <FileText size={14} aria-hidden="true" />
-              <span>Sheet</span>
-            </button>
+              items={[
+                {
+                  value: 'flashcards',
+                  label: (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Layers size={14} aria-hidden="true" />
+                      <span>Cards</span>
+                    </span>
+                  ),
+                },
+                {
+                  value: 'quiz',
+                  label: (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Sparkles size={14} aria-hidden="true" />
+                      <span>Quiz</span>
+                    </span>
+                  ),
+                },
+                {
+                  value: 'cheatsheet',
+                  label: (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <FileText size={14} aria-hidden="true" />
+                      <span>Sheet</span>
+                    </span>
+                  ),
+                },
+              ]}
+            />
           </div>
 
           {genError && (

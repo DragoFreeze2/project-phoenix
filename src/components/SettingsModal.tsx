@@ -745,31 +745,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
             </label>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ minHeight: 44, flex: '1 1 190px' }}
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#fbbf24"
+                style={{ height: 44, minHeight: 44, flex: '1 1 190px', fontWeight: 600 }}
                 disabled={pushBusy !== null}
                 onClick={() => void handleEnablePush()}
               >
                 <Bell size={15} aria-hidden="true" />
                 <span>{pushBusy === 'enable' ? 'Syncing…' : 'Enable Push Notifications'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{
-                  minHeight: 44,
-                  flex: '1 1 170px',
-                  background: '#0b0e16',
-                  borderColor: 'var(--line-subtle)',
-                }}
+              </GlassButton>
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                style={{ height: 44, minHeight: 44, flex: '1 1 170px', fontWeight: 600 }}
                 disabled={pushBusy !== null}
                 onClick={() => void handleSendTestPush()}
               >
                 <Send size={15} aria-hidden="true" />
                 <span>{pushBusy === 'test' ? 'Sending…' : 'Send Test Notification'}</span>
-              </button>
+              </GlassButton>
             </div>
 
             {pushFeedback ? (
@@ -801,21 +798,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 gap: 6,
               }}
             >
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{
-                  minHeight: 44,
-                  width: '100%',
-                  background: '#0b0e16',
-                  borderColor: 'var(--line-subtle)',
-                }}
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                style={{ height: 44, minHeight: 44, width: '100%', fontWeight: 600 }}
                 disabled={healthSyncing}
                 onClick={() => void handleSyncHealthNow()}
               >
                 <RefreshCw size={15} aria-hidden="true" />
                 <span>{healthSyncing ? 'Syncing Health…' : 'Sync Health Now'}</span>
-              </button>
+              </GlassButton>
 
               {healthSyncStatus ? (
                 <div
@@ -1232,31 +1225,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
             </form>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ minHeight: 44, flex: '1 1 160px' }}
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#fbbf24"
+                style={{ height: 44, minHeight: 44, flex: '1 1 160px', fontWeight: 600 }}
                 disabled={vaultBusy !== null}
                 onClick={() => void handleCloudBackupNow()}
               >
                 <Cloud size={15} aria-hidden="true" />
                 <span>{vaultBusy === 'backup' ? 'Encrypting…' : 'Back Up Now'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                style={{
-                  minHeight: 44,
-                  flex: '1 1 160px',
-                  background: '#0b0e16',
-                  borderColor: 'var(--line-subtle)',
-                }}
+              </GlassButton>
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                style={{ height: 44, minHeight: 44, flex: '1 1 160px', fontWeight: 600 }}
                 disabled={vaultBusy !== null}
                 onClick={() => void handleCloudPullPreview()}
               >
                 <Download size={15} aria-hidden="true" />
                 <span>{vaultBusy === 'restore' ? 'Decrypting…' : 'Restore from Cloud'}</span>
-              </button>
+              </GlassButton>
             </div>
 
             {pendingRestore && (

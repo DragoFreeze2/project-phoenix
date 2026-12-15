@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import { Building2, Check, ChefHat, Flame, Layers, Link2, Sparkles, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { classifyLinkHeuristic, classifySharedVideo, type ClassifiedLinkResult } from '../services/gemini';
@@ -211,41 +212,30 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
               <div className="sheet-subtitle">Auto-sort shared links to Gym, ESF BBQ, or Town Hall</div>
             </div>
           </div>
-          <button type="button" className="sheet-close-btn" aria-label="Close router" onClick={onClose}>
-            <X size={18} aria-hidden="true" />
-          </button>
+          <GlassButton
+            variant="glass"
+            size="lg"
+            tint="#f4f1ea"
+            icon={<X size={18} aria-hidden="true" />}
+            aria-label="Close router"
+            onClick={onClose}
+            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+          />
         </div>
 
         <div className="sheet-body">
-          <div
-            className="tab-bar"
-            role="tablist"
-            aria-label="Router mode"
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                e.preventDefault();
-                setMode((prev) => (prev === 'single' ? 'bulk' : 'single'));
-              }
-            }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'single'}
-              className={`tab-btn ${mode === 'single' ? 'active' : ''}`}
-              onClick={() => setMode('single')}
-            >
-              Single Reel
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'bulk'}
-              className={`tab-btn ${mode === 'bulk' ? 'active' : ''}`}
-              onClick={() => setMode('bulk')}
-            >
-              Bulk Saved Messages
-            </button>
+          <div style={{ display: 'flex', justifyContent: 'center' }}>
+            <GlassSegmented
+              className="phoenix-seg-2"
+              size="lg"
+              aria-label="Router mode"
+              value={mode}
+              onValueChange={(val) => setMode(val as 'single' | 'bulk')}
+              items={[
+                { value: 'single', label: 'Single Reel' },
+                { value: 'bulk', label: 'Bulk Saved Messages' },
+              ]}
+            />
           </div>
 
           {mode === 'single' ? (

@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import {
   Activity,
   ArrowRight,
@@ -4080,129 +4081,73 @@ export const NeuralLabPanel: React.FC<NeuralLabPanelProps> = ({
               minWidth: 0,
             }}
           >
-            <div
-              role="tablist"
-              aria-label="Neural Lab mode"
-              style={{
-                flex: 1,
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: 4,
-                padding: 3,
-                borderRadius: 11,
-                background: PALETTE.elevated,
-                border: `1px solid ${PALETTE.hairline}`,
-                minWidth: 0,
-              }}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!isSandbox}
-                onClick={() => setLabMode('guided')}
-                style={{
-                  minHeight: 44,
-                  minWidth: 0,
-                  padding: '0 6px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 4,
-                  fontSize: 11.5,
-                  fontWeight: !isSandbox ? 700 : 500,
-                  color: !isSandbox ? '#eff6ff' : PALETTE.slate,
-                  background: !isSandbox ? PALETTE.sapphireSoft : 'transparent',
-                  border: `1px solid ${!isSandbox ? PALETTE.sapphireBorder : 'transparent'}`,
-                  transition: 'all 140ms ease',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                <BookOpen size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Guided Steps</span>
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={isSandbox}
-                onClick={() => setLabMode('sandbox')}
-                style={{
-                  minHeight: 44,
-                  minWidth: 0,
-                  padding: '0 6px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 4,
-                  fontSize: 11.5,
-                  fontWeight: isSandbox ? 700 : 500,
-                  color: isSandbox ? '#ecfdf5' : PALETTE.slate,
-                  background: isSandbox ? PALETTE.emeraldSoft : 'transparent',
-                  border: `1px solid ${isSandbox ? PALETTE.emeraldBorder : 'transparent'}`,
-                  transition: 'all 140ms ease',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-              >
-                <Code2 size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>Python Sandbox</span>
-              </button>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-start' }}>
+              <GlassSegmented
+                className="phoenix-seg-2"
+                size="lg"
+                aria-label="Neural Lab mode"
+                value={isSandbox ? 'sandbox' : 'guided'}
+                onValueChange={(val) => setLabMode(val as 'guided' | 'sandbox')}
+                items={[
+                  {
+                    value: 'guided',
+                    label: (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <BookOpen size={13} aria-hidden="true" />
+                        <span>Guided</span>
+                      </span>
+                    ),
+                  },
+                  {
+                    value: 'sandbox',
+                    label: (
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Code2 size={13} aria-hidden="true" />
+                        <span>Sandbox</span>
+                      </span>
+                    ),
+                  },
+                ]}
+                style={{ ['--lg-tab-width' as string]: 'clamp(86px, 27vw, 130px)' }}
+              />
             </div>
 
-            <button
-              type="button"
+            <GlassButton
+              variant="glass"
+              size="lg"
+              tint="#fbbf24"
               onClick={() => setTutorOpen(true)}
               aria-label="Open AI Neural Tutor Chat"
               style={{
-                minHeight: 44,
-                minWidth: 44,
-                padding: '0 10px',
-                borderRadius: 999,
-                background:
-                  'linear-gradient(135deg, rgba(59, 130, 246, 0.24), rgba(245, 158, 11, 0.22))',
-                border: '1px solid rgba(245, 158, 11, 0.5)',
-                color: '#fef3c7',
+                height: 42,
+                minHeight: 42,
+                padding: '0 11px',
                 fontSize: 12,
                 fontWeight: 700,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
                 gap: 5,
                 flexShrink: 0,
-                whiteSpace: 'nowrap',
               }}
             >
               <MessageCircleQuestion size={15} color="#fcd34d" aria-hidden="true" />
               <span>Ask AI</span>
-            </button>
+            </GlassButton>
 
             {onClose && (
-              <button
-                type="button"
-                className="cal-circle-btn th-close-btn"
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                icon={<X size={17} aria-hidden="true" />}
                 aria-label="Close Neural Lab"
                 onClick={onClose}
                 style={{
-                  width: 44,
-                  height: 44,
-                  minWidth: 44,
-                  minHeight: 44,
-                  background: PALETTE.elevated,
-                  border: `1px solid ${PALETTE.hairlineStrong}`,
-                  color: PALETTE.ivory,
+                  width: 42,
+                  height: 42,
+                  minWidth: 42,
+                  minHeight: 42,
                   flexShrink: 0,
                 }}
-              >
-                <X size={17} aria-hidden="true" />
-              </button>
+              />
             )}
           </div>
 

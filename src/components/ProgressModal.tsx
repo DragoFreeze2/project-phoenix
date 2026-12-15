@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
+import { Button as GlassButton } from 'glisse';
 import {
   Building2,
   ChevronRight,
@@ -439,39 +440,27 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
               </div>
 
               <div className="prog-header-actions">
-                <button
-                  type="button"
-                  className="cal-circle-btn prog-header-btn"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    background: 'rgba(21, 26, 39, 0.88)',
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
-                    color: '#c7d1e6',
-                  }}
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#f4f1ea"
+                  icon={<Settings size={17} aria-hidden="true" />}
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
                   onClick={() => {
                     onClose();
                     onOpenSettings();
                   }}
                   aria-label="Open City Settings"
-                >
-                  <Settings size={17} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="cal-circle-btn prog-header-btn"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    background: 'rgba(21, 26, 39, 0.88)',
-                    borderColor: 'rgba(255, 255, 255, 0.1)',
-                    color: '#c7d1e6',
-                  }}
+                />
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#f4f1ea"
+                  icon={<X size={17} aria-hidden="true" />}
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
                   onClick={onClose}
                   aria-label="Close City Progress"
-                >
-                  <X size={17} aria-hidden="true" />
-                </button>
+                />
               </div>
             </header>
 

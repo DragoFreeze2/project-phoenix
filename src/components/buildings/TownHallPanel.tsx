@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { Button as GlassButton } from 'glisse';
 import {
   BookOpen,
   BrainCircuit,
@@ -587,45 +588,33 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
               }}
             >
               {onOpenSettings && (
-                <button
-                  type="button"
-                  className="cal-circle-btn"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    background: '#111114',
-                    borderColor: 'rgba(255, 255, 255, 0.08)',
-                    color: '#d1d1d6',
-                  }}
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#f4f1ea"
+                  icon={<Settings size={17} aria-hidden="true" />}
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
                   aria-label="Open City Settings"
                   onClick={() => {
                     triggerHaptic('light');
                     onOpenSettings();
                   }}
-                >
-                  <Settings size={17} aria-hidden="true" />
-                </button>
+                />
               )}
 
               {onClose && (
-                <button
-                  type="button"
-                  className="cal-circle-btn"
-                  style={{
-                    width: 44,
-                    height: 44,
-                    background: '#111114',
-                    borderColor: 'rgba(255, 255, 255, 0.08)',
-                    color: '#d1d1d6',
-                  }}
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#f4f1ea"
+                  icon={<X size={17} aria-hidden="true" />}
+                  style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
                   aria-label="Close Town Hall"
                   onClick={() => {
                     triggerHaptic('light');
                     onClose();
                   }}
-                >
-                  <X size={17} aria-hidden="true" />
-                </button>
+                />
               )}
             </div>
           </header>

@@ -10314,8 +10314,8 @@ button.hud-flame-pill:active {
   transform: scale(0.93);
 }
 
-/* iOS 26 Liquid Glass Toggle Switches (excluding Gym Caliber switches) */
-[role='switch']:not(.cal-switch) {
+/* iOS 26 Liquid Glass Toggle Switches (excluding Gym Caliber & glisse GlassSwitch) */
+[role='switch']:not(.cal-switch):not(.lg-switch) {
   backdrop-filter: blur(18px) saturate(180%);
   -webkit-backdrop-filter: blur(18px) saturate(180%);
   box-shadow:
@@ -10324,7 +10324,7 @@ button.hud-flame-pill:active {
   transition: background 0.2s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[role='switch']:not(.cal-switch):active {
+[role='switch']:not(.cal-switch):not(.lg-switch):active {
   transform: scale(0.95);
 }
 
@@ -10481,7 +10481,8 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
   box-shadow: none;
 }
 
-.lg-slider input[type='range']::-moz-range-thumb {
+.lg-slider input[type='range']::-moz-range-thumb,
+.lg-slider input[type='range']:active::-moz-range-thumb {
   width: 36px;
   height: 40px;
   border: 0;
@@ -10558,7 +10559,7 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
   corner-shape: squircle;
 }
 
-/* Outer glass bars, HUD clusters, docks & glisse tab bars (concentric +4px) */
+/* Outer glass bars, HUD clusters, docks & glisse tab/segmented bars (concentric +4px) */
 .hud-brand,
 .hud-actions,
 .stage-controls,
@@ -10569,7 +10570,8 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
 .tr-floating-dock,
 .masjid-hide-cluster,
 .tr-hide-cluster,
-.lg-tab-bar {
+.lg-tab-bar,
+.lg-segmented {
   border-radius: 18px !important;
   corner-shape: squircle;
 }

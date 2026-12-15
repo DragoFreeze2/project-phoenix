@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SegmentedControl as GlassSegmented } from 'glisse';
+import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import {
   Check,
   ChevronDown,
@@ -1086,9 +1086,11 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
             </div>
 
             {onClose && (
-              <button
-                type="button"
-                className="cal-circle-btn th-close-btn"
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                icon={<X size={17} aria-hidden="true" />}
                 aria-label="Close The Dojo"
                 onClick={() => {
                   triggerHaptic('light');
@@ -1099,13 +1101,8 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
                   height: 44,
                   minWidth: 44,
                   minHeight: 44,
-                  background: CAL.soft,
-                  border: `1px solid ${CAL.line}`,
-                  color: CAL.inkSoft,
                 }}
-              >
-                <X size={17} aria-hidden="true" />
-              </button>
+              />
             )}
           </div>
         </header>
