@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button as GlassButton } from 'glisse';
 import {
   AlertCircle,
   Bell,
@@ -556,14 +557,15 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {onClose && (
-                <button
-                  type="button"
-                  className="cal-navy-close"
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#f4f1ea"
+                  icon={<X size={17} aria-hidden="true" />}
                   aria-label="Return to 3D city"
                   onClick={onClose}
-                >
-                  <X size={17} aria-hidden="true" />
-                </button>
+                  style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+                />
               )}
             </div>
           </div>

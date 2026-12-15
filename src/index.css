@@ -10610,4 +10610,21 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
   gap: 8px !important;
 }
 
+/* Responsive glisse <SegmentedControl> inside building panels */
+.phoenix-uni-day-seg {
+  --lg-tab-width: clamp(50px, calc((100vw - 104px) / 5), 76px);
+  max-width: 100%;
+}
+
+.phoenix-seg-3 {
+  --lg-tab-width: clamp(94px, calc((100vw - 44px) / 3), 156px);
+  max-width: 100%;
+}
+
+.phoenix-seg-2 {
+  --lg-tab-width: clamp(132px, calc((100vw - 44px) / 2), 210px);
+  max-width: 100%;
+}
+
+
 

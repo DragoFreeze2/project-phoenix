@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SegmentedControl as GlassSegmented } from 'glisse';
 import {
   Check,
   ChevronDown,
@@ -1186,62 +1187,33 @@ export const DojoPanel: React.FC<DojoPanelProps> = ({ onClose }) => {
           style={{
             padding: '2px 14px 10px',
             flexShrink: 0,
+            display: 'flex',
+            justifyContent: 'center',
           }}
         >
-          <div
-            role="tablist"
+          <GlassSegmented
+            className="phoenix-seg-3"
+            size="lg"
             aria-label="Dojo sections"
             onKeyDown={handleTabKeyDown}
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: 4,
-              padding: 4,
-              borderRadius: 12,
-              background: CAL.surface,
-              border: `1px solid ${CAL.line}`,
+            value={tab}
+            onValueChange={(val) => {
+              const next = val as DojoTab;
+              if (tab !== next) {
+                triggerHaptic('light');
+                setTab(next);
+              }
             }}
-          >
-            {DOJO_TABS.map((item) => {
-              const active = tab === item.id;
-              const label =
+            items={DOJO_TABS.map((item) => ({
+              value: item.id,
+              label:
                 item.id === 'kickup'
                   ? `Kick-Up (${kuDone}/${state.kickUpMilestones.length})`
                   : item.id === 'timer' && running
                     ? `Timer · ${mm}:${ss}`
-                    : item.label;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    if (tab !== item.id) {
-                      triggerHaptic('light');
-                      setTab(item.id);
-                    }
-                  }}
-                  style={{
-                    minHeight: 44,
-                    padding: '6px 4px',
-                    borderRadius: 9,
-                    background: active ? CAL.dojoSoft : 'transparent',
-                    border: active ? `1px solid ${CAL.dojoBorder}` : '1px solid transparent',
-                    color: active ? CAL.dojoText : CAL.muted,
-                    fontSize: 12.5,
-                    fontWeight: active ? 700 : 600,
-                    whiteSpace: 'nowrap',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    transition: 'background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease',
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+                    : item.label,
+            }))}
+          />
         </div>
       </div>
 

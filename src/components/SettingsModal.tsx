@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Slider as GlassSlider, Switch as GlassSwitch } from 'glisse';
+import { Button as GlassButton, Slider as GlassSlider, Switch as GlassSwitch } from 'glisse';
 import {
   Activity,
   Bell,
@@ -550,9 +550,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
               <div className="sheet-subtitle">Gemini AI key, 3D lighting &amp; local backup</div>
             </div>
           </div>
-          <button type="button" className="sheet-close-btn" aria-label="Close settings" onClick={onClose}>
-            <X size={18} aria-hidden="true" />
-          </button>
+          <GlassButton
+            variant="glass"
+            size="lg"
+            tint="#f4f1ea"
+            icon={<X size={18} aria-hidden="true" />}
+            aria-label="Close settings"
+            onClick={onClose}
+            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+          />
         </div>
 
         <div className="sheet-body">
@@ -1020,19 +1026,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
 
               <div className="field-group">
                 <span className="field-label">3D Building Labels</span>
-                <button
-                  type="button"
-                  className={`btn ${state.settings.show3DLabels ? 'btn-primary' : 'btn-secondary'}`}
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint={state.settings.show3DLabels ? '#fbbf24' : '#f4f1ea'}
                   aria-pressed={state.settings.show3DLabels}
-                  onClick={() =>
+                  style={{ width: '100%', height: 44, minHeight: 44, fontWeight: 600 }}
+                  onClick={() => {
+                    triggerHaptic('light');
                     updateState((prev) => ({
                       ...prev,
                       settings: { ...prev.settings, show3DLabels: !prev.settings.show3DLabels },
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {state.settings.show3DLabels ? 'Visible' : 'Hidden'}
-                </button>
+                </GlassButton>
               </div>
             </div>
 
@@ -1064,36 +1073,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
             <div className="grid-2">
               <div className="field-group">
                 <span className="field-label">Sound &amp; Bell</span>
-                <button
-                  type="button"
-                  className={`btn ${state.settings.soundEnabled ? 'btn-primary' : 'btn-secondary'}`}
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint={state.settings.soundEnabled ? '#fbbf24' : '#f4f1ea'}
                   aria-pressed={state.settings.soundEnabled}
-                  onClick={() =>
+                  style={{ width: '100%', height: 44, minHeight: 44, fontWeight: 600 }}
+                  onClick={() => {
+                    triggerHaptic('light');
                     updateState((prev) => ({
                       ...prev,
                       settings: { ...prev.settings, soundEnabled: !prev.settings.soundEnabled },
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {state.settings.soundEnabled ? 'Enabled' : 'Muted'}
-                </button>
+                </GlassButton>
               </div>
 
               <div className="field-group">
                 <span className="field-label">Turntable Orbit</span>
-                <button
-                  type="button"
-                  className={`btn ${state.settings.autoOrbit ? 'btn-primary' : 'btn-secondary'}`}
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint={state.settings.autoOrbit ? '#fbbf24' : '#f4f1ea'}
                   aria-pressed={state.settings.autoOrbit}
-                  onClick={() =>
+                  style={{ width: '100%', height: 44, minHeight: 44, fontWeight: 600 }}
+                  onClick={() => {
+                    triggerHaptic('light');
                     updateState((prev) => ({
                       ...prev,
                       settings: { ...prev.settings, autoOrbit: !prev.settings.autoOrbit },
-                    }))
-                  }
+                    }));
+                  }}
                 >
                   {state.settings.autoOrbit ? 'Orbiting' : 'Manual'}
-                </button>
+                </GlassButton>
               </div>
             </div>
           </div>

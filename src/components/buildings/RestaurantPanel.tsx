@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import { Flame, X } from 'lucide-react';
 import { triggerHaptic } from '../../services/haptics';
 import { usePhoenix } from '../../store/phoenixContext';
@@ -131,9 +132,11 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
             </div>
 
             {onClose && (
-              <button
-                type="button"
-                className="cal-circle-btn th-close-btn"
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                icon={<X size={17} aria-hidden="true" />}
                 aria-label="Close Restaurant HQ"
                 onClick={() => {
                   triggerHaptic('light');
@@ -144,96 +147,37 @@ export const RestaurantPanel: React.FC<RestaurantPanelProps> = ({ onClose }) => 
                   height: 44,
                   minWidth: 44,
                   minHeight: 44,
-                  background: '#111114',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  color: '#d1d1d6',
                 }}
-              >
-                <X size={17} aria-hidden="true" />
-              </button>
+              />
             )}
           </div>
         </header>
 
-        {/* Crisp Underline Tabs Highlighted in Restrained Ember Orange */}
+        {/* Native iOS 26 Liquid Glass Segmented Tabs */}
         <div
-          role="tablist"
-          aria-label="Ember Smoke & Flavor sections"
-          onKeyDown={handleTabKeyDown}
           style={{
-            display: 'flex',
-            alignItems: 'stretch',
-            padding: '0 14px',
+            padding: '8px 14px 10px',
             borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-            gap: 6,
             background: '#000000',
+            display: 'flex',
+            justifyContent: 'center',
           }}
         >
-          {TABS.map((t) => {
-            const active = tab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => selectTab(t.id)}
-                style={{
-                  position: 'relative',
-                  flex: 1,
-                  minWidth: 0,
-                  minHeight: 46,
-                  padding: '10px 12px',
-                  background: 'transparent',
-                  border: 'none',
-                  color: active ? '#fb923c' : '#8e8e93',
-                  fontSize: 14.5,
-                  fontWeight: active ? 700 : 600,
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                  transition: 'color 0.15s ease',
-                }}
-              >
-                <span>{t.label}</span>
-                {t.id === 'reel' && state.reelScripts.length > 0 ? (
-                  <span
-                    className="mono"
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '1px 6px',
-                      borderRadius: 999,
-                      background: active ? 'rgba(249, 115, 22, 0.14)' : '#111114',
-                      border: active
-                        ? '1px solid rgba(249, 115, 22, 0.28)'
-                        : '1px solid rgba(255, 255, 255, 0.08)',
-                      color: active ? '#fb923c' : '#8e8e93',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {state.reelScripts.length}
-                  </span>
-                ) : null}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      left: 16,
-                      right: 16,
-                      bottom: 0,
-                      height: 2,
-                      borderRadius: '2px 2px 0 0',
-                      background: '#f97316',
-                    }}
-                  />
-                )}
-              </button>
-            );
-          })}
+          <GlassSegmented
+            className="phoenix-seg-2"
+            size="lg"
+            aria-label="Ember Smoke & Flavor sections"
+            onKeyDown={handleTabKeyDown}
+            value={tab}
+            onValueChange={(val) => selectTab(val as typeof tab)}
+            items={TABS.map((t) => ({
+              value: t.id,
+              label:
+                t.id === 'reel' && state.reelScripts.length > 0
+                  ? `${t.label} (${state.reelScripts.length})`
+                  : t.label,
+            }))}
+          />
         </div>
       </div>
 

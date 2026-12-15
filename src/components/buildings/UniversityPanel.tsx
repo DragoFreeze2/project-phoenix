@@ -1,4 +1,5 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import {
   Award,
   BookOpen,
@@ -3149,50 +3150,64 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
       <header className="uni-header">
         <div className="uni-header-left">
           <h1 className="uni-brand">UKH</h1>
-          <button
-            type="button"
-            className={`uni-term-btn ${termPickerOpen ? 'open' : ''}`}
-            onClick={() => setTermPickerOpen((v) => !v)}
+          <GlassButton
+            variant="glass"
+            size="md"
+            tint="#d4a84b"
+            onClick={() => {
+              triggerHaptic('light');
+              setTermPickerOpen((v) => !v);
+            }}
             aria-expanded={termPickerOpen}
             aria-label="Switch academic year and semester"
+            style={{ height: 34, minHeight: 34, padding: '0 10px', gap: 5, fontSize: 12.5, fontWeight: 600 }}
           >
             <span>
               {university.currentYear} · S{university.currentSemester}
             </span>
             <ChevronDown size={13} aria-hidden="true" />
-          </button>
+          </GlassButton>
         </div>
 
         <div className="uni-header-actions">
           {trimmedWorkerUrl && (
-            <button
-              type="button"
-              className={`uni-icon-btn ${moodleSyncing ? 'uni-syncing' : ''}`}
+            <GlassButton
+              variant="glass"
+              size="lg"
+              tint="#f4f1ea"
+              icon={
+                <RefreshCw
+                  size={17}
+                  aria-hidden="true"
+                  className={moodleSyncing ? 'uni-spin' : undefined}
+                />
+              }
               onClick={handleSyncMoodle}
               disabled={moodleSyncing}
               aria-label="Sync Moodle"
               title="Sync Moodle"
-            >
-              <RefreshCw size={17} aria-hidden="true" />
-            </button>
+              style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+            />
           )}
-          <button
-            type="button"
-            className="uni-icon-btn"
+          <GlassButton
+            variant="glass"
+            size="lg"
+            tint="#d4a84b"
+            icon={<Plus size={18} aria-hidden="true" />}
             onClick={handleQuickAddDeadlineFromHeader}
             aria-label="Quick add deadline"
-          >
-            <Plus size={18} aria-hidden="true" />
-          </button>
+            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+          />
           {onClose && (
-            <button
-              type="button"
-              className="uni-icon-btn"
+            <GlassButton
+              variant="glass"
+              size="lg"
+              tint="#f4f1ea"
+              icon={<X size={18} aria-hidden="true" />}
               onClick={onClose}
               aria-label="Close University"
-            >
-              <X size={18} aria-hidden="true" />
-            </button>
+              style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+            />
           )}
         </div>
       </header>
@@ -3242,33 +3257,28 @@ export const UniversityPanel: React.FC<UniversityPanelProps> = ({
         {/* SECTION 1 — TODAY'S TIMETABLE (HERO) */}
         <section className="uni-hero-section" aria-label="Daily timetable">
           <div className="uni-day-bar">
-            <div className="uni-day-tabs" role="tablist" aria-label="Timetable day">
-              {visibleDays.map((day) => {
-                const active = activeDay === day;
+            <GlassSegmented
+              className="phoenix-uni-day-seg"
+              size="lg"
+              aria-label="Timetable day"
+              value={activeDay}
+              onValueChange={(val) => {
+                triggerHaptic('light');
+                setSelectedDay(val as TimetableWeekday);
+              }}
+              items={visibleDays.map((day) => {
                 const isToday = day === todayWeekday;
-                return (
-                  <button
-                    key={day}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-label={
-                      isToday
-                        ? `${WEEKDAY_FULL_NAMES[day]} (Today)`
-                        : WEEKDAY_FULL_NAMES[day]
-                    }
-                    className={`uni-day-tab ${active ? 'active' : ''}`}
-                    onClick={() => {
-                      triggerHaptic('light');
-                      setSelectedDay(day);
-                    }}
-                  >
-                    <span>{day}</span>
-                    {isToday && <span className="uni-day-today-dot" aria-hidden="true" />}
-                  </button>
-                );
+                return {
+                  value: day,
+                  label: (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <span>{day}</span>
+                      {isToday && <span className="uni-day-today-dot" aria-hidden="true" />}
+                    </span>
+                  ),
+                };
               })}
-            </div>
+            />
             <button
               type="button"
               className={`uni-icon-btn uni-day-edit-btn ${manageTimetable ? 'active' : ''}`}
