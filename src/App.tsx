@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button as GlassButton } from 'glisse';
+import { Button as GlassButton, TabBar as GlassTabBar } from 'glisse';
 import {
   Bot,
   Box,
@@ -1369,20 +1369,31 @@ const PhoenixAppShell: React.FC = () => {
       {/* Slim Single-Row Top HUD (<= 56px tall) */}
       {!activeFpsMode && (
         <header className="top-hud">
-          <button
-            type="button"
-            className="hud-brand"
+          <GlassButton
+            variant="glass"
+            size="lg"
+            tint="#f4f1ea"
             onPointerDown={() => void loadProgressModal()}
             onMouseEnter={() => void loadProgressModal()}
-            onClick={() => setProgressOpen(true)}
+            onClick={() => {
+              triggerHaptic('light');
+              setProgressOpen(true);
+            }}
             aria-label={`Open City Progress, Phoenix score ${phoenixScore} percent`}
+            style={{
+              pointerEvents: 'auto',
+              height: 44,
+              minHeight: 44,
+              padding: '0 10px 0 6px',
+              gap: 8,
+            }}
           >
             <span className="hud-brand-crest">
               <PhoenixCrestSvg />
             </span>
             <h1 className="hud-brand-title">Phoenix</h1>
             <span className="hud-flame-pill">{phoenixScore}%</span>
-          </button>
+          </GlassButton>
 
           <div
             style={{
@@ -1394,26 +1405,32 @@ const PhoenixAppShell: React.FC = () => {
             }}
           >
             {liveWeather && (
-              <button
+              <GlassButton
                 id="btn-erbil-weather"
-                type="button"
-                className="hud-action-btn"
-                onClick={toggleLiveWeather}
+                variant="glass"
+                size="lg"
+                tint={
+                  !isLiveWeatherActive
+                    ? '#a1a1aa'
+                    : liveWeather.condition === 'clear'
+                      ? '#fbbf24'
+                      : liveWeather.condition === 'storm'
+                        ? '#a5b4fc'
+                        : '#7dd3fc'
+                }
+                onClick={() => {
+                  triggerHaptic('light');
+                  toggleLiveWeather();
+                }}
                 aria-pressed={isLiveWeatherActive}
                 aria-label={`Erbil weather ${Math.round(liveWeather.tempC)} degrees, ${liveWeather.label}. Live sky sync ${isLiveWeatherActive ? 'on' : 'off'}. Tap to toggle.`}
                 title={`Erbil · ${Math.round(liveWeather.tempC)}°C ${liveWeather.label} (${isLiveWeatherActive ? 'Live sky on' : 'Live sky paused'} — tap to toggle)`}
                 style={{
+                  pointerEvents: 'auto',
                   height: 44,
                   minHeight: 44,
-                  minWidth: 0,
-                  padding: '0 10px',
+                  padding: '0 11px',
                   gap: 5,
-                  background: '#0d111a',
-                  border: isLiveWeatherActive
-                    ? '1px solid rgba(125, 211, 252, 0.34)'
-                    : '1px solid rgba(255, 255, 255, 0.14)',
-                  boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
-                  color: isLiveWeatherActive ? '#f4f4f5' : '#a1a1aa',
                   opacity: isLiveWeatherActive ? 1 : 0.72,
                   fontFamily: 'var(--font-mono)',
                   fontVariantNumeric: 'tabular-nums',
@@ -1438,7 +1455,7 @@ const PhoenixAppShell: React.FC = () => {
                   {renderWeatherIcon(liveWeather)}
                 </span>
                 <span>{Math.round(liveWeather.tempC)}°</span>
-              </button>
+              </GlassButton>
             )}
 
             <GlassButton
@@ -1459,7 +1476,6 @@ const PhoenixAppShell: React.FC = () => {
                 height: 44,
                 minWidth: 44,
                 minHeight: 44,
-                borderRadius: 12,
               }}
             />
 
@@ -1484,7 +1500,6 @@ const PhoenixAppShell: React.FC = () => {
                 height: 44,
                 minWidth: 44,
                 minHeight: 44,
-                borderRadius: 12,
               }}
             />
           </div>
@@ -1511,37 +1526,47 @@ const PhoenixAppShell: React.FC = () => {
       {/* Floating Corner Stage Controls (Walk + World Mode + Sky Lighting) */}
       {!activeFpsMode && (
         <div
-          className={`stage-controls ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
+          className={`stage-controls phoenix-stage-stack ${isOverlayOpen && !isDesktop ? 'hidden' : ''}`}
           role="group"
           aria-label="3D stage controls"
         >
           {isMinecraft && (
-            <button
+            <GlassButton
               id="btn-walk-minecraft"
-              type="button"
-              className="stage-ctrl-btn"
+              variant="glass"
+              size="lg"
+              tint="#f4f1ea"
               onPointerDown={() => void loadMinecraftFpsHud()}
               onMouseEnter={() => void loadMinecraftFpsHud()}
-              onClick={enterFpsMode}
+              onClick={() => {
+                triggerHaptic('light');
+                enterFpsMode();
+              }}
               title="Enter First-Person Walk & Build mode"
               aria-label="Enter First-Person Walk and Build mode"
               style={{
-                width: 44,
-                height: 44,
-                minWidth: 44,
-                minHeight: 44,
+                width: 48,
+                height: 48,
+                minWidth: 48,
+                minHeight: 48,
                 padding: 0,
+                flexDirection: 'column',
+                gap: 2,
               }}
             >
               <Footprints size={16} aria-hidden="true" />
               <span className="stage-mode-tag">Walk</span>
-            </button>
+            </GlassButton>
           )}
-          <button
+          <GlassButton
             id="btn-toggle-minecraft"
-            type="button"
-            className="stage-ctrl-btn"
-            onClick={toggleVisualMode}
+            variant="glass"
+            size="lg"
+            tint={isMinecraft ? '#22c55e' : '#f4f1ea'}
+            onClick={() => {
+              triggerHaptic('light');
+              toggleVisualMode();
+            }}
             aria-pressed={isMinecraft}
             title={
               isMinecraft
@@ -1554,72 +1579,71 @@ const PhoenixAppShell: React.FC = () => {
                 : 'Switch 3D world to Minecraft Voxel'
             }
             style={{
-              width: 44,
-              height: 44,
-              minWidth: 44,
-              minHeight: 44,
+              width: 48,
+              height: 48,
+              minWidth: 48,
+              minHeight: 48,
               padding: 0,
-              ...(isMinecraft
-                ? {
-                    border: '1px solid #22c55e',
-                    backgroundColor: 'rgba(34, 197, 94, 0.16)',
-                    color: '#22c55e',
-                  }
-                : {}),
+              flexDirection: 'column',
+              gap: 2,
+              color: isMinecraft ? '#4ade80' : undefined,
             }}
           >
             <Box size={16} aria-hidden="true" />
             <span
               className="stage-mode-tag"
-              style={isMinecraft ? { color: '#22c55e' } : undefined}
+              style={isMinecraft ? { color: '#4ade80' } : undefined}
             >
               Block
             </span>
-          </button>
-          <button
+          </GlassButton>
+          <GlassButton
             id="btn-cycle-sky"
-            type="button"
-            className="stage-ctrl-btn"
-            onClick={cycleTimeMode}
+            variant="glass"
+            size="lg"
+            tint="#f4f1ea"
+            onClick={() => {
+              triggerHaptic('light');
+              cycleTimeMode();
+            }}
             title={`Atmosphere: ${TIME_LABELS[state.settings.timeOfDay]} (tap to cycle)`}
             aria-label={`Switch 3D city lighting mode, currently ${TIME_LABELS[state.settings.timeOfDay]}`}
+            style={{
+              width: 48,
+              height: 48,
+              minWidth: 48,
+              minHeight: 48,
+              padding: 0,
+              flexDirection: 'column',
+              gap: 2,
+            }}
           >
             {renderTimeIcon()}
             <span className="stage-mode-tag">{TIME_LABELS[state.settings.timeOfDay]}</span>
-          </button>
+          </GlassButton>
         </div>
       )}
 
-      {/* Zero-Overflow 7-Column Bottom City Dock */}
+      {/* Native iOS 26 Liquid Glass TabBar Bottom City Dock */}
       {!activeFpsMode && (
         <nav className={`bottom-dock-wrap ${isSheetOpen ? 'sheet-open' : ''}`} aria-label="City buildings">
-          <div
-            className="bottom-dock"
-            style={{ gridTemplateColumns: `repeat(${BUILDINGS.length}, minmax(0, 1fr))` }}
-          >
-            {BUILDINGS.map((b) => {
+          <GlassTabBar
+            className="phoenix-dock-tabbar"
+            value={focusedBuilding}
+            onValueChange={(val) => {
+              const target = val as BuildingId;
+              preloadBuilding(target);
+              navigateToBuilding(target);
+            }}
+            items={BUILDINGS.map((b) => {
               const Icon = b.icon;
-              const isSelected = focusedBuilding === b.id;
-              return (
-                <button
-                  key={b.id}
-                  id={`dock-${b.id}`}
-                  type="button"
-                  data-building={b.id}
-                  className={`dock-item ${isSelected ? 'active' : ''}`}
-                  aria-pressed={isSelected}
-                  aria-label={b.fullName}
-                  onPointerDown={() => preloadBuilding(b.id)}
-                  onMouseEnter={() => preloadBuilding(b.id)}
-                  onFocus={() => preloadBuilding(b.id)}
-                  onClick={() => navigateToBuilding(isSelected ? null : b.id)}
-                >
-                  <Icon size={18} />
-                  <span className="dock-item-label">{b.shortName}</span>
-                </button>
-              );
+              return {
+                value: b.id,
+                label: b.shortName,
+                icon: <Icon size={17} aria-hidden="true" />,
+              };
             })}
-          </div>
+          />
         </nav>
       )}
 

@@ -10574,3 +10574,40 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
   corner-shape: squircle;
 }
 
+/* Native iOS 26 glisse <TabBar> Bottom City Dock — 7 tabs fit 390px+ with zero overflow */
+.phoenix-dock-tabbar {
+  --lg-tab-width: clamp(46px, calc((100vw - 32px) / 7), 78px);
+  --lg-tab-height: 50px;
+  --lg-tab-inset: 4px;
+  --lg-lens-grow-x: 16px;
+  --lg-lens-grow-y: 12px;
+  pointer-events: auto;
+  max-width: calc(100vw - 16px);
+  border-radius: 22px !important;
+  corner-shape: squircle;
+}
+
+.phoenix-dock-tabbar .lg-tab,
+.phoenix-dock-tabbar .lg-tab-lens,
+.phoenix-dock-tabbar .lg-tab-tint {
+  border-radius: 18px !important;
+  corner-shape: squircle;
+}
+
+.phoenix-dock-tabbar .lg-tab-text {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.phoenix-stage-stack {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 0 !important;
+  gap: 8px !important;
+}
+
+
