@@ -462,33 +462,38 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="phoenix-ai-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+      style={{
+        padding: 0,
+        background: '#131314',
+        backdropFilter: 'none',
+        WebkitBackdropFilter: 'none',
+        alignItems: 'stretch',
+        justifyContent: 'center',
       }}
     >
       <div
         ref={dialogRef}
         tabIndex={-1}
-        className="modal-card"
         data-building="townhall"
         style={{
           background: '#131314',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: '22px',
+          width: '100%',
+          maxWidth: '760px',
+          height: '100dvh',
+          maxHeight: '100dvh',
           display: 'flex',
           flexDirection: 'column',
-          maxHeight: '88dvh',
           overflow: 'hidden',
-          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.72)',
+          outline: 'none',
         }}
       >
-        {/* Minimal Gemini-style Top Bar */}
+        {/* Minimal Gemini-style Full-Screen Top Bar */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '14px 16px 12px',
+            padding: 'calc(14px + env(safe-area-inset-top, 0px)) 16px 12px',
             borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
             flexShrink: 0,
           }}
@@ -800,50 +805,52 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
           )}
         </div>
 
-        {/* Single-Row Scrollable Quick Suggestions */}
-        <div
-          role="group"
-          aria-label="Quick actions"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '4px 16px 10px',
-            overflowX: 'auto',
-            flexShrink: 0,
-            scrollbarWidth: 'none',
-          }}
-        >
-          {QUICK_PROMPTS.map((qp) => (
-            <button
-              key={qp.label}
-              type="button"
-              onClick={() => {
-                if (qp.autoSend) {
-                  void sendMessage(qp.prompt);
-                } else {
-                  setInput(qp.prompt);
-                  inputRef.current?.focus();
-                }
-              }}
-              style={{
-                flexShrink: 0,
-                minHeight: 34,
-                padding: '0 13px',
-                borderRadius: '12px',
-                background: '#1e1f20',
-                border: '1px solid rgba(255, 255, 255, 0.08)',
-                color: '#c4c7c5',
-                fontSize: '12.5px',
-                fontWeight: 500,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-            >
-              {qp.label}
-            </button>
-          ))}
-        </div>
+        {/* Single-Row Scrollable Quick Suggestions (only on fresh chat to keep active chat uncluttered) */}
+        {!hasUserMessages && (
+          <div
+            role="group"
+            aria-label="Quick actions"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '4px 16px 10px',
+              overflowX: 'auto',
+              flexShrink: 0,
+              scrollbarWidth: 'none',
+            }}
+          >
+            {QUICK_PROMPTS.map((qp) => (
+              <button
+                key={qp.label}
+                type="button"
+                onClick={() => {
+                  if (qp.autoSend) {
+                    void sendMessage(qp.prompt);
+                  } else {
+                    setInput(qp.prompt);
+                    inputRef.current?.focus();
+                  }
+                }}
+                style={{
+                  flexShrink: 0,
+                  minHeight: 34,
+                  padding: '0 13px',
+                  borderRadius: '12px',
+                  background: '#1e1f20',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  color: '#c4c7c5',
+                  fontSize: '12.5px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {qp.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Signature Gemini Floating Composer */}
         <div
