@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button as GlassButton } from 'glisse';
 import {
   Bot,
   Box,
@@ -1303,7 +1304,12 @@ const PhoenixAppShell: React.FC = () => {
 
   return (
     <main className="phoenix-shell">
-      <div className="phoenix-shell-bg" style={{ display: 'contents' }} inert={anyModalOpen || undefined}>
+      <div
+        className="phoenix-shell-bg"
+        data-glisse-backdrop=""
+        style={{ display: 'contents' }}
+        inert={anyModalOpen || undefined}
+      >
         <CityCanvasStage
           selectedBuilding={focusedBuilding}
           onSelectBuilding={(id) => navigateToBuilding(id)}
@@ -1405,10 +1411,12 @@ const PhoenixAppShell: React.FC = () => {
               </button>
             )}
 
-            <button
+            <GlassButton
               id="btn-phoenix-ai"
-              type="button"
-              className="hud-action-btn icon-only"
+              variant="glass"
+              size="lg"
+              tint="#f4f1ea"
+              icon={<Bot size={18} aria-hidden="true" />}
               onClick={() => {
                 triggerHaptic('light');
                 setAiOpen(true);
@@ -1421,18 +1429,16 @@ const PhoenixAppShell: React.FC = () => {
                 height: 44,
                 minWidth: 44,
                 minHeight: 44,
-                borderRadius: 10,
-                borderColor: 'rgba(251, 191, 36, 0.38)',
-                color: '#f4f1ea',
+                borderRadius: 12,
               }}
-            >
-              <Bot size={18} aria-hidden="true" />
-            </button>
+            />
 
-            <button
+            <GlassButton
               id="btn-daily-briefing"
-              type="button"
-              className="hud-action-btn icon-only"
+              variant="glass"
+              size="lg"
+              tint="#fbbf24"
+              icon={<Sparkles size={18} aria-hidden="true" />}
               onPointerDown={() => void loadBriefingModal()}
               onMouseEnter={() => void loadBriefingModal()}
               onFocus={() => void loadBriefingModal()}
@@ -1448,12 +1454,9 @@ const PhoenixAppShell: React.FC = () => {
                 height: 44,
                 minWidth: 44,
                 minHeight: 44,
-                borderRadius: 10,
-                color: '#fbbf24',
+                borderRadius: 12,
               }}
-            >
-              <Sparkles size={18} aria-hidden="true" />
-            </button>
+            />
           </div>
         </header>
       )}

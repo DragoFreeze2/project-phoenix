@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Button as GlassButton } from 'glisse';
 import {
   AlertCircle,
   Bot,
@@ -451,16 +452,16 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               style={{ display: 'none' }}
               aria-hidden="true"
             />
-            <button
+            <GlassButton
               type="button"
-              className="btn btn-secondary"
-              style={{ borderRadius: '8px', padding: '0 11px' }}
+              variant="glass"
+              size="lg"
+              icon={<Camera size={16} aria-hidden="true" />}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Attach screenshot"
               title="Attach screenshot for Antigravity"
-            >
-              <Camera size={16} aria-hidden="true" />
-            </button>
+              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+            />
             <label htmlFor="phoenix-ai-input" className="sr-only">
               Message Phoenix AI
             </label>
@@ -473,15 +474,16 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
-            <button
+            <GlassButton
               type="submit"
-              className="btn btn-primary"
-              style={{ borderRadius: '8px' }}
+              variant="filled"
+              size="lg"
+              tint="#d4a84b"
+              icon={<Send size={16} aria-hidden="true" />}
               disabled={loading || !input.trim()}
               aria-label="Send message"
-            >
-              <Send size={16} aria-hidden="true" />
-            </button>
+              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+            />
           </form>
         </div>
       </div>

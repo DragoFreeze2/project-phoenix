@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Slider as GlassSlider, Switch as GlassSwitch } from 'glisse';
 import {
   Activity,
   Bell,
@@ -951,6 +952,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   }}
                   onBlur={(e) => commitStepGoal(e.target.value)}
                 />
+                <div style={{ marginTop: 8 }}>
+                  <GlassSlider
+                    min={2000}
+                    max={25000}
+                    step={500}
+                    value={Math.min(25000, Math.max(2000, state.settings.stepGoal || 10000))}
+                    aria-label="Daily step goal slider"
+                    onValueChange={(val) => {
+                      setStepGoalDraft(null);
+                      updateState((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, stepGoal: val },
+                      }));
+                    }}
+                  />
+                </div>
               </label>
 
               <div className="field-group">
@@ -1099,11 +1116,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 </div>
               </label>
 
-              <button
-                type="button"
-                role="switch"
-                aria-checked={vaultRemember}
-                onClick={handleVaultRememberToggle}
+              <div
                 style={{
                   minHeight: 44,
                   width: '100%',
@@ -1116,39 +1129,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   background: '#0b0e16',
                   border: '1px solid var(--line-subtle)',
                   color: 'var(--ink-primary)',
-                  cursor: 'pointer',
-                  textAlign: 'left',
                 }}
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
                   <Lock size={14} style={{ color: 'var(--ink-secondary)', flexShrink: 0 }} aria-hidden="true" />
                   <span>Remember passphrase on this device</span>
                 </span>
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 38,
-                    height: 22,
-                    borderRadius: 999,
-                    padding: 2,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: vaultRemember ? 'flex-end' : 'flex-start',
-                    background: vaultRemember ? '#22c55e' : 'rgba(255, 255, 255, 0.16)',
-                    transition: 'background 150ms ease',
-                    flexShrink: 0,
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: '50%',
-                      background: '#ffffff',
-                    }}
-                  />
-                </span>
-              </button>
+                <GlassSwitch
+                  checked={vaultRemember}
+                  onCheckedChange={() => handleVaultRememberToggle()}
+                  aria-label="Remember passphrase on this device"
+                />
+              </div>
             </form>
 
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>

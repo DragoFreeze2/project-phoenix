@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Switch as GlassSwitch } from 'glisse';
 import {
   AlertCircle,
   ArrowLeft,
@@ -2255,15 +2256,11 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                   <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>Tajweed Colors</strong>
                   <span className="cal-tiny-date">Official Quran.com KFGQPC Tajweed markup</span>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={tajweedEnabled}
-                  className={`cal-switch ${tajweedEnabled ? 'on' : ''}`}
-                  onClick={() => setTajweedEnabled((v) => !v)}
-                >
-                  <span className="cal-switch-thumb" />
-                </button>
+                <GlassSwitch
+                  checked={tajweedEnabled}
+                  onCheckedChange={(next) => setTajweedEnabled(next)}
+                  aria-label="Tajweed Colors"
+                />
               </div>
 
               {/* Font Size */}

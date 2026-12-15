@@ -10018,43 +10018,43 @@ button.hud-flame-pill:active {
    ============================================================================ */
 
 :root {
-  --lg-surface: linear-gradient(
+  --px-lg-surface: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.16) 0%,
     rgba(255, 255, 255, 0.06) 46%,
     rgba(255, 255, 255, 0.09) 100%
   );
-  --lg-surface-hover: linear-gradient(
+  --px-lg-surface-hover: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.22) 0%,
     rgba(255, 255, 255, 0.09) 48%,
     rgba(255, 255, 255, 0.13) 100%
   );
-  --lg-surface-active: linear-gradient(
+  --px-lg-surface-active: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.28) 0%,
     rgba(255, 255, 255, 0.12) 55%,
     rgba(255, 255, 255, 0.18) 100%
   );
-  --lg-border: rgba(255, 255, 255, 0.24);
-  --lg-shadow:
+  --px-lg-border: rgba(255, 255, 255, 0.24);
+  --px-lg-shadow:
     inset 0 1px 0.5px rgba(255, 255, 255, 0.38),
     inset 0 -1px 0.5px rgba(255, 255, 255, 0.09),
     inset 0 0 14px rgba(255, 255, 255, 0.05),
     0 6px 18px rgba(0, 0, 0, 0.42),
     0 1px 2px rgba(0, 0, 0, 0.35);
-  --lg-shadow-active:
+  --px-lg-shadow-active:
     inset 0 1px 1px rgba(255, 255, 255, 0.55),
     inset 0 -1px 0.5px rgba(255, 255, 255, 0.14),
     inset 0 0 18px rgba(255, 255, 255, 0.1),
     0 2px 8px rgba(0, 0, 0, 0.45);
-  --lg-gold-surface: linear-gradient(
+  --px-lg-gold-surface: linear-gradient(
     180deg,
     rgba(251, 191, 36, 0.36) 0%,
     rgba(212, 168, 75, 0.2) 52%,
     rgba(212, 168, 75, 0.26) 100%
   );
-  --lg-gold-shadow:
+  --px-lg-gold-shadow:
     inset 0 1px 0.5px rgba(254, 243, 199, 0.65),
     inset 0 -1px 0.5px rgba(212, 168, 75, 0.22),
     inset 0 0 16px rgba(251, 191, 36, 0.12),
@@ -10113,11 +10113,11 @@ button.hud-flame-pill:active {
 .hd-filter-chip,
 .hd-isnad-toggle,
 .hd-wisdom-btn {
-  background: var(--lg-surface);
-  border: 1px solid var(--lg-border);
+  background: var(--px-lg-surface);
+  border: 1px solid var(--px-lg-border);
   backdrop-filter: blur(22px) saturate(190%);
   -webkit-backdrop-filter: blur(22px) saturate(190%);
-  box-shadow: var(--lg-shadow);
+  box-shadow: var(--px-lg-shadow);
   transition:
     transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
     background 0.18s ease,
@@ -10162,7 +10162,7 @@ button.hud-flame-pill:active {
 .tr-circle-btn:hover:not(:disabled),
 .hd-action-btn:hover:not(:disabled),
 .hd-filter-chip:hover:not(:disabled) {
-  background: var(--lg-surface-hover);
+  background: var(--px-lg-surface-hover);
   border-color: rgba(255, 255, 255, 0.34);
 }
 
@@ -10204,8 +10204,8 @@ button.hud-flame-pill:active {
 .hd-action-btn:active:not(:disabled),
 .hd-filter-chip:active:not(:disabled) {
   transform: scale(0.95);
-  background: var(--lg-surface-active);
-  box-shadow: var(--lg-shadow-active);
+  background: var(--px-lg-surface-active);
+  box-shadow: var(--px-lg-shadow-active);
 }
 
 /* Primary Luminous Gold Liquid Glass Buttons & Active Tabs */
@@ -10218,12 +10218,12 @@ button.hud-flame-pill:active {
 .uni-day-tab.active,
 .th-seg-btn.active,
 .dock-item.active {
-  background: var(--lg-gold-surface);
+  background: var(--px-lg-gold-surface);
   border: 1px solid rgba(251, 191, 36, 0.52);
   color: #fffbeb;
   backdrop-filter: blur(22px) saturate(200%);
   -webkit-backdrop-filter: blur(22px) saturate(200%);
-  box-shadow: var(--lg-gold-shadow);
+  box-shadow: var(--px-lg-gold-shadow);
   transition:
     transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
     background 0.18s ease,

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button as GlassButton, SegmentedControl as GlassSegmentedControl } from 'glisse';
 import {
   Bot,
   Check,
@@ -392,133 +393,68 @@ export const BriefingModal: React.FC<BriefingModalProps> = ({
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               {onOpenPhoenixAI && (
-                <button
-                  type="button"
+                <GlassButton
+                  variant="glass"
+                  size="lg"
+                  tint="#fbbf24"
+                  icon={<Bot size={16} aria-hidden="true" />}
                   onClick={() => {
                     triggerHaptic('light');
                     onOpenPhoenixAI();
                   }}
                   aria-label="Open Phoenix AI"
                   title="Chat with Phoenix AI"
-                  style={{
-                    height: 44,
-                    minHeight: 44,
-                    padding: '0 12px',
-                    borderRadius: 10,
-                    background: 'rgba(212, 168, 75, 0.14)',
-                    border: '1px solid rgba(212, 168, 75, 0.35)',
-                    color: '#f4f1ea',
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    cursor: 'pointer',
-                  }}
+                  style={{ minHeight: 44 }}
                 >
-                  <Bot size={16} aria-hidden="true" />
-                  <span>AI</span>
-                </button>
+                  AI
+                </GlassButton>
               )}
 
-              <button
-                type="button"
+              <GlassButton
+                variant="glass"
+                size="lg"
+                icon={<X size={18} aria-hidden="true" />}
                 onClick={() => {
                   triggerHaptic('light');
                   onClose();
                 }}
                 aria-label="Close daily briefing"
-                style={{
-                  width: 44,
-                  height: 44,
-                  minWidth: 44,
-                  minHeight: 44,
-                  borderRadius: 10,
-                  background: '#0c0c0e',
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  color: '#f5f5f7',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                  cursor: 'pointer',
-                }}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
+                style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
+              />
             </div>
           </div>
 
-          {/* Segmented Pill Switch */}
-          <div
-            role="tablist"
+          {/* Real iOS 26 Liquid Glass Segmented Control */}
+          <GlassSegmentedControl
             aria-label="Briefing mode"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 4,
-              padding: 4,
-              borderRadius: 14,
-              background: '#0c0c0e',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
+            value={mode}
+            onValueChange={(val) => {
+              if (val === 'morning' || val === 'night') {
+                handleSwitchMode(val);
+              }
             }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'morning'}
-              onClick={() => handleSwitchMode('morning')}
-              style={{
-                minHeight: 44,
-                borderRadius: 10,
-                border: 'none',
-                background: mode === 'morning' ? '#1c1c1f' : 'transparent',
-                color: mode === 'morning' ? '#f5f5f7' : '#8e8e93',
-                fontWeight: 600,
-                fontSize: 13.5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 7,
-                cursor: 'pointer',
-                padding: '0 10px',
-                minWidth: 0,
-              }}
-            >
-              <Sunrise size={15} color={mode === 'morning' ? '#fbbf24' : '#8e8e93'} aria-hidden="true" />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                Morning Briefing
-              </span>
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'night'}
-              onClick={() => handleSwitchMode('night')}
-              style={{
-                minHeight: 44,
-                borderRadius: 10,
-                border: 'none',
-                background: mode === 'night' ? '#1c1c1f' : 'transparent',
-                color: mode === 'night' ? '#f5f5f7' : '#8e8e93',
-                fontWeight: 600,
-                fontSize: 13.5,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 7,
-                cursor: 'pointer',
-                padding: '0 10px',
-                minWidth: 0,
-              }}
-            >
-              <Moon size={15} color={mode === 'night' ? '#a78bfa' : '#8e8e93'} aria-hidden="true" />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                Night Debrief
-              </span>
-            </button>
-          </div>
+            items={[
+              {
+                value: 'morning',
+                label: (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Sunrise size={15} aria-hidden="true" />
+                    <span>Morning Briefing</span>
+                  </span>
+                ),
+              },
+              {
+                value: 'night',
+                label: (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Moon size={15} aria-hidden="true" />
+                    <span>Night Debrief</span>
+                  </span>
+                ),
+              },
+            ]}
+            style={{ width: '100%' }}
+          />
         </div>
 
         {/* Scrollable Content */}
