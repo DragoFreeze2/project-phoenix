@@ -467,8 +467,15 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: calc(18px + var(--safe-top)) var(--sp-3) var(--sp-1);
+  padding: calc(14px + var(--safe-top)) var(--sp-3) var(--sp-1);
   pointer-events: none;
+}
+
+@media (display-mode: standalone) and (max-width: 899px) {
+  .top-hud {
+    /* Clear iOS 26 native progressive status-bar blur so top buttons stay razor-sharp */
+    padding-top: calc(36px + var(--safe-top));
+  }
 }
 
 .hud-brand {

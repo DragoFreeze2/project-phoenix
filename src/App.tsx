@@ -1408,7 +1408,6 @@ const PhoenixAppShell: React.FC = () => {
                   minWidth: 0,
                   padding: '0 10px',
                   gap: 5,
-                  borderRadius: 999,
                   background: '#0d111a',
                   border: isLiveWeatherActive
                     ? '1px solid rgba(125, 211, 252, 0.34)'
