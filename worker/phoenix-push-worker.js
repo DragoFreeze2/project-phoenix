@@ -2755,6 +2755,163 @@ async function handleAiFetchGet(workerUrl) {
   }
 }
 
+const DEV_INBOX_KV_KEY = 'dev:inbox:list';
+const DEV_INBOX_TTL_SECONDS = 14 * 24 * 3600;
+const DEV_INBOX_MAX_ITEMS = 12;
+
+async function handleDevInboxPost(request, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400);
+  }
+  if (!body || typeof body !== 'object') {
+    return jsonResponse({ ok: false, error: 'Missing JSON payload' }, 400);
+  }
+
+  const id = `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const title = String(body.title || 'App Feedback').trim().slice(0, 140) || 'App Feedback';
+  const userFeedback = String(body.userFeedback || '').trim().slice(0, 4000);
+  const aiSummary = String(body.aiSummary || '').trim().slice(0, 4000);
+  const context =
+    body.context && typeof body.context === 'object' ? body.context : {};
+  const createdAt = new Date().toISOString();
+
+  let hasScreenshot = false;
+  const rawShot = typeof body.screenshotDataUrl === 'string' ? body.screenshotDataUrl.trim() : '';
+  if (
+    rawShot.startsWith('data:image/') &&
+    rawShot.includes(';base64,') &&
+    rawShot.length <= 2_200_000
+  ) {
+    await env.PHOENIX_KV.put(`dev:shot:${id}`, rawShot, {
+      expirationTtl: DEV_INBOX_TTL_SECONDS,
+    });
+    hasScreenshot = true;
+  }
+
+  const ticket = {
+    id,
+    title,
+    userFeedback,
+    aiSummary,
+    context,
+    hasScreenshot,
+    createdAt,
+  };
+
+  let existing = [];
+  try {
+    const raw = await env.PHOENIX_KV.get(DEV_INBOX_KV_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) existing = parsed;
+    }
+  } catch {
+    existing = [];
+  }
+
+  const nextList = [ticket, ...existing].slice(0, DEV_INBOX_MAX_ITEMS);
+  await env.PHOENIX_KV.put(DEV_INBOX_KV_KEY, JSON.stringify(nextList), {
+    expirationTtl: DEV_INBOX_TTL_SECONDS,
+  });
+
+  return jsonResponse({ ok: true, id, hasScreenshot, ticket }, 200);
+}
+
+async function handleDevInboxGet(url, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+  let items = [];
+  try {
+    const raw = await env.PHOENIX_KV.get(DEV_INBOX_KV_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) items = parsed;
+    }
+  } catch {
+    items = [];
+  }
+
+  const origin = url.origin;
+  const enriched = items.map((t) => ({
+    ...t,
+    screenshotUrl: t.hasScreenshot
+      ? `${origin}/dev/screenshot?id=${encodeURIComponent(t.id)}`
+      : null,
+  }));
+
+  return jsonResponse({ ok: true, count: enriched.length, items: enriched }, 200);
+}
+
+async function handleDevScreenshotGet(url, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+  const id = (url.searchParams.get('id') || '').trim();
+  if (!id || !/^dev-[a-z0-9-]+$/i.test(id)) {
+    return jsonResponse({ ok: false, error: 'Invalid screenshot id' }, 400);
+  }
+  const dataUrl = await env.PHOENIX_KV.get(`dev:shot:${id}`);
+  if (!dataUrl) {
+    return jsonResponse({ ok: false, error: 'Screenshot not found' }, 404);
+  }
+
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+  if (!match) {
+    return jsonResponse({ ok: false, error: 'Corrupt screenshot data' }, 500);
+  }
+  const mimeType = match[1];
+  const binaryStr = atob(match[2]);
+  const bytes = new Uint8Array(binaryStr.length);
+  for (let i = 0; i < binaryStr.length; i += 1) {
+    bytes[i] = binaryStr.charCodeAt(i);
+  }
+
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'Content-Type': mimeType,
+      'Cache-Control': 'private, max-age=3600',
+      'Access-Control-Allow-Origin': '*',
+    },
+  });
+}
+
+async function handleDevInboxDelete(url, env) {
+  if (!env.PHOENIX_KV) {
+    return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
+  }
+  const id = (url.searchParams.get('id') || '').trim();
+  if (!id) {
+    await env.PHOENIX_KV.delete(DEV_INBOX_KV_KEY);
+    return jsonResponse({ ok: true, cleared: 'all' }, 200);
+  }
+
+  let items = [];
+  try {
+    const raw = await env.PHOENIX_KV.get(DEV_INBOX_KV_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) items = parsed;
+    }
+  } catch {
+    items = [];
+  }
+
+  const filtered = items.filter((t) => t && t.id !== id);
+  await env.PHOENIX_KV.put(DEV_INBOX_KV_KEY, JSON.stringify(filtered), {
+    expirationTtl: DEV_INBOX_TTL_SECONDS,
+  });
+  await env.PHOENIX_KV.delete(`dev:shot:${id}`);
+  return jsonResponse({ ok: true, removed: id, remaining: filtered.length }, 200);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -2850,6 +3007,22 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/ai/fetch') {
       return handleAiFetchGet(url);
+    }
+
+    if (request.method === 'POST' && url.pathname === '/dev/inbox') {
+      return handleDevInboxPost(request, env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/dev/inbox') {
+      return handleDevInboxGet(url, env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/dev/screenshot') {
+      return handleDevScreenshotGet(url, env);
+    }
+
+    if (request.method === 'DELETE' && url.pathname === '/dev/inbox') {
+      return handleDevInboxDelete(url, env);
     }
 
     return jsonResponse({ ok: false, error: 'Not Found' }, 404);

@@ -1,4 +1,5 @@
 import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
+import { sendDevTicketToWorker } from './devBridge';
 import {
   runJsInSandbox,
   visitWebsiteViaWorker,
@@ -367,6 +368,27 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
       required: ['code'],
     },
   },
+  {
+    name: 'send_to_dev_ai',
+    description:
+      'Send a structured UI feedback, bug report, or feature request—along with an automatic screenshot of the app screen, viewport info, active building, and diagnostic logs—directly to the Antigravity Dev Inbox so Antigravity can inspect it and fix the app.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        title: { type: 'STRING', description: 'Short descriptive title of the issue or change request' },
+        userFeedback: { type: 'STRING', description: 'What the user said they dislike or want changed' },
+        aiSummary: {
+          type: 'STRING',
+          description: 'Technical summary for Antigravity (which building/screen, what looks wrong, suggested fix)',
+        },
+        includeScreenshot: {
+          type: 'BOOLEAN',
+          description: 'Whether to auto-capture a screenshot of the current app screen (default true)',
+        },
+      },
+      required: ['title', 'userFeedback', 'aiSummary'],
+    },
+  },
 ];
 
 async function executePhoenixTool(
@@ -374,8 +396,45 @@ async function executePhoenixTool(
   args: Record<string, unknown>,
   todayKey: string,
   updateState: (updater: (prev: PhoenixState) => PhoenixState) => void,
-  runtime: { apiKey: string; model: string; workerUrl: string }
+  runtime: {
+    apiKey: string;
+    model: string;
+    workerUrl: string;
+    attachedScreenshotDataUrl?: string | null;
+  }
 ): Promise<{ log: ChatActionLog; result: Record<string, unknown> }> {
+  if (name === 'send_to_dev_ai') {
+    const title = String(args.title ?? 'App Feedback').trim() || 'App Feedback';
+    const userFeedback = String(args.userFeedback ?? '').trim();
+    const aiSummary = String(args.aiSummary ?? '').trim();
+    const includeScreenshot = args.includeScreenshot !== false;
+
+    const res = await sendDevTicketToWorker({
+      workerUrl: runtime.workerUrl,
+      title,
+      userFeedback,
+      aiSummary,
+      includeScreenshot,
+      attachedScreenshotDataUrl: runtime.attachedScreenshotDataUrl,
+    });
+
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Dev Inbox failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+
+    return {
+      log: {
+        tool: name,
+        label: `Sent to Antigravity (${res.id})${res.hasScreenshot ? ' + screenshot' : ''}`,
+        ok: true,
+      },
+      result: { ok: true, id: res.id, hasScreenshot: res.hasScreenshot },
+    };
+  }
+
   if (name === 'watch_youtube_video') {
     const url = String(args.url ?? '').trim();
     const question = typeof args.question === 'string' ? args.question : undefined;
@@ -853,7 +912,8 @@ export async function runPhoenixAgentTurn(
   userPrompt: string,
   state: PhoenixState,
   todayKey: string,
-  updateState: (updater: (prev: PhoenixState) => PhoenixState) => void
+  updateState: (updater: (prev: PhoenixState) => PhoenixState) => void,
+  options?: { attachedScreenshotDataUrl?: string | null }
 ): Promise<PhoenixAgentResult> {
   const apiKey = state.settings.geminiApiKey.trim();
   const context = buildFullAppContext(state, todayKey);
@@ -873,6 +933,7 @@ RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
 - You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks. You can chain them (e.g. watch a recipe video -> then call log_food).
+- Whenever the user says they don't like something in the app, spots a bug/UI issue, or asks to tell Antigravity (the developer AI), IMMEDIATELY call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. Then tell them it's in the Dev Inbox so they can tell Antigravity "check dev inbox".
 - For food/meals where the user doesn't specify exact macros (e.g. "I had 3 eggs and toast"), estimate realistic calories, protein, carbs, and fat and call log_food immediately.
 - Convert relative dates ("tomorrow", "Tuesday", "Friday") accurately using the current date below.
 
@@ -883,6 +944,7 @@ ${context}`;
     apiKey,
     model,
     workerUrl: state.settings.pushWorkerUrl || '',
+    attachedScreenshotDataUrl: options?.attachedScreenshotDataUrl ?? null,
   };
 
   const contents: Array<Record<string, unknown>> = sanitizeGeminiChatHistory(

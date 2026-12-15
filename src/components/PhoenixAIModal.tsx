@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   Bot,
+  Camera,
   Check,
   Copy,
   ExternalLink,
@@ -36,6 +37,11 @@ const QUICK_PROMPTS: QuickActionPrompt[] = [
     autoSend: true,
   },
   {
+    label: 'Tell Antigravity',
+    prompt: "Tell Antigravity I don't like ",
+    autoSend: false,
+  },
+  {
     label: 'Watch Video',
     prompt: 'Watch this YouTube video and summarize the key points: ',
     autoSend: false,
@@ -50,12 +56,36 @@ const QUICK_PROMPTS: QuickActionPrompt[] = [
     prompt: 'Add an exam: ',
     autoSend: false,
   },
-  {
-    label: 'Log Prayer',
-    prompt: 'Log prayer ',
-    autoSend: false,
-  },
 ];
+
+function compressImageFileToJpeg(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onerror = () => resolve(null);
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => resolve(null);
+      img.onload = () => {
+        const maxDim = 1280;
+        const ratio = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+        const w = Math.max(1, Math.round(img.width * ratio));
+        const h = Math.max(1, Math.round(img.height * ratio));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   open,
@@ -68,8 +98,10 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [copiedCtx, setCopiedCtx] = useState(false);
+  const [attachedShot, setAttachedShot] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open && prefillPrompt) {
@@ -89,15 +121,27 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
 
   if (!open) return null;
 
+  const handleAttachPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const compressed = await compressImageFileToJpeg(file);
+    if (compressed) {
+      triggerHaptic('light');
+      setAttachedShot(compressed);
+    }
+  };
+
   const sendMessage = async (textOverride?: string) => {
     const prompt = (textOverride ?? input).trim();
     if (!prompt || loading) return;
 
     triggerHaptic('light');
+    const shotToSend = attachedShot;
     const userMsg = {
       id: newId('msg'),
       role: 'user' as const,
-      content: prompt,
+      content: shotToSend ? `${prompt}\n[Screenshot attached]` : prompt,
       timestamp: new Date().toISOString(),
     };
 
@@ -106,10 +150,13 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
       chatHistory: [...prev.chatHistory, userMsg],
     }));
     setInput('');
+    setAttachedShot(null);
     setLoading(true);
 
     try {
-      const { reply, actions } = await runPhoenixAgentTurn(prompt, state, todayKey, updateState);
+      const { reply, actions } = await runPhoenixAgentTurn(prompt, state, todayKey, updateState, {
+        attachedScreenshotDataUrl: shotToSend,
+      });
       if (actions.some((a) => a.ok)) {
         triggerHaptic('success');
       }
@@ -294,7 +341,12 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                         }}
                       >
                         {act.ok ? (
-                          <Check size={13} strokeWidth={2.6} aria-hidden="true" style={{ flexShrink: 0 }} />
+                          <Check
+                            size={13}
+                            strokeWidth={2.6}
+                            aria-hidden="true"
+                            style={{ flexShrink: 0 }}
+                          />
                         ) : (
                           <AlertCircle size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
                         )}
@@ -340,14 +392,75 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
           </div>
         </div>
 
-        <div className="modal-footer">
+        <div className="modal-footer" style={{ flexDirection: 'column', gap: '8px' }}>
+          {attachedShot && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                padding: '6px 10px',
+                borderRadius: '8px',
+                background: 'rgba(212, 168, 75, 0.12)',
+                border: '1px solid rgba(212, 168, 75, 0.35)',
+                width: '100%',
+                boxSizing: 'border-box',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <img
+                  src={attachedShot}
+                  alt="Attached screenshot preview"
+                  style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }}
+                />
+                <span className="mono" style={{ fontSize: '11.5px', color: '#f4f1ea' }}>
+                  Screenshot ready for Antigravity
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachedShot(null)}
+                aria-label="Remove attached screenshot"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  color: '#9ca3af',
+                  cursor: 'pointer',
+                  padding: 4,
+                }}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
           <form
             className="input-row"
+            style={{ width: '100%' }}
             onSubmit={(e) => {
               e.preventDefault();
               void sendMessage();
             }}
           >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(e) => void handleAttachPhoto(e)}
+              style={{ display: 'none' }}
+              aria-hidden="true"
+            />
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ borderRadius: '8px', padding: '0 11px' }}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach screenshot"
+              title="Attach screenshot for Antigravity"
+            >
+              <Camera size={16} aria-hidden="true" />
+            </button>
             <label htmlFor="phoenix-ai-input" className="sr-only">
               Message Phoenix AI
             </label>
@@ -356,7 +469,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               id="phoenix-ai-input"
               className="input"
               style={{ borderRadius: '8px' }}
-              placeholder="e.g. Log Dhuhr, add MAT119 exam Tue 11am, or log 3 eggs..."
+              placeholder="Log prayer/meal, paste YouTube link, or tell Antigravity..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
             />
