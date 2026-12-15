@@ -154,3 +154,68 @@ export async function sendDevTicketToWorker(
     };
   }
 }
+
+export interface DevInboxTicketSummary {
+  id: string;
+  title: string;
+  createdAt: string;
+  hasScreenshot: boolean;
+  issueUrl?: string | null;
+}
+
+export async function checkDevInboxOnWorker(workerUrl?: string): Promise<{
+  ok: boolean;
+  count: number;
+  items: DevInboxTicketSummary[];
+  error?: string;
+}> {
+  const base = normalizeWorkerBaseUrl(workerUrl);
+  try {
+    const res = await fetch(`${base}/dev/inbox`, { method: 'GET', credentials: 'omit' });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      count?: number;
+      items?: Array<{
+        id?: string;
+        title?: string;
+        createdAt?: string;
+        hasScreenshot?: boolean;
+        issueUrl?: string | null;
+      }>;
+      error?: string;
+    } | null;
+
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        count: 0,
+        items: [],
+        error: data?.error || `Dev Inbox HTTP ${res.status}`,
+      };
+    }
+
+    const items = Array.isArray(data.items)
+      ? data.items.map((t) => ({
+          id: String(t.id ?? ''),
+          title: String(t.title ?? 'Feedback'),
+          createdAt: String(t.createdAt ?? ''),
+          hasScreenshot: Boolean(t.hasScreenshot),
+          issueUrl: t.issueUrl ?? null,
+        }))
+      : [];
+
+    return {
+      ok: true,
+      count: typeof data.count === 'number' ? data.count : items.length,
+      items,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      count: 0,
+      items: [],
+      error: err instanceof Error ? err.message : 'Failed to check Dev Inbox.',
+    };
+  }
+}
+

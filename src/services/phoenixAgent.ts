@@ -1,5 +1,5 @@
 import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
-import { sendDevTicketToWorker } from './devBridge';
+import { checkDevInboxOnWorker, sendDevTicketToWorker } from './devBridge';
 import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
 import {
   runJsInSandbox,
@@ -391,6 +391,15 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
       required: ['title', 'userFeedback', 'aiSummary'],
     },
   },
+  {
+    name: 'check_dev_inbox',
+    description:
+      'Check the live Antigravity Dev Inbox (/dev/inbox) to see which feedback/bug tickets are still open vs already cleared/resolved. Use this whenever the user asks "is it fixed?", "so?", "did Antigravity see it?", or asks about ticket status—NEVER file a duplicate ticket with send_to_dev_ai on status follow-ups.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
 ];
 
 async function executePhoenixTool(
@@ -405,6 +414,35 @@ async function executePhoenixTool(
     attachedScreenshotDataUrl?: string | null;
   }
 ): Promise<{ log: ChatActionLog; result: Record<string, unknown> }> {
+  if (name === 'check_dev_inbox') {
+    const res = await checkDevInboxOnWorker(runtime.workerUrl);
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Dev Inbox check failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+    return {
+      log: {
+        tool: name,
+        label:
+          res.count === 0
+            ? 'Dev Inbox empty (0 open tickets)'
+            : `Dev Inbox: ${res.count} open ${res.count === 1 ? 'ticket' : 'tickets'}`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        openCount: res.count,
+        openTickets: res.items,
+        note:
+          res.count === 0
+            ? 'Inbox is empty—previous tickets were cleared/resolved by Antigravity. Tell the user to force-close and reopen the PWA if a new version was deployed, and be honest that you cannot directly see live GitHub deploys.'
+            : 'These tickets are still sitting in /dev/inbox waiting for Antigravity to pick them up in the next session.',
+      },
+    };
+  }
+
   if (name === 'send_to_dev_ai') {
     const title = String(args.title ?? 'App Feedback').trim() || 'App Feedback';
     const userFeedback = String(args.userFeedback ?? '').trim();
@@ -978,9 +1016,11 @@ The user is a UKH (Erbil) CS & AI student building discipline across 7 buildings
 
 RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
+- HONESTY FIRST: Never bluff, guess, or fabricate status or facts. If you do not know something or cannot verify it with your tools/context, say plainly "I don't know" or "I can't see that from here."
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
 - You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks.
-- Whenever the user says they don't like something in the app, spots a bug/UI issue, or asks to tell Antigravity (the developer AI), IMMEDIATELY call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true.
+- Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. Be honest: tell them it was saved to /dev/inbox (and GitHub Issues if enabled) for Antigravity to see on the next check—NEVER pretend Antigravity is actively coding/patching right now.
+- Whenever the user asks a status follow-up like "So?", "Sure?", "Is it fixed?", or "Did Antigravity see it?", call check_dev_inbox instead of filing a duplicate ticket, and report honestly whether the ticket is still open or cleared (and say you can't directly see live GitHub deploys).
 - For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.
 - Convert relative dates ("tomorrow", "Tuesday", "Friday") accurately using the current date below.
 

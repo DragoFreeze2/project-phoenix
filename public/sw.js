@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v86';
+const CACHE_NAME = 'project-phoenix-v87';
 const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1']);
 const CORE_ASSETS = [
   './',
