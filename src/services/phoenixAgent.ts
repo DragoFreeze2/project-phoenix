@@ -1,5 +1,5 @@
 import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
-import { checkDevInboxOnWorker, sendDevTicketToWorker } from './devBridge';
+import { checkDevInboxOnWorker } from './devBridge';
 import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
 import {
   runJsInSandbox,
@@ -18,10 +18,19 @@ import type {
 } from '../types/phoenix';
 import { newId } from '../utils/safety';
 
+export interface PendingDevTicket {
+  title: string;
+  userFeedback: string;
+  aiSummary: string;
+  includeScreenshot: boolean;
+  attachedScreenshotDataUrl?: string | null;
+}
+
 export interface PhoenixAgentResult {
   reply: string;
   actions: ChatActionLog[];
   ragStats?: Pick<RagRetrievalResult, 'retrievedCount' | 'totalChunks' | 'retrievalMs' | 'topSources'>;
+  pendingDevTicket?: PendingDevTicket;
 }
 
 export interface MoodleAlertAiSummary {
@@ -412,6 +421,7 @@ async function executePhoenixTool(
     model: string;
     workerUrl: string;
     attachedScreenshotDataUrl?: string | null;
+    onQueueDevTicket: (ticket: PendingDevTicket) => void;
   }
 ): Promise<{ log: ChatActionLog; result: Record<string, unknown> }> {
   if (name === 'check_dev_inbox') {
@@ -449,8 +459,7 @@ async function executePhoenixTool(
     const aiSummary = String(args.aiSummary ?? '').trim();
     const includeScreenshot = args.includeScreenshot !== false;
 
-    const res = await sendDevTicketToWorker({
-      workerUrl: runtime.workerUrl,
+    runtime.onQueueDevTicket({
       title,
       userFeedback,
       aiSummary,
@@ -458,26 +467,19 @@ async function executePhoenixTool(
       attachedScreenshotDataUrl: runtime.attachedScreenshotDataUrl,
     });
 
-    if (!res.ok) {
-      return {
-        log: { tool: name, label: `Dev Inbox failed: ${res.error || 'error'}`, ok: false },
-        result: { ok: false, error: res.error },
-      };
-    }
-
-    const issueSuffix = res.issueNumber ? ` · Issue #${res.issueNumber}` : '';
     return {
       log: {
         tool: name,
-        label: `Sent to Antigravity (${res.id})${issueSuffix}${res.hasScreenshot ? ' + screenshot' : ''}`,
+        label: `Drafted ticket for Antigravity: ${title} (awaiting confirmation)`,
         ok: true,
       },
       result: {
         ok: true,
-        id: res.id,
-        hasScreenshot: res.hasScreenshot,
-        issueNumber: res.issueNumber ?? null,
-        issueUrl: res.issueUrl ?? null,
+        awaitingUserConfirmation: true,
+        title,
+        aiSummary,
+        includeScreenshot,
+        note: 'Do NOT say it was sent yet. A confirmation card with Send / Cancel buttons is now displayed to the user—tell them briefly to review and tap Send to Antigravity to confirm.',
       },
     };
   }
@@ -937,6 +939,9 @@ async function callGeminiWithTools(
   if (!cascade.includes('gemini-3.8-flash') && safeModel !== 'gemini-3.5-flash-lite') {
     cascade.push('gemini-3.8-flash');
   }
+  if (!cascade.includes('gemini-3.6-flash') && safeModel !== 'gemini-3.5-flash-lite') {
+    cascade.push('gemini-3.6-flash');
+  }
   if (!cascade.includes('gemini-3.5-flash-lite')) {
     cascade.push('gemini-3.5-flash-lite');
   }
@@ -1017,7 +1022,7 @@ RULES:
 - HONESTY FIRST: Never bluff, guess, or fabricate status or facts. If you do not know something or cannot verify it with your tools/context, say plainly "I don't know" or "I can't see that from here."
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
 - You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks.
-- Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. Be honest: tell them it was saved to /dev/inbox (and GitHub Issues if enabled) for Antigravity to see on the next check—NEVER pretend Antigravity is actively coding/patching right now.
+- Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. It shows a Send/Cancel confirmation card to the user—NEVER claim it was already sent or that Antigravity is actively coding/patching right now.
 - Whenever the user asks a status follow-up like "So?", "Sure?", "Is it fixed?", or "Did Antigravity see it?", call check_dev_inbox instead of filing a duplicate ticket, and report honestly whether the ticket is still open or cleared (and say you can't directly see live GitHub deploys).
 - For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.
 - Convert relative dates ("tomorrow", "Tuesday", "Friday") accurately using the current date below.
@@ -1025,11 +1030,15 @@ RULES:
 RETRIEVED VECTOR CONTEXT:
 ${rag.contextText}`;
 
+  let pendingDevTicket: PendingDevTicket | undefined;
   const runtime = {
     apiKey,
     model,
     workerUrl: state.settings.pushWorkerUrl || '',
     attachedScreenshotDataUrl: options?.attachedScreenshotDataUrl ?? null,
+    onQueueDevTicket: (ticket: PendingDevTicket) => {
+      pendingDevTicket = ticket;
+    },
   };
 
   const contents: Array<Record<string, unknown>> = sanitizeGeminiChatHistory(
@@ -1068,6 +1077,7 @@ ${rag.contextText}`;
           'Done.',
         actions: actionLogs,
         ragStats,
+        pendingDevTicket,
       };
     }
 
@@ -1104,6 +1114,7 @@ ${rag.contextText}`;
         .join('\n') || 'Done.',
     actions: actionLogs,
     ragStats,
+    pendingDevTicket,
   };
 }
 

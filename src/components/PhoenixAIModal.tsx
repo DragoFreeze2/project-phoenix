@@ -10,7 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
-import { buildFullAppContext, runPhoenixAgentTurn } from '../services/phoenixAgent';
+import { sendDevTicketToWorker } from '../services/devBridge';
+import {
+  buildFullAppContext,
+  runPhoenixAgentTurn,
+  type PendingDevTicket,
+} from '../services/phoenixAgent';
 import { triggerHaptic } from '../services/haptics';
 import { usePhoenix } from '../store/phoenixContext';
 import { newId } from '../utils/safety';
@@ -336,6 +341,9 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     totalChunks: number;
     retrievalMs: number;
   } | null>(null);
+  const [pendingTicket, setPendingTicket] = useState<
+    (PendingDevTicket & { sending?: boolean }) | null
+  >(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -351,12 +359,82 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [state.chatHistory.length, open, loading]);
+  }, [state.chatHistory.length, open, loading, pendingTicket]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(dialogRef, open);
 
   if (!open) return null;
+
+  const confirmPendingTicket = async () => {
+    if (!pendingTicket || pendingTicket.sending) return;
+    triggerHaptic('light');
+    const draft = pendingTicket;
+    setPendingTicket({ ...draft, sending: true });
+
+    const res = await sendDevTicketToWorker({
+      workerUrl: state.settings.pushWorkerUrl,
+      title: draft.title,
+      userFeedback: draft.userFeedback,
+      aiSummary: draft.aiSummary,
+      includeScreenshot: draft.includeScreenshot,
+      attachedScreenshotDataUrl: draft.attachedScreenshotDataUrl,
+    });
+
+    setPendingTicket(null);
+
+    if (!res.ok) {
+      updateState((prev) => ({
+        ...prev,
+        chatHistory: [
+          ...prev.chatHistory,
+          {
+            id: newId('msg'),
+            role: 'assistant',
+            content: `Couldn't send to Antigravity: ${res.error || 'Request failed'}.`,
+            timestamp: new Date().toISOString(),
+            actions: [{ tool: 'send_to_dev_ai', label: `Dev Inbox failed: ${res.error || 'error'}`, ok: false }],
+          },
+        ],
+      }));
+      return;
+    }
+
+    triggerHaptic('success');
+    const issueSuffix = res.issueNumber ? ` · Issue #${res.issueNumber}` : '';
+    const label = `Sent to Antigravity (${res.id})${issueSuffix}${res.hasScreenshot ? ' + screenshot' : ''}`;
+    updateState((prev) => ({
+      ...prev,
+      chatHistory: [
+        ...prev.chatHistory,
+        {
+          id: newId('msg'),
+          role: 'assistant',
+          content: `Saved to \`/dev/inbox\` as \`${res.id}\`. Antigravity will see it on the next check.`,
+          timestamp: new Date().toISOString(),
+          actions: [{ tool: 'send_to_dev_ai', label, ok: true }],
+        },
+      ],
+    }));
+  };
+
+  const cancelPendingTicket = () => {
+    if (!pendingTicket || pendingTicket.sending) return;
+    triggerHaptic('light');
+    setPendingTicket(null);
+    updateState((prev) => ({
+      ...prev,
+      chatHistory: [
+        ...prev.chatHistory,
+        {
+          id: newId('msg'),
+          role: 'assistant',
+          content: "Canceled — didn't send anything to Antigravity.",
+          timestamp: new Date().toISOString(),
+        },
+      ],
+    }));
+  };
 
   const handleAttachPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -391,7 +469,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     setLoading(true);
 
     try {
-      const { reply, actions, ragStats } = await runPhoenixAgentTurn(
+      const { reply, actions, ragStats, pendingDevTicket } = await runPhoenixAgentTurn(
         prompt,
         state,
         todayKey,
@@ -406,6 +484,9 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
           totalChunks: ragStats.totalChunks,
           retrievalMs: ragStats.retrievalMs,
         });
+      }
+      if (pendingDevTicket) {
+        setPendingTicket(pendingDevTicket);
       }
       if (actions.some((a) => a.ok)) {
         triggerHaptic('success');
@@ -801,6 +882,75 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
               <GeminiSparkle size={18} pulse />
               <span style={{ fontSize: '14px', color: '#9aa0a6' }}>Thinking...</span>
+            </div>
+          )}
+
+          {pendingTicket && (
+            <div
+              role="region"
+              aria-label="Confirm sending to Antigravity"
+              style={{
+                background: '#1e1f20',
+                border: '1px solid rgba(168, 199, 250, 0.28)',
+                borderRadius: '18px',
+                padding: '14px 16px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '10px',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <GeminiSparkle size={16} />
+                  <span style={{ fontSize: '13.5px', fontWeight: 600, color: '#e3e3e3' }}>
+                    Send to Antigravity?
+                  </span>
+                </div>
+                {pendingTicket.includeScreenshot && (
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: '10.5px',
+                      color: '#a8c7fa',
+                      background: 'rgba(168, 199, 250, 0.12)',
+                      padding: '2px 7px',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    + screenshot
+                  </span>
+                )}
+              </div>
+
+              <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#f8fafc' }}>
+                {pendingTicket.title}
+              </div>
+              {pendingTicket.aiSummary && (
+                <div style={{ fontSize: '12.5px', lineHeight: 1.45, color: '#c4c7c5' }}>
+                  {pendingTicket.aiSummary}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={Boolean(pendingTicket.sending)}
+                  onClick={cancelPendingTicket}
+                  style={{ flex: 1, minHeight: 42 }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={Boolean(pendingTicket.sending)}
+                  onClick={() => void confirmPendingTicket()}
+                  style={{ flex: 1.4, minHeight: 42 }}
+                >
+                  {pendingTicket.sending ? 'Sending...' : 'Send to Antigravity'}
+                </button>
+              </div>
             </div>
           )}
         </div>
