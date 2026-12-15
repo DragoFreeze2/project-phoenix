@@ -1,13 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button as GlassButton } from 'glisse';
 import {
   AlertCircle,
-  Bot,
+  ArrowUp,
   Camera,
   Check,
   Copy,
   ExternalLink,
-  Send,
   Trash2,
   X,
 } from 'lucide-react';
@@ -58,6 +56,35 @@ const QUICK_PROMPTS: QuickActionPrompt[] = [
     autoSend: false,
   },
 ];
+
+const GeminiSparkle: React.FC<{ size?: number; pulse?: boolean }> = ({
+  size = 20,
+  pulse = false,
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+    style={{
+      flexShrink: 0,
+      animation: pulse ? 'pulse 1.4s ease-in-out infinite' : undefined,
+    }}
+  >
+    <defs>
+      <linearGradient id="phoenix-gemini-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stopColor="#4285F4" />
+        <stop offset="52%" stopColor="#9B72CB" />
+        <stop offset="100%" stopColor="#D96570" />
+      </linearGradient>
+    </defs>
+    <path
+      d="M12 2C12.35 7.45 16.55 11.65 22 12C16.55 12.35 12.35 16.55 12 22C11.65 16.55 7.45 12.35 2 12C7.45 11.65 11.65 7.45 12 2Z"
+      fill="url(#phoenix-gemini-grad)"
+    />
+  </svg>
+);
 
 function compressImageFileToJpeg(file: File): Promise<string | null> {
   return new Promise((resolve) => {
@@ -214,12 +241,16 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     const summary = `Project Phoenix Live Snapshot:\n${buildFullAppContext(state, todayKey)}`;
     try {
       await navigator.clipboard.writeText(summary);
+      triggerHaptic('light');
       setCopiedCtx(true);
       window.setTimeout(() => setCopiedCtx(false), 1800);
     } catch {
       // Clipboard fallback
     }
   };
+
+  const canSend = Boolean(input.trim()) && !loading;
+  const hasUserMessages = state.chatHistory.some((m) => m.role === 'user');
 
   return (
     <div
@@ -237,186 +268,387 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
         className="modal-card"
         data-building="townhall"
         style={{
-          background: '#050507',
-          border: '1px solid rgba(255, 255, 255, 0.12)',
-          borderRadius: '14px',
+          background: '#131314',
+          border: '1px solid rgba(255, 255, 255, 0.08)',
+          borderRadius: '22px',
+          display: 'flex',
+          flexDirection: 'column',
+          maxHeight: '88dvh',
+          overflow: 'hidden',
+          boxShadow: '0 24px 64px rgba(0, 0, 0, 0.72)',
         }}
       >
-        <div className="sheet-header">
-          <div className="sheet-title-wrap">
-            <div className="sheet-icon-box" style={{ borderRadius: '8px' }}>
-              <Bot size={19} aria-hidden="true" />
-            </div>
-            <div>
-              <h2 id="phoenix-ai-title">Phoenix AI</h2>
-              <div className="sheet-subtitle meta-row">
-                {state.settings.geminiApiKey ? (
-                  <>
-                    <span>Agent Ready</span>
-                    <span className="mono">{state.settings.geminiModel}</span>
-                    <span className="mono" style={{ opacity: 0.78 }}>
-                      {lastRagStats
-                        ? `RAG · ${lastRagStats.retrievedCount}/${lastRagStats.totalChunks} chunks · ${lastRagStats.retrievalMs}ms`
-                        : 'Vector RAG'}
-                    </span>
-                  </>
-                ) : (
-                  <span>Connect Gemini key in Settings</span>
+        {/* Minimal Gemini-style Top Bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '14px 16px 12px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.06)',
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            <GeminiSparkle size={22} />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <h2
+                  id="phoenix-ai-title"
+                  style={{
+                    margin: 0,
+                    fontSize: '17px',
+                    fontWeight: 600,
+                    letterSpacing: '-0.015em',
+                    color: '#e3e3e3',
+                  }}
+                >
+                  Phoenix
+                </h2>
+                {state.settings.geminiApiKey && (
+                  <span
+                    className="mono"
+                    style={{
+                      fontSize: '10.5px',
+                      color: '#9aa0a6',
+                      background: 'rgba(255, 255, 255, 0.06)',
+                      padding: '2px 7px',
+                      borderRadius: '8px',
+                    }}
+                  >
+                    {state.settings.geminiModel.replace(/^gemini-/, '')}
+                  </span>
                 )}
+              </div>
+              <div
+                className="mono"
+                style={{
+                  fontSize: '10.5px',
+                  color: '#8e918f',
+                  marginTop: '1px',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                }}
+              >
+                {state.settings.geminiApiKey
+                  ? lastRagStats
+                    ? `RAG · ${lastRagStats.retrievedCount}/${lastRagStats.totalChunks} chunks · ${lastRagStats.retrievalMs}ms`
+                    : 'Vector RAG · Ready'
+                  : 'Connect Gemini API key in Settings'}
               </div>
             </div>
           </div>
-          <div className="row">
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             <button
               type="button"
-              className="btn btn-ghost"
+              onClick={copyContextForExternalAI}
+              aria-label={copiedCtx ? 'City snapshot copied' : 'Copy city context'}
+              title={copiedCtx ? 'Copied!' : 'Copy city snapshot'}
+              style={{
+                width: 36,
+                height: 36,
+                minWidth: 36,
+                minHeight: 36,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                color: copiedCtx ? '#34d399' : '#c4c7c5',
+                cursor: 'pointer',
+              }}
+            >
+              {copiedCtx ? (
+                <Check size={16} aria-hidden="true" />
+              ) : (
+                <Copy size={15} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
               aria-label="Clear chat history"
               title="Clear chat"
-              style={{ borderRadius: '8px' }}
               onClick={() =>
                 updateState((prev) => ({
                   ...prev,
                   chatHistory: prev.chatHistory.slice(0, 1),
                 }))
               }
+              style={{
+                width: 36,
+                height: 36,
+                minWidth: 36,
+                minHeight: 36,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                color: '#c4c7c5',
+                cursor: 'pointer',
+              }}
             >
-              <Trash2 size={16} aria-hidden="true" />
+              <Trash2 size={15} aria-hidden="true" />
             </button>
             <button
               type="button"
-              className="sheet-close-btn"
               aria-label="Close Phoenix AI"
-              style={{ borderRadius: '8px' }}
               onClick={onClose}
+              style={{
+                width: 36,
+                height: 36,
+                minWidth: 36,
+                minHeight: 36,
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                borderRadius: '12px',
+                color: '#e3e3e3',
+                cursor: 'pointer',
+              }}
             >
-              <X size={18} aria-hidden="true" />
+              <X size={17} aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        <div className="sheet-body">
-          <div className="row-wrap" style={{ gap: '6px' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              style={{ borderRadius: '8px' }}
-              onClick={copyContextForExternalAI}
-            >
-              {copiedCtx ? (
-                <Check size={14} aria-hidden="true" />
-              ) : (
-                <Copy size={14} aria-hidden="true" />
-              )}
-              {copiedCtx ? 'Snapshot Copied' : 'Copy City Context'}
-            </button>
-            <a
-              className="btn btn-secondary btn-sm"
-              href="https://aistudio.google.com/"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ textDecoration: 'none', borderRadius: '8px' }}
-            >
-              AI Studio <ExternalLink size={13} aria-hidden="true" />
-            </a>
-            {!state.settings.geminiApiKey && (
+        {/* Missing API key prompt (only shown if key not set) */}
+        {!state.settings.geminiApiKey && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px',
+              margin: '10px 16px 0',
+              padding: '10px 12px',
+              borderRadius: '14px',
+              background: 'rgba(66, 133, 244, 0.12)',
+              border: '1px solid rgba(66, 133, 244, 0.28)',
+              flexShrink: 0,
+            }}
+          >
+            <span style={{ fontSize: '12.5px', color: '#d3e3fd' }}>
+              Add your free Gemini API key to chat
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <a
+                href="https://aistudio.google.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  fontSize: '12px',
+                  color: '#a8c7fa',
+                  textDecoration: 'none',
+                  padding: '6px 8px',
+                }}
+              >
+                AI Studio <ExternalLink size={12} aria-hidden="true" />
+              </a>
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                style={{ borderRadius: '8px' }}
                 onClick={onOpenSettings}
+                style={{ minHeight: 34, padding: '0 12px' }}
               >
-                Add API Key
+                Settings
               </button>
-            )}
+            </div>
           </div>
+        )}
 
-          <div className="chat-scroll" ref={scrollRef}>
-            {state.chatHistory.map((m) => (
+        {/* Gemini-Style Borderless Chat Feed */}
+        <div
+          ref={scrollRef}
+          style={{
+            flex: 1,
+            overflowY: 'auto',
+            padding: '18px 16px 12px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '20px',
+            WebkitOverflowScrolling: 'touch',
+          }}
+        >
+          {!hasUserMessages && (
+            <div style={{ padding: '14px 4px 4px' }}>
+              <div
+                style={{
+                  fontSize: '26px',
+                  fontWeight: 600,
+                  letterSpacing: '-0.025em',
+                  lineHeight: 1.2,
+                  background: 'linear-gradient(90deg, #4285F4 0%, #9B72CB 52%, #D96570 100%)',
+                  WebkitBackgroundClip: 'text',
+                  WebkitTextFillColor: 'transparent',
+                }}
+              >
+                Hello, Muhannad
+              </div>
+              <div style={{ fontSize: '15px', color: '#8e918f', marginTop: '4px' }}>
+                How can I help with your day?
+              </div>
+            </div>
+          )}
+
+          {state.chatHistory.map((m) =>
+            m.role === 'user' ? (
               <div
                 key={m.id}
-                className={`chat-bubble ${m.role}`}
                 style={{
-                  borderRadius: '8px',
+                  alignSelf: 'flex-end',
+                  maxWidth: '84%',
+                  background: '#282a2c',
+                  color: '#e3e3e3',
+                  padding: '11px 16px',
+                  borderRadius: '20px 20px 6px 20px',
+                  fontSize: '14.5px',
+                  lineHeight: 1.5,
                   whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
                 }}
               >
-                {m.actions && m.actions.length > 0 && (
+                {m.content}
+              </div>
+            ) : (
+              <div
+                key={m.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '12px',
+                  width: '100%',
+                }}
+              >
+                <div style={{ paddingTop: '2px' }}>
+                  <GeminiSparkle size={18} />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  {m.actions && m.actions.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '6px',
+                        marginBottom: '8px',
+                      }}
+                    >
+                      {m.actions.map((act, idx) => (
+                        <div
+                          key={`${m.id}-act-${idx}`}
+                          className="mono"
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px',
+                            fontSize: '11px',
+                            lineHeight: 1.3,
+                            padding: '4px 9px',
+                            borderRadius: '10px',
+                            background: act.ok
+                              ? 'rgba(52, 211, 153, 0.1)'
+                              : 'rgba(248, 113, 113, 0.12)',
+                            border: act.ok
+                              ? '1px solid rgba(52, 211, 153, 0.24)'
+                              : '1px solid rgba(248, 113, 113, 0.28)',
+                            color: act.ok ? '#6ee7b7' : '#fca5a5',
+                          }}
+                        >
+                          {act.ok ? (
+                            <Check size={12} strokeWidth={2.5} aria-hidden="true" />
+                          ) : (
+                            <AlertCircle size={12} aria-hidden="true" />
+                          )}
+                          <span>{act.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div
                     style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '4px',
-                      marginBottom: '8px',
-                      paddingBottom: '8px',
-                      borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
+                      fontSize: '14.5px',
+                      lineHeight: 1.62,
+                      color: '#e3e3e3',
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
                     }}
                   >
-                    {m.actions.map((act, idx) => (
-                      <div
-                        key={`${m.id}-act-${idx}`}
-                        className="mono"
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '6px',
-                          fontSize: '11.5px',
-                          lineHeight: 1.35,
-                          color: act.ok ? '#34d399' : '#f87171',
-                        }}
-                      >
-                        {act.ok ? (
-                          <Check
-                            size={13}
-                            strokeWidth={2.6}
-                            aria-hidden="true"
-                            style={{ flexShrink: 0 }}
-                          />
-                        ) : (
-                          <AlertCircle size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-                        )}
-                        <span>{act.label}</span>
-                      </div>
-                    ))}
+                    {m.content}
                   </div>
-                )}
-                <div>{m.content}</div>
+                </div>
               </div>
-            ))}
-            {loading && (
-              <div className="chat-bubble assistant" style={{ borderRadius: '8px' }}>
-                Running with your live city state...
-              </div>
-            )}
-          </div>
+            )
+          )}
 
-          <div
-            className="ai-prompt-chips"
-            role="group"
-            aria-label="Quick actions"
-            style={{ gap: '6px' }}
-          >
-            {QUICK_PROMPTS.map((qp) => (
-              <button
-                key={qp.label}
-                type="button"
-                className="ai-prompt-chip"
-                style={{ borderRadius: '8px' }}
-                onClick={() => {
-                  if (qp.autoSend) {
-                    void sendMessage(qp.prompt);
-                  } else {
-                    setInput(qp.prompt);
-                    inputRef.current?.focus();
-                  }
-                }}
-              >
-                {qp.label}
-              </button>
-            ))}
-          </div>
+          {loading && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              <GeminiSparkle size={18} pulse />
+              <span style={{ fontSize: '14px', color: '#9aa0a6' }}>Thinking...</span>
+            </div>
+          )}
         </div>
 
-        <div className="modal-footer" style={{ flexDirection: 'column', gap: '8px' }}>
+        {/* Single-Row Scrollable Quick Suggestions */}
+        <div
+          role="group"
+          aria-label="Quick actions"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '4px 16px 10px',
+            overflowX: 'auto',
+            flexShrink: 0,
+            scrollbarWidth: 'none',
+          }}
+        >
+          {QUICK_PROMPTS.map((qp) => (
+            <button
+              key={qp.label}
+              type="button"
+              onClick={() => {
+                if (qp.autoSend) {
+                  void sendMessage(qp.prompt);
+                } else {
+                  setInput(qp.prompt);
+                  inputRef.current?.focus();
+                }
+              }}
+              style={{
+                flexShrink: 0,
+                minHeight: 34,
+                padding: '0 13px',
+                borderRadius: '12px',
+                background: '#1e1f20',
+                border: '1px solid rgba(255, 255, 255, 0.08)',
+                color: '#c4c7c5',
+                fontSize: '12.5px',
+                fontWeight: 500,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {qp.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Signature Gemini Floating Composer */}
+        <div
+          style={{
+            padding: '0 14px calc(14px + env(safe-area-inset-bottom, 0px))',
+            flexShrink: 0,
+          }}
+        >
           {attachedShot && (
             <div
               style={{
@@ -425,21 +657,20 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                 justifyContent: 'space-between',
                 gap: '8px',
                 padding: '6px 10px',
-                borderRadius: '8px',
-                background: 'rgba(212, 168, 75, 0.12)',
-                border: '1px solid rgba(212, 168, 75, 0.35)',
-                width: '100%',
-                boxSizing: 'border-box',
+                marginBottom: '8px',
+                borderRadius: '14px',
+                background: 'rgba(168, 199, 250, 0.1)',
+                border: '1px solid rgba(168, 199, 250, 0.25)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <img
                   src={attachedShot}
                   alt="Attached screenshot preview"
-                  style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 4 }}
+                  style={{ width: 28, height: 28, objectFit: 'cover', borderRadius: 6 }}
                 />
-                <span className="mono" style={{ fontSize: '11.5px', color: '#f4f1ea' }}>
-                  Screenshot ready for Antigravity
+                <span className="mono" style={{ fontSize: '11.5px', color: '#d3e3fd' }}>
+                  Screenshot attached
                 </span>
               </div>
               <button
@@ -449,7 +680,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                 style={{
                   background: 'transparent',
                   border: 'none',
-                  color: '#9ca3af',
+                  color: '#9aa0a6',
                   cursor: 'pointer',
                   padding: 4,
                 }}
@@ -460,11 +691,18 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
           )}
 
           <form
-            className="input-row"
-            style={{ width: '100%' }}
             onSubmit={(e) => {
               e.preventDefault();
               void sendMessage();
+            }}
+            style={{
+              background: '#1e1f20',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              borderRadius: '24px',
+              padding: '10px 10px 8px 16px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
             }}
           >
             <input
@@ -475,38 +713,82 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               style={{ display: 'none' }}
               aria-hidden="true"
             />
-            <GlassButton
-              type="button"
-              variant="glass"
-              size="lg"
-              icon={<Camera size={16} aria-hidden="true" />}
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Attach screenshot"
-              title="Attach screenshot for Antigravity"
-              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
-            />
             <label htmlFor="phoenix-ai-input" className="sr-only">
-              Message Phoenix AI
+              Ask Phoenix
             </label>
             <input
               ref={inputRef}
               id="phoenix-ai-input"
-              className="input"
-              style={{ borderRadius: '8px' }}
-              placeholder="Log prayer/meal, paste YouTube link, or tell Antigravity..."
+              type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask Phoenix"
+              style={{
+                width: '100%',
+                background: 'transparent',
+                border: 'none',
+                outline: 'none',
+                color: '#e3e3e3',
+                fontSize: '15px',
+                lineHeight: 1.4,
+                padding: '2px 4px 2px 0',
+                boxShadow: 'none',
+              }}
             />
-            <GlassButton
-              type="submit"
-              variant="filled"
-              size="lg"
-              tint="#d4a84b"
-              icon={<Send size={16} aria-hidden="true" />}
-              disabled={loading || !input.trim()}
-              aria-label="Send message"
-              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
-            />
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Attach screenshot"
+                title="Attach screenshot for Antigravity"
+                style={{
+                  width: 38,
+                  height: 38,
+                  minWidth: 38,
+                  minHeight: 38,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'rgba(255, 255, 255, 0.06)',
+                  border: '1px solid rgba(255, 255, 255, 0.08)',
+                  borderRadius: '13px',
+                  color: '#c4c7c5',
+                  cursor: 'pointer',
+                }}
+              >
+                <Camera size={17} aria-hidden="true" />
+              </button>
+
+              <button
+                type="submit"
+                disabled={!canSend}
+                aria-label="Send message"
+                style={{
+                  width: 38,
+                  height: 38,
+                  minWidth: 38,
+                  minHeight: 38,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: '13px',
+                  border: 'none',
+                  background: canSend ? '#e3e3e3' : 'rgba(255, 255, 255, 0.08)',
+                  color: canSend ? '#131314' : '#6e7275',
+                  cursor: canSend ? 'pointer' : 'default',
+                  transition: 'background 0.16s ease, color 0.16s ease, transform 0.14s ease',
+                }}
+              >
+                <ArrowUp size={18} strokeWidth={2.4} aria-hidden="true" />
+              </button>
+            </div>
           </form>
         </div>
       </div>

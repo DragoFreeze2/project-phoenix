@@ -85,10 +85,25 @@ export async function captureAppScreenshot(): Promise<string | null> {
   }
 }
 
+function normalizeWorkerBaseUrl(raw?: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed) return DEFAULT_WORKER_URL;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(withScheme);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return DEFAULT_WORKER_URL;
+    }
+    return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+  } catch {
+    return DEFAULT_WORKER_URL;
+  }
+}
+
 export async function sendDevTicketToWorker(
   payload: DevTicketPayload
 ): Promise<DevTicketResponse> {
-  const base = (payload.workerUrl?.trim() || DEFAULT_WORKER_URL).replace(/\/+$/, '');
+  const base = normalizeWorkerBaseUrl(payload.workerUrl);
   const context = collectAppDevContext();
 
   let screenshotDataUrl: string | null = payload.attachedScreenshotDataUrl || null;
