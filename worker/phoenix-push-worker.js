@@ -2477,7 +2477,55 @@ async function fetchCachedJson(cacheKeyUrl, upstreamUrl, maxAgeSeconds) {
   return data;
 }
 
-async function fetchErbilNextPrayer(erbilDateObj) {
+const WIDGET_PRAYER_LABELS = {
+  fajr: 'Fajr',
+  dhuhr: 'Dhuhr',
+  asr: 'Asr',
+  maghrib: 'Maghrib',
+  isha: 'Isha',
+};
+
+async function fetchNextSyncedPrayerFromKv(env, nowMs) {
+  if (!env || !env.PHOENIX_KV) return null;
+  try {
+    const stored = await readStoredState(env.PHOENIX_KV);
+    if (!stored || !Array.isArray(stored.events) || stored.events.length === 0) {
+      return null;
+    }
+
+    let nearest = null;
+    for (const ev of stored.events) {
+      if (!ev || typeof ev.id !== 'string' || typeof ev.fireAtMs !== 'number') continue;
+      if (ev.fireAtMs <= nowMs) continue;
+      const match = ev.id.match(/^phoenix-(fajr|dhuhr|asr|maghrib|isha)-at-/i);
+      if (!match) continue;
+      if (!nearest || ev.fireAtMs < nearest.fireAtMs) {
+        nearest = { key: match[1].toLowerCase(), fireAtMs: ev.fireAtMs };
+      }
+    }
+
+    if (!nearest) return null;
+
+    const erbilAt = new Date(nearest.fireAtMs + BAGHDAD_OFFSET_MS);
+    const time = `${pad2(erbilAt.getUTCHours())}:${pad2(erbilAt.getUTCMinutes())}`;
+    const minutesUntil = Math.max(1, Math.round((nearest.fireAtMs - nowMs) / 60000));
+    return {
+      name: WIDGET_PRAYER_LABELS[nearest.key] || nearest.key,
+      time,
+      inText: formatWidgetMinutesInText(minutesUntil),
+      minutesUntil,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchErbilNextPrayer(erbilDateObj, env, nowMs) {
+  const fromKv = await fetchNextSyncedPrayerFromKv(env, nowMs);
+  if (fromKv) {
+    return fromKv;
+  }
+
   try {
     const isoDate = `${erbilDateObj.getUTCFullYear()}-${pad2(erbilDateObj.getUTCMonth() + 1)}-${pad2(erbilDateObj.getUTCDate())}`;
     const cacheKey = `https://phoenix-widget-cache.internal/aladhan/erbil/${isoDate}`;
@@ -2584,7 +2632,7 @@ export async function handleWidgetSummaryGet(env, nowMs = Date.now()) {
   const nextClass = computeNextUkhClass(erbilNow);
 
   const [nextPrayer, nextDeadline, weather] = await Promise.all([
-    fetchErbilNextPrayer(erbilNow),
+    fetchErbilNextPrayer(erbilNow, env, nowMs),
     fetchNextMoodleDeadline(env, nowMs),
     fetchErbilWeather(),
   ]);
