@@ -425,13 +425,20 @@ async function executePhoenixTool(
       };
     }
 
+    const issueSuffix = res.issueNumber ? ` · Issue #${res.issueNumber}` : '';
     return {
       log: {
         tool: name,
-        label: `Sent to Antigravity (${res.id})${res.hasScreenshot ? ' + screenshot' : ''}`,
+        label: `Sent to Antigravity (${res.id})${issueSuffix}${res.hasScreenshot ? ' + screenshot' : ''}`,
         ok: true,
       },
-      result: { ok: true, id: res.id, hasScreenshot: res.hasScreenshot },
+      result: {
+        ok: true,
+        id: res.id,
+        hasScreenshot: res.hasScreenshot,
+        issueNumber: res.issueNumber ?? null,
+        issueUrl: res.issueUrl ?? null,
+      },
     };
   }
 

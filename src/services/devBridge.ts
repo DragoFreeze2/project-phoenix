@@ -15,6 +15,8 @@ export interface DevTicketResponse {
   ok: boolean;
   id?: string;
   hasScreenshot?: boolean;
+  issueNumber?: number | null;
+  issueUrl?: string | null;
   error?: string;
 }
 
@@ -111,6 +113,8 @@ export async function sendDevTicketToWorker(
       ok?: boolean;
       id?: string;
       hasScreenshot?: boolean;
+      issueNumber?: number | null;
+      issueUrl?: string | null;
       error?: string;
     } | null;
 
@@ -125,6 +129,8 @@ export async function sendDevTicketToWorker(
       ok: true,
       id: data.id,
       hasScreenshot: Boolean(data.hasScreenshot),
+      issueNumber: data.issueNumber ?? null,
+      issueUrl: data.issueUrl ?? null,
     };
   } catch (err) {
     return {

@@ -2759,7 +2759,76 @@ const DEV_INBOX_KV_KEY = 'dev:inbox:list';
 const DEV_INBOX_TTL_SECONDS = 14 * 24 * 3600;
 const DEV_INBOX_MAX_ITEMS = 12;
 
-async function handleDevInboxPost(request, env) {
+async function createGitHubIssueForDevTicket(ticket, origin, env) {
+  const token =
+    env && typeof env.GITHUB_TOKEN === 'string' ? env.GITHUB_TOKEN.trim() : '';
+  if (!token) return null;
+
+  const repo =
+    (env && typeof env.GITHUB_REPO === 'string' && env.GITHUB_REPO.trim()) ||
+    'DragoFreeze2/project-phoenix';
+
+  const ctx = ticket.context && typeof ticket.context === 'object' ? ticket.context : {};
+  const screenshotUrl = ticket.hasScreenshot
+    ? `${origin}/dev/screenshot?id=${encodeURIComponent(ticket.id)}`
+    : '';
+  const recentLogs = Array.isArray(ctx.recentLogs) ? ctx.recentLogs : [];
+
+  const bodyLines = [
+    `## User Feedback`,
+    ticket.userFeedback || '_No raw feedback provided._',
+    '',
+    `## Phoenix AI Diagnosis`,
+    ticket.aiSummary || '_No diagnosis provided._',
+    '',
+    `## App Context`,
+    `- **Ticket ID:** \`${ticket.id}\``,
+    ctx.openBuilding ? `- **Screen / Building:** \`${ctx.openBuilding}\`${ctx.heading ? ` (${ctx.heading})` : ''}` : '',
+    ctx.viewport ? `- **Viewport:** \`${ctx.viewport}\` (${ctx.orientation || 'unknown'})` : '',
+    typeof ctx.standalone === 'boolean' ? `- **Standalone PWA/IPA:** \`${ctx.standalone}\`` : '',
+    ctx.url ? `- **URL:** ${ctx.url}` : '',
+    '',
+    screenshotUrl ? `## Screenshot\n![App Screenshot](${screenshotUrl})\n` : '',
+    recentLogs.length > 0
+      ? `## Recent Diagnostic Logs\n\`\`\`\n${recentLogs.join('\n')}\n\`\`\`\n`
+      : '',
+    `_Created automatically by Phoenix AI at ${ticket.createdAt}_`,
+  ].filter((line) => line !== '');
+
+  const ctrl = new AbortController();
+  const timeout = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'User-Agent': 'ProjectPhoenix-Worker/1.0',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      body: JSON.stringify({
+        title: `[Phoenix AI] ${ticket.title}`,
+        body: bodyLines.join('\n'),
+        labels: ['phoenix-ai'],
+      }),
+      signal: ctrl.signal,
+    });
+
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data && typeof data.number === 'number' && typeof data.html_url === 'string') {
+      return { issueNumber: data.number, issueUrl: data.html_url };
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function handleDevInboxPost(request, env, origin) {
   if (!env.PHOENIX_KV) {
     return jsonResponse({ ok: false, error: 'PHOENIX_KV binding is not configured' }, 500);
   }
@@ -2804,6 +2873,12 @@ async function handleDevInboxPost(request, env) {
     createdAt,
   };
 
+  const ghIssue = await createGitHubIssueForDevTicket(ticket, origin, env);
+  if (ghIssue) {
+    ticket.githubIssueNumber = ghIssue.issueNumber;
+    ticket.githubIssueUrl = ghIssue.issueUrl;
+  }
+
   let existing = [];
   try {
     const raw = await env.PHOENIX_KV.get(DEV_INBOX_KV_KEY);
@@ -2820,7 +2895,17 @@ async function handleDevInboxPost(request, env) {
     expirationTtl: DEV_INBOX_TTL_SECONDS,
   });
 
-  return jsonResponse({ ok: true, id, hasScreenshot, ticket }, 200);
+  return jsonResponse(
+    {
+      ok: true,
+      id,
+      hasScreenshot,
+      issueNumber: ghIssue?.issueNumber ?? null,
+      issueUrl: ghIssue?.issueUrl ?? null,
+      ticket,
+    },
+    200
+  );
 }
 
 async function handleDevInboxGet(url, env) {
@@ -2932,6 +3017,7 @@ export default {
         hasMoodleApi: Boolean(env.MOODLE_TOKEN),
         hasCallMeBot: Boolean(env.CALLMEBOT_USER),
         hasGemini: Boolean(env.GEMINI_API_KEY),
+        hasGitHubIssues: Boolean(env.GITHUB_TOKEN),
       });
     }
 
@@ -3010,7 +3096,7 @@ export default {
     }
 
     if (request.method === 'POST' && url.pathname === '/dev/inbox') {
-      return handleDevInboxPost(request, env);
+      return handleDevInboxPost(request, env, url.origin);
     }
 
     if (request.method === 'GET' && url.pathname === '/dev/inbox') {
