@@ -86,6 +86,210 @@ const GeminiSparkle: React.FC<{ size?: number; pulse?: boolean }> = ({
   </svg>
 );
 
+function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const tokenRe =
+    /(\*\*[^*\n]+?\*\*|`[^`\n]+?`|\*[^*\n]+?\*|https?:\/\/[^\s)<>]+)/g;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+  let partIdx = 0;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      nodes.push(text.slice(lastIdx, match.index));
+    }
+    const token = match[0];
+    const k = `${keyPrefix}-${partIdx++}`;
+
+    if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(
+        <strong key={k} style={{ fontWeight: 650, color: '#f8fafc' }}>
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(
+        <code
+          key={k}
+          className="mono"
+          style={{
+            fontSize: '0.88em',
+            padding: '1px 5px',
+            borderRadius: '6px',
+            background: 'rgba(255, 255, 255, 0.08)',
+            color: '#d3e3fd',
+          }}
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push(
+        <em key={k} style={{ fontStyle: 'italic', color: '#c4c7c5' }}>
+          {token.slice(1, -1)}
+        </em>
+      );
+    } else if (/^https?:\/\//.test(token)) {
+      nodes.push(
+        <a
+          key={k}
+          href={token}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{ color: '#8ab4f8', textDecoration: 'underline', wordBreak: 'break-all' }}
+        >
+          {token}
+        </a>
+      );
+    } else {
+      nodes.push(token);
+    }
+    lastIdx = match.index + token.length;
+  }
+
+  if (lastIdx < text.length) {
+    nodes.push(text.slice(lastIdx));
+  }
+  return nodes;
+}
+
+function renderGeminiMarkdown(content: string): React.ReactNode {
+  const blocks: React.ReactNode[] = [];
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  let blockKey = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.push(
+        <pre
+          key={`b-${blockKey++}`}
+          className="mono"
+          style={{
+            margin: '8px 0',
+            padding: '10px 12px',
+            borderRadius: '12px',
+            background: '#1e1f20',
+            border: '1px solid rgba(255, 255, 255, 0.08)',
+            fontSize: '12.5px',
+            lineHeight: 1.5,
+            overflowX: 'auto',
+            color: '#e3e3e3',
+          }}
+        >
+          <code>{codeLines.join('\n')}</code>
+        </pre>
+      );
+      continue;
+    }
+
+    // Headings (# / ## / ###)
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      blocks.push(
+        <div
+          key={`b-${blockKey++}`}
+          style={{
+            fontSize: level === 1 ? '17px' : level === 2 ? '15.5px' : '14.5px',
+            fontWeight: 650,
+            color: '#f8fafc',
+            marginTop: blocks.length === 0 ? '0px' : '12px',
+            marginBottom: '4px',
+            lineHeight: 1.35,
+          }}
+        >
+          {renderInlineMarkdown(headingMatch[2], `h-${blockKey}`)}
+        </div>
+      );
+      i += 1;
+      continue;
+    }
+
+    // Unordered bullet list (* or -)
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^[-*•]\s+/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <ul
+          key={`b-${blockKey++}`}
+          style={{
+            margin: '4px 0 8px',
+            paddingLeft: '18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '5px',
+          }}
+        >
+          {items.map((item, idx) => (
+            <li key={`li-${blockKey}-${idx}`} style={{ paddingLeft: '2px' }}>
+              {renderInlineMarkdown(item, `ul-${blockKey}-${idx}`)}
+            </li>
+          ))}
+        </ul>
+      );
+      continue;
+    }
+
+    // Ordered numbered list (1. 2. ...)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+        i += 1;
+      }
+      blocks.push(
+        <ol
+          key={`b-${blockKey++}`}
+          style={{
+            margin: '4px 0 8px',
+            paddingLeft: '20px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '5px',
+          }}
+        >
+          {items.map((item, idx) => (
+            <li key={`oli-${blockKey}-${idx}`} style={{ paddingLeft: '2px' }}>
+              {renderInlineMarkdown(item, `ol-${blockKey}-${idx}`)}
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    // Regular paragraph line
+    blocks.push(
+      <p key={`b-${blockKey++}`} style={{ margin: '0 0 8px' }}>
+        {renderInlineMarkdown(line, `p-${blockKey}`)}
+      </p>
+    );
+    i += 1;
+  }
+
+  return blocks;
+}
+
 function compressImageFileToJpeg(file: File): Promise<string | null> {
   return new Promise((resolve) => {
     const reader = new FileReader();
@@ -578,11 +782,10 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                       fontSize: '14.5px',
                       lineHeight: 1.62,
                       color: '#e3e3e3',
-                      whiteSpace: 'pre-wrap',
                       wordBreak: 'break-word',
                     }}
                   >
-                    {m.content}
+                    {renderGeminiMarkdown(m.content)}
                   </div>
                 </div>
               </div>

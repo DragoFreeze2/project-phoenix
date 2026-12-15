@@ -909,6 +909,37 @@ async function callGeminiWithTools(
     return callGeminiWithTools(apiKey, DEFAULT_GEMINI_MODEL, systemInstruction, contents, includeTools);
   }
 
+  if (res.status === 503) {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    const retryRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (retryRes.ok) {
+      return (await retryRes.json()) as Record<string, unknown>;
+    }
+    const fallbackModel = safeModel === 'gemini-2.5-flash' ? 'gemini-2.5-flash-lite' : 'gemini-2.5-flash';
+    if (retryRes.status === 503 && safeModel !== fallbackModel) {
+      const fbEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(fallbackModel)}:generateContent`;
+      const fbRes = await fetch(fbEndpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (fbRes.ok) {
+        return (await fbRes.json()) as Record<string, unknown>;
+      }
+    }
+    throw new Error('Gemini servers are temporarily busy (503). Tap send to try again.');
+  }
+
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
     throw new Error(`Gemini API ${res.status}: ${errText.slice(0, 180) || res.statusText}`);

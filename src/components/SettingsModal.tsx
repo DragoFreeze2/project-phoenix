@@ -101,6 +101,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   const [widgetCopyBusy, setWidgetCopyBusy] = useState(false);
   const [widgetCopied, setWidgetCopied] = useState(false);
   const [widgetCopyError, setWidgetCopyError] = useState('');
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [copiedApiKey, setCopiedApiKey] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const healthStatusRef = useRef<HTMLDivElement>(null);
 
@@ -575,21 +577,82 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
             <form onSubmit={(e) => e.preventDefault()}>
               <label className="field-group">
                 <span className="sr-only">Gemini API Key</span>
-                <input
-                  type="password"
-                  name="gemini_api_key"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="input mono"
-                  placeholder="AIza…"
-                  value={state.settings.geminiApiKey}
-                  onChange={(e) =>
-                    updateState((prev) => ({
-                      ...prev,
-                      settings: { ...prev.settings, geminiApiKey: e.target.value.trim() },
-                    }))
-                  }
-                />
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <input
+                    type={showApiKey ? 'text' : 'password'}
+                    name="gemini_api_key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="input mono"
+                    style={{ flex: 1, minWidth: 0 }}
+                    placeholder="AIza…"
+                    value={state.settings.geminiApiKey}
+                    onChange={(e) =>
+                      updateState((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, geminiApiKey: e.target.value.trim() },
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label={showApiKey ? 'Hide Gemini API key' : 'Show Gemini API key'}
+                    title={showApiKey ? 'Hide key' : 'Show key'}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
+                      flexShrink: 0,
+                    }}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setShowApiKey((prev) => !prev);
+                    }}
+                  >
+                    {showApiKey ? (
+                      <EyeOff size={17} aria-hidden="true" />
+                    ) : (
+                      <Eye size={17} aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={!state.settings.geminiApiKey.trim()}
+                    aria-label={copiedApiKey ? 'API key copied' : 'Copy Gemini API key'}
+                    title={copiedApiKey ? 'Copied!' : 'Copy key'}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
+                      flexShrink: 0,
+                      color: copiedApiKey ? '#34d399' : undefined,
+                    }}
+                    onClick={async () => {
+                      const key = state.settings.geminiApiKey.trim();
+                      if (!key) return;
+                      try {
+                        await navigator.clipboard.writeText(key);
+                        triggerHaptic('success');
+                        setCopiedApiKey(true);
+                        window.setTimeout(() => setCopiedApiKey(false), 1800);
+                      } catch {
+                        // Clipboard fallback
+                      }
+                    }}
+                  >
+                    {copiedApiKey ? (
+                      <Check size={17} aria-hidden="true" />
+                    ) : (
+                      <Copy size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </label>
             </form>
             <label className="field-group">
