@@ -1015,22 +1015,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                   }}
                   onBlur={(e) => commitStepGoal(e.target.value)}
                 />
-                <div style={{ marginTop: 8 }}>
-                  <GlassSlider
-                    min={2000}
-                    max={25000}
-                    step={500}
-                    value={Math.min(25000, Math.max(2000, state.settings.stepGoal || 10000))}
-                    aria-label="Daily step goal slider"
-                    onValueChange={(val) => {
-                      setStepGoalDraft(null);
-                      updateState((prev) => ({
-                        ...prev,
-                        settings: { ...prev.settings, stepGoal: val },
-                      }));
-                    }}
-                  />
-                </div>
               </label>
 
               <div className="field-group">
@@ -1048,6 +1032,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 >
                   {state.settings.show3DLabels ? 'Visible' : 'Hidden'}
                 </button>
+              </div>
+            </div>
+
+            <div className="field-group" style={{ marginTop: 4 }}>
+              <div className="row-between">
+                <span className="field-label">Step Goal Quick Adjust</span>
+                <span className="mono" style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>
+                  {(state.settings.stepGoal || 10000).toLocaleString()} steps
+                </span>
+              </div>
+              <div style={{ padding: '2px 4px' }}>
+                <GlassSlider
+                  min={2000}
+                  max={25000}
+                  step={500}
+                  value={Math.min(25000, Math.max(2000, state.settings.stepGoal || 10000))}
+                  aria-label="Daily step goal slider"
+                  onValueChange={(val) => {
+                    setStepGoalDraft(null);
+                    updateState((prev) => ({
+                      ...prev,
+                      settings: { ...prev.settings, stepGoal: val },
+                    }));
+                  }}
+                />
               </div>
             </div>
 
