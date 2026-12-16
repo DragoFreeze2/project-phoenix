@@ -9,12 +9,25 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
 
+  moodle:
+    build: ../moodle-indexer
+    container_name: phoenix-moodle
+    restart: unless-stopped
+    environment:
+      PORT: "8788"
+      VPS_TOKEN: "${VPS_TOKEN}"
+      WORKER_URL: "${WORKER_URL:-https://phoenix-push.muhannedausama-us.workers.dev}"
+      SYNC_INTERVAL_SEC: "7200"
+    volumes:
+      - moodle_data:/data
+
   caddy:
     image: caddy:2-alpine
     container_name: phoenix-caddy
     restart: unless-stopped
     depends_on:
       - sandbox
+      - moodle
     environment:
       VPS_DOMAIN: "${VPS_DOMAIN}"
     ports:
@@ -28,3 +41,4 @@ services:
 volumes:
   caddy_data:
   caddy_config:
+  moodle_data:

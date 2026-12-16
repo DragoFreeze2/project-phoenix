@@ -55,6 +55,8 @@ import { applyHealthSyncPayload } from '../services/healthSync';
 import {
   checkVpsSandboxHealth,
   DEFAULT_VPS_SANDBOX_URL,
+  getVpsMoodleStatus,
+  triggerVpsMoodleSync,
 } from '../services/phoenixSandbox';
 import {
   fetchWorkerHealthData,
@@ -815,30 +817,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 </div>
               </label>
             </form>
-            <GlassButton
-              variant="glass"
-              size="lg"
-              tint="#38bdf8"
-              style={{ height: 44, minHeight: 44, width: '100%', fontWeight: 600 }}
-              disabled={vpsTesting}
-              onClick={async () => {
-                triggerHaptic('light');
-                setVpsTesting(true);
-                setVpsStatus(null);
-                const res = await checkVpsSandboxHealth(state.settings.vpsUrl);
-                setVpsTesting(false);
-                if (res.ok) {
-                  triggerHaptic('success');
-                  const langs = res.languages?.length ? res.languages.join(', ') : 'ready';
-                  setVpsStatus({ ok: true, text: `Online · ${langs}` });
-                } else {
-                  setVpsStatus({ ok: false, text: res.error || 'Unable to reach VPS Sandbox.' });
-                }
-              }}
-            >
-              <Terminal size={15} aria-hidden="true" />
-              <span>{vpsTesting ? 'Checking VPS…' : 'Test VPS Connection'}</span>
-            </GlassButton>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#38bdf8"
+                style={{ height: 44, minHeight: 44, flex: '1 1 160px', fontWeight: 600 }}
+                disabled={vpsTesting}
+                onClick={async () => {
+                  triggerHaptic('light');
+                  setVpsTesting(true);
+                  setVpsStatus(null);
+                  const [sbx, moodle] = await Promise.all([
+                    checkVpsSandboxHealth(state.settings.vpsUrl),
+                    getVpsMoodleStatus(state.settings.vpsUrl),
+                  ]);
+                  setVpsTesting(false);
+                  if (sbx.ok) {
+                    triggerHaptic('success');
+                    const langs = sbx.languages?.length ? sbx.languages.join(', ') : 'ready';
+                    const moodleSummary = moodle.ok
+                      ? ` · Slides: ${moodle.filesIndexed ?? 0} files (${moodle.totalChunks ?? 0} chunks)${moodle.syncing ? ' · syncing…' : ''}`
+                      : '';
+                    setVpsStatus({ ok: true, text: `Online · ${langs}${moodleSummary}` });
+                  } else {
+                    setVpsStatus({ ok: false, text: sbx.error || 'Unable to reach VPS Sandbox.' });
+                  }
+                }}
+              >
+                <Terminal size={15} aria-hidden="true" />
+                <span>{vpsTesting ? 'Checking…' : 'Test VPS'}</span>
+              </GlassButton>
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#a78bfa"
+                style={{ height: 44, minHeight: 44, flex: '1 1 160px', fontWeight: 600 }}
+                disabled={vpsTesting || !state.settings.vpsToken?.trim()}
+                onClick={async () => {
+                  triggerHaptic('light');
+                  setVpsTesting(true);
+                  setVpsStatus(null);
+                  const res = await triggerVpsMoodleSync({
+                    vpsUrl: state.settings.vpsUrl,
+                    vpsToken: state.settings.vpsToken || '',
+                  });
+                  setVpsTesting(false);
+                  if (res.ok) {
+                    triggerHaptic('success');
+                    setVpsStatus({
+                      ok: true,
+                      text: `Moodle sync started · ${res.filesIndexed ?? 0} files indexed so far`,
+                    });
+                  } else {
+                    setVpsStatus({ ok: false, text: res.error || 'Failed to start Moodle sync.' });
+                  }
+                }}
+              >
+                <RefreshCw size={15} aria-hidden="true" />
+                <span>Sync Slides Now</span>
+              </GlassButton>
+            </div>
             {vpsStatus && (
               <div
                 className="list-item-meta"

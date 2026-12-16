@@ -4,6 +4,7 @@ import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
 import {
   runCodeInVpsSandbox,
   runJsInSandbox,
+  searchVpsMoodleSlides,
   visitWebsiteViaWorker,
   watchYouTubeVideoWithGemini,
   type VpsSandboxLanguage,
@@ -405,6 +406,29 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
     },
   },
   {
+    name: 'search_moodle_slides',
+    description:
+      'Full-text search across every page and slide of the user\'s downloaded UKH Moodle PDFs, PPTX slides, and DOCX worksheets indexed 24/7 on phoenix-vm. ALWAYS call this whenever the user asks about lecture content, exam topics, formulas, definitions, slides, or wants a quiz/summary from a UKH course (CSE102, CSE109, ENG103, MAT119m).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: 'Search keywords or topic (e.g. "inheritance polymorphism", "eigenvalues", "logic gates")',
+        },
+        course: {
+          type: 'STRING',
+          description: 'Optional course code filter (e.g. "CSE102", "MAT119m", "CSE109", "ENG103")',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Max excerpts to return (default 8, max 15)',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
     name: 'send_to_dev_ai',
     description:
       'Send a structured UI feedback, bug report, or feature request—along with an automatic screenshot of the app screen, viewport info, active building, and diagnostic logs—directly to the Antigravity Dev Inbox so Antigravity can inspect it and fix the app.',
@@ -639,6 +663,49 @@ async function executePhoenixTool(
         stdout: res.stdout,
         stderr: res.stderr,
         durationMs: res.durationMs,
+      },
+    };
+  }
+
+  if (name === 'search_moodle_slides') {
+    const query = String(args.query ?? '').trim();
+    const course = typeof args.course === 'string' ? args.course.trim() : '';
+    const limit = typeof args.limit === 'number' ? args.limit : 8;
+    if (!query) {
+      return {
+        log: { tool: name, label: 'Empty slide search query', ok: false },
+        result: { ok: false, error: 'Missing search query' },
+      };
+    }
+
+    const res = await searchVpsMoodleSlides({
+      vpsUrl: runtime.vpsUrl,
+      vpsToken: runtime.vpsToken,
+      query,
+      course,
+      limit,
+    });
+
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Slide search failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+
+    return {
+      log: {
+        tool: name,
+        label: `Searched UKH slides ("${query}") → ${res.count} ${res.count === 1 ? 'match' : 'matches'}`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        query: res.query,
+        course: res.course,
+        filesIndexed: res.filesIndexed,
+        count: res.count,
+        hits: res.hits,
       },
     };
   }
@@ -1123,7 +1190,7 @@ RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - HONESTY FIRST: Never bluff, guess, or fabricate status or facts. If you do not know something or cannot verify it with your tools/context, say plainly "I don't know" or "I can't see that from here."
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
-- You also have sandboxes: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), and run_js_sandbox for quick in-browser JS math/logic checks.
+- You also have sandboxes & VPS tools: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), search_moodle_slides to full-text search across every page/slide of the user's downloaded UKH Moodle PDFs/PPTXs/DOCXs indexed 24/7 on phoenix-vm (cite course, slide title, and page/slide number!), and run_js_sandbox for quick in-browser JS math/logic checks.
 - Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. It shows a Send/Cancel confirmation card to the user—NEVER claim it was already sent or that Antigravity is actively coding/patching right now.
 - Whenever the user asks a status follow-up like "So?", "Sure?", "Is it fixed?", or "Did Antigravity see it?", call check_dev_inbox instead of filing a duplicate ticket, and report honestly whether the ticket is still open or cleared (and say you can't directly see live GitHub deploys).
 - For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.

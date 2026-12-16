@@ -1,3 +1,8 @@
 {$VPS_DOMAIN} {
-    reverse_proxy sandbox:8787
+    handle /moodle/* {
+        reverse_proxy moodle:8788
+    }
+    handle {
+        reverse_proxy sandbox:8787
+    }
 }

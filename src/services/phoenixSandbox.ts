@@ -432,3 +432,158 @@ export async function runCodeInVpsSandbox(params: {
   }
 }
 
+export interface VpsMoodleStatus {
+  ok: boolean;
+  filesIndexed?: number;
+  totalChunks?: number;
+  courses?: Record<string, number>;
+  syncing?: boolean;
+  lastSyncAt?: string | null;
+  lastError?: string | null;
+  error?: string;
+}
+
+export interface VpsMoodleSlideHit {
+  courseCode: string;
+  courseName: string;
+  title: string;
+  section: string;
+  location: string;
+  excerpt: string;
+  fileUrl: string;
+}
+
+export interface VpsMoodleSearchResult {
+  ok: boolean;
+  query: string;
+  course?: string | null;
+  count: number;
+  filesIndexed?: number;
+  hits: VpsMoodleSlideHit[];
+  error?: string;
+}
+
+export async function getVpsMoodleStatus(vpsUrl?: string): Promise<VpsMoodleStatus> {
+  const base = normalizeVpsBaseUrl(vpsUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`${base}/moodle/health`, {
+      method: 'GET',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as VpsMoodleStatus | null;
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Moodle Indexer HTTP ${res.status}` };
+    }
+    return data;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Unable to reach Moodle Slide Indexer.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function triggerVpsMoodleSync(params: {
+  vpsUrl?: string;
+  vpsToken: string;
+}): Promise<VpsMoodleStatus> {
+  const token = params.vpsToken.trim();
+  if (!token) {
+    return { ok: false, error: 'Missing VPS Token in Settings.' };
+  }
+  const base = normalizeVpsBaseUrl(params.vpsUrl);
+  try {
+    const res = await fetch(`${base}/moodle/sync-now`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = (await res.json().catch(() => null)) as VpsMoodleStatus | null;
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Sync request failed (HTTP ${res.status})` };
+    }
+    return data;
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Network error triggering Moodle sync.',
+    };
+  }
+}
+
+export async function searchVpsMoodleSlides(params: {
+  vpsUrl?: string;
+  vpsToken: string;
+  query: string;
+  course?: string;
+  limit?: number;
+}): Promise<VpsMoodleSearchResult> {
+  const token = params.vpsToken.trim();
+  const query = params.query.trim();
+  if (!token) {
+    return {
+      ok: false,
+      query,
+      count: 0,
+      hits: [],
+      error: 'VPS Token is not configured yet. Add it in Settings → AI Code Sandbox (phoenix-vm).',
+    };
+  }
+  if (!query) {
+    return { ok: false, query, count: 0, hits: [], error: 'Missing search query.' };
+  }
+  const base = normalizeVpsBaseUrl(params.vpsUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const res = await fetch(`${base}/moodle/search`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        query,
+        course: params.course?.trim() || '',
+        limit: params.limit ?? 8,
+      }),
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as Partial<VpsMoodleSearchResult> | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        query,
+        count: 0,
+        hits: [],
+        error: data?.error || `Slide search failed (HTTP ${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      query,
+      course: data.course ?? null,
+      count: typeof data.count === 'number' ? data.count : 0,
+      filesIndexed: data.filesIndexed,
+      hits: Array.isArray(data.hits) ? data.hits : [],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      query,
+      count: 0,
+      hits: [],
+      error: err instanceof Error ? err.message : 'Network error searching Moodle slides.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+

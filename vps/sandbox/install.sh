@@ -35,13 +35,14 @@ sudo docker pull node:22-alpine
 sudo docker pull alpine:3.20
 sudo docker pull eclipse-temurin:21-jdk-alpine
 
-echo "=== 4/4 Starting Phoenix Sandbox + Automatic HTTPS (Caddy) ==="
+echo "=== 4/4 Starting Phoenix Sandbox + 24/7 Moodle Slide Indexer + HTTPS (Caddy) ==="
 sudo docker compose up -d --build
 
 echo ""
 echo "=================================================="
-echo "PHOENIX VPS SANDBOX IS LIVE!"
+echo "PHOENIX VPS STACK IS LIVE!"
 echo "VPS URL:   https://${VPS_DOMAIN}"
 echo "VPS TOKEN: ${VPS_TOKEN}"
+echo "Services:  AI Code Sandbox + 24/7 Moodle Slide Indexer"
 echo "=================================================="
 echo "Paste both into Project Phoenix -> Settings -> VPS Sandbox."
