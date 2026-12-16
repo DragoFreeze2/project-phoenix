@@ -5,6 +5,8 @@ import {
   runCodeInVpsSandbox,
   runJsInSandbox,
   searchVpsMoodleSlides,
+  searchVpsTelegramIgLinks,
+  triggerVpsTelegramSync,
   visitWebsiteViaWorker,
   watchYouTubeVideoWithGemini,
   type VpsSandboxLanguage,
@@ -20,6 +22,12 @@ import type {
   UniDeadlineKind,
 } from '../types/phoenix';
 import { newId } from '../utils/safety';
+
+export interface PhoenixProgressStep {
+  id: string;
+  label: string;
+  status: 'running' | 'done' | 'error';
+}
 
 export interface PendingDevTicket {
   title: string;
@@ -429,6 +437,37 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
     },
   },
   {
+    name: 'search_saved_ig_links',
+    description:
+      'Search, filter, or list the user\'s sorted Instagram Reels/posts pulled from their Telegram Saved Messages on phoenix-vm. Use this whenever the user asks about their saved Instagram links, categories (Gym & Fitness, Coding & AI, Food & Cooking, Deen & Motivation, Business & Marketing, University & Study, Tech & Gear, Style & Lifestyle, Funny & Memes), or wants to find a specific saved Reel.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: 'Optional search keywords (leave empty to list recent or by category)',
+        },
+        category: {
+          type: 'STRING',
+          description: 'Optional category filter (e.g. "Gym & Fitness", "Coding & AI", "Food & Cooking")',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Max links to return (default 15, max 40)',
+        },
+      },
+    },
+  },
+  {
+    name: 'sync_telegram_ig_links',
+    description:
+      'Trigger an immediate scan of the user\'s Telegram Saved Messages on phoenix-vm to fetch and categorize newly saved Instagram links.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
     name: 'send_to_dev_ai',
     description:
       'Send a structured UI feedback, bug report, or feature request—along with an automatic screenshot of the app screen, viewport info, active building, and diagnostic logs—directly to the Antigravity Dev Inbox so Antigravity can inspect it and fix the app.',
@@ -707,6 +746,61 @@ async function executePhoenixTool(
         count: res.count,
         hits: res.hits,
       },
+    };
+  }
+
+  if (name === 'search_saved_ig_links') {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    const category = typeof args.category === 'string' ? args.category.trim() : '';
+    const limit = typeof args.limit === 'number' ? args.limit : 15;
+    const res = await searchVpsTelegramIgLinks({
+      vpsUrl: runtime.vpsUrl,
+      vpsToken: runtime.vpsToken,
+      query,
+      category,
+      limit,
+    });
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Saved IG search failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+    return {
+      log: {
+        tool: name,
+        label: `Found ${res.count} saved IG ${res.count === 1 ? 'link' : 'links'}${category ? ` in ${category}` : ''}`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        loggedIn: res.loggedIn,
+        totalLinks: res.totalLinks,
+        categories: res.categories,
+        count: res.count,
+        links: res.links,
+      },
+    };
+  }
+
+  if (name === 'sync_telegram_ig_links') {
+    const res = await triggerVpsTelegramSync({
+      vpsUrl: runtime.vpsUrl,
+      vpsToken: runtime.vpsToken,
+    });
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Telegram sync failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+    return {
+      log: {
+        tool: name,
+        label: `Started Telegram Saved Messages sync (${res.totalLinks ?? 0} links indexed)`,
+        ok: true,
+      },
+      result: { ok: true, loggedIn: res.loggedIn, totalLinks: res.totalLinks },
     };
   }
 
@@ -1158,14 +1252,79 @@ async function callGeminiWithTools(
   throw new Error(`Gemini API ${lastStatus}: ${lastErrText.slice(0, 180)}`);
 }
 
+function formatToolProgressLabel(toolName: string, args: Record<string, unknown>): string {
+  switch (toolName) {
+    case 'run_vps_sandbox': {
+      const lang = String(args.language ?? 'code').trim();
+      return `Running ${lang} on phoenix-vm sandbox…`;
+    }
+    case 'search_moodle_slides': {
+      const q = String(args.query ?? '').trim();
+      return q ? `Searching UKH Moodle slides for "${q.slice(0, 32)}"…` : 'Searching UKH Moodle slides…';
+    }
+    case 'search_saved_ig_links': {
+      const cat = String(args.category ?? '').trim();
+      const q = String(args.query ?? '').trim();
+      if (cat) return `Searching saved IG links in ${cat}…`;
+      if (q) return `Searching saved IG links for "${q.slice(0, 32)}"…`;
+      return 'Reading saved Telegram Instagram links…';
+    }
+    case 'sync_telegram_ig_links':
+      return 'Syncing Telegram Saved Messages…';
+    case 'run_js_sandbox':
+      return 'Running JS sandbox calculation…';
+    case 'visit_website':
+      return 'Reading webpage…';
+    case 'watch_youtube_video':
+      return 'Watching YouTube video…';
+    case 'check_dev_inbox':
+      return 'Checking Antigravity Dev Inbox…';
+    case 'send_to_dev_ai':
+      return 'Drafting ticket for Antigravity…';
+    case 'log_food':
+      return `Logging meal${args.name ? ` (${String(args.name).slice(0, 24)})` : ''}…`;
+    case 'log_prayer':
+      return `Logging ${String(args.prayer ?? 'prayer')}…`;
+    case 'add_uni_deadline':
+      return `Adding UKH deadline${args.title ? ` (${String(args.title).slice(0, 24)})` : ''}…`;
+    case 'log_water':
+      return 'Logging water intake…';
+    default:
+      return `Running ${toolName.replace(/_/g, ' ')}…`;
+  }
+}
+
 export async function runPhoenixAgentTurn(
   userPrompt: string,
   state: PhoenixState,
   todayKey: string,
   updateState: (updater: (prev: PhoenixState) => PhoenixState) => void,
-  options?: { attachedScreenshotDataUrl?: string | null }
+  options?: {
+    attachedScreenshotDataUrl?: string | null;
+    onProgress?: (steps: PhoenixProgressStep[]) => void;
+  }
 ): Promise<PhoenixAgentResult> {
+  const progressSteps: PhoenixProgressStep[] = [];
+  const emitProgress = () => {
+    options?.onProgress?.([...progressSteps]);
+  };
+  const pushStep = (label: string): string => {
+    const id = newId('step');
+    progressSteps.push({ id, label, status: 'running' });
+    emitProgress();
+    return id;
+  };
+  const finishStep = (id: string, status: 'done' | 'error', label?: string) => {
+    const target = progressSteps.find((s) => s.id === id);
+    if (target) {
+      target.status = status;
+      if (label) target.label = label;
+      emitProgress();
+    }
+  };
+
   const apiKey = state.settings.geminiApiKey.trim();
+  const ragStepId = pushStep('Searching Phoenix memory…');
   const rag = await retrieveRagContext(userPrompt, state, todayKey, 5);
   const ragStats = {
     retrievedCount: rag.retrievedCount,
@@ -1173,6 +1332,11 @@ export async function runPhoenixAgentTurn(
     retrievalMs: rag.retrievalMs,
     topSources: rag.topSources,
   };
+  finishStep(
+    ragStepId,
+    'done',
+    `Checked ${rag.retrievedCount}/${rag.totalChunks} memory chunks (${rag.retrievalMs}ms)`
+  );
 
   if (!apiKey) {
     return {
@@ -1190,7 +1354,7 @@ RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - HONESTY FIRST: Never bluff, guess, or fabricate status or facts. If you do not know something or cannot verify it with your tools/context, say plainly "I don't know" or "I can't see that from here."
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
-- You also have sandboxes & VPS tools: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), search_moodle_slides to full-text search across every page/slide of the user's downloaded UKH Moodle PDFs/PPTXs/DOCXs indexed 24/7 on phoenix-vm (cite course, slide title, and page/slide number!), and run_js_sandbox for quick in-browser JS math/logic checks.
+- You also have sandboxes & VPS tools: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), search_moodle_slides to full-text search across every page/slide of the user's downloaded UKH Moodle PDFs/PPTXs/DOCXs indexed 24/7 on phoenix-vm (cite course, slide title, and page/slide number!), search_saved_ig_links / sync_telegram_ig_links to search or sync the user's sorted Instagram links from Telegram Saved Messages, and run_js_sandbox for quick in-browser JS math/logic checks.
 - Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. It shows a Send/Cancel confirmation card to the user—NEVER claim it was already sent or that Antigravity is actively coding/patching right now.
 - Whenever the user asks a status follow-up like "So?", "Sure?", "Is it fixed?", or "Did Antigravity see it?", call check_dev_inbox instead of filing a duplicate ticket, and report honestly whether the ticket is still open or cleared (and say you can't directly see live GitHub deploys).
 - For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.
@@ -1222,6 +1386,7 @@ ${rag.contextText}`;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const allowMoreTools = round < MAX_TOOL_ROUNDS - 1;
+    const thinkStepId = pushStep(round === 0 ? 'Planning response…' : 'Synthesizing results…');
     const res = await callGeminiWithTools(apiKey, model, sys, contents, allowMoreTools);
     const candidates = Array.isArray(res.candidates) ? res.candidates : [];
     const content = (
@@ -1234,6 +1399,7 @@ ${rag.contextText}`;
     );
 
     if (functionCalls.length === 0 || !allowMoreTools) {
+      finishStep(thinkStepId, 'done', 'Response ready');
       const finalText = parts
         .map((p) => (typeof p.text === 'string' ? p.text : ''))
         .join('')
@@ -1252,11 +1418,18 @@ ${rag.contextText}`;
       };
     }
 
+    finishStep(
+      thinkStepId,
+      'done',
+      `Using ${functionCalls.length} ${functionCalls.length === 1 ? 'tool' : 'tools'}`
+    );
+
     const functionResponseParts: Array<Record<string, unknown>> = [];
     for (const part of functionCalls) {
       const fc = part.functionCall as { name?: string; args?: Record<string, unknown> };
       const toolName = String(fc.name ?? '');
       const toolArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
+      const toolStepId = pushStep(formatToolProgressLabel(toolName, toolArgs));
       const { log, result } = await executePhoenixTool(
         toolName,
         toolArgs,
@@ -1264,6 +1437,7 @@ ${rag.contextText}`;
         updateState,
         runtime
       );
+      finishStep(toolStepId, log.ok ? 'done' : 'error', log.label);
       actionLogs.push(log);
       functionResponseParts.push({
         functionResponse: {

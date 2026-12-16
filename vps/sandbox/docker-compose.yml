@@ -21,6 +21,17 @@ services:
     volumes:
       - moodle_data:/data
 
+  telegram:
+    build: ../telegram-sorter
+    container_name: phoenix-telegram
+    restart: unless-stopped
+    environment:
+      PORT: "8789"
+      VPS_TOKEN: "${VPS_TOKEN}"
+      SYNC_INTERVAL_SEC: "21600"
+    volumes:
+      - telegram_data:/data
+
   caddy:
     image: caddy:2-alpine
     container_name: phoenix-caddy
@@ -28,6 +39,7 @@ services:
     depends_on:
       - sandbox
       - moodle
+      - telegram
     environment:
       VPS_DOMAIN: "${VPS_DOMAIN}"
     ports:
@@ -42,3 +54,4 @@ volumes:
   caddy_data:
   caddy_config:
   moodle_data:
+  telegram_data:

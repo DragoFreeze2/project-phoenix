@@ -16,6 +16,7 @@ import {
   buildFullAppContext,
   runPhoenixAgentTurn,
   type PendingDevTicket,
+  type PhoenixProgressStep,
 } from '../services/phoenixAgent';
 import { triggerHaptic } from '../services/haptics';
 import { usePhoenix } from '../store/phoenixContext';
@@ -335,6 +336,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   const { state, todayKey, updateState } = usePhoenix();
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [progressSteps, setProgressSteps] = useState<PhoenixProgressStep[]>([]);
   const [copiedCtx, setCopiedCtx] = useState(false);
   const [attachedShot, setAttachedShot] = useState<string | null>(null);
   const [lastRagStats, setLastRagStats] = useState<{
@@ -360,7 +362,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [state.chatHistory.length, open, loading, pendingTicket]);
+  }, [state.chatHistory.length, open, loading, pendingTicket, progressSteps.length]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(dialogRef, open);
@@ -467,6 +469,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     }));
     setInput('');
     setAttachedShot(null);
+    setProgressSteps([]);
     setLoading(true);
 
     try {
@@ -477,6 +480,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
         updateState,
         {
           attachedScreenshotDataUrl: shotToSend,
+          onProgress: (steps) => setProgressSteps(steps),
         }
       );
       if (ragStats) {
@@ -520,6 +524,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
       }));
     } finally {
       setLoading(false);
+      setProgressSteps([]);
     }
   };
 
@@ -880,9 +885,49 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
           )}
 
           {loading && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <GeminiSparkle size={18} pulse />
-              <span style={{ fontSize: '14px', color: '#9aa0a6' }}>Thinking...</span>
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px',
+                padding: '2px 0',
+              }}
+            >
+              {progressSteps.length === 0 ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <GeminiSparkle size={18} pulse />
+                  <span style={{ fontSize: '14px', color: '#c4c7c5' }}>Starting…</span>
+                </div>
+              ) : (
+                progressSteps.map((step) => {
+                  const isRunning = step.status === 'running';
+                  const isError = step.status === 'error';
+                  return (
+                    <div
+                      key={step.id}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '10px',
+                        fontSize: isRunning ? '14px' : '12.5px',
+                        color: isRunning ? '#e3e3e3' : isError ? '#fca5a5' : '#9aa0a6',
+                        fontWeight: isRunning ? 500 : 400,
+                      }}
+                    >
+                      {isRunning ? (
+                        <GeminiSparkle size={16} pulse />
+                      ) : isError ? (
+                        <AlertCircle size={14} color="#fca5a5" aria-hidden="true" />
+                      ) : (
+                        <Check size={14} color="#4ade80" aria-hidden="true" />
+                      )}
+                      <span>{step.label}</span>
+                    </div>
+                  );
+                })
+              )}
             </div>
           )}
 

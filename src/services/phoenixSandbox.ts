@@ -586,4 +586,118 @@ export async function searchVpsMoodleSlides(params: {
   }
 }
 
+export interface SavedIgLink {
+  shortcode: string;
+  url: string;
+  creator: string;
+  title: string;
+  caption: string;
+  user_note: string;
+  category: string;
+  tags: string;
+  saved_at: string;
+}
+
+export interface VpsTelegramSearchResult {
+  ok: boolean;
+  loggedIn?: boolean;
+  totalLinks?: number;
+  categories?: Record<string, number>;
+  count: number;
+  links: SavedIgLink[];
+  error?: string;
+}
+
+export async function searchVpsTelegramIgLinks(params: {
+  vpsUrl?: string;
+  vpsToken: string;
+  query?: string;
+  category?: string;
+  limit?: number;
+}): Promise<VpsTelegramSearchResult> {
+  const token = params.vpsToken.trim();
+  if (!token) {
+    return {
+      ok: false,
+      count: 0,
+      links: [],
+      error: 'VPS Token is not configured yet. Add it in Settings → AI Code Sandbox (phoenix-vm).',
+    };
+  }
+  const base = normalizeVpsBaseUrl(params.vpsUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const res = await fetch(`${base}/telegram/search`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        query: params.query?.trim() || '',
+        category: params.category?.trim() || '',
+        limit: params.limit ?? 15,
+      }),
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as Partial<VpsTelegramSearchResult> | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        count: 0,
+        links: [],
+        error: data?.error || `Telegram IG search failed (HTTP ${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      loggedIn: data.loggedIn,
+      totalLinks: data.totalLinks,
+      categories: data.categories,
+      count: typeof data.count === 'number' ? data.count : 0,
+      links: Array.isArray(data.links) ? data.links : [],
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      count: 0,
+      links: [],
+      error: err instanceof Error ? err.message : 'Network error searching Telegram IG links.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function triggerVpsTelegramSync(params: {
+  vpsUrl?: string;
+  vpsToken: string;
+}): Promise<{ ok: boolean; loggedIn?: boolean; totalLinks?: number; error?: string }> {
+  const token = params.vpsToken.trim();
+  if (!token) return { ok: false, error: 'Missing VPS Token.' };
+  const base = normalizeVpsBaseUrl(params.vpsUrl);
+  try {
+    const res = await fetch(`${base}/telegram/sync-now`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      loggedIn?: boolean;
+      totalLinks?: number;
+      error?: string;
+    } | null;
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: data?.error || `Telegram sync failed (HTTP ${res.status})` };
+    }
+    return { ok: true, loggedIn: data.loggedIn, totalLinks: data.totalLinks };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Network error triggering Telegram sync.' };
+  }
+}
+
+
 
