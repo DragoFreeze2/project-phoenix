@@ -2,6 +2,7 @@ import asyncio
 import getpass
 import json
 import os
+import qrcode
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
 
@@ -45,18 +46,22 @@ async def main() -> None:
     await client.connect()
 
     if not await client.is_user_authorized():
-        print("\n=== 1-TAP TELEGRAM LOGIN ===")
-        print("Copy the tg://login link below, paste it into Safari on your iPhone,")
-        print("and tap Open -> Confirm in Telegram! (Refreshes automatically every 30s)\n")
+        print("\n=== SCAN THIS QR IN TELEGRAM ===")
+        print("On your other device: Telegram -> Settings -> Devices -> Link Desktop Device / Add Device")
+        print("(Refreshes automatically every 30s)\n")
 
         qr_login = await client.qr_login()
         while True:
-            print(f"\n>>> {qr_login.url}\n", flush=True)
+            qr = qrcode.QRCode(border=2)
+            qr.add_data(qr_login.url)
+            qr.make(fit=True)
+            qr.print_ascii(invert=True)
+            print(f"\nURL: {qr_login.url}\n", flush=True)
             try:
                 await qr_login.wait(timeout=30)
                 break
             except asyncio.TimeoutError:
-                print("Token expired — generating a fresh link...", flush=True)
+                print("QR expired — generating a fresh one...", flush=True)
                 await qr_login.recreate()
             except SessionPasswordNeededError:
                 pw = getpass.getpass("Enter your Telegram 2FA Cloud Password: ")
