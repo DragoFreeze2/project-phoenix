@@ -36,7 +36,7 @@ CATEGORIES = [
 ]
 
 IG_URL_RE = re.compile(
-    r"https?://(?:www\.|m\.)?(?:instagram\.com|instagr\.am)/(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)[^\s]*",
+    r"https?://(?:www\.|m\.)?(?:instagram\.com|instagr\.am|ddinstagram\.com|kkinstagram\.com)/(?:(?:share/(?:reel|p|tv)/?)|share/|reel/|reels/|p/|tv/)([A-Za-z0-9_-]+)[^\s]*",
     re.IGNORECASE,
 )
 
@@ -237,6 +237,7 @@ def classify_with_gemini(items: list[dict], api_key: str) -> dict[str, tuple[str
 
 
 async def _scan_saved_messages(cfg: dict) -> dict:
+    print("[phoenix-telegram] Scanning Telegram Saved Messages...", flush=True)
     client = TelegramClient(SESSION_PATH, int(cfg["api_id"]), str(cfg["api_hash"]))
     await client.connect()
     if not await client.is_user_authorized():
@@ -247,10 +248,12 @@ async def _scan_saved_messages(cfg: dict) -> dict:
     existing = {row["shortcode"] for row in conn.execute("SELECT shortcode FROM ig_links").fetchall()}
     conn.close()
 
-    pending: list[dict] = []
+    raw_items: list[dict] = []
     seen_batch: set[str] = set()
+    scanned = 0
 
     async for msg in client.iter_messages("me", limit=MAX_MESSAGES_SCAN):
+        scanned += 1
         text = (msg.message or "").strip()
         if not text:
             continue
@@ -265,15 +268,18 @@ async def _scan_saved_messages(cfg: dict) -> dict:
             if shortcode in existing or shortcode in seen_batch:
                 continue
             seen_batch.add(shortcode)
-            clean_url = f"https://www.instagram.com/reel/{shortcode}/" if "/reel" in m.group(0).lower() else f"https://www.instagram.com/p/{shortcode}/"
-            meta = fetch_ig_metadata(clean_url)
-            pending.append(
+            matched_url = m.group(0).split("?")[0]
+            low_u = matched_url.lower()
+            if "/share/" in low_u:
+                clean_url = matched_url
+            elif "/reel" in low_u:
+                clean_url = f"https://www.instagram.com/reel/{shortcode}/"
+            else:
+                clean_url = f"https://www.instagram.com/p/{shortcode}/"
+            raw_items.append(
                 {
                     "shortcode": shortcode,
                     "url": clean_url,
-                    "creator": meta["creator"],
-                    "title": meta["title"],
-                    "caption": meta["caption"],
                     "user_note": user_note,
                     "message_id": int(msg.id),
                     "saved_at": saved_at,
@@ -281,6 +287,24 @@ async def _scan_saved_messages(cfg: dict) -> dict:
             )
 
     await client.disconnect()
+    print(
+        f"[phoenix-telegram] Scanned {scanned} messages -> found {len(raw_items)} new IG links. Fetching metadata...",
+        flush=True,
+    )
+
+    pending: list[dict] = []
+    for idx, item in enumerate(raw_items, start=1):
+        meta = fetch_ig_metadata(item["url"])
+        pending.append(
+            {
+                **item,
+                "creator": meta["creator"],
+                "title": meta["title"],
+                "caption": meta["caption"],
+            }
+        )
+        if idx % 10 == 0 or idx == len(raw_items):
+            print(f"[phoenix-telegram] Fetched metadata {idx}/{len(raw_items)}", flush=True)
 
     gemini_key = str(cfg.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY") or "").strip()
     ai_map: dict[str, tuple[str, str]] = {}
