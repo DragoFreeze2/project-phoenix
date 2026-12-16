@@ -237,7 +237,7 @@ def classify_with_gemini(items: list[dict], api_key: str) -> dict[str, tuple[str
 
 
 async def _scan_saved_messages(cfg: dict) -> dict:
-    print("[phoenix-telegram] Scanning Telegram Saved Messages...", flush=True)
+    print("[phoenix-telegram] Searching entire Telegram Saved Messages for Instagram links...", flush=True)
     client = TelegramClient(SESSION_PATH, int(cfg["api_id"]), str(cfg["api_hash"]))
     await client.connect()
     if not await client.is_user_authorized():
@@ -252,7 +252,7 @@ async def _scan_saved_messages(cfg: dict) -> dict:
     seen_batch: set[str] = set()
     scanned = 0
 
-    async for msg in client.iter_messages("me", limit=MAX_MESSAGES_SCAN):
+    async for msg in client.iter_messages("me", search="instagram", limit=MAX_MESSAGES_SCAN):
         scanned += 1
         text = (msg.message or "").strip()
         if not text:
@@ -288,63 +288,64 @@ async def _scan_saved_messages(cfg: dict) -> dict:
 
     await client.disconnect()
     print(
-        f"[phoenix-telegram] Scanned {scanned} messages -> found {len(raw_items)} new IG links. Fetching metadata...",
+        f"[phoenix-telegram] Found {scanned} Instagram messages -> {len(raw_items)} new links to index!",
         flush=True,
     )
 
-    pending: list[dict] = []
-    for idx, item in enumerate(raw_items, start=1):
-        meta = fetch_ig_metadata(item["url"])
-        pending.append(
-            {
-                **item,
-                "creator": meta["creator"],
-                "title": meta["title"],
-                "caption": meta["caption"],
-            }
-        )
-        if idx % 10 == 0 or idx == len(raw_items):
-            print(f"[phoenix-telegram] Fetched metadata {idx}/{len(raw_items)}", flush=True)
-
     gemini_key = str(cfg.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY") or "").strip()
-    ai_map: dict[str, tuple[str, str]] = {}
-    for i in range(0, len(pending), 15):
-        batch = pending[i : i + 15]
-        ai_map.update(classify_with_gemini(batch, gemini_key))
+    total_saved = 0
 
-    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    conn = get_db()
-    with conn:
-        for item in pending:
-            sc = item["shortcode"]
-            if sc in ai_map:
-                cat, tags = ai_map[sc]
-            else:
-                cat, tags = classify_keyword(
-                    f"{item['creator']} {item['title']} {item['caption']} {item['user_note']}"
-                )
-            conn.execute(
-                """
-                INSERT OR REPLACE INTO ig_links
-                (shortcode, url, creator, title, caption, user_note, category, tags, message_id, saved_at, indexed_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sc,
-                    item["url"],
-                    item["creator"],
-                    item["title"],
-                    item["caption"],
-                    item["user_note"],
-                    cat,
-                    tags,
-                    item["message_id"],
-                    item["saved_at"],
-                    now_iso,
-                ),
+    for i in range(0, len(raw_items), 15):
+        chunk = raw_items[i : i + 15]
+        enriched: list[dict] = []
+        for item in chunk:
+            meta = fetch_ig_metadata(item["url"])
+            enriched.append(
+                {
+                    **item,
+                    "creator": meta["creator"],
+                    "title": meta["title"],
+                    "caption": meta["caption"],
+                }
             )
-    conn.close()
-    return {"ok": True, "newLinks": len(pending)}
+
+        ai_map = classify_with_gemini(enriched, gemini_key)
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        conn = get_db()
+        with conn:
+            for item in enriched:
+                sc = item["shortcode"]
+                if sc in ai_map:
+                    cat, tags = ai_map[sc]
+                else:
+                    cat, tags = classify_keyword(
+                        f"{item['creator']} {item['title']} {item['caption']} {item['user_note']}"
+                    )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO ig_links
+                    (shortcode, url, creator, title, caption, user_note, category, tags, message_id, saved_at, indexed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        sc,
+                        item["url"],
+                        item["creator"],
+                        item["title"],
+                        item["caption"],
+                        item["user_note"],
+                        cat,
+                        tags,
+                        item["message_id"],
+                        item["saved_at"],
+                        now_iso,
+                    ),
+                )
+        conn.close()
+        total_saved += len(enriched)
+        print(f"[phoenix-telegram] Sorted & saved {total_saved}/{len(raw_items)} links", flush=True)
+
+    return {"ok": True, "newLinks": total_saved}
 
 
 def run_telegram_sync() -> dict:
