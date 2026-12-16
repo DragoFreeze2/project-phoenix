@@ -2,9 +2,11 @@ import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
 import { checkDevInboxOnWorker } from './devBridge';
 import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
 import {
+  runCodeInVpsSandbox,
   runJsInSandbox,
   visitWebsiteViaWorker,
   watchYouTubeVideoWithGemini,
+  type VpsSandboxLanguage,
 } from './phoenixSandbox';
 import type {
   BuildingId,
@@ -367,7 +369,7 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
   {
     name: 'run_js_sandbox',
     description:
-      'Run JavaScript inside an isolated no-network Web Worker sandbox (3s timeout) for calculations, algorithm verification, data processing, or testing logic. Return a value or use console.log.',
+      'Run JavaScript inside an isolated no-network Web Worker sandbox (3s timeout) for quick calculations or logic checks in-browser. Return a value or use console.log.',
     parameters: {
       type: 'OBJECT',
       properties: {
@@ -377,6 +379,29 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
         },
       },
       required: ['code'],
+    },
+  },
+  {
+    name: 'run_vps_sandbox',
+    description:
+      'Run real Python 3.12, Java 21 (auto-compiles & runs public class for UKH CSE102!), Node.js 22, or Bash code inside an isolated Docker container on the user\'s Azure VPS (phoenix-vm). Use this for Python scripts, Java compilation/testing, math/stats, algorithm checks, or anything needing a real Linux runtime.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        language: {
+          type: 'STRING',
+          description: 'One of: python, java, node, bash',
+        },
+        code: {
+          type: 'STRING',
+          description: 'Full source code to run (for Java, include a class with public static void main)',
+        },
+        timeoutMs: {
+          type: 'NUMBER',
+          description: 'Optional timeout in milliseconds (default 12000, max 20000)',
+        },
+      },
+      required: ['language', 'code'],
     },
   },
   {
@@ -420,6 +445,8 @@ async function executePhoenixTool(
     apiKey: string;
     model: string;
     workerUrl: string;
+    vpsUrl: string;
+    vpsToken: string;
     attachedScreenshotDataUrl?: string | null;
     onQueueDevTicket: (ticket: PendingDevTicket) => void;
   }
@@ -538,6 +565,81 @@ async function executePhoenixTool(
     return {
       log: { tool: name, label: `Ran JS sandbox (${res.durationMs}ms)`, ok: true },
       result: { ok: true, result: res.result, logs: res.logs, durationMs: res.durationMs },
+    };
+  }
+
+  if (name === 'run_vps_sandbox') {
+    const rawLang = String(args.language ?? 'python').trim().toLowerCase();
+    const langMap: Record<string, VpsSandboxLanguage> = {
+      python: 'python',
+      py: 'python',
+      python3: 'python',
+      node: 'node',
+      js: 'node',
+      javascript: 'node',
+      bash: 'bash',
+      sh: 'bash',
+      java: 'java',
+    };
+    const language = langMap[rawLang];
+    const code = String(args.code ?? '');
+    const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined;
+
+    if (!language) {
+      return {
+        log: { tool: name, label: `Unsupported sandbox language: ${rawLang}`, ok: false },
+        result: { ok: false, error: 'Use one of: python, java, node, bash' },
+      };
+    }
+    if (!code.trim()) {
+      return {
+        log: { tool: name, label: 'Empty VPS sandbox code', ok: false },
+        result: { ok: false, error: 'Missing code' },
+      };
+    }
+
+    const res = await runCodeInVpsSandbox({
+      vpsUrl: runtime.vpsUrl,
+      vpsToken: runtime.vpsToken,
+      language,
+      code,
+      timeoutMs,
+    });
+
+    if (!res.ok) {
+      return {
+        log: {
+          tool: name,
+          label: `VPS ${language} sandbox failed (${res.durationMs}ms)`,
+          ok: false,
+        },
+        result: {
+          ok: false,
+          language: res.language,
+          exitCode: res.exitCode,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          timedOut: res.timedOut,
+          durationMs: res.durationMs,
+          error: res.error,
+        },
+      };
+    }
+
+    return {
+      log: {
+        tool: name,
+        label: `Ran ${language} on VPS sandbox (${res.durationMs}ms)`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        language: res.language,
+        exitCode: res.exitCode,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        durationMs: res.durationMs,
+      },
     };
   }
 
@@ -1021,7 +1123,7 @@ RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - HONESTY FIRST: Never bluff, guess, or fabricate status or facts. If you do not know something or cannot verify it with your tools/context, say plainly "I don't know" or "I can't see that from here."
 - Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
-- You also have a built-in sandbox: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, and run_js_sandbox to run math/code/logic checks.
+- You also have sandboxes: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), and run_js_sandbox for quick in-browser JS math/logic checks.
 - Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. It shows a Send/Cancel confirmation card to the user—NEVER claim it was already sent or that Antigravity is actively coding/patching right now.
 - Whenever the user asks a status follow-up like "So?", "Sure?", "Is it fixed?", or "Did Antigravity see it?", call check_dev_inbox instead of filing a duplicate ticket, and report honestly whether the ticket is still open or cleared (and say you can't directly see live GitHub deploys).
 - For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.
@@ -1035,6 +1137,8 @@ ${rag.contextText}`;
     apiKey,
     model,
     workerUrl: state.settings.pushWorkerUrl || '',
+    vpsUrl: state.settings.vpsUrl || '',
+    vpsToken: state.settings.vpsToken || '',
     attachedScreenshotDataUrl: options?.attachedScreenshotDataUrl ?? null,
     onQueueDevTicket: (ticket: PendingDevTicket) => {
       pendingDevTicket = ticket;

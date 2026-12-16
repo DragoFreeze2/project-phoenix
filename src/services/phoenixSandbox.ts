@@ -1,7 +1,8 @@
 import { DEFAULT_GEMINI_MODEL } from './gemini';
 
 const DEFAULT_WORKER_URL = 'https://phoenix-push.muhannedausama-us.workers.dev';
-const YOUTUBE_VIDEO_FALLBACK_MODEL = 'gemini-2.5-flash';
+const YOUTUBE_VIDEO_FALLBACK_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_VPS_SANDBOX_URL = 'https://158.158.106.124.sslip.io';
 
 export function normalizeYouTubeUrl(rawUrl: string): string | null {
   const trimmed = rawUrl.trim();
@@ -269,3 +270,165 @@ export function runJsInSandbox(code: string, timeoutMs = 3000): Promise<JsSandbo
     worker.postMessage(code);
   });
 }
+
+export type VpsSandboxLanguage = 'python' | 'node' | 'bash' | 'java';
+
+export interface VpsSandboxResult {
+  ok: boolean;
+  language: VpsSandboxLanguage;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  durationMs: number;
+  error?: string;
+}
+
+export interface VpsHealthResult {
+  ok: boolean;
+  service?: string;
+  languages?: string[];
+  uptimeSec?: number;
+  error?: string;
+}
+
+export function normalizeVpsBaseUrl(rawUrl?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return DEFAULT_VPS_SANDBOX_URL;
+  const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  return withProto.replace(/\/+$/, '');
+}
+
+export async function checkVpsSandboxHealth(vpsUrl?: string): Promise<VpsHealthResult> {
+  const base = normalizeVpsBaseUrl(vpsUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const res = await fetch(`${base}/health`, {
+      method: 'GET',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      service?: string;
+      languages?: string[];
+      uptimeSec?: number;
+      error?: string;
+    } | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.error || `VPS health check failed (HTTP ${res.status})`,
+      };
+    }
+    return {
+      ok: true,
+      service: data.service,
+      languages: Array.isArray(data.languages) ? data.languages : [],
+      uptimeSec: typeof data.uptimeSec === 'number' ? data.uptimeSec : 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Timed out connecting to VPS (check port 443 / Caddy).'
+          : err instanceof Error
+            ? err.message
+            : 'Network error reaching VPS.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function runCodeInVpsSandbox(params: {
+  vpsUrl?: string;
+  vpsToken: string;
+  language: VpsSandboxLanguage;
+  code: string;
+  timeoutMs?: number;
+}): Promise<VpsSandboxResult> {
+  const token = params.vpsToken.trim();
+  if (!token) {
+    return {
+      ok: false,
+      language: params.language,
+      exitCode: -1,
+      stdout: '',
+      stderr: '',
+      timedOut: false,
+      durationMs: 0,
+      error: 'VPS Sandbox token is not configured yet. Add it in Settings → VPS Sandbox.',
+    };
+  }
+
+  const base = normalizeVpsBaseUrl(params.vpsUrl);
+  const timeoutMs = Math.min(Math.max(params.timeoutMs ?? 12_000, 1000), 20_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs + 5000);
+  const start = performance.now();
+
+  try {
+    const res = await fetch(`${base}/sandbox/run`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        language: params.language,
+        code: params.code,
+        timeoutMs,
+      }),
+      signal: controller.signal,
+    });
+
+    const data = (await res.json().catch(() => null)) as Partial<VpsSandboxResult> | null;
+    if (!res.ok || !data) {
+      return {
+        ok: false,
+        language: params.language,
+        exitCode: -1,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        durationMs: Math.round(performance.now() - start),
+        error: data?.error || `VPS Sandbox HTTP ${res.status}`,
+      };
+    }
+
+    return {
+      ok: Boolean(data.ok),
+      language: params.language,
+      exitCode: typeof data.exitCode === 'number' ? data.exitCode : -1,
+      stdout: typeof data.stdout === 'string' ? data.stdout.slice(0, 10_000) : '',
+      stderr: typeof data.stderr === 'string' ? data.stderr.slice(0, 6_000) : '',
+      timedOut: Boolean(data.timedOut),
+      durationMs:
+        typeof data.durationMs === 'number' ? data.durationMs : Math.round(performance.now() - start),
+      error: data.error,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      language: params.language,
+      exitCode: -1,
+      stdout: '',
+      stderr: '',
+      timedOut: err instanceof Error && err.name === 'AbortError',
+      durationMs: Math.round(performance.now() - start),
+      error:
+        err instanceof Error && err.name === 'AbortError'
+          ? 'VPS Sandbox request timed out.'
+          : err instanceof Error
+            ? err.message
+            : 'Network error calling VPS Sandbox.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+

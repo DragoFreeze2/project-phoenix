@@ -317,6 +317,8 @@ export function createInitialState(): PhoenixState {
       visualMode: 'citadel',
       pushWorkerUrl: '',
       pushEnabled: false,
+      vpsUrl: 'https://158.158.106.124.sslip.io',
+      vpsToken: '',
     },
   };
 }
@@ -792,6 +794,14 @@ export function mergePhoenixState(
         typeof incomingSettings.pushEnabled === 'boolean'
           ? incomingSettings.pushEnabled
           : base.settings.pushEnabled,
+      vpsUrl:
+        typeof incomingSettings.vpsUrl === 'string' && incomingSettings.vpsUrl.trim()
+          ? incomingSettings.vpsUrl.trim()
+          : base.settings.vpsUrl,
+      vpsToken:
+        typeof incomingSettings.vpsToken === 'string'
+          ? incomingSettings.vpsToken.trim()
+          : base.settings.vpsToken,
     },
   };
 }

@@ -20,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   Smartphone,
+  Terminal,
   Trash2,
   Upload,
   X,
@@ -51,6 +52,10 @@ import {
 } from '../services/errorLogger';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini';
 import { applyHealthSyncPayload } from '../services/healthSync';
+import {
+  checkVpsSandboxHealth,
+  DEFAULT_VPS_SANDBOX_URL,
+} from '../services/phoenixSandbox';
 import {
   fetchWorkerHealthData,
   getPushSupportStatus,
@@ -103,6 +108,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
   const [widgetCopyError, setWidgetCopyError] = useState('');
   const [showApiKey, setShowApiKey] = useState(false);
   const [copiedApiKey, setCopiedApiKey] = useState(false);
+  const [showVpsToken, setShowVpsToken] = useState(false);
+  const [copiedVpsToken, setCopiedVpsToken] = useState(false);
+  const [vpsTesting, setVpsTesting] = useState(false);
+  const [vpsStatus, setVpsStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const healthStatusRef = useRef<HTMLDivElement>(null);
 
@@ -679,6 +688,167 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose, onM
                 <option value="gemini-4-carbon">Gemini 4 Carbon (Deep Reasoning)</option>
               </select>
             </label>
+          </div>
+
+          <div className="panel-section">
+            <div className="row-between">
+              <div className="settings-key-title">
+                <Terminal size={16} className="settings-key-icon" aria-hidden="true" />
+                <span>AI Code Sandbox (phoenix-vm)</span>
+              </div>
+              {state.settings.vpsToken?.trim() && (
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    padding: '3px 8px',
+                    borderRadius: 6,
+                    background: 'rgba(56, 189, 248, 0.14)',
+                    border: '1px solid rgba(56, 189, 248, 0.35)',
+                    color: '#38bdf8',
+                  }}
+                >
+                  Configured
+                </span>
+              )}
+            </div>
+            <p className="modal-help-copy">
+              Lets Phoenix AI run real Python 3.12, Java 21 (CSE102), Node 22, and Bash inside isolated Docker containers on your Azure VPS.
+            </p>
+            <label className="field-group">
+              <span className="field-label">VPS Sandbox URL</span>
+              <input
+                type="url"
+                inputMode="url"
+                name="vps_sandbox_url"
+                autoComplete="off"
+                spellCheck={false}
+                className="input mono"
+                placeholder={DEFAULT_VPS_SANDBOX_URL}
+                value={state.settings.vpsUrl || ''}
+                onChange={(e) =>
+                  updateState((prev) => ({
+                    ...prev,
+                    settings: { ...prev.settings, vpsUrl: e.target.value.trim() },
+                  }))
+                }
+              />
+            </label>
+            <form onSubmit={(e) => e.preventDefault()} autoComplete="off">
+              <label className="field-group">
+                <span className="field-label">VPS Token</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <input
+                    type={showVpsToken ? 'text' : 'password'}
+                    name="vps_sandbox_token"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    className="input mono"
+                    style={{ flex: 1, minWidth: 0 }}
+                    placeholder="Paste token from install.sh"
+                    value={state.settings.vpsToken || ''}
+                    onChange={(e) =>
+                      updateState((prev) => ({
+                        ...prev,
+                        settings: { ...prev.settings, vpsToken: e.target.value.trim() },
+                      }))
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    aria-label={showVpsToken ? 'Hide VPS token' : 'Show VPS token'}
+                    title={showVpsToken ? 'Hide token' : 'Show token'}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
+                      flexShrink: 0,
+                    }}
+                    onClick={() => {
+                      triggerHaptic('light');
+                      setShowVpsToken((prev) => !prev);
+                    }}
+                  >
+                    {showVpsToken ? (
+                      <EyeOff size={17} aria-hidden="true" />
+                    ) : (
+                      <Eye size={17} aria-hidden="true" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={!state.settings.vpsToken?.trim()}
+                    aria-label={copiedVpsToken ? 'VPS token copied' : 'Copy VPS token'}
+                    title={copiedVpsToken ? 'Copied!' : 'Copy token'}
+                    style={{
+                      width: 44,
+                      height: 44,
+                      minWidth: 44,
+                      minHeight: 44,
+                      padding: 0,
+                      flexShrink: 0,
+                      color: copiedVpsToken ? '#34d399' : undefined,
+                    }}
+                    onClick={async () => {
+                      const tok = (state.settings.vpsToken || '').trim();
+                      if (!tok) return;
+                      try {
+                        await navigator.clipboard.writeText(tok);
+                        triggerHaptic('success');
+                        setCopiedVpsToken(true);
+                        window.setTimeout(() => setCopiedVpsToken(false), 1800);
+                      } catch {
+                        // Clipboard fallback
+                      }
+                    }}
+                  >
+                    {copiedVpsToken ? (
+                      <Check size={17} aria-hidden="true" />
+                    ) : (
+                      <Copy size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </label>
+            </form>
+            <GlassButton
+              variant="glass"
+              size="lg"
+              tint="#38bdf8"
+              style={{ height: 44, minHeight: 44, width: '100%', fontWeight: 600 }}
+              disabled={vpsTesting}
+              onClick={async () => {
+                triggerHaptic('light');
+                setVpsTesting(true);
+                setVpsStatus(null);
+                const res = await checkVpsSandboxHealth(state.settings.vpsUrl);
+                setVpsTesting(false);
+                if (res.ok) {
+                  triggerHaptic('success');
+                  const langs = res.languages?.length ? res.languages.join(', ') : 'ready';
+                  setVpsStatus({ ok: true, text: `Online · ${langs}` });
+                } else {
+                  setVpsStatus({ ok: false, text: res.error || 'Unable to reach VPS Sandbox.' });
+                }
+              }}
+            >
+              <Terminal size={15} aria-hidden="true" />
+              <span>{vpsTesting ? 'Checking VPS…' : 'Test VPS Connection'}</span>
+            </GlassButton>
+            {vpsStatus && (
+              <div
+                className="list-item-meta"
+                role="status"
+                aria-live="polite"
+                style={{ color: vpsStatus.ok ? '#4ade80' : '#fca5a5' }}
+              >
+                {vpsStatus.text}
+              </div>
+            )}
           </div>
 
           <div className="panel-section">

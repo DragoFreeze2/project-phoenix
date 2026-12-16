@@ -1,0 +1,30 @@
+services:
+  sandbox:
+    build: .
+    container_name: phoenix-sandbox
+    restart: unless-stopped
+    environment:
+      PORT: "8787"
+      VPS_TOKEN: "${VPS_TOKEN}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: phoenix-caddy
+    restart: unless-stopped
+    depends_on:
+      - sandbox
+    environment:
+      VPS_DOMAIN: "${VPS_DOMAIN}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

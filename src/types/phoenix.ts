@@ -527,6 +527,8 @@ export interface AppSettings {
   visualMode: VisualMode;
   pushWorkerUrl: string;
   pushEnabled: boolean;
+  vpsUrl: string;
+  vpsToken: string;
 }
 
 /* ---- Root Persisted State ---- */
