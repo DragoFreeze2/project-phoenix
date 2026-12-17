@@ -1773,14 +1773,14 @@ interface GeminiStreamCallbacks {
   onStatus?: (status: string) => void;
 }
 
-const STREAM_CHUNK_TIMEOUT_MS = 12000;
+const STREAM_CHUNK_TIMEOUT_MS = 22000;
 const BACKGROUND_NETWORK_ERR_RE =
   /load failed|network connection was lost|failed to fetch|networkerror|internet connection appears to be offline/i;
 
 function getModelTimeoutMs(modelName: string): number {
-  if (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-4-carbon') return 18000;
-  if (modelName === 'gemini-3.8-flash' || modelName === 'gemini-3.6-flash') return 14000;
-  return 10000;
+  if (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-4-carbon') return 30000;
+  if (modelName === 'gemini-3.8-flash' || modelName === 'gemini-3.6-flash') return 24000;
+  return 18000;
 }
 
 function isLikelyBackgroundNetworkError(err: unknown): boolean {
@@ -1859,7 +1859,7 @@ async function callGeminiWithTools(
 
   const buildPayload = (includeThoughts: boolean): Record<string, unknown> => {
     const generationConfig: Record<string, unknown> = includeThoughts
-      ? { temperature: 0.45, thinkingConfig: { includeThoughts: true } }
+      ? { temperature: 0.45, thinkingConfig: { includeThoughts: true, thinkingBudget: 1024 } }
       : { temperature: 0.45 };
     const payload: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
@@ -1894,7 +1894,7 @@ async function callGeminiWithTools(
     const firstByteTimeoutMs = getModelTimeoutMs(candidate);
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:streamGenerateContent?alt=sse`;
 
-    let includeThoughts = true;
+    let includeThoughts = !candidate.includes('flash-lite');
     let retriedBackground = false;
     let retriedWithoutThoughts = false;
 

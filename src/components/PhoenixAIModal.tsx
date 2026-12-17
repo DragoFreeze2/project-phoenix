@@ -573,9 +573,17 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
       }));
     } catch (err) {
       const rawMessage = err instanceof Error ? err.message : 'Request failed';
-      const errorContent = rawMessage.startsWith('Connection paused')
+      const isAuthError = /\b(401|403)\b|api key|api_key|invalid key|permission denied/i.test(rawMessage);
+      const isFriendlyError =
+        rawMessage.startsWith('Connection paused') ||
+        rawMessage.startsWith('Gemini took too long') ||
+        rawMessage.startsWith('Gemini servers are temporarily busy') ||
+        rawMessage.startsWith('Free-tier rate limit');
+      const errorContent = isFriendlyError
         ? rawMessage
-        : `Error talking to Gemini: ${rawMessage}. Check your API key in Settings.`;
+        : isAuthError
+          ? `Error talking to Gemini: ${rawMessage}. Check your API key in Settings.`
+          : `Error talking to Gemini: ${rawMessage}`;
       setLastFailedPrompt(prompt);
       updateState((prev) => ({
         ...prev,
