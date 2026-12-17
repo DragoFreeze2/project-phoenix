@@ -360,6 +360,10 @@ const PhoenixAppShell: React.FC = () => {
   const [initialShare] = useState(readInitialShareParams);
   const [shareOpen, setShareOpen] = useState(initialShare.hasShare);
   const [aiOpen, setAiOpen] = useState(false);
+  const [aiMounted, setAiMounted] = useState(false);
+  if (aiOpen && !aiMounted) {
+    setAiMounted(true);
+  }
   const [aiPrefill, setAiPrefill] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [mcPackRevision, setMcPackRevision] = useState(0);
@@ -1920,7 +1924,7 @@ const PhoenixAppShell: React.FC = () => {
         </Suspense>
       )}
 
-      {aiOpen && (
+      {aiMounted && (
         <Suspense fallback={<ModalOverlayFallback />}>
           <PhoenixAIModal
             open={aiOpen}

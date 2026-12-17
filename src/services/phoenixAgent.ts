@@ -11,6 +11,7 @@ import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
 import { checkDevInboxOnWorker } from './devBridge';
 import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
 import {
+  normalizeVpsBaseUrl,
   runCodeInVpsSandbox,
   runJsInSandbox,
   searchVpsMoodleSlides,
@@ -1771,6 +1772,11 @@ interface GeminiStreamCallbacks {
   onStreamText?: (accumulatedText: string) => void;
   onThought?: (summary: string) => void;
   onStatus?: (status: string) => void;
+  vpsRelay?: {
+    vpsUrl: string;
+    vpsToken: string;
+    prompt: string;
+  };
 }
 
 const STREAM_CHUNK_TIMEOUT_MS = 22000;
@@ -1847,6 +1853,278 @@ function isAbortError(err: unknown): boolean {
   return false;
 }
 
+const PENDING_AI_JOB_STORAGE_KEY = 'phoenix_pending_ai_job_v1';
+const PENDING_AI_JOB_MAX_AGE_MS = 14 * 60 * 1000;
+
+interface StoredPendingAiJob {
+  id: string;
+  vpsUrl: string;
+  model: string;
+  prompt: string;
+  startedAt: number;
+}
+
+function savePendingAiJob(job: StoredPendingAiJob): void {
+  try {
+    localStorage.setItem(PENDING_AI_JOB_STORAGE_KEY, JSON.stringify(job));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readPendingAiJob(): StoredPendingAiJob | null {
+  try {
+    const raw = localStorage.getItem(PENDING_AI_JOB_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredPendingAiJob>;
+    if (!parsed.id || !parsed.vpsUrl || typeof parsed.startedAt !== 'number') return null;
+    if (Date.now() - parsed.startedAt > PENDING_AI_JOB_MAX_AGE_MS) {
+      localStorage.removeItem(PENDING_AI_JOB_STORAGE_KEY);
+      return null;
+    }
+    return {
+      id: String(parsed.id),
+      vpsUrl: String(parsed.vpsUrl),
+      model: String(parsed.model || ''),
+      prompt: String(parsed.prompt || ''),
+      startedAt: parsed.startedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingAiJob(): void {
+  try {
+    localStorage.removeItem(PENDING_AI_JOB_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+type VpsRelayResult =
+  | { supported: false }
+  | { supported: true; ok: true; data: Record<string, unknown> }
+  | { supported: true; ok: false; status: number; error: string };
+
+async function pollVpsAiJob(params: {
+  baseUrl: string;
+  vpsToken: string;
+  jobId: string;
+  onThought?: (summary: string) => void;
+  onStreamText?: (text: string) => void;
+  onStatus?: (status: string) => void;
+}): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; status: number; error: string }> {
+  let lastThought = '';
+  let lastTextLen = 0;
+  let consecutiveNetErrors = 0;
+  const deadline = Date.now() + 120_000;
+
+  while (Date.now() < deadline) {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      params.onStatus?.('Running on phoenix-vm in background…');
+      await waitForForeground();
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(`${params.baseUrl}/ai/jobs/${encodeURIComponent(params.jobId)}`, {
+        method: 'GET',
+        credentials: 'omit',
+        headers: { Authorization: `Bearer ${params.vpsToken}` },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      consecutiveNetErrors = 0;
+
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        status?: string;
+        thought?: string;
+        text?: string;
+        result?: Record<string, unknown> | null;
+        error?: string;
+        httpStatus?: number;
+      } | null;
+
+      if (!res.ok || !data?.ok) {
+        return {
+          ok: false,
+          status: res.status,
+          error: data?.error || `VPS job poll HTTP ${res.status}`,
+        };
+      }
+
+      if (typeof data.thought === 'string' && data.thought && data.thought !== lastThought) {
+        lastThought = data.thought;
+        params.onThought?.(data.thought);
+      }
+      if (typeof data.text === 'string' && data.text.length > lastTextLen) {
+        lastTextLen = data.text.length;
+        params.onStreamText?.(data.text);
+      }
+
+      if (data.status === 'done' && data.result) {
+        return { ok: true, data: data.result };
+      }
+      if (data.status === 'error') {
+        return {
+          ok: false,
+          status: typeof data.httpStatus === 'number' ? data.httpStatus : 502,
+          error: data.error || 'VPS Gemini job failed.',
+        };
+      }
+    } catch {
+      clearTimeout(timer);
+      consecutiveNetErrors += 1;
+      if (consecutiveNetErrors >= 4) {
+        return { ok: false, status: 0, error: 'Lost connection while polling phoenix-vm.' };
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 550));
+  }
+
+  return { ok: false, status: 504, error: 'VPS AI job timed out.' };
+}
+
+async function tryRunViaVpsRelay(params: {
+  vpsUrl: string;
+  vpsToken: string;
+  apiKey: string;
+  model: string;
+  payload: Record<string, unknown>;
+  timeoutMs: number;
+  prompt: string;
+  callbacks?: GeminiStreamCallbacks;
+}): Promise<VpsRelayResult> {
+  const token = params.vpsToken.trim();
+  if (!token) return { supported: false };
+  const baseUrl = normalizeVpsBaseUrl(params.vpsUrl);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  let jobId = '';
+  try {
+    const res = await fetch(`${baseUrl}/ai/jobs`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        apiKey: params.apiKey,
+        model: params.model,
+        payload: params.payload,
+        timeoutMs: params.timeoutMs,
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    if (res.status === 404 || res.status === 405) {
+      return { supported: false };
+    }
+    const data = (await res.json().catch(() => null)) as { ok?: boolean; id?: string; error?: string } | null;
+    if (!res.ok || !data?.ok || !data.id) {
+      return { supported: false };
+    }
+    jobId = data.id;
+  } catch {
+    clearTimeout(timer);
+    return { supported: false };
+  }
+
+  savePendingAiJob({
+    id: jobId,
+    vpsUrl: baseUrl,
+    model: params.model,
+    prompt: params.prompt,
+    startedAt: Date.now(),
+  });
+  params.callbacks?.onStatus?.(`Running ${params.model} on phoenix-vm…`);
+
+  const polled = await pollVpsAiJob({
+    baseUrl,
+    vpsToken: token,
+    jobId,
+    onThought: params.callbacks?.onThought,
+    onStreamText: params.callbacks?.onStreamText,
+    onStatus: params.callbacks?.onStatus,
+  });
+
+  if (polled.ok || polled.status !== 0) {
+    clearPendingAiJob();
+  }
+
+  if (polled.ok) {
+    return { supported: true, ok: true, data: polled.data };
+  }
+  return { supported: true, ok: false, status: polled.status, error: polled.error };
+}
+
+export async function resumePendingAiJob(params: {
+  vpsUrl?: string;
+  vpsToken: string;
+  onStatus?: (label: string, kind: 'spin' | 'think') => void;
+  onStreamText?: (text: string) => void;
+}): Promise<{ reply: string; prompt: string; isError?: boolean } | null> {
+  const token = params.vpsToken.trim();
+  const pending = readPendingAiJob();
+  if (!token || !pending) return null;
+
+  const baseUrl = normalizeVpsBaseUrl(pending.vpsUrl || params.vpsUrl);
+  params.onStatus?.('Resuming background response from phoenix-vm…', 'spin');
+
+  const polled = await pollVpsAiJob({
+    baseUrl,
+    vpsToken: token,
+    jobId: pending.id,
+    onThought: (summary) => params.onStatus?.(summary, 'think'),
+    onStreamText: params.onStreamText,
+    onStatus: (status) => params.onStatus?.(status, 'spin'),
+  });
+
+  if (!polled.ok) {
+    if (polled.status !== 0) {
+      clearPendingAiJob();
+    }
+    if (polled.status === 404) return null;
+    return {
+      reply: `Background reply ended with an error: ${polled.error}`,
+      prompt: pending.prompt,
+      isError: true,
+    };
+  }
+
+  clearPendingAiJob();
+  const candidates = Array.isArray(polled.data.candidates) ? polled.data.candidates : [];
+  const parts =
+    (
+      candidates[0] as
+        | { content?: { parts?: Array<Record<string, unknown>> } }
+        | undefined
+    )?.content?.parts ?? [];
+  const text = parts
+    .map((p) => (typeof p?.text === 'string' ? p.text : ''))
+    .join('')
+    .trim();
+  if (text) {
+    return { reply: text, prompt: pending.prompt };
+  }
+  const hasToolCall = parts.some((p) => p && typeof p.functionCall === 'object');
+  if (hasToolCall) {
+    return {
+      reply: 'Phoenix paused before running a local app action while you were away. Tap Retry to finish.',
+      prompt: pending.prompt,
+      isError: true,
+    };
+  }
+  return null;
+}
+
 async function callGeminiWithTools(
   apiKey: string,
   model: string,
@@ -1887,6 +2165,7 @@ async function callGeminiWithTools(
   let lastErrText = '';
   let lastFailureWasBackground = false;
   let lastFailureWasTimeout = false;
+  let vpsRelayAvailable = Boolean(streamCallbacks?.vpsRelay?.vpsToken?.trim());
 
   for (let i = 0; i < cascade.length; i += 1) {
     const candidate = cascade[i];
@@ -1899,6 +2178,51 @@ async function callGeminiWithTools(
     let retriedWithoutThoughts = false;
 
     while (true) {
+      if (vpsRelayAvailable && streamCallbacks?.vpsRelay) {
+        const relay = await tryRunViaVpsRelay({
+          vpsUrl: streamCallbacks.vpsRelay.vpsUrl,
+          vpsToken: streamCallbacks.vpsRelay.vpsToken,
+          apiKey,
+          model: candidate,
+          payload: buildPayload(includeThoughts),
+          timeoutMs: firstByteTimeoutMs + 15_000,
+          prompt: streamCallbacks.vpsRelay.prompt,
+          callbacks: streamCallbacks,
+        });
+        if (!relay.supported) {
+          vpsRelayAvailable = false;
+        } else if (relay.ok) {
+          return relay.data;
+        } else {
+          lastStatus = relay.status;
+          lastErrText = relay.error;
+          if (
+            relay.status === 400 &&
+            includeThoughts &&
+            !retriedWithoutThoughts &&
+            /thinking|includethoughts/i.test(relay.error)
+          ) {
+            includeThoughts = false;
+            retriedWithoutThoughts = true;
+            continue;
+          }
+          if (relay.status === 503 || relay.status === 429 || relay.status === 404 || relay.status === 504) {
+            lastFailureWasTimeout = relay.status === 504;
+            streamCallbacks?.onStreamText?.('');
+            if (nextModel) {
+              streamCallbacks?.onStatus?.(
+                `${candidate} ${relay.status === 504 ? 'timed out' : `busy (${relay.status})`} — switching to ${nextModel}…`
+              );
+            }
+            break;
+          }
+          if (relay.status === 0) {
+            lastFailureWasBackground = true;
+            throw new Error('Connection paused while the app was in the background. Tap Retry to continue.');
+          }
+          throw new Error(`Gemini API ${relay.status}: ${relay.error.slice(0, 180)}`);
+        }
+      }
       const controller = new AbortController();
       let timedOut = false;
       let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -2333,6 +2657,9 @@ ${rag.contextText}`;
         onStreamText: (partialText) => {
           options?.onStreamText?.(partialText);
         },
+        vpsRelay: runtime.vpsToken.trim()
+          ? { vpsUrl: runtime.vpsUrl, vpsToken: runtime.vpsToken, prompt: userPrompt }
+          : undefined,
       });
     } catch (err) {
       finishStep(thinkStepId, 'error', err instanceof Error ? err.message : 'Request failed');

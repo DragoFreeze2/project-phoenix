@@ -16,6 +16,7 @@ import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
 import { sendDevTicketToWorker } from '../services/devBridge';
 import {
   buildFullAppContext,
+  resumePendingAiJob,
   runPhoenixAgentTurn,
   type PendingDevTicket,
   type PhoenixProgressStep,
@@ -423,7 +424,63 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   ]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
+  const resumingRef = useRef(false);
   useModalFocusTrap(dialogRef, open);
+
+  useEffect(() => {
+    const token = (state.settings.vpsToken || '').trim();
+    if (!token) return;
+    const tryResume = async () => {
+      if (loading || resumingRef.current) return;
+      resumingRef.current = true;
+      try {
+        const res = await resumePendingAiJob({
+          vpsUrl: state.settings.vpsUrl,
+          vpsToken: token,
+          onStatus: (label, kind) => {
+            setLoading(true);
+            setProgressSteps([{ id: 'resume', label, status: 'running', kind }]);
+          },
+          onStreamText: (txt) => setStreamingReply(txt),
+        });
+        if (res) {
+          if (res.isError && res.prompt) {
+            setLastFailedPrompt(res.prompt);
+          } else {
+            triggerHaptic('success');
+          }
+          updateState((prev) => ({
+            ...prev,
+            chatHistory: [
+              ...prev.chatHistory,
+              {
+                id: newId('msg'),
+                role: 'assistant',
+                content: res.reply,
+                timestamp: new Date().toISOString(),
+              },
+            ],
+          }));
+        }
+      } finally {
+        resumingRef.current = false;
+        setLoading(false);
+        setProgressSteps([]);
+        setStreamingReply('');
+      }
+    };
+
+    if (open) {
+      void tryResume();
+    }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void tryResume();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [open, loading, state.settings.vpsToken, state.settings.vpsUrl, updateState]);
 
   if (!open) return null;
 
