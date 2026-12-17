@@ -29,6 +29,8 @@ services:
       PORT: "8789"
       VPS_TOKEN: "${VPS_TOKEN}"
       SYNC_INTERVAL_SEC: "21600"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-}"
     volumes:
       - telegram_data:/data
 

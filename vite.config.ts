@@ -36,6 +36,11 @@ export default defineConfig({
               test: /node_modules[\\/]pdfjs-dist/,
               priority: 15,
             },
+            {
+              name: 'pdflib-vendor',
+              test: /node_modules[\\/]pdf-lib/,
+              priority: 15,
+            },
           ],
         },
       },

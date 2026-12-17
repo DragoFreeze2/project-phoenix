@@ -5,7 +5,8 @@ export type BuildingId =
   | 'masjid'
   | 'dojo'
   | 'university'
-  | 'neural';
+  | 'cinema'
+  | 'vault';
 
 export type TimeOfDayMode = 'auto' | 'day' | 'dusk' | 'night';
 
@@ -481,13 +482,89 @@ export interface UniversityState {
   completedPathwayNodes?: Record<string, string[]>;
 }
 
-/* ---- Neural Lab: Interactive NumPy XOR Curriculum & Simulator ---- */
+/* ---- The Cinema: VPS-Backed Saved Media & Reel Vault ---- */
 
-export interface NeuralLabState {
-  currentStepIndex: number;
-  completedStepIds: string[];
-  typedByStep: Record<string, string>;
-  epochsTrained: number;
+export type MediaPlatform = 'instagram' | 'youtube' | 'tiktok' | 'other';
+
+export type CinemaMediaSource = 'telegram' | 'manual' | 'shortcut' | 'share_target';
+
+export interface CinemaMediaItem {
+  id: string;
+  platform: MediaPlatform;
+  url: string;
+  creator: string;
+  title: string;
+  caption: string;
+  summary: string;
+  transcript: string;
+  saveReason: string;
+  userNote: string;
+  category: string;
+  tags: string[];
+  durationSec: number | null;
+  hasThumb: boolean;
+  hasVideo: boolean;
+  source: CinemaMediaSource;
+  messageId: number | null;
+  savedAt: string;
+  indexedAt: string;
+  analyzedAt: string | null;
+}
+
+/* ---- The Vault: Money, Expenses, Savings Goals & IOUs ---- */
+
+export type VaultCurrency = 'IQD' | 'USD';
+
+export interface VaultTransaction {
+  id: string;
+  type: 'income' | 'expense';
+  amount: number;
+  currency: VaultCurrency;
+  category: string;
+  note: string;
+  date: string; // YYYY-MM-DD
+  createdAt: string; // ISO
+}
+
+export interface VaultSavingsGoal {
+  id: string;
+  title: string;
+  targetAmount: number;
+  currentAmount: number;
+  currency: VaultCurrency;
+  deadline?: string; // YYYY-MM-DD
+  note?: string;
+  createdAt: string;
+}
+
+export interface VaultIouPayment {
+  id: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note?: string;
+}
+
+export interface VaultIou {
+  id: string;
+  direction: 'owed_to_me' | 'i_owe';
+  personName: string;
+  amount: number;
+  currency: VaultCurrency;
+  date: string; // YYYY-MM-DD
+  dueDate?: string; // YYYY-MM-DD
+  note: string;
+  payments: VaultIouPayment[];
+  paid: boolean;
+  paidAt?: string;
+  createdAt: string;
+}
+
+export interface VaultState {
+  transactions: VaultTransaction[];
+  savingsGoals: VaultSavingsGoal[];
+  ious: VaultIou[];
+  usdToIqdRate: number; // default 1500, user-editable
+  defaultCurrency: VaultCurrency; // default 'IQD'
 }
 
 /* ---- AI Chat & Settings ---- */
@@ -498,12 +575,28 @@ export interface ChatActionLog {
   ok: boolean;
 }
 
+export interface ChatMediaCard {
+  kind: 'cinema_media';
+  item: CinemaMediaItem;
+}
+
+export interface ChatVaultCard {
+  kind: 'vault_summary';
+  iqdNet: number;
+  usdNet: number;
+  owedToMeCount: number;
+  iOweCount: number;
+}
+
+export type ChatRichCard = ChatMediaCard | ChatVaultCard;
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   timestamp: string;
   actions?: ChatActionLog[];
+  mediaCards?: ChatRichCard[];
 }
 
 export interface FoodStaple {
@@ -578,7 +671,7 @@ export interface PhoenixState {
   dojoCompletedLessons: Record<string, string>; // lessonId -> YYYY-MM-DD
 
   university: UniversityState;
-  neural: NeuralLabState;
+  vault: VaultState;
 
   chatHistory: ChatMessage[];
   settings: AppSettings;

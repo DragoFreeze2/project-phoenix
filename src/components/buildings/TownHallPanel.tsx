@@ -2,11 +2,11 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Button as GlassButton } from 'glisse';
 import {
   BookOpen,
-  BrainCircuit,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Clapperboard,
   Dumbbell,
   Edit3,
   Flame,
@@ -17,6 +17,7 @@ import {
   Settings,
   Swords,
   Trash2,
+  Vault,
   X,
 } from 'lucide-react';
 import { DOJO_CURRICULUM } from '../../data/dojoCurriculum';
@@ -25,13 +26,14 @@ import { usePhoenix } from '../../store/phoenixContext';
 import type { DailyPromise, Habit } from '../../types/phoenix';
 import { newId } from '../../utils/safety';
 import { playWarmChime } from '../../utils/sound';
+import { computeVaultTotals, formatMoney } from '../../utils/vaultHelpers';
 import {
   calcHabitStreak,
   formatCarryOverLabel,
   formatTodayHeading,
 } from '../townhall/townHallTimers';
 
-type DistrictBuildingId = 'masjid' | 'gym' | 'dojo' | 'restaurant' | 'university' | 'neural';
+type DistrictBuildingId = 'masjid' | 'gym' | 'dojo' | 'restaurant' | 'university' | 'cinema' | 'vault';
 
 interface TownHallPanelProps {
   onClose?: () => void;
@@ -251,9 +253,9 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
     const uniPending = state.university.deadlines.filter((d) => !d.completed).length;
     const uniClasses = state.university.timetable.length;
 
-    // Neural Lab
-    const neuralCompletedSteps = Math.min(8, new Set(state.neural.completedStepIds).size);
-    const neuralEpochs = Math.max(0, state.neural.epochsTrained);
+    // The Vault
+    const vaultTotals = computeVaultTotals(state.vault);
+    const vaultOpenIous = vaultTotals.owedToMe.count + vaultTotals.iOwe.count;
 
     return {
       bestStreak,
@@ -275,8 +277,8 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       mapsRating,
       uniPending,
       uniClasses,
-      neuralCompletedSteps,
-      neuralEpochs,
+      vaultTotals,
+      vaultOpenIous,
     };
   }, [state, todayKey]);
 
@@ -343,14 +345,24 @@ export const TownHallPanel: React.FC<TownHallPanelProps> = ({
       icon: <GraduationCap size={18} aria-hidden="true" />,
     },
     {
-      id: 'neural',
-      name: 'AI Lab',
-      summary: `${report.neuralCompletedSteps}/8 XOR steps · ${report.neuralEpochs} ${report.neuralEpochs === 1 ? 'epoch' : 'epochs'}`,
-      ratio: buildingVitality.neural ?? 0,
-      accentColor: '#3b82f6',
-      badgeBg: 'rgba(59, 130, 246, 0.14)',
-      badgeBorder: 'rgba(59, 130, 246, 0.28)',
-      icon: <BrainCircuit size={18} aria-hidden="true" />,
+      id: 'cinema',
+      name: 'The Cinema',
+      summary: 'Media & Reel Vault · IG, YouTube & TikTok',
+      ratio: buildingVitality.cinema ?? 0,
+      accentColor: '#e11d48',
+      badgeBg: 'rgba(225, 29, 72, 0.14)',
+      badgeBorder: 'rgba(225, 29, 72, 0.28)',
+      icon: <Clapperboard size={18} aria-hidden="true" />,
+    },
+    {
+      id: 'vault',
+      name: 'The Vault',
+      summary: `${formatMoney(report.vaultTotals.iqd.net, 'IQD')} · ${formatMoney(report.vaultTotals.usd.net, 'USD')}${report.vaultOpenIous > 0 ? ` · ${report.vaultOpenIous} open ${report.vaultOpenIous === 1 ? 'IOU' : 'IOUs'}` : ''}`,
+      ratio: buildingVitality.vault ?? 0,
+      accentColor: '#059669',
+      badgeBg: 'rgba(5, 150, 105, 0.14)',
+      badgeBorder: 'rgba(5, 150, 105, 0.28)',
+      icon: <Vault size={18} aria-hidden="true" />,
     },
   ];
 

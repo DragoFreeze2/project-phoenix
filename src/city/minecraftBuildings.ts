@@ -2233,474 +2233,272 @@ function buildUniversityVoxels(batch: VoxelBatch): void {
 }
 
 // =============================================================================
-// 7. NEURAL LAB (AI LAB) — Futuristic Glass-and-Quartz Neural Observatory (faces +Z)
+// 7. THE CINEMA — Art Deco Grand Theater (faces +Z)
 // =============================================================================
-function buildNeuralLabVoxels(batch: VoxelBatch): void {
-  const inOctagon = (x: number, z: number): boolean =>
-    Math.abs(x) <= 9 && Math.abs(z) <= 9 && Math.abs(x) + Math.abs(z) <= 14;
+function buildCinemaVoxels(batch: VoxelBatch): void {
+  // Foundation (gy = -2) & auditorium/lobby floor (gy = -1)
+  batch.fill('obsidian', -8, -2, -8, 8, -2, 8);
+  batch.fill('darkOakPlanks', -8, -1, -8, 8, -1, 8);
 
-  const isOctagonWall = (x: number, z: number): boolean => {
-    if (!inOctagon(x, z)) return false;
-    const absSum = Math.abs(x) + Math.abs(z);
-    return Math.abs(x) === 9 || Math.abs(z) === 9 || absSum === 14 || absSum === 13;
-  };
-
-  // Octagonal obsidian plinth foundation & circular quartz/obsidian observation floor (gy = -2..-1)
-  for (let z = -9; z <= 9; z++) {
-    for (let x = -9; x <= 9; x++) {
-      if (!inOctagon(x, z)) continue;
+  // Crimson carpet aisle & gold runner trim (gz = -6..11)
+  for (let z = -6; z <= 8; z++) {
+    for (let x = -2; x <= 2; x++) {
+      batch.set(Math.abs(x) === 2 ? 'goldBlock' : 'netherBrick', x, -1, z);
+    }
+  }
+  // Entrance plaza (gz = 9..11) connecting flush to West Royal Avenue
+  for (let z = 9; z <= 11; z++) {
+    const hw = z === 11 ? 4 : 5;
+    for (let x = -hw; x <= hw; x++) {
       batch.set('obsidian', x, -2, z);
+      const isCarpet = Math.abs(x) <= 2;
+      batch.set(isCarpet ? (Math.abs(x) === 2 ? 'goldBlock' : 'netherBrick') : 'stoneBrick', x, -1, z);
+    }
+  }
+  // Flanking brass-and-glowstone entrance bollards (outside walk path)
+  for (const sx of [-4, 4]) {
+    batch.set('obsidian', sx, 0, 11);
+    batch.set('goldBlock', sx, 1, 11);
+    batch.set('glowstone', sx, 2, 11);
+  }
 
-      const r2 = x * x + z * z;
-      let floorMat: BuildingBlockType = 'quartz';
-      if (x === 0 && z === 0) {
-        floorMat = 'goldBlock';
-      } else if (Math.abs(x) <= 1 && z >= 4) {
-        floorMat = x === 0 ? 'quartz' : 'obsidian';
-      } else if (r2 <= 9) {
-        floorMat = 'quartz';
-      } else if (r2 <= 16) {
-        floorMat = 'obsidian';
-      } else if (r2 <= 36) {
-        floorMat = 'quartz';
-      } else if (r2 <= 49) {
-        floorMat = 'obsidian';
+  // Main auditorium walls (x = -8..8, z = -8..8, y = 0..8)
+  fillHollowBox(batch, 'obsidian', -8, 0, -8, 8, 8, 8);
+
+  // StoneBrick horizontal bands & vertical Art Deco pilasters on front/sides
+  for (let y = 0; y <= 8; y++) {
+    for (const px of [-8, -6, -3, 3, 6, 8]) {
+      batch.set(Math.abs(px) === 3 || Math.abs(px) === 8 ? 'goldBlock' : 'stoneBrick', px, y, 8);
+    }
+    for (const pz of [-8, -4, 0, 4, 8]) {
+      batch.set(Math.abs(pz) === 8 ? 'goldBlock' : 'stoneBrick', -8, y, pz);
+      batch.set(Math.abs(pz) === 8 ? 'goldBlock' : 'stoneBrick', 8, y, pz);
+    }
+  }
+  // Vertical glowing accent strips on outer front wing corners
+  for (const sx of [-7, 7]) {
+    for (let y = 2; y <= 7; y++) {
+      batch.set('glowstone', sx, y, 8);
+    }
+  }
+  // Side auditorium recessed vertical windows
+  for (const sx of [-8, 8]) {
+    for (const sz of [-6, -2, 2, 6]) {
+      for (let y = 3; y <= 6; y++) {
+        batch.set('glass', sx, y, sz);
       }
+    }
+  }
+
+  // Stepped Art Deco roof & telescoping ziggurat facade tower
+  batch.fill('obsidian', -8, 9, -8, 8, 9, 8);
+  for (let x = -8; x <= 8; x++) {
+    batch.set('goldBlock', x, 9, 8);
+    batch.set('goldBlock', x, 9, -8);
+  }
+  for (let z = -8; z <= 8; z++) {
+    batch.set('goldBlock', -8, 9, z);
+    batch.set('goldBlock', 8, 9, z);
+  }
+
+  // Tier 1 central setback (x = -5..5, z = -3..8, y = 10..12)
+  fillHollowBox(batch, 'stoneBrick', -5, 10, -3, 5, 12, 8);
+  batch.fill('obsidian', -5, 13, -3, 5, 13, 8);
+  for (let x = -5; x <= 5; x++) {
+    batch.set('goldBlock', x, 13, 8);
+    batch.set('goldBlock', x, 13, -3);
+  }
+  for (const px of [-5, -2, 2, 5]) {
+    for (let y = 10; y <= 12; y++) {
+      batch.set('goldBlock', px, y, 8);
+    }
+  }
+
+  // Tier 2 upper crown (x = -3..3, z = 1..7, y = 14..15)
+  fillHollowBox(batch, 'obsidian', -3, 14, 1, 3, 15, 7);
+  batch.fill('goldBlock', -3, 16, 1, 3, 16, 7);
+  batch.fill('glowstone', -1, 16, 3, 1, 16, 5);
+  batch.set('goldBlock', 0, 17, 4);
+  batch.set('glowstone', 0, 18, 4);
+
+  // Projecting glowing Art Deco marquee canopy (x = -5..5, y = 5..7, z = 9..10)
+  batch.fill('netherBrick', -4, 5, 9, 4, 5, 10);
+  batch.fill('obsidian', -5, 6, 9, 5, 6, 10);
+  for (let x = -5; x <= 5; x++) {
+    batch.set('glowstone', x, 6, 10);
+    batch.set('goldBlock', x, 7, 10);
+  }
+  for (const sx of [-5, 5]) {
+    batch.set('glowstone', sx, 6, 9);
+    batch.set('goldBlock', sx, 7, 9);
+  }
+  batch.fill('obsidian', -4, 7, 9, 4, 7, 9);
+
+  // Iconic vertical blade marquee spire fin (x = 0, y = 8..18, z = 9..10)
+  for (let y = 8; y <= 17; y++) {
+    batch.set('obsidian', 0, y, 9);
+    batch.set(y % 2 === 0 ? 'glowstone' : 'goldBlock', 0, y, 10);
+  }
+  batch.set('goldBlock', 0, 18, 9);
+  batch.set('glowstone', 0, 18, 10);
+
+  // Flanking illuminated poster bays (x = ±5, y = 1..3, z = 8)
+  for (const sx of [-5, -4, 4, 5]) {
+    batch.set('goldBlock', sx, 0, 8);
+    batch.set('goldBlock', sx, 4, 8);
+    for (let y = 1; y <= 3; y++) {
+      batch.set(Math.abs(sx) === 5 ? 'glowstone' : 'netherBrick', sx, y, 8);
+    }
+  }
+
+  // Open grand lobby doorway (x = -2..2, y = 0..4, z = 8)
+  for (let y = 0; y <= 4; y++) {
+    for (let x = -2; x <= 2; x++) {
+      batch.clear(x, y, 8);
+    }
+  }
+  // Crimson lintel above doorway
+  for (let x = -2; x <= 2; x++) {
+    batch.set('goldBlock', x, 5, 8);
+  }
+}
+
+// =============================================================================
+// 8. THE VAULT — Grand Neoclassical Obsidian & Gold Bank Vault (faces +Z)
+// =============================================================================
+function buildVaultVoxels(batch: VoxelBatch): void {
+  // Foundation (gy = -2) & polished marble/obsidian checkerboard floor (gy = -1)
+  batch.fill('obsidian', -8, -2, -8, 8, -2, 9);
+  for (let z = -8; z <= 9; z++) {
+    for (let x = -8; x <= 8; x++) {
+      const isBorder = Math.abs(x) === 8 || Math.abs(z) === 8 || z === 9;
+      const isCenter = Math.abs(x) <= 1 && Math.abs(z) <= 1;
+      const isAisle = Math.abs(x) <= 2 && z >= 2;
+      let floorMat: BuildingBlockType = (x + z) % 2 === 0 ? 'quartz' : 'stoneBrick';
+      if (isBorder) floorMat = 'obsidian';
+      else if (isCenter) floorMat = x === 0 && z === 0 ? 'goldBlock' : 'quartz';
+      else if (isAisle) floorMat = Math.abs(x) === 2 ? 'goldBlock' : 'quartz';
       batch.set(floorMat, x, -1, z);
     }
   }
 
-  // Grand +Z stepped entrance plaza (gz = 10..11)
-  for (let x = -5; x <= 5; x++) {
-    batch.set('obsidian', x, -2, 10);
-    batch.set(Math.abs(x) <= 2 ? 'quartz' : 'obsidian', x, -1, 10);
+  // Grand entrance plaza (gz = 10..11) connecting flush to East Royal Avenue
+  for (let z = 10; z <= 11; z++) {
+    const hw = z === 11 ? 4 : 5;
+    for (let x = -hw; x <= hw; x++) {
+      batch.set('obsidian', x, -2, z);
+      batch.set(Math.abs(x) <= 2 ? 'quartz' : 'obsidian', x, -1, z);
+    }
   }
-  for (let x = -4; x <= 4; x++) {
-    batch.set('obsidian', x, -2, 11);
-    batch.set(Math.abs(x) <= 2 ? 'quartz' : 'obsidian', x, -1, 11);
-  }
-  // Flanking +Z tech lantern bollards at gz = 11 (outside gx = -2..2 walk path)
+  // Flanking obsidian/gold finial bollards at gz = 11 (outside walk path)
   for (const sx of [-4, 4]) {
     batch.set('obsidian', sx, 0, 11);
     batch.set('ironBlock', sx, 1, 11);
-    batch.set('glowstone', sx, 2, 11);
+    batch.set('goldBlock', sx, 2, 11);
+    batch.set('glowstone', sx, 3, 11);
   }
 
-  // Sleek Octagonal Glass Observatory Perimeter Walls (gy = 0..9)
-  for (let y = 0; y <= 9; y++) {
-    for (let z = -9; z <= 9; z++) {
-      for (let x = -9; x <= 9; x++) {
-        if (!isOctagonWall(x, z)) continue;
-        const isVertex =
-          (Math.abs(x) === 5 && Math.abs(z) === 9) ||
-          (Math.abs(x) === 9 && Math.abs(z) === 5);
-        const isDiagMid = Math.abs(x) === 7 && Math.abs(z) === 7;
+  // Fortified recessed vault chamber (x = -8..8, z = -8..6, y = 0..8)
+  fillHollowBox(batch, 'obsidian', -8, 0, -8, 8, 8, 6);
 
-        let mat: BuildingBlockType = 'glass';
-        if (y === 0 || y === 9) {
-          mat = 'obsidian';
-        } else if (y === 8) {
-          mat = 'quartz';
-        } else if (isVertex || isDiagMid) {
-          mat = y === 4 ? 'obsidian' : 'quartz';
-        }
-        batch.set(mat, x, y, z);
+  // Corner ironBlock armor quoins & horizontal gold cornice stripes
+  for (let y = 0; y <= 8; y++) {
+    const cornerMat: BuildingBlockType = y % 2 === 0 ? 'ironBlock' : 'stoneBrick';
+    for (const sx of [-8, 8]) {
+      for (const sz of [-8, 6]) {
+        batch.set(cornerMat, sx, y, sz);
+      }
+    }
+    for (const sz of [-4, -1, 2]) {
+      batch.set('stoneBrick', -8, y, sz);
+      batch.set('stoneBrick', 8, y, sz);
+    }
+  }
+  // Side security slit windows
+  for (const sx of [-8, 8]) {
+    for (const sz of [-6, 0, 4]) {
+      for (let y = 2; y <= 6; y++) {
+        batch.set('glass', sx, y, sz);
       }
     }
   }
+  // Mid-height gold belt course around vault core
+  for (let x = -7; x <= 7; x++) {
+    batch.set('goldBlock', x, 4, -8);
+  }
+  for (let z = -7; z <= 5; z++) {
+    batch.set('goldBlock', -8, 4, z);
+    batch.set('goldBlock', 8, 4, z);
+  }
 
-  // Outer Exoskeleton Quartz & Obsidian Structural Ribs (at ±10 and chamfer diagonals, gy = 0..9)
-  const ribCoords: ReadonlyArray<readonly [number, number]> = [
-    [-5, -10],
-    [5, -10],
-    [-2, -10],
-    [2, -10],
-    [-10, -5],
-    [-10, 5],
-    [-10, -2],
-    [-10, 2],
-    [10, -5],
-    [10, 5],
-    [10, -2],
-    [10, 2],
-    [-5, 10],
-    [5, 10],
-    [-8, -7],
-    [-7, -8],
-    [8, -7],
-    [7, -8],
-    [-8, 7],
-    [-7, 8],
-    [8, 7],
-    [7, 8],
-  ];
-  for (const [rx, rz] of ribCoords) {
-    batch.set('obsidian', rx, -2, rz);
-    batch.set('obsidian', rx, -1, rz);
-    for (let y = 0; y <= 9; y++) {
-      const mat: BuildingBlockType =
-        y === 0 || y === 5 || y === 9 ? 'obsidian' : 'quartz';
-      batch.set(mat, rx, y, rz);
+  // Grand 6-column neoclassical quartz portico (z = 9, y = 0..7)
+  for (const cx of [-8, -6, -4, 4, 6, 8]) {
+    batch.set('obsidian', cx, 0, 9);
+    for (let y = 1; y <= 6; y++) {
+      batch.set('quartz', cx, y, 9);
     }
+    batch.set('goldBlock', cx, 7, 9);
   }
 
-  // Grand +Z Tech Arch Portal (gz = 9..10, framing unobstructed 5x5 opening gx = -2..2, gy = 0..4)
-  // Outer framing piers at gx = ±4, gz = 10
-  for (const px of [-4, 4]) {
-    for (let y = 0; y <= 9; y++) {
-      batch.set(y === 0 || y === 9 ? 'obsidian' : 'quartz', px, y, 10);
-    }
-    batch.set('glowstone', px, 3, 10);
-  }
-  // Inner ironBlock & goldBlock tech arch jambs at gx = ±3, gz = 10
-  for (const jx of [-3, 3]) {
-    batch.set('obsidian', jx, 0, 10);
-    batch.set('ironBlock', jx, 1, 10);
-    batch.set('goldBlock', jx, 2, 10);
-    batch.set('ironBlock', jx, 3, 10);
-    batch.set('ironBlock', jx, 4, 10);
-    batch.set('goldBlock', jx, 5, 10);
-    batch.set('ironBlock', jx, 6, 10);
-    batch.set('quartz', jx, 7, 10);
-  }
-  // Tech arch lintel & sign mounting frieze at gz = 10 (gy = 5..8, gx = -2..2)
-  for (let x = -2; x <= 2; x++) {
-    batch.set(x === 0 || Math.abs(x) === 2 ? 'goldBlock' : 'ironBlock', x, 5, 10);
-    batch.set(x === 0 ? 'goldBlock' : 'ironBlock', x, 6, 10);
-    batch.set(x === 0 ? 'goldBlock' : 'quartz', x, 7, 10);
-    batch.set(Math.abs(x) <= 1 ? 'goldBlock' : 'obsidian', x, 8, 10);
-  }
-  // Inner portal transom & lintel at gz = 9 (gy = 5..7)
-  for (let x = -2; x <= 2; x++) {
-    batch.set(x === 0 ? 'goldBlock' : 'ironBlock', x, 5, 9);
-    batch.set('glass', x, 6, 9);
-    batch.set('glass', x, 7, 9);
-  }
+  // Full entablature & portico ceiling (y = 8..9, z = -8..10)
+  batch.fill('obsidian', -8, 8, -8, 8, 8, 6);
+  batch.fill('quartz', -8, 8, 7, 8, 8, 10);
+  batch.fill('goldBlock', -8, 9, -8, 8, 9, 10);
 
-  // Guarantee 100% unobstructed 5x5 walk-in portal (gx = -2..2, gy = 0..4, gz = 7..11)
-  for (let z = 7; z <= 11; z++) {
-    for (let y = 0; y <= 4; y++) {
-      for (let x = -2; x <= 2; x++) {
-        batch.clear(x, y, z);
+  // Triangular stepped neoclassical pediment above front portico (z = 9..10, y = 10..14)
+  for (let step = 0; step <= 4; step++) {
+    const y = 10 + step;
+    const hw = 8 - step * 2;
+    for (let x = -hw; x <= hw; x++) {
+      const isEdge = Math.abs(x) >= hw - 1 || step === 4;
+      batch.set(isEdge ? 'quartz' : 'obsidian', x, y, 9);
+      if (isEdge) {
+        batch.set('quartz', x, y, 10);
       }
     }
   }
+  // Gold & glowstone medallion inside pediment tympanum
+  batch.set('goldBlock', 0, 11, 10);
+  batch.set('glowstone', 0, 12, 10);
+  batch.set('goldBlock', 0, 14, 10);
 
-  // Roof Collar Deck at gy = 9 leaving central circular dome opening (r2 < 42) open to interior
-  for (let z = -9; z <= 9; z++) {
-    for (let x = -9; x <= 9; x++) {
-      if (!inOctagon(x, z)) continue;
-      const r2 = x * x + z * z;
-      if (r2 >= 42) {
-        const isRim = isOctagonWall(x, z);
-        const isCardinalRib = x === 0 || z === 0;
-        const mat: BuildingBlockType = isRim
-          ? 'obsidian'
-          : isCardinalRib
-            ? 'quartz'
-            : (x + z) % 2 === 0
-              ? 'quartz'
-              : 'obsidian';
-        batch.set(mat, x, 9, z);
+  // Stepped attic crown & gilded skylight roof behind pediment (x = -5..5, z = -5..4, y = 10..12)
+  fillHollowBox(batch, 'stoneBrick', -5, 10, -5, 5, 11, 4);
+  batch.fill('goldBlock', -5, 12, -5, 5, 12, 4);
+  batch.fill('glowstone', -2, 12, -2, 2, 12, 1);
+
+  // Iconic circular/octagonal voxel vault door emblem on front wall (z = 6)
+  for (let y = 0; y <= 7; y++) {
+    for (let x = -3; x <= 3; x++) {
+      const dx = x;
+      const dy = y - 3.5;
+      const d = Math.hypot(dx, dy);
+      if (d >= 2.6 && d <= 3.7) {
+        batch.set((x + y) % 2 === 0 ? 'goldBlock' : 'ironBlock', x, y, 6);
       }
     }
   }
-  // Crown accents on octagon corners at gy = 10
+  // Spoke wheel detail above the open doorway (z = 7)
+  batch.set('goldBlock', 0, 6, 7);
+  batch.set('goldBlock', -1, 6, 7);
+  batch.set('goldBlock', 1, 6, 7);
+  batch.set('ironBlock', 0, 5, 7);
+  batch.set('ironBlock', 0, 7, 7);
+
+  // Flanking glowstone sconce pillars beside the vault door (x = ±5, z = 6)
   for (const sx of [-5, 5]) {
-    for (const sz of [-9, 9]) {
-      batch.set('goldBlock', sx, 10, sz);
-      batch.set('goldBlock', sz, 10, sx);
+    batch.set('ironBlock', sx, 0, 6);
+    batch.set('glowstone', sx, 2, 6);
+    batch.set('glowstone', sx, 4, 6);
+    batch.set('goldBlock', sx, 6, 6);
+  }
+
+  // Open walkable vault doorway (x = -2..2, y = 0..4, z = 6)
+  for (let y = 0; y <= 4; y++) {
+    for (let x = -2; x <= 2; x++) {
+      batch.clear(x, y, 6);
     }
   }
-
-  // Dramatic Stepped Glass + IronBlock + GoldBlock Observatory Dome (gy = 10..17)
-  const domeTiers: ReadonlyArray<{
-    y: number;
-    minR2: number;
-    maxR2: number;
-    ringGold?: boolean;
-  }> = [
-    { y: 10, minR2: 40, maxR2: 56 },
-    { y: 11, minR2: 34, maxR2: 46 },
-    { y: 12, minR2: 26, maxR2: 38, ringGold: true },
-    { y: 13, minR2: 20, maxR2: 30 },
-    { y: 14, minR2: 13, maxR2: 22, ringGold: true },
-    { y: 15, minR2: 7, maxR2: 15 },
-    { y: 16, minR2: 3, maxR2: 9, ringGold: true },
-    { y: 17, minR2: 0, maxR2: 4 },
-  ];
-
-  for (const tier of domeTiers) {
-    for (let z = -8; z <= 8; z++) {
-      for (let x = -8; x <= 8; x++) {
-        const r2 = x * x + z * z;
-        if (r2 < tier.minR2 || r2 > tier.maxR2) continue;
-
-        const isRib = x === 0 || z === 0 || Math.abs(x) === Math.abs(z);
-        let mat: BuildingBlockType = 'glass';
-        if (tier.y === 10) {
-          mat = isRib ? 'quartz' : 'ironBlock';
-        } else if (tier.y === 17) {
-          mat = r2 === 0 ? 'goldBlock' : isRib ? 'ironBlock' : 'goldBlock';
-        } else if (tier.ringGold && isRib) {
-          mat = 'goldBlock';
-        } else if (isRib) {
-          mat = 'ironBlock';
-        } else if (tier.ringGold && r2 >= tier.maxR2 - 4) {
-          mat = 'ironBlock';
-        }
-        batch.set(mat, x, tier.y, z);
-      }
-    }
-  }
-
-  // Glowing Glowstone & GoldBlock Antenna / Beacon Finial (gy = 18..20)
-  batch.set('goldBlock', 0, 18, 0);
-  batch.set('ironBlock', -1, 18, 0);
-  batch.set('ironBlock', 1, 18, 0);
-  batch.set('ironBlock', 0, 18, -1);
-  batch.set('ironBlock', 0, 18, 1);
-  batch.set('glowstone', 0, 19, 0);
-  batch.set('goldBlock', 0, 20, 0);
-
-  // Iconic Interior: Suspended Glowing 3D Voxel Neural Network Sculpture (gy = 6..12)
-  // Layer 1 (Input ring, gy = 6) & Lower Hub
-  batch.set('goldBlock', 0, 6, 0);
-  for (const [nx, nz] of [
-    [-3, 0],
-    [3, 0],
-    [0, -3],
-    [0, 3],
-  ]) {
-    batch.set('glowstone', nx, 6, nz);
-  }
-  // Layer 1 horizontal synapse links to central lower hub
-  for (const s of [-1, 1]) {
-    batch.set('glass', s, 6, 0);
-    batch.set('ironBlock', s * 2, 6, 0);
-    batch.set('glass', 0, 6, s);
-    batch.set('ironBlock', 0, 6, s * 2);
-  }
-
-  // Layer 1 -> Layer 2 ascending synapse bridges (gy = 7..8)
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      batch.set('glass', sx * 3, 7, sz);
-      batch.set('ironBlock', sx * 3, 8, sz * 2);
-      batch.set('glass', sx, 7, sz * 3);
-      batch.set('ironBlock', sx * 2, 8, sz * 3);
-    }
-  }
-  // Vertical core spine (gy = 7..11)
-  batch.set('glass', 0, 7, 0);
-  batch.set('ironBlock', 0, 8, 0);
-  batch.set('glowstone', 0, 9, 0);
-  batch.set('goldBlock', 0, 10, 0);
-  batch.set('glass', 0, 11, 0);
-
-  // Layer 2 (Hidden layer ring, gy = 8..9)
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      batch.set('glowstone', sx * 3, 9, sz * 3);
-      batch.set('glass', sx, 9, sz);
-      batch.set('ironBlock', sx * 2, 9, sz * 2);
-    }
-  }
-  for (const [cx, cz] of [
-    [-4, 0],
-    [4, 0],
-    [0, -4],
-    [0, 4],
-  ]) {
-    batch.set('goldBlock', cx, 8, cz);
-    const sx = Math.sign(cx);
-    const sz = Math.sign(cz);
-    batch.set('glass', sx, 9, sz);
-    batch.set('glass', sx * 2, 8, sz * 2);
-    batch.set('ironBlock', sx * 3, 8, sz * 3);
-  }
-
-  // Layer 2 -> Layer 3 converging synapses & Upper Output Neurons (gy = 10..12)
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      batch.set('glass', sx * 2, 10, sz * 2);
-      batch.set('ironBlock', sx, 11, sz);
-    }
-  }
-  for (const [ux, uz] of [
-    [-2, 0],
-    [2, 0],
-    [0, -2],
-    [0, 2],
-  ]) {
-    const sx = Math.sign(ux);
-    const sz = Math.sign(uz);
-    batch.set('glass', sx * 3, 9, sz * 3);
-    batch.set('ironBlock', sx * 2, 10, sz * 2);
-    batch.set('glowstone', ux, 11, uz);
-    batch.set('glass', sx, 12, sz);
-  }
-  // Apex Output Neuron (gy = 12)
-  batch.set('glowstone', 0, 12, 0);
-
-  // Interior: Flanking Obsidian + Glass Console Desks along Side Walls (gx = ±7, gz = -3..3)
-  for (const sx of [-1, 1]) {
-    const deskX = sx * 7;
-    for (let z = -3; z <= 3; z++) {
-      batch.set('obsidian', deskX, 0, z);
-      if (Math.abs(z) <= 2) {
-        batch.set(z % 2 === 0 ? 'glass' : 'ironBlock', deskX, 1, z);
-      }
-    }
-    // Glowing console core behind center terminal
-    batch.set('glowstone', sx * 8, 1, 0);
-  }
-
-  // Interior: North Mainframe Observation Console (-Z wall, gz = -7, gx = -2..2)
-  for (const px of [-2, 2]) {
-    batch.set('obsidian', px, 0, -7);
-    batch.set('obsidian', px, 1, -7);
-    batch.set('glowstone', px, 2, -7);
-    batch.set('obsidian', px, 3, -7);
-    batch.set('ironBlock', px, 4, -7);
-  }
-  for (let x = -1; x <= 1; x++) {
-    batch.set('obsidian', x, 0, -7);
-    batch.set('glass', x, 1, -7);
-    batch.set('glass', x, 2, -7);
-    batch.set(x === 0 ? 'goldBlock' : 'ironBlock', x, 3, -7);
-  }
-
-  // Unfinished Observatory Dome Framing: Carve glass infill bays while keeping exposed ironBlock/goldBlock ribs
-  for (let y = 11; y <= 16; y++) {
-    for (let z = -6; z <= 0; z++) {
-      for (let x = 1; x <= 6; x++) {
-        if (batch.get(x, y, z) === 'glass') {
-          batch.clear(x, y, z);
-        }
-      }
-    }
-  }
-  for (let y = 11; y <= 15; y++) {
-    for (let z = -2; z <= 5; z++) {
-      for (let x = -7; x <= -2; x++) {
-        if (batch.get(x, y, z) === 'glass') {
-          batch.clear(x, y, z);
-        }
-      }
-    }
-  }
-  // Exposed oakLog & ironBlock temporary dome framing beams across open bays (clear of interior neural core)
-  batch.fill('oakLog', 2, 12, -5, 5, 12, -5);
-  batch.fill('ironBlock', 4, 13, -3, 4, 13, -1);
-  batch.fill('oakLog', -5, 12, 1, -5, 12, 3);
-  batch.fill('ironBlock', -4, 13, 1, -4, 13, 3);
-
-  // Construction scaffolding, caution barricades, material stacks & hoist crane (clear of +Z portal & sign)
-  applyMinecraftConstructionSite(batch, {
-    scaffoldingTowers: [
-      {
-        x0: -12,
-        z0: -4,
-        x1: -11,
-        z1: 4,
-        topY: 12,
-        catwalkYs: [4, 8, 12],
-        ladderPos: [-12, 0],
-        lampPoles: [
-          [-12, -4],
-          [-12, 4],
-        ],
-        bridges: [{ x0: -10, z0: 0, x1: -7, z1: 1, y: 11 }],
-      },
-      {
-        x0: 11,
-        z0: -4,
-        x1: 12,
-        z1: 4,
-        topY: 13,
-        catwalkYs: [4, 8, 12],
-        ladderPos: [12, 0],
-        lampPoles: [[12, 4]],
-        bridges: [{ x0: 7, z0: -1, x1: 10, z1: 0, y: 11 }],
-      },
-    ],
-    barricades: [
-      {
-        cells: [
-          [6, 10],
-          [7, 10],
-          [8, 9],
-          [9, 8],
-          [10, 7],
-        ],
-      },
-      {
-        cells: [
-          [-6, 10],
-          [-7, 10],
-          [-8, 9],
-          [-9, 8],
-          [-10, 7],
-        ],
-      },
-      {
-        cells: [
-          [8, -9],
-          [9, -8],
-          [10, -7],
-        ],
-      },
-      {
-        cells: [
-          [-8, -9],
-          [-9, -8],
-          [-10, -7],
-        ],
-      },
-    ],
-    supplyStacks: [
-      {
-        x0: -12,
-        z0: 5,
-        baseLayout: [
-          [0, 0, 'ironBlock'],
-          [1, 0, 'oakPlanks'],
-          [0, 1, 'cobblestone'],
-          [1, 1, 'ironBlock'],
-        ],
-        topLayout: [
-          [0, 0, 'ironBlock'],
-          [1, 1, 'oakPlanks'],
-        ],
-      },
-      {
-        x0: 11,
-        z0: 5,
-        baseLayout: [
-          [0, 0, 'cobblestone'],
-          [1, 0, 'netherBrick'],
-          [0, 1, 'oakPlanks'],
-          [1, 1, 'ironBlock'],
-        ],
-        topLayout: [
-          [0, 0, 'oakPlanks'],
-          [1, 1, 'cobblestone'],
-        ],
-      },
-    ],
-    crane: {
-      mastX: 11,
-      mastZ: -4,
-      topY: 18,
-      boomDx: -1,
-      boomDz: 0,
-      boomLength: 7,
-      cableDrop: 2,
-      crateMaterial: 'ironBlock',
-      counterweightMaterial: 'ironBlock',
-    },
-  });
 }
 
 // =============================================================================
@@ -2713,7 +2511,8 @@ export const BUILDING_VOXEL_BUILDERS: Record<BuildingId, (batch: VoxelBatch) => 
   dojo: buildDojoVoxels,
   gym: buildGymVoxels,
   university: buildUniversityVoxels,
-  neural: buildNeuralLabVoxels,
+  cinema: buildCinemaVoxels,
+  vault: buildVaultVoxels,
 };
 
 export const BUILDING_SIGN_ANCHORS: Record<BuildingId, BuildingSignAnchor> = {
@@ -2753,9 +2552,15 @@ export const BUILDING_SIGN_ANCHORS: Record<BuildingId, BuildingSignAnchor> = {
     lz: 10.72,
     localYaw: 0,
   },
-  neural: {
+  cinema: {
     lx: 0,
     ly: 6.25,
+    lz: 10.72,
+    localYaw: 0,
+  },
+  vault: {
+    lx: 0,
+    ly: 8.5,
     lz: 10.72,
     localYaw: 0,
   },

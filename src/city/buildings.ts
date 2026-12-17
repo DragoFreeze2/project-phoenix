@@ -458,7 +458,8 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
     restaurant: [],
     dojo: [],
     university: [],
-    neural: [],
+    cinema: [],
+    vault: [],
   };
   const selectionRings = {} as Record<BuildingId, THREE.MeshBasicMaterial>;
   const smokeSprites: SmokeSpriteItem[] = [];
@@ -2712,194 +2713,469 @@ export function buildAllCityLandmarks(scene: THREE.Scene): BuiltCityLandmarks {
   }
 
   // =========================================================================
-  // 7. NEURAL LAB — GLASS-AND-QUARTZ NEURAL OBSERVATORY (West Axial Landmark)
+  // 7. THE CINEMA — ART DECO GRAND THEATER (West Axial Landmark)
   // =========================================================================
   {
-    const place = getPlacement('neural');
+    const place = getPlacement('cinema');
     const g = new THREE.Group();
-    addSelectionRing(g, 'neural', place.ringRadius);
+    addSelectionRing(g, 'cinema', place.ringRadius);
 
-    const obsidianMat = mat(0x161b26, 0.42, 0.36);
-    const quartzMat = mat(0xeef2f7, 0.35, 0.14);
-    const steelRibMat = mat(0x94a3b8, 0.28, 0.82);
-    const observatoryGlassMat = new THREE.MeshStandardMaterial({
-      color: 0x60a5fa,
-      roughness: 0.12,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.44,
-      emissive: new THREE.Color(0x1d4ed8),
-      emissiveIntensity: 0.32,
+    const decoObsidianMat = mat(0x16141c, 0.38, 0.34);
+    const decoCharcoalMat = mat(0x25212d, 0.48, 0.24);
+    const velvetCrimsonMat = mat(0x881337, 0.72, 0.08);
+    const marqueeGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      emissive: new THREE.Color(0xf59e0b),
+      emissiveIntensity: 1.45,
+      roughness: 0.2,
+      metalness: 0.14,
     });
-    const neuralCoreMat = new THREE.MeshStandardMaterial({
-      color: 0xffe08a,
-      emissive: new THREE.Color(0xfbbf24),
+    const crimsonNeonMat = new THREE.MeshStandardMaterial({
+      color: 0xfda4af,
+      emissive: new THREE.Color(0xe11d48),
       emissiveIntensity: 1.5,
-      roughness: 0.18,
-      metalness: 0.16,
-    });
-    const neuralBlueGlowMat = new THREE.MeshStandardMaterial({
-      color: 0x93c5fd,
-      emissive: new THREE.Color(0x3b82f6),
-      emissiveIntensity: 1.35,
       roughness: 0.22,
       metalness: 0.12,
     });
-    windowMats.neural.push(neuralCoreMat, neuralBlueGlowMat);
+    const lobbyAmberMat = new THREE.MeshStandardMaterial({
+      color: 0xffe4b5,
+      emissive: new THREE.Color(0xd97706),
+      emissiveIntensity: 1.05,
+      roughness: 0.16,
+      metalness: 0.18,
+    });
+    windowMats.cinema.push(marqueeGoldMat, crimsonNeonMat, lobbyAmberMat);
 
-    // Stepped Octagonal Obsidian & Quartz Base (y = 0 .. 0.46)
-    const plinthLower = new THREE.Mesh(new THREE.CylinderGeometry(1.78, 1.9, 0.24, 8), obsidianMat);
-    plinthLower.position.y = 0.12;
+    // Stepped obsidian & brass plinth (y = 0 .. 0.38)
+    const plinthLower = new THREE.Mesh(new THREE.BoxGeometry(3.56, 0.2, 3.36), decoObsidianMat);
+    plinthLower.position.y = 0.1;
     plinthLower.castShadow = true;
     plinthLower.receiveShadow = true;
     g.add(plinthLower);
 
-    const circuitRim = new THREE.Mesh(new THREE.CylinderGeometry(1.74, 1.74, 0.04, 8), neuralBlueGlowMat);
-    circuitRim.position.y = 0.25;
-    g.add(circuitRim);
+    const plinthTrim = new THREE.Mesh(new THREE.BoxGeometry(3.48, 0.045, 3.28), brassMat);
+    plinthTrim.position.y = 0.22;
+    g.add(plinthTrim);
 
-    const plinthUpper = new THREE.Mesh(new THREE.CylinderGeometry(1.62, 1.72, 0.2, 8), quartzMat);
-    plinthUpper.position.y = 0.36;
+    const plinthUpper = new THREE.Mesh(new THREE.BoxGeometry(3.26, 0.14, 3.06), decoCharcoalMat);
+    plinthUpper.position.y = 0.31;
     plinthUpper.castShadow = true;
     plinthUpper.receiveShadow = true;
     g.add(plinthUpper);
 
-    // East-Facing (+Z local) Approach Steps
+    // Red-carpeted approach steps (+Z local facing Town Hall)
     for (let st = 0; st < 3; st++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(1.42 - st * 0.08, 0.08, 0.22), quartzMat);
-      step.position.set(0, 0.04 + st * 0.08, 1.96 - st * 0.16);
+      const step = new THREE.Mesh(
+        new THREE.BoxGeometry(1.56 - st * 0.08, 0.08, 0.24),
+        travertineMat
+      );
+      step.position.set(0, 0.04 + st * 0.08, 1.88 - st * 0.18);
       step.receiveShadow = true;
       g.add(step);
     }
+    const redCarpet = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.025, 0.78), velvetCrimsonMat);
+    redCarpet.position.set(0, 0.39, 1.38);
+    g.add(redCarpet);
+    const carpetRunner = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.025, 0.62), velvetCrimsonMat);
+    carpetRunner.position.set(0, 0.14, 1.72);
+    carpetRunner.rotation.x = 0.4;
+    g.add(carpetRunner);
 
-    // Lower Octagonal Obsidian Drum + Quartz Cornice
-    const drumLower = new THREE.Mesh(new THREE.CylinderGeometry(1.42, 1.46, 0.68, 8), obsidianMat);
-    drumLower.position.y = 0.8;
-    drumLower.castShadow = true;
-    drumLower.receiveShadow = true;
-    g.add(drumLower);
+    // Side auditorium wings (lower stepped Art Deco silhouette)
+    const wingGeo = new THREE.BoxGeometry(0.74, 2.08, 2.52);
+    const wingCapGeo = new THREE.BoxGeometry(0.8, 0.1, 2.6);
+    for (const sx of [-1.18, 1.18]) {
+      const wing = new THREE.Mesh(wingGeo, decoCharcoalMat);
+      wing.position.set(sx, 1.42, -0.14);
+      wing.castShadow = true;
+      wing.receiveShadow = true;
+      g.add(wing);
 
-    const drumCornice = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.44, 0.12, 8), quartzMat);
-    drumCornice.position.y = 1.18;
-    drumCornice.castShadow = true;
-    g.add(drumCornice);
+      const wingCap = new THREE.Mesh(wingCapGeo, brassMat);
+      wingCap.position.set(sx, 2.5, -0.14);
+      g.add(wingCap);
 
-    // Translucent Glass Observatory Cylinder (exposes golden neural core inside)
-    const glassCylinder = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.3, 1.3, 1.44, 24),
-      observatoryGlassMat
-    );
-    glassCylinder.position.y = 1.94;
-    g.add(glassCylinder);
+      // Glowing crimson vertical Art Deco stripe on wing front & side
+      const wingStripe = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.56, 0.06), crimsonNeonMat);
+      wingStripe.position.set(sx, 1.52, 1.13);
+      g.add(wingStripe);
+    }
 
-    // 8 Brushed-Steel & Quartz Exoskeleton Buttress Ribs (InstancedMesh)
-    const ribGeo = new THREE.BoxGeometry(0.11, 1.56, 0.14);
-    const ribInst = new THREE.InstancedMesh(ribGeo, quartzMat, 8);
-    ribInst.castShadow = true;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-      dummy.position.set(Math.sin(a) * 1.35, 1.96, Math.cos(a) * 1.35);
-      dummy.rotation.set(0, a, 0);
+    // Main central auditorium mass + stepped ziggurat facade tower
+    const hallBody = new THREE.Mesh(new THREE.BoxGeometry(1.94, 2.52, 2.74), decoObsidianMat);
+    hallBody.position.set(0, 1.64, -0.02);
+    hallBody.castShadow = true;
+    hallBody.receiveShadow = true;
+    g.add(hallBody);
+
+    const towerTier1 = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.62, 1.92), decoCharcoalMat);
+    towerTier1.position.set(0, 3.21, 0.22);
+    towerTier1.castShadow = true;
+    g.add(towerTier1);
+
+    const tier1Trim = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.06, 2.0), brassMat);
+    tier1Trim.position.set(0, 2.91, 0.22);
+    g.add(tier1Trim);
+
+    const towerTier2 = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.48, 1.38), decoObsidianMat);
+    towerTier2.position.set(0, 3.76, 0.34);
+    towerTier2.castShadow = true;
+    g.add(towerTier2);
+
+    const tier2Trim = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.055, 1.46), brassMat);
+    tier2Trim.position.set(0, 3.53, 0.34);
+    g.add(tier2Trim);
+
+    // Fluted brass Art Deco vertical pilasters (InstancedMesh)
+    const pilasterGeo = new THREE.BoxGeometry(0.09, 2.46, 0.11);
+    const pilasterCoords: Array<[number, number]> = [
+      [-0.86, 1.36],
+      [-0.58, 1.36],
+      [0.58, 1.36],
+      [0.86, 1.36],
+      [-0.96, -1.36],
+      [0.96, -1.36],
+    ];
+    const pilasterInst = new THREE.InstancedMesh(pilasterGeo, brassMat, pilasterCoords.length);
+    for (let i = 0; i < pilasterCoords.length; i++) {
+      const [px, pz] = pilasterCoords[i];
+      dummy.position.set(px, 1.64, pz);
+      dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      ribInst.setMatrixAt(i, dummy.matrix);
+      pilasterInst.setMatrixAt(i, dummy.matrix);
     }
-    ribInst.instanceMatrix.needsUpdate = true;
-    g.add(ribInst);
+    pilasterInst.instanceMatrix.needsUpdate = true;
+    g.add(pilasterInst);
 
-    // Upper Quartz Observatory Gallery Ring & Blue Synapse Band
-    const galleryRing = new THREE.Mesh(new THREE.CylinderGeometry(1.44, 1.4, 0.18, 16), quartzMat);
-    galleryRing.position.y = 2.74;
-    galleryRing.castShadow = true;
-    g.add(galleryRing);
+    // Projecting Art Deco marquee canopy & crimson awning
+    const marqueeBox = new THREE.Mesh(new THREE.BoxGeometry(1.96, 0.36, 0.68), decoObsidianMat);
+    marqueeBox.position.set(0, 1.88, 1.64);
+    marqueeBox.castShadow = true;
+    g.add(marqueeBox);
 
-    const galleryGlow = new THREE.Mesh(new THREE.CylinderGeometry(1.46, 1.46, 0.045, 24), neuralBlueGlowMat);
-    galleryGlow.position.y = 2.66;
-    g.add(galleryGlow);
+    const marqueeFascia = new THREE.Mesh(new THREE.BoxGeometry(2.02, 0.18, 0.72), marqueeGoldMat);
+    marqueeFascia.position.set(0, 1.88, 1.64);
+    g.add(marqueeFascia);
 
-    // Geodesic Glass Observatory Dome + Crossed Brushed-Steel Meridian Ribs
-    const glassDome = new THREE.Mesh(
-      new THREE.SphereGeometry(1.28, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52),
-      observatoryGlassMat
-    );
-    glassDome.position.y = 2.8;
-    g.add(glassDome);
+    const marqueeCrown = new THREE.Mesh(new THREE.BoxGeometry(2.06, 0.06, 0.76), crimsonNeonMat);
+    marqueeCrown.position.set(0, 2.09, 1.64);
+    g.add(marqueeCrown);
 
-    const domeRibGeo = new THREE.TorusGeometry(1.3, 0.036, 8, 28, Math.PI);
-    for (let i = 0; i < 4; i++) {
-      const domeRib = new THREE.Mesh(domeRibGeo, steelRibMat);
-      domeRib.position.y = 2.8;
-      domeRib.rotation.y = (i * Math.PI) / 4;
-      domeRib.castShadow = true;
-      g.add(domeRib);
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.08, 0.44), velvetCrimsonMat);
+    awning.position.set(0, 1.66, 1.56);
+    g.add(awning);
+
+    // Row of glowing marquee bulbs along the front edge (InstancedMesh)
+    const bulbGeo = new THREE.SphereGeometry(0.036, 6, 6);
+    const bulbCount = 9;
+    const bulbInst = new THREE.InstancedMesh(bulbGeo, marqueeGoldMat, bulbCount);
+    for (let i = 0; i < bulbCount; i++) {
+      const bx = -0.84 + (i / (bulbCount - 1)) * 1.68;
+      dummy.position.set(bx, 1.72, 2.01);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bulbInst.setMatrixAt(i, dummy.matrix);
     }
+    bulbInst.instanceMatrix.needsUpdate = true;
+    g.add(bulbInst);
 
-    // Apex Sensor Crown, Spire Mast & Glowing Neural Beacon Node
-    const crownCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.46, 0.22, 8), obsidianMat);
-    crownCollar.position.y = 4.14;
-    crownCollar.castShadow = true;
-    g.add(crownCollar);
+    // Iconic vertical blade marquee spire fin
+    const finCore = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.15, 0.42), decoObsidianMat);
+    finCore.position.set(0, 3.22, 1.46);
+    finCore.castShadow = true;
+    g.add(finCore);
 
-    const crownTrim = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.06, 8), brassMat);
-    crownTrim.position.y = 4.27;
-    g.add(crownTrim);
+    const finGlowFront = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.04, 0.08), crimsonNeonMat);
+    finGlowFront.position.set(0, 3.22, 1.68);
+    g.add(finGlowFront);
 
-    const spireMast = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.055, 0.96, 8), steelRibMat);
-    spireMast.position.y = 4.78;
-    g.add(spireMast);
-
-    const apexNode = new THREE.Mesh(new THREE.OctahedronGeometry(0.16, 0), neuralCoreMat);
-    apexNode.position.y = 5.34;
-    g.add(apexNode);
-
-    // Glowing Golden Neural Core & Synapse Ring Suspended Inside Observatory
-    const coreOcta = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 1), neuralCoreMat);
-    coreOcta.position.y = 2.08;
-    g.add(coreOcta);
-
-    const coreHalo1 = new THREE.Mesh(new THREE.TorusGeometry(0.76, 0.03, 8, 28), brassMat);
-    coreHalo1.position.y = 2.08;
-    coreHalo1.rotation.set(Math.PI / 3, 0.3, 0);
-    g.add(coreHalo1);
-
-    const coreHalo2 = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.025, 8, 24), neuralBlueGlowMat);
-    coreHalo2.position.y = 2.08;
-    coreHalo2.rotation.set(-Math.PI / 3, -0.4, 0.25);
-    g.add(coreHalo2);
-
-    const nodeGeo = new THREE.SphereGeometry(0.105, 10, 10);
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const ny = 1.82 + (i % 2) * 0.52;
-      const node = new THREE.Mesh(nodeGeo, neuralCoreMat);
-      node.position.set(Math.cos(a) * 0.74, ny, Math.sin(a) * 0.74);
-      g.add(node);
+    for (const sx of [-0.13, 0.13]) {
+      const finGoldBar = new THREE.Mesh(new THREE.BoxGeometry(0.035, 1.98, 0.3), marqueeGoldMat);
+      finGoldBar.position.set(sx, 3.22, 1.46);
+      g.add(finGoldBar);
     }
 
-    // East-Facing (+Z local) Tech Arch Portal & Holographic Entry Visor
+    // Film-reel / crown crest atop tower
+    const crestBase = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.76), brassMat);
+    crestBase.position.set(0, 4.07, 0.34);
+    g.add(crestBase);
+
+    const reelGeo = new THREE.TorusGeometry(0.22, 0.048, 8, 20);
+    for (const rx of [-0.22, 0.22]) {
+      const reel = new THREE.Mesh(reelGeo, brassMat);
+      reel.position.set(rx, 4.38, 0.34);
+      reel.castShadow = true;
+      g.add(reel);
+    }
+    const apexJewel = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), crimsonNeonMat);
+    apexJewel.position.set(0, 4.72, 0.34);
+    g.add(apexJewel);
+
+    // Arched gilded entrance portal & illuminated flanking poster bays
     const portalFrame = new THREE.Mesh(
-      createRoundedArchFrameGeometry(1.36, 1.56, 0.86, 1.32, 0.22),
-      quartzMat
+      createRoundedArchFrameGeometry(1.16, 1.32, 0.76, 1.08, 0.18),
+      brassMat
     );
-    portalFrame.position.set(0, 0.46, 1.34);
-    portalFrame.castShadow = true;
+    portalFrame.position.set(0, 0.38, 1.3);
     g.add(portalFrame);
 
-    const portalHolo = new THREE.Mesh(createRoundedArchPaneGeometry(0.84, 1.28), neuralBlueGlowMat);
-    portalHolo.position.set(0, 0.46, 1.46);
-    g.add(portalHolo);
+    const portalGlass = new THREE.Mesh(createRoundedArchPaneGeometry(0.74, 1.05), lobbyAmberMat);
+    portalGlass.position.set(0, 0.38, 1.4);
+    g.add(portalGlass);
 
-    const portalVisor = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.08, 0.28), neuralBlueGlowMat);
-    portalVisor.position.set(0, 2.04, 1.48);
-    g.add(portalVisor);
+    for (const px of [-0.72, 0.72]) {
+      const posterFrame = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.62, 0.06), brassMat);
+      posterFrame.position.set(px, 0.98, 1.38);
+      g.add(posterFrame);
 
-    addCitadelConstructionSite(g, { radius: 2.1, height: 4.15, craneSide: 1 });
+      const posterPane = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.5, 0.075), crimsonNeonMat);
+      posterPane.position.set(px, 0.98, 1.39);
+      g.add(posterPane);
+    }
 
     g.position.set(...place.pos);
     g.rotation.y = place.rotY;
-    tagGroup(g, 'neural');
+    tagGroup(g, 'cinema');
     scene.add(g);
-    groups.neural = g;
+    groups.cinema = g;
+  }
+
+  // =========================================================================
+  // 8. THE VAULT — NEOCLASSICAL OBSIDIAN & GOLD BANK VAULT (East Axial Landmark)
+  // =========================================================================
+  {
+    const place = getPlacement('vault');
+    const g = new THREE.Group();
+    addSelectionRing(g, 'vault', place.ringRadius);
+
+    const vaultObsidianMat = mat(0x141920, 0.36, 0.42);
+    const vaultSlateMat = mat(0x232b35, 0.46, 0.3);
+    const vaultMarbleMat = mat(0xeae6dc, 0.38, 0.1);
+    const emeraldGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x6ee7b7,
+      emissive: new THREE.Color(0x059669),
+      emissiveIntensity: 1.4,
+      roughness: 0.18,
+      metalness: 0.16,
+    });
+    const vaultGoldGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfde68a,
+      emissive: new THREE.Color(0xd97706),
+      emissiveIntensity: 0.85,
+      roughness: 0.22,
+      metalness: 0.72,
+    });
+    windowMats.vault.push(emeraldGlowMat, vaultGoldGlowMat);
+
+    // Monumental stepped podium (y = 0 .. 0.46)
+    const podiumLower = new THREE.Mesh(new THREE.BoxGeometry(3.68, 0.2, 3.48), vaultObsidianMat);
+    podiumLower.position.y = 0.1;
+    podiumLower.castShadow = true;
+    podiumLower.receiveShadow = true;
+    g.add(podiumLower);
+
+    const emeraldRim = new THREE.Mesh(new THREE.BoxGeometry(3.58, 0.04, 3.38), emeraldGlowMat);
+    emeraldRim.position.y = 0.22;
+    g.add(emeraldRim);
+
+    const podiumUpper = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.22, 3.18), vaultMarbleMat);
+    podiumUpper.position.y = 0.35;
+    podiumUpper.castShadow = true;
+    podiumUpper.receiveShadow = true;
+    g.add(podiumUpper);
+
+    // Wide neoclassical approach steps (+Z local facing Town Hall)
+    for (let st = 0; st < 4; st++) {
+      const step = new THREE.Mesh(
+        new THREE.BoxGeometry(2.1 - st * 0.08, 0.09, 0.22),
+        vaultMarbleMat
+      );
+      step.position.set(0, 0.045 + st * 0.09, 1.98 - st * 0.15);
+      step.receiveShadow = true;
+      g.add(step);
+    }
+    // Flanking obsidian cheek walls with gold & emerald finial orbs
+    for (const sx of [-1.14, 1.14]) {
+      const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.48, 0.68), vaultObsidianMat);
+      cheek.position.set(sx, 0.24, 1.72);
+      cheek.castShadow = true;
+      g.add(cheek);
+
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.11, 0), emeraldGlowMat);
+      orb.position.set(sx, 0.58, 1.88);
+      g.add(orb);
+    }
+
+    // Fortified obsidian & slate sanctuary core (recessed behind front colonnade)
+    const vaultCore = new THREE.Mesh(new THREE.BoxGeometry(2.96, 2.26, 2.26), vaultObsidianMat);
+    vaultCore.position.set(0, 1.59, -0.22);
+    vaultCore.castShadow = true;
+    vaultCore.receiveShadow = true;
+    g.add(vaultCore);
+
+    // Corner fortified piers with gold trim
+    for (const sx of [-1.42, 1.42]) {
+      for (const sz of [-1.28, 0.84]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.3, 0.32), vaultSlateMat);
+        pier.position.set(sx, 1.61, sz);
+        pier.castShadow = true;
+        g.add(pier);
+      }
+      // Side engaged emerald slit lanterns
+      for (const sz of [-0.62, 0.18]) {
+        const slit = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.18, 0.09), emeraldGlowMat);
+        slit.position.set(sx + Math.sign(sx) * 0.09, 1.62, sz);
+        g.add(slit);
+      }
+    }
+
+    // Grand 6-column neoclassical portico (wider center bay to reveal the vault door)
+    const colXs = [-1.36, -0.96, -0.58, 0.58, 0.96, 1.36];
+    const colShaftGeo = new THREE.CylinderGeometry(0.105, 0.125, 2.02, 12);
+    const colBaseGeo = new THREE.BoxGeometry(0.28, 0.12, 0.28);
+    const colCapGeo = new THREE.BoxGeometry(0.3, 0.12, 0.3);
+    const shaftInst = new THREE.InstancedMesh(colShaftGeo, vaultMarbleMat, colXs.length);
+    const baseInst = new THREE.InstancedMesh(colBaseGeo, vaultSlateMat, colXs.length);
+    const capInst = new THREE.InstancedMesh(colCapGeo, brassMat, colXs.length);
+    shaftInst.castShadow = true;
+    for (let i = 0; i < colXs.length; i++) {
+      const cx = colXs[i];
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+
+      dummy.position.set(cx, 0.52, 1.34);
+      dummy.updateMatrix();
+      baseInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(cx, 1.59, 1.34);
+      dummy.updateMatrix();
+      shaftInst.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(cx, 2.66, 1.34);
+      dummy.updateMatrix();
+      capInst.setMatrixAt(i, dummy.matrix);
+    }
+    shaftInst.instanceMatrix.needsUpdate = true;
+    baseInst.instanceMatrix.needsUpdate = true;
+    capInst.instanceMatrix.needsUpdate = true;
+    g.add(baseInst, shaftInst, capInst);
+
+    // Warm gold-trimmed entablature & cornice
+    const architrave = new THREE.Mesh(new THREE.BoxGeometry(3.38, 0.22, 3.06), vaultMarbleMat);
+    architrave.position.set(0, 2.83, 0.06);
+    architrave.castShadow = true;
+    g.add(architrave);
+
+    const goldFrieze = new THREE.Mesh(new THREE.BoxGeometry(3.44, 0.075, 3.12), brassMat);
+    goldFrieze.position.set(0, 2.98, 0.06);
+    g.add(goldFrieze);
+
+    const cornice = new THREE.Mesh(new THREE.BoxGeometry(3.56, 0.12, 3.22), vaultMarbleMat);
+    cornice.position.set(0, 3.07, 0.06);
+    cornice.castShadow = true;
+    g.add(cornice);
+
+    // Triangular neoclassical pediment above the front portico
+    const pedShape = new THREE.Shape();
+    pedShape.moveTo(-1.72, 0);
+    pedShape.lineTo(1.72, 0);
+    pedShape.lineTo(0, 0.88);
+    pedShape.closePath();
+    const pedGeo = new THREE.ExtrudeGeometry(pedShape, {
+      depth: 0.42,
+      bevelEnabled: true,
+      bevelThickness: 0.04,
+      bevelSize: 0.04,
+      bevelSegments: 1,
+    });
+    const pediment = new THREE.Mesh(pedGeo, vaultObsidianMat);
+    pediment.position.set(0, 3.13, 1.18);
+    pediment.castShadow = true;
+    g.add(pediment);
+
+    // Raking gold pediment trim bars + central emerald medallion
+    for (const side of [-1, 1]) {
+      const rake = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.085, 0.56), brassMat);
+      rake.position.set(side * 0.88, 3.59, 1.39);
+      rake.rotation.z = side * -0.472;
+      g.add(rake);
+    }
+    const tympanumGem = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 0.1, 6), emeraldGlowMat);
+    tympanumGem.rotation.x = Math.PI / 2;
+    tympanumGem.position.set(0, 3.44, 1.62);
+    g.add(tympanumGem);
+
+    // Stepped attic vault crown & low gilded dome behind pediment
+    const attic = new THREE.Mesh(new THREE.BoxGeometry(2.42, 0.46, 2.02), vaultSlateMat);
+    attic.position.set(0, 3.36, -0.22);
+    attic.castShadow = true;
+    g.add(attic);
+
+    const atticTrim = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.06, 2.1), brassMat);
+    atticTrim.position.set(0, 3.61, -0.22);
+    g.add(atticTrim);
+
+    const vaultDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.86, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.42),
+      vaultGoldGlowMat
+    );
+    vaultDome.position.set(0, 3.58, -0.22);
+    vaultDome.castShadow = true;
+    g.add(vaultDome);
+
+    const domeRing = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.035, 8, 24), emeraldGlowMat);
+    domeRing.rotation.x = Math.PI / 2;
+    domeRing.position.set(0, 3.65, -0.22);
+    g.add(domeRing);
+
+    // Massive circular brushed-gold vault door with spokes (front center facade)
+    const doorY = 1.54;
+    const doorZ = 0.94;
+    const doorBezel = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.095, 10, 28), darkIronMat);
+    doorBezel.position.set(0, doorY, doorZ);
+    g.add(doorBezel);
+
+    const doorPlate = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.64, 0.14, 24), brassMat);
+    doorPlate.rotation.x = Math.PI / 2;
+    doorPlate.position.set(0, doorY, doorZ);
+    doorPlate.castShadow = true;
+    g.add(doorPlate);
+
+    const lockRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.032, 8, 24), emeraldGlowMat);
+    lockRing.position.set(0, doorY, doorZ + 0.08);
+    g.add(lockRing);
+
+    const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.032, 8, 20), vaultGoldGlowMat);
+    wheelRim.position.set(0, doorY, doorZ + 0.14);
+    g.add(wheelRim);
+
+    const wheelHub = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.12, 12), vaultObsidianMat);
+    wheelHub.rotation.x = Math.PI / 2;
+    wheelHub.position.set(0, doorY, doorZ + 0.13);
+    g.add(wheelHub);
+
+    const spokeGeo = new THREE.BoxGeometry(0.6, 0.038, 0.038);
+    for (let i = 0; i < 3; i++) {
+      const spoke = new THREE.Mesh(spokeGeo, brassMat);
+      spoke.position.set(0, doorY, doorZ + 0.14);
+      spoke.rotation.z = (i * Math.PI) / 3;
+      g.add(spoke);
+    }
+
+    // Flanking security sconce strips beside the vault door
+    for (const sx of [-0.96, 0.96]) {
+      const sconce = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.72, 0.06), emeraldGlowMat);
+      sconce.position.set(sx, 1.54, 0.94);
+      g.add(sconce);
+    }
+
+    g.position.set(...place.pos);
+    g.rotation.y = place.rotY;
+    tagGroup(g, 'vault');
+    scene.add(g);
+    groups.vault = g;
   }
 
   return {

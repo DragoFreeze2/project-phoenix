@@ -5,6 +5,9 @@
     handle /telegram/* {
         reverse_proxy telegram:8789
     }
+    handle /media/* {
+        reverse_proxy telegram:8789
+    }
     handle {
         reverse_proxy sandbox:8787
     }

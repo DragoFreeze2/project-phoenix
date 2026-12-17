@@ -1,12 +1,19 @@
 import asyncio
+import base64
+import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
+import shutil
+import socket
 import sqlite3
 import subprocess
+import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,11 +23,21 @@ from telethon import TelegramClient
 PORT = int(os.environ.get("PORT", "8789"))
 VPS_TOKEN = os.environ.get("VPS_TOKEN", "").strip()
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
+MEDIA_DIR = os.path.join(DATA_DIR, "media")
 CONFIG_PATH = os.path.join(DATA_DIR, "telegram_config.json")
 SESSION_PATH = os.path.join(DATA_DIR, "phoenix_telegram")
 DB_PATH = os.path.join(DATA_DIR, "ig_links.db")
 SYNC_INTERVAL_SEC = max(1800, int(os.environ.get("SYNC_INTERVAL_SEC", "21600")))
 MAX_MESSAGES_SCAN = int(os.environ.get("MAX_MESSAGES_SCAN", "600"))
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+MAX_VIDEO_FILESIZE = "25M"
+MAX_VIDEO_DURATION_SEC = 300
+MAX_SAVED_VIDEO_BYTES = 20 * 1024 * 1024
+MAX_AUDIO_BYTES = 4 * 1024 * 1024
+MAX_THUMB_BYTES = 2 * 1024 * 1024
+MAX_BODY_BYTES = 65536
+STREAM_CHUNK_BYTES = 65536
 
 CATEGORIES = [
     "Gym & Fitness",
@@ -35,23 +52,65 @@ CATEGORIES = [
     "Other",
 ]
 
-IG_URL_RE = re.compile(
-    r"https?://(?:www\.|m\.)?(?:instagram\.com|instagr\.am|ddinstagram\.com|kkinstagram\.com)/(?:(?:share/(?:reel|p|tv)/?)|share/|reel/|reels/|p/|tv/)([A-Za-z0-9_-]+)[^\s]*",
+VALID_PLATFORMS = {"instagram", "youtube", "tiktok", "other"}
+VALID_SOURCES = {"telegram", "manual", "shortcut", "share_target"}
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+URL_RE = re.compile(r"https?://[^\s<>\"'\]\)]+", re.IGNORECASE)
+IG_PATH_RE = re.compile(
+    r"^/(?:share/(?:reel|p|tv)/?|share/|reel/|reels/|p/|tv/)([A-Za-z0-9_-]+)",
     re.IGNORECASE,
 )
+TT_VIDEO_PATH_RE = re.compile(
+    r"^/(?:@[^/]+/(?:video|photo)|v|t)/([A-Za-z0-9_-]+)",
+    re.IGNORECASE,
+)
+MEDIA_ITEM_SUBROUTE_RE = re.compile(r"^/media/items/([^/]+)/(thumb|video|reanalyze|update)$")
+MEDIA_ITEM_RE = re.compile(r"^/media/items/([^/]+)$")
 
 if not VPS_TOKEN:
     raise SystemExit("[phoenix-telegram] FATAL: VPS_TOKEN env var is required.")
 
 os.makedirs(DATA_DIR, exist_ok=True)
+os.makedirs(MEDIA_DIR, exist_ok=True)
 
 sync_lock = threading.Lock()
+# Serialize all yt-dlp and ffmpeg executions so the 1 GiB RAM VM never OOMs.
+media_sem = threading.Semaphore(1)
 sync_state = {
     "syncing": False,
     "lastSyncAt": None,
     "lastNewLinks": 0,
     "lastError": None,
 }
+
+ADDITIVE_COLUMNS = [
+    ("platform", "TEXT DEFAULT 'instagram'"),
+    ("summary", "TEXT DEFAULT ''"),
+    ("transcript", "TEXT DEFAULT ''"),
+    ("save_reason", "TEXT DEFAULT ''"),
+    ("duration_sec", "REAL"),
+    ("thumb_path", "TEXT DEFAULT ''"),
+    ("video_path", "TEXT DEFAULT ''"),
+    ("source", "TEXT DEFAULT 'telegram'"),
+    ("analyzed_at", "TEXT"),
+]
+
+FTS_COLUMNS = (
+    "shortcode",
+    "creator",
+    "title",
+    "caption",
+    "summary",
+    "transcript",
+    "save_reason",
+    "user_note",
+    "category",
+    "tags",
+)
+
+
+def now_utc_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
 def get_db() -> sqlite3.Connection:
@@ -60,9 +119,36 @@ def get_db() -> sqlite3.Connection:
     return conn
 
 
+def _fts_needs_rebuild(conn: sqlite3.Connection) -> bool:
+    tbl = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='ig_links_fts'"
+    ).fetchone()
+    if not tbl:
+        return True
+    try:
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(ig_links_fts)").fetchall()}
+    except sqlite3.DatabaseError:
+        return True
+    if not set(FTS_COLUMNS).issubset(cols):
+        return True
+    triggers = {
+        r["name"]: (r["sql"] or "")
+        for r in conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' AND name IN ('ig_links_ai', 'ig_links_ad', 'ig_links_au')"
+        ).fetchall()
+    }
+    if not {"ig_links_ai", "ig_links_ad", "ig_links_au"}.issubset(triggers.keys()):
+        return True
+    for sql in triggers.values():
+        if "summary" not in sql or "save_reason" not in sql or "transcript" not in sql:
+            return True
+    return False
+
+
 def init_db() -> None:
     conn = get_db()
     with conn:
+        conn.execute("PRAGMA journal_mode=WAL")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS ig_links (
@@ -80,38 +166,59 @@ def init_db() -> None:
             )
             """
         )
-        conn.execute(
-            """
-            CREATE VIRTUAL TABLE IF NOT EXISTS ig_links_fts USING fts5(
-                shortcode,
-                creator,
-                title,
-                caption,
-                user_note,
-                category,
-                tags,
-                content='ig_links',
-                content_rowid='rowid',
-                tokenize='porter unicode61'
+
+        existing_cols = {
+            r["name"] for r in conn.execute("PRAGMA table_info(ig_links)").fetchall()
+        }
+        for col_name, col_def in ADDITIVE_COLUMNS:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE ig_links ADD COLUMN {col_name} {col_def}")
+
+        if _fts_needs_rebuild(conn):
+            col_list = ", ".join(FTS_COLUMNS)
+            new_vals = ", ".join(f"new.{c}" for c in FTS_COLUMNS)
+            old_vals = ", ".join(f"old.{c}" for c in FTS_COLUMNS)
+            conn.execute("DROP TRIGGER IF EXISTS ig_links_ai")
+            conn.execute("DROP TRIGGER IF EXISTS ig_links_ad")
+            conn.execute("DROP TRIGGER IF EXISTS ig_links_au")
+            conn.execute("DROP TABLE IF EXISTS ig_links_fts")
+            conn.execute(
+                f"""
+                CREATE VIRTUAL TABLE ig_links_fts USING fts5(
+                    {col_list},
+                    content='ig_links',
+                    content_rowid='rowid',
+                    tokenize='porter unicode61'
+                )
+                """
             )
-            """
-        )
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS ig_links_ai AFTER INSERT ON ig_links BEGIN
-                INSERT INTO ig_links_fts(rowid, shortcode, creator, title, caption, user_note, category, tags)
-                VALUES (new.rowid, new.shortcode, new.creator, new.title, new.caption, new.user_note, new.category, new.tags);
-            END
-            """
-        )
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS ig_links_ad AFTER DELETE ON ig_links BEGIN
-                INSERT INTO ig_links_fts(ig_links_fts, rowid, shortcode, creator, title, caption, user_note, category, tags)
-                VALUES ('delete', old.rowid, old.shortcode, old.creator, old.title, old.caption, old.user_note, old.category, old.tags);
-            END
-            """
-        )
+            conn.execute(
+                f"""
+                CREATE TRIGGER ig_links_ai AFTER INSERT ON ig_links BEGIN
+                    INSERT INTO ig_links_fts(rowid, {col_list})
+                    VALUES (new.rowid, {new_vals});
+                END
+                """
+            )
+            conn.execute(
+                f"""
+                CREATE TRIGGER ig_links_ad AFTER DELETE ON ig_links BEGIN
+                    INSERT INTO ig_links_fts(ig_links_fts, rowid, {col_list})
+                    VALUES ('delete', old.rowid, {old_vals});
+                END
+                """
+            )
+            conn.execute(
+                f"""
+                CREATE TRIGGER ig_links_au AFTER UPDATE ON ig_links BEGIN
+                    INSERT INTO ig_links_fts(ig_links_fts, rowid, {col_list})
+                    VALUES ('delete', old.rowid, {old_vals});
+                    INSERT INTO ig_links_fts(rowid, {col_list})
+                    VALUES (new.rowid, {new_vals});
+                END
+                """
+            )
+            conn.execute("INSERT INTO ig_links_fts(ig_links_fts) VALUES('rebuild')")
     conn.close()
 
 
@@ -125,26 +232,336 @@ def load_config() -> dict:
         return {}
 
 
+def get_gemini_config(cfg: dict | None = None) -> tuple[str, str]:
+    c = cfg if cfg is not None else load_config()
+    api_key = str(c.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    model = str(c.get("gemini_model") or os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip()
+    return api_key, (model or DEFAULT_GEMINI_MODEL)
+
+
 def is_logged_in() -> bool:
     cfg = load_config()
     return bool(cfg.get("api_id") and cfg.get("api_hash") and os.path.exists(f"{SESSION_PATH}.session"))
 
 
-def fetch_ig_metadata(url: str) -> dict:
+def is_valid_id(item_id: str) -> bool:
+    return bool(item_id and SAFE_ID_RE.fullmatch(item_id))
+
+
+def safe_media_path(filename: str) -> str | None:
+    if not filename:
+        return None
+    base = os.path.basename(filename)
+    if base != filename or base in (".", ".."):
+        return None
+    root = os.path.realpath(MEDIA_DIR)
+    candidate = os.path.realpath(os.path.join(root, base))
+    if not candidate.startswith(root + os.sep):
+        return None
+    return candidate
+
+
+def resolve_media_file(item_id: str, stored_name: str, allowed_exts: tuple[str, ...]) -> str | None:
+    if not is_valid_id(item_id):
+        return None
+    if stored_name:
+        p = safe_media_path(os.path.basename(stored_name))
+        if p and os.path.isfile(p):
+            return p
+    for ext in allowed_exts:
+        p = safe_media_path(f"{item_id}.{ext}")
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def delete_media_files(item_id: str, thumb_name: str = "", video_name: str = "") -> None:
+    candidates: set[str] = set()
+    if thumb_name:
+        candidates.add(os.path.basename(thumb_name))
+    if video_name:
+        candidates.add(os.path.basename(video_name))
+    if is_valid_id(item_id):
+        for ext in ("jpg", "jpeg", "webp", "png", "mp4", "webm"):
+            candidates.add(f"{item_id}.{ext}")
+    for name in candidates:
+        p = safe_media_path(name)
+        if p and os.path.isfile(p):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+
+def _make_safe_id(prefix: str, token: str, fallback_seed: str) -> str:
+    clean = re.sub(r"[^A-Za-z0-9_-]", "", token or "")
+    if clean:
+        candidate = f"{prefix}_{clean}"[:80]
+        if is_valid_id(candidate):
+            return candidate
+    digest = hashlib.sha256(fallback_seed.encode("utf-8")).hexdigest()[:16]
+    return f"{prefix}_{digest}"
+
+
+_BLOCKED_HOSTNAMES = frozenset({"localhost", "sandbox", "moodle", "telegram", "caddy"})
+
+
+def _is_ip_global(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped.is_global
+    return ip.is_global
+
+
+def _is_blocked_host_static(host: str) -> bool:
+    h = (host or "").strip().lower().rstrip(".")
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    if not h:
+        return True
+    if h in _BLOCKED_HOSTNAMES:
+        return True
+    if h.endswith((".localhost", ".local", ".internal")):
+        return True
     try:
-        proc = subprocess.run(
-            ["yt-dlp", "--dump-single-json", "--no-download", "--no-warnings", url],
-            capture_output=True,
-            text=True,
-            timeout=18,
-            check=False,
-        )
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    return not _is_ip_global(ip)
+
+
+def _is_safe_fetch_url(url: str) -> bool:
+    cleaned = (url or "").strip()
+    if not cleaned.lower().startswith(("http://", "https://")):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if _is_blocked_host_static(host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except (socket.gaierror, OSError):
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            return False
+        ip_str = sockaddr[0].split("%", 1)[0]
+        try:
+            ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False
+        if not _is_ip_global(ip):
+            return False
+    return True
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_safe_fetch_url(target):
+            raise urllib.error.URLError("Blocked redirect to non-public host")
+        return super().redirect_request(req, fp, code, msg, headers, target)
+
+
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+
+
+def parse_media_url(raw_url: str, allow_other: bool = False) -> dict | None:
+    cleaned = (raw_url or "").strip().rstrip(".,!?;:")
+    if not cleaned:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None
+    path = parsed.path or ""
+
+    # Instagram
+    if host in (
+        "instagram.com",
+        "www.instagram.com",
+        "m.instagram.com",
+        "instagr.am",
+        "www.instagr.am",
+        "ddinstagram.com",
+        "www.ddinstagram.com",
+        "kkinstagram.com",
+        "www.kkinstagram.com",
+    ):
+        m = IG_PATH_RE.match(path)
+        if not m:
+            if not allow_other:
+                return None
+            norm = f"https://www.instagram.com{path}"
+            return {
+                "platform": "instagram",
+                "id": _make_safe_id("ig", "", norm),
+                "legacy_id": None,
+                "url": norm,
+            }
+        shortcode = m.group(1)
+        low_path = path.lower()
+        if "/share/" in low_path:
+            clean_url = cleaned.split("?")[0]
+            item_id = _make_safe_id("ig", "", clean_url)
+        elif "/reel" in low_path:
+            clean_url = f"https://www.instagram.com/reel/{shortcode}/"
+            item_id = _make_safe_id("ig", shortcode, clean_url)
+        elif "/tv/" in low_path:
+            clean_url = f"https://www.instagram.com/tv/{shortcode}/"
+            item_id = _make_safe_id("ig", shortcode, clean_url)
+        else:
+            clean_url = f"https://www.instagram.com/p/{shortcode}/"
+            item_id = _make_safe_id("ig", shortcode, clean_url)
+        return {
+            "platform": "instagram",
+            "id": item_id,
+            "legacy_id": shortcode,
+            "url": clean_url,
+        }
+
+    # YouTube
+    if host in ("youtu.be", "www.youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"):
+        vid = ""
+        is_short = False
+        if host in ("youtu.be", "www.youtu.be"):
+            parts = [p for p in path.split("/") if p]
+            if parts:
+                vid = parts[0]
+        else:
+            parts = [p for p in path.split("/") if p]
+            qs = urllib.parse.parse_qs(parsed.query)
+            if path.startswith("/watch") and qs.get("v"):
+                vid = qs["v"][0]
+            elif len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v"):
+                vid = parts[1]
+                is_short = parts[0] == "shorts"
+        if vid and re.fullmatch(r"[A-Za-z0-9_-]{6,20}", vid):
+            clean_url = f"https://www.youtube.com/shorts/{vid}" if is_short else f"https://www.youtube.com/watch?v={vid}"
+            return {
+                "platform": "youtube",
+                "id": _make_safe_id("yt", vid, clean_url),
+                "legacy_id": None,
+                "url": clean_url,
+            }
+        if not allow_other:
+            return None
+        return {
+            "platform": "youtube",
+            "id": _make_safe_id("yt", "", cleaned),
+            "legacy_id": None,
+            "url": cleaned,
+        }
+
+    # TikTok
+    if host == "tiktok.com" or host.endswith(".tiktok.com"):
+        clean_url = f"https://{host}{path}"
+        if host in ("vm.tiktok.com", "vt.tiktok.com"):
+            return {
+                "platform": "tiktok",
+                "id": _make_safe_id("tt", "", clean_url),
+                "legacy_id": None,
+                "url": clean_url,
+            }
+        m = TT_VIDEO_PATH_RE.match(path)
+        if m:
+            tid = m.group(1)
+            return {
+                "platform": "tiktok",
+                "id": _make_safe_id("tt", tid, clean_url),
+                "legacy_id": None,
+                "url": clean_url,
+            }
+        if not allow_other:
+            return None
+        return {
+            "platform": "tiktok",
+            "id": _make_safe_id("tt", "", clean_url),
+            "legacy_id": None,
+            "url": clean_url,
+        }
+
+    if allow_other:
+        if _is_blocked_host_static(host):
+            return None
+        return {
+            "platform": "other",
+            "id": _make_safe_id("md", "", cleaned),
+            "legacy_id": None,
+            "url": cleaned,
+        }
+    return None
+
+
+def extract_media_urls(text: str, allow_other: bool = False) -> list[dict]:
+    found: list[dict] = []
+    seen: set[str] = set()
+    for m in URL_RE.finditer(text or ""):
+        raw = m.group(0)
+        info = parse_media_url(raw, allow_other=allow_other)
+        if info and info["url"] not in seen:
+            seen.add(info["url"])
+            found.append({**info, "raw": raw})
+    return found
+
+
+def find_existing_row(conn: sqlite3.Connection, parsed: dict) -> sqlite3.Row | None:
+    if parsed.get("legacy_id"):
+        row = conn.execute(
+            "SELECT * FROM ig_links WHERE shortcode = ? OR shortcode = ? OR url = ? LIMIT 1",
+            (parsed["legacy_id"], parsed["id"], parsed["url"]),
+        ).fetchone()
+        if row:
+            return row
+    return conn.execute(
+        "SELECT * FROM ig_links WHERE shortcode = ? OR url = ? LIMIT 1",
+        (parsed["id"], parsed["url"]),
+    ).fetchone()
+
+
+def fetch_media_metadata(url: str) -> dict:
+    empty = {"creator": "", "title": "", "caption": "", "duration_sec": None, "thumbnail": ""}
+    if not url or not url.strip().lower().startswith(("http://", "https://")) or not _is_safe_fetch_url(url):
+        return empty
+    try:
+        with media_sem:
+            proc = subprocess.run(
+                ["yt-dlp", "--dump-single-json", "--no-download", "--no-warnings", "--no-playlist", "--", url],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
+            )
         if proc.returncode == 0 and proc.stdout.strip():
             data = json.loads(proc.stdout.strip().splitlines()[-1])
+            dur = data.get("duration")
+            try:
+                dur_val = float(dur) if dur is not None else None
+            except (TypeError, ValueError):
+                dur_val = None
             return {
                 "creator": str(data.get("uploader_id") or data.get("uploader") or data.get("channel") or "").strip(),
                 "title": str(data.get("title") or "").strip()[:240],
-                "caption": str(data.get("description") or "").strip()[:1200],
+                "caption": str(data.get("description") or "").strip()[:2000],
+                "duration_sec": dur_val,
+                "thumbnail": str(data.get("thumbnail") or "").strip(),
             }
     except Exception:
         pass
@@ -156,17 +573,325 @@ def fetch_ig_metadata(url: str) -> dict:
             headers={"User-Agent": "Mozilla/5.0 (compatible; PhoenixBot/1.0)"},
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _SAFE_OPENER.open(req, timeout=10) as resp:
             html = resp.read(120_000).decode("utf-8", errors="ignore")
         title_m = re.search(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"', html, re.I)
         desc_m = re.search(r'<meta[^>]+property="og:description"[^>]+content="([^"]+)"', html, re.I)
+        img_m = re.search(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', html, re.I)
         return {
             "creator": "",
             "title": (title_m.group(1) if title_m else "").strip()[:240],
-            "caption": (desc_m.group(1) if desc_m else "").strip()[:1200],
+            "caption": (desc_m.group(1) if desc_m else "").strip()[:2000],
+            "duration_sec": None,
+            "thumbnail": (img_m.group(1) if img_m else "").strip(),
         }
     except Exception:
-        return {"creator": "", "title": "", "caption": ""}
+        return empty
+
+
+def _probe_duration(video_path: str) -> float | None:
+    if not shutil.which("ffprobe"):
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                "--",
+                video_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return float(proc.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
+def _download_thumb_url(thumb_url: str, dest_path: str) -> bool:
+    if (
+        not thumb_url
+        or not thumb_url.strip().lower().startswith(("http://", "https://"))
+        or not _is_safe_fetch_url(thumb_url)
+    ):
+        return False
+    try:
+        req = urllib.request.Request(
+            thumb_url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; PhoenixBot/1.0)"},
+            method="GET",
+        )
+        with _SAFE_OPENER.open(req, timeout=12) as resp:
+            data = resp.read(MAX_THUMB_BYTES + 1)
+        if 0 < len(data) <= MAX_THUMB_BYTES:
+            with open(dest_path, "wb") as f:
+                f.write(data)
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def download_and_extract_media(
+    item_id: str,
+    url: str,
+    thumb_url: str = "",
+    known_duration: float | None = None,
+) -> dict:
+    """Download bounded video/thumb and extract up to 4 keyframes + 90s mono audio under media_sem."""
+    result = {
+        "frames_b64": [],
+        "audio_b64": None,
+        "thumb_name": "",
+        "video_name": "",
+        "duration_sec": known_duration,
+        "download_error": None,
+    }
+    if not is_valid_id(item_id):
+        result["download_error"] = "Invalid item id"
+        return result
+    if not url or not url.strip().lower().startswith(("http://", "https://")) or not _is_safe_fetch_url(url):
+        result["download_error"] = "Invalid or blocked URL"
+        return result
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    skip_video = known_duration is not None and known_duration > MAX_VIDEO_DURATION_SEC
+
+    with media_sem:
+        with tempfile.TemporaryDirectory(prefix="phoenix_media_") as tmpdir:
+            video_file: str | None = None
+            thumb_file: str | None = None
+
+            if not skip_video:
+                out_tpl = os.path.join(tmpdir, "media.%(ext)s")
+                cmd = [
+                    "yt-dlp",
+                    "--no-playlist",
+                    "--no-warnings",
+                    "--max-filesize",
+                    MAX_VIDEO_FILESIZE,
+                    "--match-filter",
+                    f"duration <= {MAX_VIDEO_DURATION_SEC}",
+                    "--write-thumbnail",
+                    "-f",
+                    "bv*[height<=480][ext=mp4]+ba[ext=m4a]/b[height<=480][ext=mp4]/b[height<=480]/b",
+                    "--merge-output-format",
+                    "mp4",
+                    "-o",
+                    out_tpl,
+                    "--",
+                    url,
+                ]
+                try:
+                    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=50, check=False)
+                    if proc.returncode != 0 and proc.stderr.strip():
+                        result["download_error"] = proc.stderr.strip().splitlines()[-1][:240]
+                except subprocess.TimeoutExpired:
+                    result["download_error"] = "yt-dlp timed out"
+                except Exception as exc:
+                    result["download_error"] = str(exc)[:240]
+
+                for entry in sorted(os.listdir(tmpdir)):
+                    full = os.path.join(tmpdir, entry)
+                    if not os.path.isfile(full):
+                        continue
+                    low = entry.lower()
+                    if low.endswith((".mp4", ".webm", ".mkv", ".mov")) and not low.endswith(".part"):
+                        video_file = full
+                    elif low.endswith((".jpg", ".jpeg", ".webp", ".png")):
+                        thumb_file = full
+
+            if not thumb_file and thumb_url:
+                raw_thumb = os.path.join(tmpdir, "remote_thumb.img")
+                if _download_thumb_url(thumb_url, raw_thumb):
+                    thumb_file = raw_thumb
+
+            if video_file and ffmpeg_bin:
+                probed = _probe_duration(video_file)
+                if probed is not None:
+                    result["duration_sec"] = probed
+                dur = result["duration_sec"] or 0.0
+
+                # Extract up to 4 keyframes (width <= 512, -q:v 6, -threads 1)
+                if dur > 2.0:
+                    timestamps = [dur * p for p in (0.10, 0.35, 0.65, 0.88)]
+                else:
+                    timestamps = [0.0]
+
+                frames_b64: list[str] = []
+                for idx, ts in enumerate(timestamps):
+                    frame_path = os.path.join(tmpdir, f"frame_{idx}.jpg")
+                    try:
+                        proc = subprocess.run(
+                            [
+                                ffmpeg_bin,
+                                "-y",
+                                "-ss",
+                                f"{ts:.2f}",
+                                "-i",
+                                video_file,
+                                "-frames:v",
+                                "1",
+                                "-vf",
+                                "scale='min(512,iw)':-2",
+                                "-q:v",
+                                "6",
+                                "-threads",
+                                "1",
+                                "-loglevel",
+                                "error",
+                                frame_path,
+                            ],
+                            capture_output=True,
+                            timeout=25,
+                            check=False,
+                        )
+                        if proc.returncode == 0 and os.path.isfile(frame_path) and os.path.getsize(frame_path) > 0:
+                            with open(frame_path, "rb") as f:
+                                frames_b64.append(base64.b64encode(f.read()).decode("ascii"))
+                    except Exception:
+                        continue
+                result["frames_b64"] = frames_b64
+
+                # Extract mono 16kHz MP3 audio capped to first 90s (only if <= 4 MB)
+                audio_path = os.path.join(tmpdir, "audio.mp3")
+                try:
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_bin,
+                            "-y",
+                            "-i",
+                            video_file,
+                            "-t",
+                            "90",
+                            "-vn",
+                            "-ac",
+                            "1",
+                            "-ar",
+                            "16000",
+                            "-b:a",
+                            "32k",
+                            "-threads",
+                            "1",
+                            "-loglevel",
+                            "error",
+                            audio_path,
+                        ],
+                        capture_output=True,
+                        timeout=30,
+                        check=False,
+                    )
+                    if proc.returncode == 0 and os.path.isfile(audio_path):
+                        sz = os.path.getsize(audio_path)
+                        if 0 < sz <= MAX_AUDIO_BYTES:
+                            with open(audio_path, "rb") as f:
+                                result["audio_b64"] = base64.b64encode(f.read()).decode("ascii")
+                except Exception:
+                    pass
+
+                # Generate compact JPEG poster if no thumbnail was fetched
+                if not thumb_file:
+                    poster_tmp = os.path.join(tmpdir, "poster.jpg")
+                    poster_ts = min(dur * 0.15, 3.0) if dur > 1.0 else 0.0
+                    try:
+                        proc = subprocess.run(
+                            [
+                                ffmpeg_bin,
+                                "-y",
+                                "-ss",
+                                f"{poster_ts:.2f}",
+                                "-i",
+                                video_file,
+                                "-frames:v",
+                                "1",
+                                "-vf",
+                                "scale='min(640,iw)':-2",
+                                "-q:v",
+                                "5",
+                                "-threads",
+                                "1",
+                                "-loglevel",
+                                "error",
+                                poster_tmp,
+                            ],
+                            capture_output=True,
+                            timeout=20,
+                            check=False,
+                        )
+                        if proc.returncode == 0 and os.path.isfile(poster_tmp) and os.path.getsize(poster_tmp) > 0:
+                            thumb_file = poster_tmp
+                    except Exception:
+                        pass
+
+            # Save compact JPEG poster to MEDIA_DIR
+            if thumb_file and os.path.isfile(thumb_file):
+                dest_thumb_name = f"{item_id}.jpg"
+                dest_thumb = safe_media_path(dest_thumb_name)
+                if dest_thumb:
+                    saved_ok = False
+                    if ffmpeg_bin:
+                        try:
+                            proc = subprocess.run(
+                                [
+                                    ffmpeg_bin,
+                                    "-y",
+                                    "-i",
+                                    thumb_file,
+                                    "-frames:v",
+                                    "1",
+                                    "-vf",
+                                    "scale='min(640,iw)':-2",
+                                    "-q:v",
+                                    "5",
+                                    "-threads",
+                                    "1",
+                                    "-loglevel",
+                                    "error",
+                                    dest_thumb,
+                                ],
+                                capture_output=True,
+                                timeout=20,
+                                check=False,
+                            )
+                            saved_ok = proc.returncode == 0 and os.path.isfile(dest_thumb) and os.path.getsize(dest_thumb) > 0
+                        except Exception:
+                            saved_ok = False
+                    if not saved_ok and thumb_file.lower().endswith((".jpg", ".jpeg")):
+                        try:
+                            shutil.copy2(thumb_file, dest_thumb)
+                            saved_ok = True
+                        except OSError:
+                            saved_ok = False
+                    if saved_ok:
+                        result["thumb_name"] = dest_thumb_name
+
+            # Keep downloaded video only if <= 20 MB for inline preview
+            if video_file and os.path.isfile(video_file):
+                try:
+                    vsize = os.path.getsize(video_file)
+                    if 0 < vsize <= MAX_SAVED_VIDEO_BYTES:
+                        ext = os.path.splitext(video_file)[1].lower().lstrip(".")
+                        if ext not in ("mp4", "webm"):
+                            ext = "mp4"
+                        dest_video_name = f"{item_id}.{ext}"
+                        dest_video = safe_media_path(dest_video_name)
+                        if dest_video:
+                            shutil.move(video_file, dest_video)
+                            result["video_name"] = dest_video_name
+                            result["download_error"] = None
+                except OSError:
+                    pass
+
+    return result
 
 
 def classify_keyword(text: str) -> tuple[str, str]:
@@ -192,23 +917,31 @@ def classify_keyword(text: str) -> tuple[str, str]:
     return best_cat, ", ".join(best_hits[:5])
 
 
-def classify_with_gemini(items: list[dict], api_key: str) -> dict[str, tuple[str, str]]:
+def _strip_json_fences(raw: str) -> str:
+    s = (raw or "").strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```[a-zA-Z0-9_-]*\s*", "", s)
+        s = re.sub(r"\s*```$", "", s)
+    return s.strip()
+
+
+def classify_with_gemini(items: list[dict], api_key: str, model: str = DEFAULT_GEMINI_MODEL) -> dict[str, tuple[str, str]]:
     if not api_key or not items:
         return {}
     prompt_lines = [
-        f"Categorize each Instagram saved link into EXACTLY ONE of: {', '.join(CATEGORIES)}.",
+        f"Categorize each saved social media link (Instagram, YouTube, TikTok) into EXACTLY ONE of: {', '.join(CATEGORIES)}.",
         'Return ONLY valid JSON array: [{"shortcode": "...", "category": "...", "tags": "tag1, tag2, tag3"}]',
         "",
     ]
     for it in items:
-        summary = f"{it['creator']} | {it['title']} | {it['caption'][:260]} | note: {it['user_note'][:120]}"
+        summary = f"[{it.get('platform', 'instagram')}] {it['creator']} | {it['title']} | {it['caption'][:260]} | note: {it['user_note'][:120]}"
         prompt_lines.append(f"- {it['shortcode']}: {summary}")
 
     payload = {
         "contents": [{"role": "user", "parts": [{"text": "\n".join(prompt_lines)}]}],
         "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
     }
-    endpoint = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent"
     req = urllib.request.Request(
         endpoint,
         data=json.dumps(payload).encode("utf-8"),
@@ -219,7 +952,7 @@ def classify_with_gemini(items: list[dict], api_key: str) -> dict[str, tuple[str
         with urllib.request.urlopen(req, timeout=25) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         text = data["candidates"][0]["content"]["parts"][0]["text"]
-        arr = json.loads(text)
+        arr = json.loads(_strip_json_fences(text))
         out: dict[str, tuple[str, str]] = {}
         if isinstance(arr, list):
             for entry in arr:
@@ -227,90 +960,294 @@ def classify_with_gemini(items: list[dict], api_key: str) -> dict[str, tuple[str
                 cat = str(entry.get("category") or "Other").strip()
                 if cat not in CATEGORIES:
                     cat = "Other"
-                tags = str(entry.get("tags") or "").strip()[:160]
+                raw_tags = entry.get("tags")
+                if isinstance(raw_tags, list):
+                    tags = ", ".join(str(t).strip() for t in raw_tags if str(t).strip())[:160]
+                else:
+                    tags = str(raw_tags or "").strip()[:160]
                 if sc:
                     out[sc] = (cat, tags)
         return out
     except Exception as exc:
-        print(f"[phoenix-telegram] Gemini batch classify fallback: {exc}")
+        print(f"[phoenix-telegram] Gemini batch classify fallback: {exc}", flush=True)
         return {}
 
 
+def analyze_with_gemini_multimodal(
+    platform: str,
+    creator: str,
+    title: str,
+    caption: str,
+    user_note: str,
+    frames_b64: list[str],
+    audio_b64: str | None,
+    api_key: str,
+    model: str = DEFAULT_GEMINI_MODEL,
+) -> tuple[dict | None, str | None]:
+    if not api_key:
+        return None, None
+
+    prompt = (
+        "Analyze this saved video/post for a personal knowledge & media vault.\n"
+        f"Platform: {platform}\n"
+        f"Creator: {creator or 'unknown'}\n"
+        f"Original Title: {title or 'none'}\n"
+        f"Caption/Description: {caption[:1500] or 'none'}\n"
+        f"User Note: {user_note[:400] or 'none'}\n\n"
+        f"Pick EXACTLY ONE category from: {', '.join(CATEGORIES)}.\n"
+        "Return ONLY valid JSON with these exact keys:\n"
+        '{"title": "short clear title", "summary": "2-3 sentence summary of what the video is about", '
+        '"transcript": "concise spoken transcript or key quoted lines from the audio (empty string if none/no speech)", '
+        '"save_reason": "likely practical reason the user saved this", '
+        '"category": "one of the allowed categories", "tags": ["tag1", "tag2", "tag3"]}'
+    )
+    parts: list[dict] = [{"text": prompt}]
+    for b64 in frames_b64[:4]:
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
+    if audio_b64:
+        parts.append({"inline_data": {"mime_type": "audio/mpeg", "data": audio_b64}})
+
+    payload = {
+        "contents": [{"role": "user", "parts": parts}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+    }
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent"
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(_strip_json_fences(text))
+        if not isinstance(parsed, dict):
+            return None, "Gemini returned non-object JSON"
+        cat = str(parsed.get("category") or "Other").strip()
+        if cat not in CATEGORIES:
+            cat = "Other"
+        tags_list = parse_tags(parsed.get("tags"))
+        return {
+            "title": str(parsed.get("title") or "").strip()[:240],
+            "summary": str(parsed.get("summary") or "").strip()[:2000],
+            "transcript": str(parsed.get("transcript") or "").strip()[:4000],
+            "save_reason": str(parsed.get("save_reason") or "").strip()[:600],
+            "category": cat,
+            "tags": tags_list[:10],
+        }, None
+    except Exception as exc:
+        print(f"[phoenix-telegram] Gemini multimodal analysis failed: {exc}", flush=True)
+        return None, str(exc)[:240]
+
+
+def analyze_and_update_item(item_id: str, preserve_category: bool = False) -> tuple[dict | None, str | None]:
+    conn = get_db()
+    row = conn.execute("SELECT * FROM ig_links WHERE shortcode = ?", (item_id,)).fetchone()
+    conn.close()
+    if not row:
+        return None, "Item not found"
+
+    d = dict(row)
+    url = str(d.get("url") or "")
+    platform = str(d.get("platform") or "instagram")
+    user_note = str(d.get("user_note") or "")
+    creator = str(d.get("creator") or "")
+    title = str(d.get("title") or "")
+    caption = str(d.get("caption") or "")
+    duration_sec = d.get("duration_sec")
+    thumb_path = str(d.get("thumb_path") or "")
+    video_path = str(d.get("video_path") or "")
+    thumb_url = ""
+
+    meta = fetch_media_metadata(url)
+    if meta["creator"]:
+        creator = meta["creator"]
+    if meta["title"] and not title:
+        title = meta["title"]
+    if meta["caption"]:
+        caption = meta["caption"]
+    if meta["duration_sec"] is not None:
+        duration_sec = meta["duration_sec"]
+    thumb_url = meta.get("thumbnail") or ""
+
+    media_res = download_and_extract_media(
+        item_id=item_id,
+        url=url,
+        thumb_url=thumb_url,
+        known_duration=float(duration_sec) if duration_sec is not None else None,
+    )
+    if media_res["thumb_name"]:
+        thumb_path = media_res["thumb_name"]
+    if media_res["video_name"]:
+        video_path = media_res["video_name"]
+    if media_res["duration_sec"] is not None:
+        duration_sec = media_res["duration_sec"]
+
+    api_key, model = get_gemini_config()
+    ai_res, analysis_error = analyze_with_gemini_multimodal(
+        platform=platform,
+        creator=creator,
+        title=title or meta["title"],
+        caption=caption,
+        user_note=user_note,
+        frames_b64=media_res["frames_b64"],
+        audio_b64=media_res["audio_b64"],
+        api_key=api_key,
+        model=model,
+    )
+
+    summary = str(d.get("summary") or "")
+    transcript = str(d.get("transcript") or "")
+    save_reason = str(d.get("save_reason") or "")
+    category = str(d.get("category") or "Other")
+    tags_str = str(d.get("tags") or "")
+
+    if ai_res:
+        if ai_res["title"]:
+            title = ai_res["title"]
+        summary = ai_res["summary"]
+        transcript = ai_res["transcript"]
+        save_reason = ai_res["save_reason"]
+        if not preserve_category:
+            category = ai_res["category"]
+        if ai_res["tags"]:
+            tags_str = ", ".join(ai_res["tags"])
+    else:
+        kw_cat, kw_tags = classify_keyword(f"{creator} {title} {caption} {user_note}")
+        if not preserve_category and (not category or category == "Other"):
+            category = kw_cat
+        if not tags_str and kw_tags:
+            tags_str = kw_tags
+        if not summary and caption:
+            summary = caption[:400]
+        if not analysis_error and media_res.get("download_error") and not media_res["frames_b64"]:
+            analysis_error = media_res["download_error"]
+
+    analyzed_at = now_utc_iso() if ai_res is not None else d.get("analyzed_at")
+    conn = get_db()
+    with conn:
+        conn.execute(
+            """
+            UPDATE ig_links
+            SET creator = ?, title = ?, caption = ?, summary = ?, transcript = ?,
+                save_reason = ?, category = ?, tags = ?, duration_sec = ?,
+                thumb_path = ?, video_path = ?, analyzed_at = ?
+            WHERE shortcode = ?
+            """,
+            (
+                creator,
+                title,
+                caption,
+                summary,
+                transcript,
+                save_reason,
+                category,
+                tags_str,
+                duration_sec,
+                thumb_path,
+                video_path,
+                analyzed_at,
+                item_id,
+            ),
+        )
+        updated = conn.execute("SELECT * FROM ig_links WHERE shortcode = ?", (item_id,)).fetchone()
+    conn.close()
+    return (row_to_item(updated) if updated else None), analysis_error
+
+
 async def _scan_saved_messages(cfg: dict) -> dict:
-    print("[phoenix-telegram] Searching entire Telegram Saved Messages for Instagram links...", flush=True)
+    print(
+        "[phoenix-telegram] Searching Telegram Saved Messages for Instagram, YouTube & TikTok links...",
+        flush=True,
+    )
     client = TelegramClient(SESSION_PATH, int(cfg["api_id"]), str(cfg["api_hash"]))
     await client.connect()
-    if not await client.is_user_authorized():
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram not authorized yet. Run auth.py in Termius first.")
+
+        conn = get_db()
+        rows = conn.execute("SELECT shortcode, url FROM ig_links").fetchall()
+        conn.close()
+        existing_ids = {str(r["shortcode"]) for r in rows}
+        existing_urls = {str(r["url"]).strip().rstrip("/") for r in rows if r["url"]}
+
+        raw_items: list[dict] = []
+        seen_msg_ids: set[int] = set()
+        seen_keys: set[str] = set()
+        scanned = 0
+
+        for term in ("instagram", "youtu", "tiktok"):
+            async for msg in client.iter_messages("me", search=term, limit=MAX_MESSAGES_SCAN):
+                msg_id = int(msg.id)
+                if msg_id in seen_msg_ids:
+                    continue
+                seen_msg_ids.add(msg_id)
+                scanned += 1
+                text = (msg.message or "").strip()
+                if not text:
+                    continue
+                matches = extract_media_urls(text, allow_other=False)
+                if not matches:
+                    continue
+                user_note = URL_RE.sub("", text).strip()[:300]
+                saved_at = msg.date.isoformat() if msg.date else ""
+
+                for info in matches:
+                    item_id = info["id"]
+                    legacy_id = info.get("legacy_id")
+                    clean_url = info["url"]
+                    norm_url = clean_url.strip().rstrip("/")
+                    if (
+                        item_id in existing_ids
+                        or (legacy_id and legacy_id in existing_ids)
+                        or norm_url in existing_urls
+                        or item_id in seen_keys
+                        or norm_url in seen_keys
+                    ):
+                        continue
+                    seen_keys.add(item_id)
+                    seen_keys.add(norm_url)
+                    raw_items.append(
+                        {
+                            "shortcode": item_id,
+                            "platform": info["platform"],
+                            "url": clean_url,
+                            "user_note": user_note,
+                            "message_id": msg_id,
+                            "saved_at": saved_at,
+                        }
+                    )
+    finally:
         await client.disconnect()
-        raise RuntimeError("Telegram not authorized yet. Run auth.py in Termius first.")
 
-    conn = get_db()
-    existing = {row["shortcode"] for row in conn.execute("SELECT shortcode FROM ig_links").fetchall()}
-    conn.close()
-
-    raw_items: list[dict] = []
-    seen_batch: set[str] = set()
-    scanned = 0
-
-    async for msg in client.iter_messages("me", search="instagram", limit=MAX_MESSAGES_SCAN):
-        scanned += 1
-        text = (msg.message or "").strip()
-        if not text:
-            continue
-        matches = list(IG_URL_RE.finditer(text))
-        if not matches:
-            continue
-        user_note = IG_URL_RE.sub("", text).strip()[:300]
-        saved_at = msg.date.isoformat() if msg.date else ""
-
-        for m in matches:
-            shortcode = m.group(1)
-            if shortcode in existing or shortcode in seen_batch:
-                continue
-            seen_batch.add(shortcode)
-            matched_url = m.group(0).split("?")[0]
-            low_u = matched_url.lower()
-            if "/share/" in low_u:
-                clean_url = matched_url
-            elif "/reel" in low_u:
-                clean_url = f"https://www.instagram.com/reel/{shortcode}/"
-            else:
-                clean_url = f"https://www.instagram.com/p/{shortcode}/"
-            raw_items.append(
-                {
-                    "shortcode": shortcode,
-                    "url": clean_url,
-                    "user_note": user_note,
-                    "message_id": int(msg.id),
-                    "saved_at": saved_at,
-                }
-            )
-
-    await client.disconnect()
     print(
-        f"[phoenix-telegram] Found {scanned} Instagram messages -> {len(raw_items)} new links to index!",
+        f"[phoenix-telegram] Found {scanned} matching messages -> {len(raw_items)} new links to index!",
         flush=True,
     )
 
-    gemini_key = str(cfg.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY") or "").strip()
+    gemini_key, gemini_model = get_gemini_config(cfg)
     total_saved = 0
 
     for i in range(0, len(raw_items), 15):
         chunk = raw_items[i : i + 15]
         enriched: list[dict] = []
         for item in chunk:
-            meta = fetch_ig_metadata(item["url"])
+            meta = fetch_media_metadata(item["url"])
             enriched.append(
                 {
                     **item,
                     "creator": meta["creator"],
                     "title": meta["title"],
                     "caption": meta["caption"],
+                    "duration_sec": meta["duration_sec"],
                 }
             )
 
-        ai_map = classify_with_gemini(enriched, gemini_key)
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        ai_map = classify_with_gemini(enriched, gemini_key, model=gemini_model)
+        now_iso = now_utc_iso()
         conn = get_db()
         with conn:
             for item in enriched:
@@ -323,9 +1260,10 @@ async def _scan_saved_messages(cfg: dict) -> dict:
                     )
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO ig_links
-                    (shortcode, url, creator, title, caption, user_note, category, tags, message_id, saved_at, indexed_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO ig_links
+                    (shortcode, url, creator, title, caption, user_note, category, tags,
+                     message_id, saved_at, indexed_at, platform, duration_sec, source)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'telegram')
                     """,
                     (
                         sc,
@@ -339,6 +1277,8 @@ async def _scan_saved_messages(cfg: dict) -> dict:
                         item["message_id"],
                         item["saved_at"],
                         now_iso,
+                        item["platform"],
+                        item["duration_sec"],
                     ),
                 )
         conn.close()
@@ -359,17 +1299,92 @@ def run_telegram_sync() -> dict:
     try:
         cfg = load_config()
         res = asyncio.run(_scan_saved_messages(cfg))
-        sync_state["lastSyncAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        sync_state["lastSyncAt"] = now_utc_iso()
         sync_state["lastNewLinks"] = res.get("newLinks", 0)
-        print(f"[phoenix-telegram] Synced +{sync_state['lastNewLinks']} new Instagram links")
+        print(f"[phoenix-telegram] Synced +{sync_state['lastNewLinks']} new media links", flush=True)
         return res
     except Exception as exc:
         sync_state["lastError"] = str(exc)
-        print(f"[phoenix-telegram] Sync error: {exc}")
+        print(f"[phoenix-telegram] Sync error: {exc}", flush=True)
         return {"ok": False, "error": str(exc)}
     finally:
         sync_state["syncing"] = False
         sync_lock.release()
+
+
+def parse_tags(raw) -> list[str]:
+    if isinstance(raw, list):
+        return [str(t).strip() for t in raw if str(t).strip()][:20]
+    s = str(raw or "").strip()
+    if not s:
+        return []
+    if s.startswith("["):
+        try:
+            arr = json.loads(s)
+            if isinstance(arr, list):
+                return [str(t).strip() for t in arr if str(t).strip()][:20]
+        except Exception:
+            pass
+    return [t.strip() for t in s.split(",") if t.strip()][:20]
+
+
+def row_to_item(row: sqlite3.Row, include_legacy_aliases: bool = False) -> dict:
+    d = dict(row)
+    item_id = str(d["shortcode"])
+    platform = str(d.get("platform") or "instagram").strip().lower()
+    if platform not in VALID_PLATFORMS:
+        platform = "instagram"
+    thumb_file = resolve_media_file(item_id, str(d.get("thumb_path") or ""), ("jpg", "jpeg", "webp", "png"))
+    video_file = resolve_media_file(item_id, str(d.get("video_path") or ""), ("mp4", "webm"))
+    msg_id = d.get("message_id")
+    source = str(d.get("source") or "telegram").strip().lower()
+    if source not in VALID_SOURCES:
+        source = "telegram"
+    item = {
+        "id": item_id,
+        "platform": platform,
+        "url": str(d.get("url") or ""),
+        "creator": str(d.get("creator") or ""),
+        "title": str(d.get("title") or ""),
+        "caption": str(d.get("caption") or ""),
+        "summary": str(d.get("summary") or ""),
+        "transcript": str(d.get("transcript") or ""),
+        "saveReason": str(d.get("save_reason") or ""),
+        "userNote": str(d.get("user_note") or ""),
+        "category": str(d.get("category") or "Other"),
+        "tags": parse_tags(d.get("tags")),
+        "durationSec": float(d["duration_sec"]) if d.get("duration_sec") is not None else None,
+        "hasThumb": bool(thumb_file),
+        "hasVideo": bool(video_file),
+        "source": source,
+        "messageId": int(msg_id) if msg_id else None,
+        "savedAt": str(d.get("saved_at") or ""),
+        "indexedAt": str(d.get("indexed_at") or ""),
+        "analyzedAt": str(d["analyzed_at"]) if d.get("analyzed_at") else None,
+    }
+    if include_legacy_aliases:
+        item["shortcode"] = item_id
+        item["user_note"] = item["userNote"]
+        item["saved_at"] = item["savedAt"]
+    return item
+
+
+def row_to_legacy_link(row: sqlite3.Row) -> dict:
+    d = dict(row)
+    return {
+        "shortcode": str(d["shortcode"]),
+        "url": str(d.get("url") or ""),
+        "creator": str(d.get("creator") or ""),
+        "title": str(d.get("title") or ""),
+        "caption": str(d.get("caption") or ""),
+        "user_note": str(d.get("user_note") or ""),
+        "category": str(d.get("category") or "Other"),
+        "tags": ", ".join(parse_tags(d.get("tags"))),
+        "saved_at": str(d.get("saved_at") or ""),
+        "platform": str(d.get("platform") or "instagram"),
+        "summary": str(d.get("summary") or ""),
+        "save_reason": str(d.get("save_reason") or ""),
+    }
 
 
 def get_stats() -> dict:
@@ -383,8 +1398,10 @@ def get_stats() -> dict:
         "ok": True,
         "service": "phoenix-telegram-sorter",
         "loggedIn": is_logged_in(),
+        "totalItems": total,
         "totalLinks": total,
         "categories": {r["category"]: r["cnt"] for r in cats},
+        "ffmpegAvailable": bool(shutil.which("ffmpeg")),
         "syncing": sync_state["syncing"],
         "lastSyncAt": sync_state["lastSyncAt"],
         "lastNewLinks": sync_state["lastNewLinks"],
@@ -392,53 +1409,136 @@ def get_stats() -> dict:
     }
 
 
-def search_links(query: str = "", category: str = "", limit: int = 15) -> list[dict]:
-    safe_limit = min(max(int(limit or 15), 1), 40)
+def query_items(
+    query: str = "",
+    category: str = "",
+    platform: str = "",
+    limit: int = 30,
+    offset: int = 0,
+) -> tuple[list[sqlite3.Row], int]:
+    try:
+        safe_limit = min(max(int(limit if limit is not None else 30), 1), 100)
+    except (TypeError, ValueError):
+        safe_limit = 30
+    try:
+        safe_offset = max(int(offset or 0), 0)
+    except (TypeError, ValueError):
+        safe_offset = 0
+
+    cat = (category or "").strip()
+    plat = (platform or "").strip().lower()
+    if plat not in VALID_PLATFORMS:
+        plat = ""
+
+    filters: list[str] = []
+    params: list = []
+    if cat:
+        filters.append("LOWER(l.category) LIKE LOWER(?)")
+        params.append(f"%{cat}%")
+    if plat:
+        filters.append("LOWER(COALESCE(l.platform, 'instagram')) = ?")
+        params.append(plat)
+
+    q_tokens = re.findall(r"\w+", query or "", flags=re.UNICODE)
     conn = get_db()
-    q_tokens = re.findall(r"[A-Za-z0-9_]+", query)
-
-    if q_tokens:
-        fts_q = " OR ".join(f'"{t}"' for t in q_tokens[:10])
-        if category.strip():
-            rows = conn.execute(
-                """
-                SELECT l.* FROM ig_links_fts
-                JOIN ig_links l ON ig_links_fts.rowid = l.rowid
-                WHERE ig_links_fts MATCH ? AND LOWER(l.category) LIKE LOWER(?)
-                ORDER BY bm25(ig_links_fts)
-                LIMIT ?
-                """,
-                (fts_q, f"%{category.strip()}%", safe_limit),
-            ).fetchall()
+    try:
+        if q_tokens:
+            fts_q = " OR ".join('"' + t.replace('"', '""') + '"' for t in q_tokens[:12])
+            where_clauses = ["ig_links_fts MATCH ?"] + filters
+            where_sql = " AND ".join(where_clauses)
+            q_params = [fts_q] + params
+            try:
+                total = conn.execute(
+                    f"""
+                    SELECT COUNT(*) FROM ig_links_fts
+                    JOIN ig_links l ON ig_links_fts.rowid = l.rowid
+                    WHERE {where_sql}
+                    """,
+                    q_params,
+                ).fetchone()[0]
+                rows = conn.execute(
+                    f"""
+                    SELECT l.* FROM ig_links_fts
+                    JOIN ig_links l ON ig_links_fts.rowid = l.rowid
+                    WHERE {where_sql}
+                    ORDER BY bm25(ig_links_fts), l.saved_at DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    q_params + [safe_limit, safe_offset],
+                ).fetchall()
+                return rows, int(total)
+            except sqlite3.OperationalError:
+                like_pat = f"%{(query or '').strip()}%"
+                like_clause = (
+                    "(l.title LIKE ? OR l.caption LIKE ? OR l.summary LIKE ? "
+                    "OR l.transcript LIKE ? OR l.save_reason LIKE ? OR l.user_note LIKE ? "
+                    "OR l.tags LIKE ? OR l.creator LIKE ?)"
+                )
+                where_clauses = [like_clause] + filters
+                where_sql = " AND ".join(where_clauses)
+                like_params = [like_pat] * 8 + params
+                total = conn.execute(
+                    f"SELECT COUNT(*) FROM ig_links l WHERE {where_sql}",
+                    like_params,
+                ).fetchone()[0]
+                rows = conn.execute(
+                    f"SELECT l.* FROM ig_links l WHERE {where_sql} ORDER BY l.saved_at DESC, l.rowid DESC LIMIT ? OFFSET ?",
+                    like_params + [safe_limit, safe_offset],
+                ).fetchall()
+                return rows, int(total)
         else:
+            where_sql = f"WHERE {' AND '.join(filters)}" if filters else ""
+            total = conn.execute(f"SELECT COUNT(*) FROM ig_links l {where_sql}", params).fetchone()[0]
             rows = conn.execute(
-                """
-                SELECT l.* FROM ig_links_fts
-                JOIN ig_links l ON ig_links_fts.rowid = l.rowid
-                WHERE ig_links_fts MATCH ?
-                ORDER BY bm25(ig_links_fts)
-                LIMIT ?
-                """,
-                (fts_q, safe_limit),
+                f"SELECT l.* FROM ig_links l {where_sql} ORDER BY l.saved_at DESC, l.rowid DESC LIMIT ? OFFSET ?",
+                params + [safe_limit, safe_offset],
             ).fetchall()
-    elif category.strip():
-        rows = conn.execute(
-            """
-            SELECT * FROM ig_links
-            WHERE LOWER(category) LIKE LOWER(?)
-            ORDER BY saved_at DESC
-            LIMIT ?
-            """,
-            (f"%{category.strip()}%", safe_limit),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM ig_links ORDER BY saved_at DESC LIMIT ?",
-            (safe_limit,),
-        ).fetchall()
+            return rows, int(total)
+    finally:
+        conn.close()
 
-    conn.close()
-    return [dict(r) for r in rows]
+
+def _content_type_for_path(path: str) -> str:
+    low = path.lower()
+    if low.endswith((".jpg", ".jpeg")):
+        return "image/jpeg"
+    if low.endswith(".webp"):
+        return "image/webp"
+    if low.endswith(".png"):
+        return "image/png"
+    if low.endswith(".mp4"):
+        return "video/mp4"
+    if low.endswith(".webm"):
+        return "video/webm"
+    return "application/octet-stream"
+
+
+def _parse_range_header(range_header: str, file_size: int) -> tuple[int, int] | None:
+    """Parse a single HTTP byte range (e.g. bytes=0-1023, bytes=500-, bytes=-500)."""
+    if not range_header or not range_header.startswith("bytes="):
+        return None
+    spec = range_header[6:].strip()
+    if "," in spec or "-" not in spec:
+        return None
+    start_s, end_s = spec.split("-", 1)
+    try:
+        if start_s == "":
+            suffix = int(end_s)
+            if suffix <= 0:
+                return None
+            start = max(file_size - suffix, 0)
+            end = file_size - 1
+        else:
+            start = int(start_s)
+            end = int(end_s) if end_s else file_size - 1
+            if start < 0 or start >= file_size:
+                return None
+            end = min(end, file_size - 1)
+            if end < start:
+                return None
+        return start, end
+    except ValueError:
+        return None
 
 
 def background_scheduler() -> None:
@@ -449,18 +1549,23 @@ def background_scheduler() -> None:
         time.sleep(SYNC_INTERVAL_SEC)
 
 
+class _PayloadTooLargeError(ValueError):
+    pass
+
+
 class TelegramHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
 
     def _cors(self) -> None:
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Range")
+        self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
         self.send_header("Access-Control-Max-Age", "86400")
 
     def _send_json(self, status: int, data: dict) -> None:
-        body = json.dumps(data).encode("utf-8")
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -473,13 +1578,248 @@ class TelegramHandler(BaseHTTPRequestHandler):
         token = auth[7:].strip() if auth.startswith("Bearer ") else ""
         return bool(token) and hmac.compare_digest(token, VPS_TOKEN)
 
+    def _require_auth(self) -> bool:
+        if not self._check_auth():
+            self._send_json(401, {"ok": False, "error": "Unauthorized"})
+            return False
+        return True
+
     def _read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        if length <= 0:
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError:
+            raise ValueError("Invalid Content-Length")
+        if length < 0:
+            raise ValueError("Invalid Content-Length")
+        if length == 0:
             return {}
-        if length > 65536:
-            raise ValueError("Payload too large")
-        return json.loads(self.rfile.read(length).decode("utf-8"))
+        if length > MAX_BODY_BYTES:
+            raise _PayloadTooLargeError("Payload too large")
+        raw = self.rfile.read(length).decode("utf-8")
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON body must be an object")
+        return parsed
+
+    def _serve_file(self, file_path: str, support_range: bool = False) -> None:
+        try:
+            file_size = os.path.getsize(file_path)
+        except OSError:
+            self._send_json(404, {"ok": False, "error": "File not found"})
+            return
+
+        ctype = _content_type_for_path(file_path)
+        range_hdr = self.headers.get("Range", "").strip() if support_range else ""
+        start = 0
+        end = file_size - 1
+        status = 200
+
+        if support_range and range_hdr:
+            if file_size == 0:
+                self.send_response(416)
+                self._cors()
+                self.send_header("Content-Range", "bytes */0")
+                self.end_headers()
+                return
+            parsed_range = _parse_range_header(range_hdr, file_size)
+            if not parsed_range:
+                self.send_response(416)
+                self._cors()
+                self.send_header("Content-Range", f"bytes */{file_size}")
+                self.end_headers()
+                return
+            start, end = parsed_range
+            status = 206
+
+        length = max(end - start + 1, 0) if file_size > 0 else 0
+        self.send_response(status)
+        self._cors()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "private, max-age=3600")
+        if support_range:
+            self.send_header("Accept-Ranges", "bytes")
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{file_size}")
+        self.end_headers()
+
+        if length == 0:
+            return
+        try:
+            with open(file_path, "rb") as f:
+                f.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = f.read(min(STREAM_CHUNK_BYTES, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def _handle_update_item(self, raw_id: str) -> None:
+        item_id = urllib.parse.unquote(raw_id)
+        if not is_valid_id(item_id):
+            self._send_json(400, {"ok": False, "error": "Invalid item id"})
+            return
+        try:
+            body = self._read_json()
+        except _PayloadTooLargeError as exc:
+            self._send_json(413, {"ok": False, "error": str(exc)})
+            return
+        except Exception as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        updates: list[str] = []
+        params: list = []
+
+        if "userNote" in body or "note" in body or "user_note" in body:
+            val = body.get("userNote")
+            if val is None:
+                val = body.get("note") if "note" in body else body.get("user_note")
+            updates.append("user_note = ?")
+            params.append(str(val or "").strip()[:1000])
+
+        if "category" in body:
+            cat = str(body.get("category") or "Other").strip()[:80] or "Other"
+            updates.append("category = ?")
+            params.append(cat)
+
+        if "tags" in body:
+            tags_list = parse_tags(body.get("tags"))
+            updates.append("tags = ?")
+            params.append(", ".join(tags_list)[:300])
+
+        if "title" in body:
+            updates.append("title = ?")
+            params.append(str(body.get("title") or "").strip()[:240])
+
+        if "saveReason" in body or "save_reason" in body:
+            val = body.get("saveReason") if "saveReason" in body else body.get("save_reason")
+            updates.append("save_reason = ?")
+            params.append(str(val or "").strip()[:600])
+
+        conn = get_db()
+        try:
+            existing = conn.execute("SELECT * FROM ig_links WHERE shortcode = ?", (item_id,)).fetchone()
+            if not existing:
+                self._send_json(404, {"ok": False, "error": "Item not found"})
+                return
+            if updates:
+                params.append(item_id)
+                with conn:
+                    conn.execute(f"UPDATE ig_links SET {', '.join(updates)} WHERE shortcode = ?", params)
+            updated = conn.execute("SELECT * FROM ig_links WHERE shortcode = ?", (item_id,)).fetchone()
+            self._send_json(200, {"ok": True, "item": row_to_item(updated)})
+        finally:
+            conn.close()
+
+    def _handle_ingest(self) -> None:
+        try:
+            body = self._read_json()
+        except _PayloadTooLargeError as exc:
+            self._send_json(413, {"ok": False, "error": str(exc)})
+            return
+        except Exception as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        raw_url = str(body.get("url") or "").strip()
+        raw_text = str(body.get("text") or "").strip()
+        parsed = parse_media_url(raw_url, allow_other=True) if raw_url else None
+        matched_raw = raw_url
+
+        if not parsed and raw_text:
+            extracted = extract_media_urls(raw_text, allow_other=True)
+            if extracted:
+                parsed = extracted[0]
+                matched_raw = extracted[0].get("raw", "")
+
+        if not parsed:
+            self._send_json(400, {"ok": False, "error": "No valid URL provided"})
+            return
+
+        note = str(body.get("userNote") or body.get("note") or body.get("user_note") or "").strip()[:1000]
+        if not note and raw_text and matched_raw:
+            leftover = raw_text.replace(matched_raw, "").strip()[:300]
+            if leftover:
+                note = leftover
+
+        source = str(body.get("source") or "manual").strip().lower()
+        if source not in VALID_SOURCES:
+            source = "manual"
+
+        explicit_cat = str(body.get("category") or "").strip()[:80]
+        analyze_flag = body.get("analyze", True)
+        if isinstance(analyze_flag, str):
+            analyze_flag = analyze_flag.strip().lower() not in ("0", "false", "no")
+        else:
+            analyze_flag = bool(analyze_flag)
+
+        now_iso = now_utc_iso()
+        conn = get_db()
+        try:
+            existing = find_existing_row(conn, parsed)
+            if existing:
+                created = False
+                item_id = str(existing["shortcode"])
+                upd_fields: list[str] = []
+                upd_params: list = []
+                if note:
+                    upd_fields.append("user_note = ?")
+                    upd_params.append(note)
+                if explicit_cat:
+                    upd_fields.append("category = ?")
+                    upd_params.append(explicit_cat)
+                if upd_fields:
+                    upd_params.append(item_id)
+                    with conn:
+                        conn.execute(f"UPDATE ig_links SET {', '.join(upd_fields)} WHERE shortcode = ?", upd_params)
+            else:
+                created = True
+                item_id = parsed["id"]
+                with conn:
+                    conn.execute(
+                        """
+                        INSERT INTO ig_links
+                        (shortcode, url, creator, title, caption, user_note, category, tags,
+                         message_id, saved_at, indexed_at, platform, source)
+                        VALUES (?, ?, '', '', '', ?, ?, '', 0, ?, ?, ?, ?)
+                        """,
+                        (
+                            item_id,
+                            parsed["url"],
+                            note,
+                            explicit_cat or "Other",
+                            now_iso,
+                            now_iso,
+                            parsed["platform"],
+                            source,
+                        ),
+                    )
+        finally:
+            conn.close()
+
+        analysis_error: str | None = None
+        if analyze_flag:
+            item, analysis_error = analyze_and_update_item(item_id, preserve_category=bool(explicit_cat))
+        else:
+            conn = get_db()
+            row = conn.execute("SELECT * FROM ig_links WHERE shortcode = ?", (item_id,)).fetchone()
+            conn.close()
+            item = row_to_item(row) if row else None
+
+        if not item:
+            self._send_json(500, {"ok": False, "error": "Failed to save item"})
+            return
+
+        resp = {"ok": True, "item": item, "created": created}
+        if analysis_error:
+            resp["analysisError"] = analysis_error
+        self._send_json(200, resp)
 
     def do_OPTIONS(self) -> None:
         self.send_response(204)
@@ -487,19 +1827,71 @@ class TelegramHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        path = urllib.parse.urlparse(self.path).path
-        if path == "/telegram/health":
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+
+        if path in ("/telegram/health", "/media/health"):
             self._send_json(200, get_stats())
             return
+
+        if not self._require_auth():
+            return
+
+        if path == "/media/items":
+            qs = urllib.parse.parse_qs(parsed_url.query)
+            q = (qs.get("q", [""])[0] or "").strip()
+            category = (qs.get("category", [""])[0] or "").strip()
+            platform = (qs.get("platform", [""])[0] or "").strip()
+            limit = qs.get("limit", ["30"])[0]
+            offset = qs.get("offset", ["0"])[0]
+            rows, total = query_items(query=q, category=category, platform=platform, limit=limit, offset=offset)
+            stats = get_stats()
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "items": [row_to_item(r) for r in rows],
+                    "total": total,
+                    "categories": stats["categories"],
+                },
+            )
+            return
+
+        sub_m = MEDIA_ITEM_SUBROUTE_RE.match(path)
+        if sub_m and sub_m.group(2) in ("thumb", "video"):
+            item_id = urllib.parse.unquote(sub_m.group(1))
+            kind = sub_m.group(2)
+            if not is_valid_id(item_id):
+                self._send_json(400, {"ok": False, "error": "Invalid item id"})
+                return
+            conn = get_db()
+            row = conn.execute("SELECT thumb_path, video_path FROM ig_links WHERE shortcode = ?", (item_id,)).fetchone()
+            conn.close()
+            if not row:
+                self._send_json(404, {"ok": False, "error": "Item not found"})
+                return
+            if kind == "thumb":
+                fpath = resolve_media_file(item_id, str(row["thumb_path"] or ""), ("jpg", "jpeg", "webp", "png"))
+                if not fpath:
+                    self._send_json(404, {"ok": False, "error": "Thumbnail not found"})
+                    return
+                self._serve_file(fpath, support_range=False)
+                return
+            fpath = resolve_media_file(item_id, str(row["video_path"] or ""), ("mp4", "webm"))
+            if not fpath:
+                self._send_json(404, {"ok": False, "error": "Video not found"})
+                return
+            self._serve_file(fpath, support_range=True)
+            return
+
         self._send_json(404, {"ok": False, "error": "Not found"})
 
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
-        if not self._check_auth():
-            self._send_json(401, {"ok": False, "error": "Unauthorized"})
+        if not self._require_auth():
             return
 
-        if path == "/telegram/sync-now":
+        if path in ("/telegram/sync-now", "/media/sync-now"):
             if not is_logged_in():
                 self._send_json(
                     400,
@@ -509,40 +1901,135 @@ class TelegramHandler(BaseHTTPRequestHandler):
                     },
                 )
                 return
+            started = False
             if not sync_state["syncing"]:
+                started = True
                 threading.Thread(target=run_telegram_sync, daemon=True).start()
-            self._send_json(200, {"ok": True, "started": True, **get_stats()})
+            self._send_json(200, {"ok": True, "started": started, **get_stats()})
             return
 
-        if path == "/telegram/search":
+        if path in ("/telegram/search", "/media/search"):
             try:
                 body = self._read_json()
+            except _PayloadTooLargeError as exc:
+                self._send_json(413, {"ok": False, "error": str(exc)})
+                return
             except Exception as exc:
                 self._send_json(400, {"ok": False, "error": str(exc)})
                 return
-            query = str(body.get("query") or "").strip()
+            query = str(body.get("query") or body.get("q") or "").strip()
             category = str(body.get("category") or "").strip()
-            limit = int(body.get("limit") or 15)
-            links = search_links(query=query, category=category, limit=limit)
+            platform = str(body.get("platform") or "").strip()
+            limit = body.get("limit", 15 if path == "/telegram/search" else 30)
+            offset = body.get("offset", 0)
+            rows, total = query_items(query=query, category=category, platform=platform, limit=limit, offset=offset)
             stats = get_stats()
+
+            if path == "/telegram/search":
+                items = [row_to_item(r, include_legacy_aliases=True) for r in rows]
+                links = [row_to_legacy_link(r) for r in rows]
+                self._send_json(
+                    200,
+                    {
+                        "ok": True,
+                        "loggedIn": stats["loggedIn"],
+                        "totalLinks": stats["totalLinks"],
+                        "categories": stats["categories"],
+                        "count": len(links),
+                        "total": total,
+                        "links": links,
+                        "items": items,
+                        "results": items,
+                    },
+                )
+                return
+
+            items = [row_to_item(r) for r in rows]
             self._send_json(
                 200,
                 {
                     "ok": True,
-                    "loggedIn": stats["loggedIn"],
-                    "totalLinks": stats["totalLinks"],
+                    "items": items,
+                    "results": items,
+                    "total": total,
                     "categories": stats["categories"],
-                    "count": len(links),
-                    "links": links,
                 },
             )
             return
 
+        if path == "/media/ingest":
+            self._handle_ingest()
+            return
+
+        sub_m = MEDIA_ITEM_SUBROUTE_RE.match(path)
+        if sub_m:
+            raw_id, action = sub_m.group(1), sub_m.group(2)
+            if action == "update":
+                self._handle_update_item(raw_id)
+                return
+            if action == "reanalyze":
+                item_id = urllib.parse.unquote(raw_id)
+                if not is_valid_id(item_id):
+                    self._send_json(400, {"ok": False, "error": "Invalid item id"})
+                    return
+                item, analysis_error = analyze_and_update_item(item_id)
+                if not item:
+                    self._send_json(404, {"ok": False, "error": "Item not found"})
+                    return
+                resp = {"ok": True, "item": item}
+                if analysis_error:
+                    resp["analysisError"] = analysis_error
+                self._send_json(200, resp)
+                return
+
         self._send_json(404, {"ok": False, "error": "Not found"})
+
+    def do_PATCH(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if not self._require_auth():
+            return
+        m = MEDIA_ITEM_RE.match(path)
+        if m:
+            self._handle_update_item(m.group(1))
+            return
+        self._send_json(404, {"ok": False, "error": "Not found"})
+
+    def do_DELETE(self) -> None:
+        path = urllib.parse.urlparse(self.path).path
+        if not self._require_auth():
+            return
+        m = MEDIA_ITEM_RE.match(path)
+        if not m:
+            self._send_json(404, {"ok": False, "error": "Not found"})
+            return
+        item_id = urllib.parse.unquote(m.group(1))
+        if not is_valid_id(item_id):
+            self._send_json(400, {"ok": False, "error": "Invalid item id"})
+            return
+        conn = get_db()
+        try:
+            row = conn.execute(
+                "SELECT thumb_path, video_path FROM ig_links WHERE shortcode = ?",
+                (item_id,),
+            ).fetchone()
+            if not row:
+                self._send_json(404, {"ok": False, "error": "Item not found"})
+                return
+            thumb_name = str(row["thumb_path"] or "")
+            video_name = str(row["video_path"] or "")
+            with conn:
+                conn.execute("DELETE FROM ig_links WHERE shortcode = ?", (item_id,))
+        finally:
+            conn.close()
+        delete_media_files(item_id, thumb_name=thumb_name, video_name=video_name)
+        self._send_json(200, {"ok": True, "deleted": True, "id": item_id})
 
 
 if __name__ == "__main__":
     init_db()
     threading.Thread(target=background_scheduler, daemon=True).start()
-    print(f"[phoenix-telegram] Listening on :{PORT} (loggedIn={is_logged_in()})")
+    print(
+        f"[phoenix-telegram] Listening on :{PORT} (loggedIn={is_logged_in()}, ffmpeg={bool(shutil.which('ffmpeg'))})",
+        flush=True,
+    )
     ThreadingHTTPServer(("0.0.0.0", PORT), TelegramHandler).serve_forever()

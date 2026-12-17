@@ -9,6 +9,7 @@ import {
   ExternalLink,
   RotateCcw,
   Trash2,
+  Vault,
   X,
 } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
@@ -21,7 +22,10 @@ import {
 } from '../services/phoenixAgent';
 import { triggerHaptic } from '../services/haptics';
 import { usePhoenix } from '../store/phoenixContext';
+import type { BuildingId, CinemaMediaItem } from '../types/phoenix';
 import { newId } from '../utils/safety';
+import { formatMoney } from '../utils/vaultHelpers';
+import { CinemaVideoCard } from './cinema/CinemaVideoCard';
 
 interface PhoenixAIModalProps {
   open: boolean;
@@ -29,6 +33,7 @@ interface PhoenixAIModalProps {
   onConsumePrefill: () => void;
   onClose: () => void;
   onOpenSettings: () => void;
+  onNavigateBuilding?: (building: BuildingId) => void;
 }
 
 interface QuickActionPrompt {
@@ -375,6 +380,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   onConsumePrefill,
   onClose,
   onOpenSettings,
+  onNavigateBuilding,
 }) => {
   const { state, todayKey, updateState } = usePhoenix();
   const [input, setInput] = useState('');
@@ -527,7 +533,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     setLoading(true);
 
     try {
-      const { reply, actions, ragStats, pendingDevTicket } = await runPhoenixAgentTurn(
+      const { reply, actions, ragStats, pendingDevTicket, mediaCards } = await runPhoenixAgentTurn(
         prompt,
         state,
         todayKey,
@@ -561,6 +567,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
             content: reply,
             timestamp: new Date().toISOString(),
             actions: actions.length > 0 ? actions : undefined,
+            mediaCards: mediaCards && mediaCards.length > 0 ? mediaCards : undefined,
           },
         ],
       }));
@@ -935,6 +942,130 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                           <span>{act.label}</span>
                         </div>
                       ))}
+                    </div>
+                  )}
+                  {m.mediaCards && m.mediaCards.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                        marginBottom: '10px',
+                        minWidth: 0,
+                        maxWidth: '100%',
+                      }}
+                    >
+                      {m.mediaCards.map((card, idx) => {
+                        if (card.kind === 'cinema_media') {
+                          return (
+                            <CinemaVideoCard
+                              key={`${m.id}-media-${card.item.id}`}
+                              item={card.item}
+                              vpsUrl={state.settings.vpsUrl}
+                              vpsToken={state.settings.vpsToken}
+                              compact
+                              onUpdated={(updated: CinemaMediaItem) => {
+                                updateState((prev) => ({
+                                  ...prev,
+                                  chatHistory: prev.chatHistory.map((msg) =>
+                                    msg.id !== m.id || !msg.mediaCards
+                                      ? msg
+                                      : {
+                                          ...msg,
+                                          mediaCards: msg.mediaCards.map((c) =>
+                                            c.kind === 'cinema_media' && c.item.id === updated.id
+                                              ? { ...c, item: updated }
+                                              : c
+                                          ),
+                                        }
+                                  ),
+                                }));
+                              }}
+                              onDeleted={(deletedId: string) => {
+                                updateState((prev) => ({
+                                  ...prev,
+                                  chatHistory: prev.chatHistory.map((msg) => {
+                                    if (msg.id !== m.id || !msg.mediaCards) return msg;
+                                    const nextCards = msg.mediaCards.filter(
+                                      (c) => !(c.kind === 'cinema_media' && c.item.id === deletedId)
+                                    );
+                                    return {
+                                      ...msg,
+                                      mediaCards: nextCards.length > 0 ? nextCards : undefined,
+                                    };
+                                  }),
+                                }));
+                              }}
+                            />
+                          );
+                        }
+                        const openIous = card.owedToMeCount + card.iOweCount;
+                        return (
+                          <div
+                            key={`${m.id}-vault-${idx}`}
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '10px',
+                              padding: '12px 14px',
+                              borderRadius: '16px',
+                              background: 'rgba(5, 150, 105, 0.1)',
+                              border: '1px solid rgba(5, 150, 105, 0.3)',
+                              minWidth: 0,
+                              maxWidth: '100%',
+                              boxSizing: 'border-box',
+                            }}
+                          >
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  gap: '6px',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  color: '#6ee7b7',
+                                }}
+                              >
+                                <Vault size={14} aria-hidden="true" />
+                                <span>The Vault</span>
+                              </div>
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: '13.5px',
+                                  fontWeight: 600,
+                                  color: '#f3f4f6',
+                                  overflowWrap: 'anywhere',
+                                }}
+                              >
+                                {formatMoney(card.iqdNet, 'IQD')} · {formatMoney(card.usdNet, 'USD')}
+                              </div>
+                              <div style={{ fontSize: '11.5px', color: 'rgba(229, 231, 235, 0.78)' }}>
+                                {openIous === 0
+                                  ? 'No open IOUs'
+                                  : `Owed to me: ${card.owedToMeCount} · I owe: ${card.iOweCount}`}
+                              </div>
+                            </div>
+                            {onNavigateBuilding && (
+                              <GlassButton
+                                variant="glass"
+                                size="md"
+                                tint="#10b981"
+                                onClick={() => {
+                                  triggerHaptic('light');
+                                  onNavigateBuilding('vault');
+                                }}
+                                style={{ minHeight: 44, paddingLeft: 14, paddingRight: 14, flexShrink: 0 }}
+                              >
+                                Open Vault
+                              </GlassButton>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                   <div

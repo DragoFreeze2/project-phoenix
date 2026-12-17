@@ -39,7 +39,8 @@
   --accent-datacenter: #4ec9a3;
   --accent-dojo: #e8646e;
   --accent-university: #d4a84b;
-  --accent-neural: #3b82f6;
+  --accent-cinema: #e11d48;
+  --accent-vault: #059669;
 
   /* Semantic Status Palette */
   --semantic-ok: #5bc286;
@@ -212,12 +213,20 @@
   --b-accent-text: #ecd084;
 }
 
-[data-building='neural'] {
-  --b-accent: #3b82f6;
-  --b-accent-hover: #60a5fa;
-  --b-accent-soft: rgba(59, 130, 246, 0.14);
-  --b-accent-border: rgba(59, 130, 246, 0.38);
-  --b-accent-text: #93c5fd;
+[data-building='cinema'] {
+  --b-accent: #e11d48;
+  --b-accent-hover: #f43f5e;
+  --b-accent-soft: rgba(225, 29, 72, 0.14);
+  --b-accent-border: rgba(225, 29, 72, 0.38);
+  --b-accent-text: #fda4af;
+}
+
+[data-building='vault'] {
+  --b-accent: #059669;
+  --b-accent-hover: #10b981;
+  --b-accent-soft: rgba(5, 150, 105, 0.14);
+  --b-accent-border: rgba(5, 150, 105, 0.38);
+  --b-accent-text: #6ee7b7;
 }
 
 /* ==========================================================================
@@ -2198,8 +2207,9 @@ button {
   background: #090b10;
 }
 
-.building-sheet[data-building='neural'] .cal-drag-zone {
-  background: #090c12;
+.building-sheet[data-building='cinema'] .cal-drag-zone,
+.building-sheet[data-building='vault'] .cal-drag-zone {
+  background: #000000;
 }
 
 .cal-drag-pill {
@@ -7417,8 +7427,12 @@ button.hud-flame-pill:active {
   color: var(--accent-university);
 }
 
-.prog-b-icon.neural {
-  color: var(--accent-neural);
+.prog-b-icon.cinema {
+  color: var(--accent-cinema);
+}
+
+.prog-b-icon.vault {
+  color: var(--accent-vault);
 }
 
 .prog-b-name {
@@ -7517,12 +7531,6 @@ button.hud-flame-pill:active {
   font-size: 11.5px;
   color: var(--cal-muted);
   flex-shrink: 0;
-}
-
-@media (max-height: 560px) {
-  .neural-xray-stage {
-    position: static !important;
-  }
 }
 
 /* ============================================================================
@@ -10578,7 +10586,7 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
 
 /* Native iOS 26 glisse <TabBar> Bottom City Dock — beats .lg-tab-bar[data-icons] specificity */
 .lg-tab-bar[data-icons].phoenix-dock-tabbar {
-  --lg-tab-width: clamp(46px, calc((100vw - 32px) / 7), 76px);
+  --lg-tab-width: clamp(44px, calc((100vw - 24px) / 8), 72px);
   --lg-tab-height: 52px;
   --lg-tab-inset: 4px;
   --lg-lens-grow-x: 18px;
@@ -10601,9 +10609,18 @@ input[type='range']:not(.cal-range):active::-moz-range-thumb {
 }
 
 .lg-tab-bar[data-icons].phoenix-dock-tabbar .lg-tab-text {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+@media (max-width: 375px) {
+  .bottom-dock-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    justify-content: flex-start;
+  }
 }
 
 .phoenix-stage-stack {

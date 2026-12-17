@@ -61,13 +61,15 @@ import {
   getUkhGradeBand,
 } from '../src/data/universityData.ts';
 import {
-  XOR_CURRICULUM_STEPS,
-  computeXorDecisionGrid,
-  createXorNetwork,
-  forwardXor,
-  trainXorEpochs,
-} from '../src/data/neuralLabData.ts';
-import { askNeuralTutor } from '../src/services/neuralTutor.ts';
+  applyIouPayment,
+  computeVaultTotals,
+  convertCurrency,
+  formatMoney,
+  getIouPaidAmount,
+  getIouRemainingAmount,
+  getSavingsProgress,
+  toggleIouPaid,
+} from '../src/utils/vaultHelpers.ts';
 
 async function runChecks() {
   const TOTAL_GROUPS = 10;
@@ -270,17 +272,17 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 7 buildings)
+  // 4. Clean-Slate Initial State Integrity (ZERO dummy pre-filled records across all 8 buildings)
   {
     const today = getTodayKey();
     const init = createInitialState();
-    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo', 'university', 'neural']);
+    const validBuildings = new Set(['townhall', 'masjid', 'gym', 'restaurant', 'dojo', 'university', 'cinema', 'vault']);
     assert.equal(init.promises.length, 0, 'Clean-slate state must have 0 dummy promises');
     assert.equal(init.habits.length, 0, 'Clean-slate state must have 0 dummy habits');
     // Skills are structural (the 10-skill curriculum), seeded with zero logged progress.
     assert.equal(init.skills.length, 10, 'Initial state must seed the 10-skill curriculum');
     assert.ok(init.skills.some((s) => s.id === 'sk-voice'), 'Seeded skills must include sk-voice (ESF voice log target)');
-    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 7 active buildings');
+    assert.ok(init.skills.every((s) => validBuildings.has(s.building)), 'All seeded skills must map to one of the 8 active buildings');
     assert.ok(init.skills.every((s) => s.loggedMinutes === 0), 'Seeded skills must start with 0 logged minutes');
     assert.equal(init.workouts.length, 0, 'Clean-slate state must have 0 dummy workouts');
     assert.equal(init.gymPlans.length, 0, 'Clean-slate state must have 0 dummy gym plans');
@@ -312,10 +314,11 @@ async function runChecks() {
     assert.equal(Object.keys(init.university.moduleRecords).length, 0, 'Clean-slate university moduleRecords must be empty');
     assert.equal(init.university.completedResourceIds.length, 0, 'Clean-slate university completedResourceIds must be empty');
     assert.equal(Object.keys(init.university.projectStatuses).length, 0, 'Clean-slate university projectStatuses must be empty');
-    assert.equal(init.neural.currentStepIndex, 0, 'Neural Lab must start at step 0');
-    assert.equal(init.neural.completedStepIds.length, 0, 'Clean-slate neural completedStepIds must be empty');
-    assert.equal(Object.keys(init.neural.typedByStep).length, 0, 'Clean-slate neural typedByStep must be empty');
-    assert.equal(init.neural.epochsTrained, 0, 'Clean-slate neural epochsTrained must be 0');
+    assert.equal(init.vault.transactions.length, 0, 'Clean-slate vault transactions must be empty');
+    assert.equal(init.vault.savingsGoals.length, 0, 'Clean-slate vault savingsGoals must be empty');
+    assert.equal(init.vault.ious.length, 0, 'Clean-slate vault IOUs must be empty');
+    assert.equal(init.vault.usdToIqdRate, 1500, 'Default vault usdToIqdRate must be 1500');
+    assert.equal(init.vault.defaultCurrency, 'IQD', 'Default vault currency must be IQD');
 
     passedGroups += 1;
   }
@@ -357,9 +360,42 @@ async function runChecks() {
       );
       assert.equal(mergedRes.state.university.currentYear, 'UG-1', 'Backup without university must safely hydrate defaults');
       assert.equal(mergedRes.state.university.timetable.length, 8, 'Backup without timetable at UG-1 S1 must hydrate 8 G2 slots');
-      assert.equal(mergedRes.state.neural.currentStepIndex, 0, 'Backup without neural must safely hydrate defaults');
-      assert.equal(mergedRes.state.neural.completedStepIds.length, 0, 'Backup without neural must hydrate empty completedStepIds');
-      assert.equal(mergedRes.state.neural.epochsTrained, 0, 'Backup without neural must hydrate 0 epochsTrained');
+      assert.equal(mergedRes.state.vault.transactions.length, 0, 'Backup without vault must hydrate empty transactions');
+      assert.equal(mergedRes.state.vault.usdToIqdRate, 1500, 'Backup without vault must hydrate default usdToIqdRate');
+      assert.equal(mergedRes.state.vault.defaultCurrency, 'IQD', 'Backup without vault must hydrate default IQD currency');
+    }
+
+    const legacyVaultBackup = parseAndMergeBackup(
+      JSON.stringify({
+        workouts: [],
+        neural: { currentStepIndex: 4, epochsTrained: 200 },
+        promises: [{ id: 'p-leg', date: today, text: 'Legacy task', status: 'pending', category: 'neural' }],
+        vault: {
+          usdToIqdRate: 999_999,
+          defaultCurrency: 'USD',
+          unexpectedField: 'should-be-stripped',
+        },
+        unexpectedTopLevel: true,
+      })
+    );
+    assert.equal(legacyVaultBackup.ok, true, 'Backup with legacy fields must merge cleanly');
+    if (legacyVaultBackup.ok) {
+      assert.equal('neural' in legacyVaultBackup.state, false, 'Legacy neural slice must be silently ignored');
+      assert.equal(
+        legacyVaultBackup.state.promises[0]?.category,
+        'townhall',
+        'Legacy neural building ID must normalize to townhall'
+      );
+      assert.equal(legacyVaultBackup.state.vault.usdToIqdRate, 100_000, 'High usdToIqdRate must be clamped to 100000');
+      assert.equal(legacyVaultBackup.state.vault.defaultCurrency, 'USD', 'Valid USD defaultCurrency must persist');
+      assert.equal('unexpectedField' in legacyVaultBackup.state.vault, false, 'Unexpected vault fields must be stripped');
+      assert.equal('unexpectedTopLevel' in legacyVaultBackup.state, false, 'Unexpected top-level fields must be stripped');
+    }
+
+    const lowRateBackup = parseAndMergeBackup(JSON.stringify({ workouts: [], vault: { usdToIqdRate: 5 } }));
+    assert.equal(lowRateBackup.ok, true);
+    if (lowRateBackup.ok) {
+      assert.equal(lowRateBackup.state.vault.usdToIqdRate, 100, 'Low usdToIqdRate must be clamped to 100');
     }
 
     const emptyUg1S1Backup = parseAndMergeBackup(
@@ -386,8 +422,8 @@ async function runChecks() {
 
     assert.deepEqual(
       Object.keys(baseMetrics.buildingVitality).sort(),
-      ['dojo', 'gym', 'masjid', 'neural', 'restaurant', 'townhall', 'university'],
-      'buildingVitality must contain exactly the 7 active buildings'
+      ['cinema', 'dojo', 'gym', 'masjid', 'restaurant', 'townhall', 'university', 'vault'],
+      'buildingVitality must contain exactly the 8 active buildings'
     );
 
     const thActiveState = {
@@ -776,121 +812,111 @@ async function runChecks() {
     passedGroups += 1;
   }
 
-  // 10. Neural Lab: Real 2->4->1 XOR Network Backprop Convergence, Decision Grid, 8-Step Curriculum & Vitality
+  // 10. The Vault & The Cinema Core: IQD/USD math, IOUs, savings progress, and vitality
   {
-    assert.equal(XOR_CURRICULUM_STEPS.length, 8, 'XOR curriculum must contain all 8 interactive steps');
-    const stepIds = new Set(XOR_CURRICULUM_STEPS.map((s) => s.id));
-    assert.equal(stepIds.size, 8, 'All 8 XOR curriculum step IDs must be unique');
-    for (let i = 0; i < XOR_CURRICULUM_STEPS.length; i += 1) {
-      const step = XOR_CURRICULUM_STEPS[i];
-      assert.equal(step.stepNumber, i + 1, `Step ${i} must have sequential stepNumber ${i + 1}`);
-      assert.ok(step.targetCode.trim().length > 0, `Step ${step.id} must have targetCode`);
-      assert.ok(step.ramBlocks.length > 0, `Step ${step.id} must define at least 1 RAM block`);
-    }
-    assert.deepEqual(
-      XOR_CURRICULUM_STEPS.map((s) => s.targetCode),
-      [
-        'import numpy as np',
-        'inputs = np.array([[0,0],[0,1],[1,0],[1,1]])',
-        'layer1_weights = np.random.randn(2, 4)',
-        'output_weights = np.random.randn(4, 1)',
-        'def squash(score): return 1 / (1 + np.exp(-score))',
-        'hidden = squash(inputs @ layer1_weights)',
-        'error = np.mean((expected - guess) ** 2)',
-        'output_weights -= step_size * (hidden.T @ error_signal)',
-      ],
-      'XOR_CURRICULUM_STEPS must use self-documenting plain-English variable names'
-    );
+    assert.equal(formatMoney(150000, 'IQD'), '150,000 IQD', 'IQD formatting must omit decimals with commas');
+    assert.equal(formatMoney(-2500.6, 'IQD'), '-2,501 IQD', 'Negative IQD must round to nearest integer');
+    assert.equal(formatMoney(42.5, 'USD'), '$42.50', 'USD formatting must show 2 decimal places');
+    assert.equal(formatMoney(-12.346, 'USD'), '-$12.35', 'Negative USD must round to 2 decimal places');
 
-    const initialNet = createXorNetwork();
-    assert.equal(initialNet.epoch, 0, 'Initial XOR network must start at epoch 0');
-    assert.equal(initialNet.w1.length, 2, 'w1 must have 2 input rows');
-    assert.equal(initialNet.w1[0]?.length, 4, 'w1 must have 4 hidden columns');
-    assert.equal(initialNet.b1.length, 4, 'b1 must have 4 hidden biases');
-    assert.equal(initialNet.w2.length, 4, 'w2 must have 4 output weights');
+    assert.equal(convertCurrency(100, 'USD', 'IQD', 1500), 150000, 'USD -> IQD conversion at 1500');
+    assert.equal(convertCurrency(150000, 'IQD', 'USD', 1500), 100, 'IQD -> USD conversion at 1500');
+    assert.equal(convertCurrency(50, 'USD', 'USD', 1500), 50, 'Same-currency conversion should return rounded amount');
 
-    const trained15 = trainXorEpochs(initialNet, 1000, 1.5);
-    assert.equal(initialNet.epoch, 0, 'trainXorEpochs must not mutate the input network');
-    assert.equal(trained15.epoch, 1000, 'Trained network epoch count must equal 1000');
-    assert.ok(trained15.loss < 0.02, `Expected XOR MSE loss < 0.02 after 1000 epochs at lr=1.5, got ${trained15.loss}`);
-    assert.ok(
-      trained15.lossHistory.length > 1 && trained15.lossHistory.length <= 80,
-      `lossHistory must be capped at 80 points, got ${trained15.lossHistory.length}`
-    );
-
-    const p00 = forwardXor(trained15, 0, 0);
-    const p01 = forwardXor(trained15, 0, 1);
-    const p10 = forwardXor(trained15, 1, 0);
-    const p11 = forwardXor(trained15, 1, 1);
-    assert.ok(p00.yHat < 0.2, `Expected XOR(0,0) < 0.2, got ${p00.yHat}`);
-    assert.ok(p01.yHat > 0.8, `Expected XOR(0,1) > 0.8, got ${p01.yHat}`);
-    assert.ok(p10.yHat > 0.8, `Expected XOR(1,0) > 0.8, got ${p10.yHat}`);
-    assert.ok(p11.yHat < 0.2, `Expected XOR(1,1) < 0.2, got ${p11.yHat}`);
-
-    const trained12 = trainXorEpochs(initialNet, 1000, 1.2);
-    assert.ok(trained12.loss < 0.005, `Expected XOR MSE loss < 0.005 after 1000 epochs at lr=1.2, got ${trained12.loss}`);
-
-    const grid = computeXorDecisionGrid(trained15, 14);
-    assert.equal(grid.length, 14, 'Decision grid must have 14 rows');
-    assert.ok(
-      grid.every((row) => row.length === 14 && row.every((v) => Number.isFinite(v) && v >= 0 && v <= 1)),
-      'Every decision grid cell must be a finite probability in [0, 1]'
-    );
-
-    const tutorContext = {
-      stepNumber: 6,
-      stepTitle: XOR_CURRICULUM_STEPS[5].title,
-      targetCode: XOR_CURRICULUM_STEPS[5].targetCode,
-      typedCode: 'hidden = squash(',
-      mode: 'guided' as const,
-      activeInput: [0, 1] as [number, number],
-      expectedOutput: 1,
-      currentGuess: p01.yHat,
-      epoch: trained15.epoch,
-      loss: trained15.loss,
+    const today = getTodayKey();
+    const nowIso = '2026-12-17T08:00:00.000Z';
+    const baseIou = {
+      id: 'iou-1',
+      direction: 'owed_to_me' as const,
+      personName: 'Zaid',
+      amount: 100,
+      currency: 'USD' as const,
+      date: today,
+      note: 'Dinner split',
+      payments: [],
+      paid: false,
+      createdAt: nowIso,
     };
-    const tutorStepReply = await askNeuralTutor({
-      question: 'What is happening in this step?',
-      history: [],
-      context: tutorContext,
-    });
-    assert.equal(tutorStepReply.usedGemini, false, 'Empty API key must fall back to offline tutor');
-    assert.ok(
-      tutorStepReply.reply.includes('Step 6') &&
-        tutorStepReply.reply.includes('[0, 1]') &&
-        tutorStepReply.reply.includes('1000'),
-      'Offline tutor step summary must interpolate live step, active input, and epoch'
-    );
 
-    const tutorEpochReply = await askNeuralTutor({
-      question: 'What is an epoch?',
-      history: [{ id: 'u1', role: 'user', text: 'What is happening in this step?' }],
-      context: tutorContext,
-    });
-    assert.equal(tutorEpochReply.usedGemini, false);
-    assert.ok(
-      tutorEpochReply.reply.toLowerCase().includes('round') &&
-        tutorEpochReply.reply.includes('Gemini API key'),
-      'Offline tutor must explain epoch in plain English and mention Gemini API key tip'
-    );
+    const afterPartial = applyIouPayment(baseIou, { id: 'pay-1', amount: 40, date: today, note: 'Cash' }, nowIso);
+    assert.equal(afterPartial.paid, false, 'Partial payment must not mark IOU paid');
+    assert.equal(getIouPaidAmount(afterPartial), 40, 'Paid amount should be 40');
+    assert.equal(getIouRemainingAmount(afterPartial), 60, 'Remaining amount should be 60');
+
+    const afterFull = applyIouPayment(afterPartial, { id: 'pay-2', amount: 60, date: today }, nowIso);
+    assert.equal(afterFull.paid, true, 'Full payment must auto-mark IOU paid');
+    assert.equal(afterFull.paidAt, nowIso, 'Auto-paid IOU must set paidAt');
+    assert.equal(getIouRemainingAmount(afterFull), 0, 'Paid IOU remaining amount must be 0');
+
+    const reopened = toggleIouPaid(afterFull, nowIso);
+    assert.equal(reopened.paid, false, 'toggleIouPaid must unmark a paid IOU');
+    assert.equal('paidAt' in reopened, false, 'Reopened IOU must clear paidAt');
+    const markedPaid = toggleIouPaid(baseIou, nowIso);
+    assert.equal(markedPaid.paid, true, 'toggleIouPaid must mark an open IOU paid');
+    assert.equal(markedPaid.paidAt, nowIso, 'Marked-paid IOU must store paidAt');
+
+    const goal = {
+      id: 'g-1',
+      title: 'Emergency Fund',
+      targetAmount: 1000,
+      currentAmount: 250,
+      currency: 'USD' as const,
+      createdAt: nowIso,
+    };
+    const progress = getSavingsProgress(goal);
+    assert.equal(progress.pct, 25, 'Savings progress percentage should be 25');
+    assert.equal(progress.remaining, 750, 'Savings remaining should be 750');
+
+    const cappedProgress = getSavingsProgress({ ...goal, currentAmount: 1500 });
+    assert.equal(cappedProgress.pct, 100, 'Savings progress percentage must cap at 100');
+    assert.equal(cappedProgress.remaining, 0, 'Overfunded savings goal remaining must be 0');
 
     const base = createInitialState();
-    const today = getTodayKey();
-    const neuralActive = {
-      ...base,
-      neural: {
-        currentStepIndex: 4,
-        completedStepIds: XOR_CURRICULUM_STEPS.slice(0, 4).map((s) => s.id),
-        typedByStep: { [XOR_CURRICULUM_STEPS[0].id]: XOR_CURRICULUM_STEPS[0].targetCode },
-        epochsTrained: 500,
-      },
+    const activeVault = {
+      ...base.vault,
+      usdToIqdRate: 1500,
+      transactions: [
+        { id: 't-1', type: 'income' as const, amount: 300000, currency: 'IQD' as const, category: 'Salary', note: '', date: today, createdAt: nowIso },
+        { id: 't-2', type: 'expense' as const, amount: 100000, currency: 'IQD' as const, category: 'Food & Dining', note: '', date: today, createdAt: nowIso },
+        { id: 't-3', type: 'income' as const, amount: 200, currency: 'USD' as const, category: 'Freelance', note: '', date: today, createdAt: nowIso },
+        { id: 't-4', type: 'expense' as const, amount: 50, currency: 'USD' as const, category: 'Shopping', note: '', date: today, createdAt: nowIso },
+      ],
+      savingsGoals: [goal],
+      ious: [
+        afterPartial,
+        { ...baseIou, id: 'iou-2', direction: 'i_owe' as const, personName: 'Omar', amount: 50000, currency: 'IQD' as const },
+        afterFull,
+      ],
     };
-    const neuralMetrics = computePhoenixMetrics(neuralActive, today);
-    assert.ok(
-      Math.abs(neuralMetrics.buildingVitality.neural - 0.65) < 1e-9,
-      `Expected neural vitality 0.65 (4/8*0.7 + 1*0.3), got ${neuralMetrics.buildingVitality.neural}`
+
+    const totals = computeVaultTotals(activeVault);
+    assert.equal(totals.iqd.net, 200000, 'IQD net should be 200000');
+    assert.equal(totals.usd.net, 150, 'USD net should be 150');
+    assert.equal(totals.combinedIqdNet, 425000, 'Combined IQD net should be 200000 + 150*1500');
+    assert.equal(totals.owedToMe.count, 1, 'One open owed_to_me IOU');
+    assert.equal(totals.owedToMe.usd, 60, 'Remaining owed_to_me USD should be 60');
+    assert.equal(totals.iOwe.count, 1, 'One open i_owe IOU');
+    assert.equal(totals.iOwe.iqd, 50000, 'Remaining i_owe IQD should be 50000');
+
+    const metricsWithVaultAndCinema = computePhoenixMetrics(
+      {
+        ...base,
+        vault: activeVault,
+        promises: [
+          {
+            id: 'prm-cin',
+            date: today,
+            text: 'Review saved AI reels',
+            status: 'kept' as const,
+            category: 'cinema' as const,
+          },
+        ],
+      },
+      today
     );
-    assert.ok(neuralMetrics.phoenixScore > 0, 'Active neural lab progress must raise phoenixScore');
+    assert.ok(metricsWithVaultAndCinema.buildingVitality.vault > 0, 'Active vault data must raise vault vitality');
+    assert.ok(metricsWithVaultAndCinema.buildingVitality.cinema > 0, 'Kept cinema promise must raise cinema vitality');
+    assert.ok(metricsWithVaultAndCinema.phoenixScore > 0, 'Active vault & cinema progress must raise phoenixScore');
 
     passedGroups += 1;
   }

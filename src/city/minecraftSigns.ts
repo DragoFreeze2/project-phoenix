@@ -109,13 +109,22 @@ const SIGN_SPECS: readonly SignSpec[] = [
     seed: 6606,
   },
   {
-    id: 'neural',
-    label: 'AI LAB',
-    widthVoxels: 5.0,
+    id: 'cinema',
+    label: 'CINEMA',
+    widthVoxels: 5.4,
     lx: 0,
     ly: 6.25,
     lz: 10.72,
     seed: 7707,
+  },
+  {
+    id: 'vault',
+    label: 'VAULT',
+    widthVoxels: 5.0,
+    lx: 0,
+    ly: 8.5,
+    lz: 10.72,
+    seed: 8808,
   },
 ];
 

@@ -104,7 +104,7 @@ export interface BuildingPlacement {
   ringRadius: number;
 }
 
-/** Single source of truth for all 7 Erbil Citadel landmarks, avenues, bridges & camera targets. */
+/** Single source of truth for all 8 Erbil Citadel landmarks, avenues, bridges & camera targets. */
 export const BUILDING_LAYOUT: BuildingPlacement[] = [
   {
     id: 'townhall',
@@ -161,12 +161,21 @@ export const BUILDING_LAYOUT: BuildingPlacement[] = [
     ringRadius: 2.45,
   },
   {
-    id: 'neural',
+    id: 'cinema',
     pos: [-7.8, 0, 0],
     rotY: Math.PI / 2,
-    labelHeight: 6.2,
-    focusTargetY: 2.5,
+    labelHeight: 5.4,
+    focusTargetY: 2.35,
     focusOffset: [8.6, 4.4, 0],
+    ringRadius: 2.45,
+  },
+  {
+    id: 'vault',
+    pos: [7.8, 0, 0],
+    rotY: -Math.PI / 2,
+    labelHeight: 5.1,
+    focusTargetY: 2.25,
+    focusOffset: [-8.6, 4.4, 0],
     ringRadius: 2.45,
   },
 ];

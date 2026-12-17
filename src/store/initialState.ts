@@ -1,7 +1,6 @@
 import type {
   BuildingId,
   KickUpMilestone,
-  NeuralLabState,
   PhoenixState,
   ReelScriptItem,
   SkillItem,
@@ -18,6 +17,12 @@ import type {
   UniTimetableSlot,
   UniYear,
   UniversityState,
+  VaultCurrency,
+  VaultIou,
+  VaultIouPayment,
+  VaultSavingsGoal,
+  VaultState,
+  VaultTransaction,
 } from '../types/phoenix';
 import { DEFAULT_GEMINI_MODEL } from '../services/gemini.ts';
 import { UKH_UG1_G2_DEFAULT_TIMETABLE } from '../data/universityData.ts';
@@ -214,12 +219,13 @@ export function createDefaultUniversityState(): UniversityState {
   };
 }
 
-export function createDefaultNeuralLabState(): NeuralLabState {
+export function createDefaultVaultState(): VaultState {
   return {
-    currentStepIndex: 0,
-    completedStepIds: [],
-    typedByStep: {},
-    epochsTrained: 0,
+    transactions: [],
+    savingsGoals: [],
+    ious: [],
+    usdToIqdRate: 1500,
+    defaultCurrency: 'IQD',
   };
 }
 
@@ -303,7 +309,7 @@ export function createInitialState(): PhoenixState {
     dojoCompletedLessons: {},
 
     university: createDefaultUniversityState(),
-    neural: createDefaultNeuralLabState(),
+    vault: createDefaultVaultState(),
 
     chatHistory: [],
     settings: {
@@ -389,7 +395,8 @@ export function mergePhoenixState(
     val === 'masjid' ||
     val === 'dojo' ||
     val === 'university' ||
-    val === 'neural'
+    val === 'cinema' ||
+    val === 'vault'
       ? val
       : 'townhall';
 
@@ -640,37 +647,123 @@ export function mergePhoenixState(
       : {}),
   };
 
-  const incomingNeural: Record<string, unknown> = isPlainRecord(parsed.neural)
-    ? parsed.neural
-    : {};
-  const finalCompletedNeuralSteps = Array.isArray(incomingNeural.completedStepIds)
-    ? incomingNeural.completedStepIds.filter(
-        (id): id is string => typeof id === 'string' && id.trim().length > 0
-      )
-    : base.neural.completedStepIds;
-  const finalTypedByStep: Record<string, string> = {};
-  if (isPlainRecord(incomingNeural.typedByStep)) {
-    for (const [k, v] of Object.entries(incomingNeural.typedByStep)) {
-      if (typeof v === 'string') {
-        finalTypedByStep[k] = v;
-      }
-    }
+  // Legacy `parsed.neural` is intentionally ignored on load/import.
+  const incomingVault: Record<string, unknown> = isPlainRecord(parsed.vault) ? parsed.vault : {};
+  const cleanVaultStr = (val: unknown, maxLen: number): string =>
+    typeof val === 'string' ? val.trim().slice(0, maxLen) : '';
+  const normalizeVaultCurrency = (val: unknown): VaultCurrency => (val === 'USD' ? 'USD' : 'IQD');
+  const cleanPositiveVaultAmt = (val: unknown): number | null => {
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return null;
+    return Math.min(1e12, val);
+  };
+  const cleanNonNegVaultAmt = (val: unknown): number => {
+    if (typeof val !== 'number' || !Number.isFinite(val) || val < 0) return 0;
+    return Math.min(1e12, val);
+  };
+  const cleanVaultDate = (val: unknown, fallback: string): string => {
+    const s = cleanVaultStr(val, 40);
+    return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : fallback;
+  };
+  const cleanVaultIso = (val: unknown, fallback: string): string => {
+    const s = cleanVaultStr(val, 40);
+    return s || fallback;
+  };
+  const nowIso = new Date().toISOString();
+
+  const finalVaultTransactions: VaultTransaction[] = [];
+  for (const rawTx of cleanRecords<Record<string, unknown>>(incomingVault.transactions, []).slice(0, 2000)) {
+    const amount = cleanPositiveVaultAmt(rawTx.amount);
+    if (amount === null) continue;
+    const type = rawTx.type === 'income' ? 'income' : rawTx.type === 'expense' ? 'expense' : null;
+    if (!type) continue;
+    const id = cleanVaultStr(rawTx.id, 80) || `vtx-${finalVaultTransactions.length}`;
+    finalVaultTransactions.push({
+      id,
+      type,
+      amount,
+      currency: normalizeVaultCurrency(rawTx.currency),
+      category: cleanVaultStr(rawTx.category, 60) || 'Other',
+      note: cleanVaultStr(rawTx.note, 400),
+      date: cleanVaultDate(rawTx.date, today),
+      createdAt: cleanVaultIso(rawTx.createdAt, nowIso),
+    });
   }
-  const finalNeural: NeuralLabState = {
-    currentStepIndex:
-      typeof incomingNeural.currentStepIndex === 'number' &&
-      Number.isFinite(incomingNeural.currentStepIndex) &&
-      incomingNeural.currentStepIndex >= 0
-        ? Math.min(7, Math.floor(incomingNeural.currentStepIndex))
-        : base.neural.currentStepIndex,
-    completedStepIds: finalCompletedNeuralSteps,
-    typedByStep: finalTypedByStep,
-    epochsTrained:
-      typeof incomingNeural.epochsTrained === 'number' &&
-      Number.isFinite(incomingNeural.epochsTrained) &&
-      incomingNeural.epochsTrained >= 0
-        ? Math.floor(incomingNeural.epochsTrained)
-        : base.neural.epochsTrained,
+
+  const finalVaultGoals: VaultSavingsGoal[] = [];
+  for (const rawGoal of cleanRecords<Record<string, unknown>>(incomingVault.savingsGoals, []).slice(0, 200)) {
+    const title = cleanVaultStr(rawGoal.title, 120);
+    const targetAmount = cleanPositiveVaultAmt(rawGoal.targetAmount);
+    if (!title || targetAmount === null) continue;
+    const id = cleanVaultStr(rawGoal.id, 80) || `vg-${finalVaultGoals.length}`;
+    const deadline = cleanVaultStr(rawGoal.deadline, 40);
+    const note = cleanVaultStr(rawGoal.note, 400);
+    finalVaultGoals.push({
+      id,
+      title,
+      targetAmount,
+      currentAmount: cleanNonNegVaultAmt(rawGoal.currentAmount),
+      currency: normalizeVaultCurrency(rawGoal.currency),
+      ...(/^\d{4}-\d{2}-\d{2}/.test(deadline) ? { deadline: deadline.slice(0, 10) } : {}),
+      ...(note ? { note } : {}),
+      createdAt: cleanVaultIso(rawGoal.createdAt, nowIso),
+    });
+  }
+
+  const finalVaultIous: VaultIou[] = [];
+  for (const rawIou of cleanRecords<Record<string, unknown>>(incomingVault.ious, []).slice(0, 500)) {
+    const personName = cleanVaultStr(rawIou.personName, 120);
+    const amount = cleanPositiveVaultAmt(rawIou.amount);
+    const direction =
+      rawIou.direction === 'owed_to_me'
+        ? 'owed_to_me'
+        : rawIou.direction === 'i_owe'
+          ? 'i_owe'
+          : null;
+    if (!personName || amount === null || !direction) continue;
+    const id = cleanVaultStr(rawIou.id, 80) || `viou-${finalVaultIous.length}`;
+    const payments: VaultIouPayment[] = [];
+    for (const rawPay of cleanRecords<Record<string, unknown>>(rawIou.payments, []).slice(0, 200)) {
+      const pAmt = cleanPositiveVaultAmt(rawPay.amount);
+      if (pAmt === null) continue;
+      const pNote = cleanVaultStr(rawPay.note, 200);
+      payments.push({
+        id: cleanVaultStr(rawPay.id, 80) || `vpay-${payments.length}`,
+        amount: pAmt,
+        date: cleanVaultDate(rawPay.date, today),
+        ...(pNote ? { note: pNote } : {}),
+      });
+    }
+    const dueDate = cleanVaultStr(rawIou.dueDate, 40);
+    const paid = Boolean(rawIou.paid);
+    const paidAt = paid ? cleanVaultStr(rawIou.paidAt, 40) : '';
+    finalVaultIous.push({
+      id,
+      direction,
+      personName,
+      amount,
+      currency: normalizeVaultCurrency(rawIou.currency),
+      date: cleanVaultDate(rawIou.date, today),
+      ...(/^\d{4}-\d{2}-\d{2}/.test(dueDate) ? { dueDate: dueDate.slice(0, 10) } : {}),
+      note: cleanVaultStr(rawIou.note, 400),
+      payments,
+      paid,
+      ...(paidAt ? { paidAt } : {}),
+      createdAt: cleanVaultIso(rawIou.createdAt, nowIso),
+    });
+  }
+
+  const rawRate = incomingVault.usdToIqdRate;
+  const usdToIqdRate =
+    typeof rawRate === 'number' && Number.isFinite(rawRate)
+      ? Math.min(100_000, Math.max(100, rawRate))
+      : base.vault.usdToIqdRate;
+
+  const finalVault: VaultState = {
+    transactions: finalVaultTransactions,
+    savingsGoals: finalVaultGoals,
+    ious: finalVaultIous,
+    usdToIqdRate,
+    defaultCurrency: normalizeVaultCurrency(incomingVault.defaultCurrency),
   };
 
   return {
@@ -777,7 +870,7 @@ export function mergePhoenixState(
     dojoCompletedLessons: finalDojoLessons,
 
     university: finalUniversity,
-    neural: finalNeural,
+    vault: finalVault,
 
     chatHistory: cleanRecords(parsed.chatHistory, base.chatHistory),
     settings: {
@@ -907,12 +1000,33 @@ export function computePhoenixMetrics(
     deadlinesSub * 0.3 + recordsSub * 0.3 + resourcesSub * 0.2 + projectsSub * 0.2
   );
 
-  const neuralCompletedCount = Math.min(8, new Set(state.neural.completedStepIds).size);
-  const neuralRatio = Math.min(
+  const cinemaPromises = todayPromises.filter((p) => p.category === 'cinema');
+  const cinemaPromisesSub =
+    cinemaPromises.length > 0
+      ? cinemaPromises.filter((p) => p.status === 'kept').length / cinemaPromises.length
+      : 0;
+  const cinemaHabits = state.habits.filter((h) => h.building === 'cinema');
+  const cinemaHabitsSub =
+    cinemaHabits.length > 0
+      ? cinemaHabits.filter((h) => h.completedDates.includes(todayKey)).length / cinemaHabits.length
+      : 0;
+  const cinemaSkillToday = state.skills.some((s) => s.building === 'cinema' && s.lastPracticed === todayKey);
+  const cinemaRatio = Math.min(
     1,
-    (neuralCompletedCount / 8) * 0.7 +
-      Math.min(1, Math.max(0, state.neural.epochsTrained) / 500) * 0.3
+    cinemaPromisesSub * 0.5 + cinemaHabitsSub * 0.3 + (cinemaSkillToday ? 0.4 : 0)
   );
+
+  const vault = state.vault;
+  const vaultTxSub = Math.min(1, vault.transactions.length / 10);
+  const validGoals = vault.savingsGoals.filter((g) => g.targetAmount > 0);
+  const vaultGoalsSub =
+    validGoals.length > 0
+      ? validGoals.reduce((sum, g) => sum + Math.min(1, Math.max(0, g.currentAmount) / g.targetAmount), 0) /
+        validGoals.length
+      : 0;
+  const vaultIousSub =
+    vault.ious.length > 0 ? vault.ious.filter((i) => i.paid).length / vault.ious.length : 0;
+  const vaultRatio = Math.min(1, vaultTxSub * 0.35 + vaultGoalsSub * 0.35 + vaultIousSub * 0.3);
 
   const vitality: Record<BuildingId, number> = {
     townhall: townhallRatio,
@@ -921,17 +1035,20 @@ export function computePhoenixMetrics(
     restaurant: restaurantRatio,
     dojo: dojoRatio,
     university: universityRatio,
-    neural: neuralRatio,
+    cinema: cinemaRatio,
+    vault: vaultRatio,
   };
 
+  // Weights sum to 100: 16 + 20 + 20 + 12 + 10 + 8 + 8 + 6 = 100
   const score = Math.round(
-    townhallRatio * 18 +
-      masjidRatio * 22 +
-      gymRatio * 22 +
+    townhallRatio * 16 +
+      masjidRatio * 20 +
+      gymRatio * 20 +
       universityRatio * 12 +
-      neuralRatio * 10 +
+      vaultRatio * 10 +
       restaurantRatio * 8 +
-      dojoRatio * 8
+      dojoRatio * 8 +
+      cinemaRatio * 6
   );
 
   return { phoenixScore: Math.min(100, Math.max(0, score)), buildingVitality: vitality };

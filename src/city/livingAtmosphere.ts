@@ -52,7 +52,8 @@ const BUILDING_ACCENT_HEX: Record<BuildingId, number> = {
   restaurant: 0xf97316,
   dojo: 0xec4899,
   university: 0xd4a84b,
-  neural: 0x3b82f6,
+  cinema: 0xe11d48,
+  vault: 0x059669,
 };
 
 /** Deterministic PRNG for stars, clouds, birds, fireflies, and embers. */

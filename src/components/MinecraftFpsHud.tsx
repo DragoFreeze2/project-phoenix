@@ -3,9 +3,9 @@ import {
   ArrowDown,
   ArrowUp,
   Box,
-  BrainCircuit,
   Building2,
   Check,
+  Clapperboard,
   Dumbbell,
   Eye,
   EyeOff,
@@ -17,6 +17,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Swords,
+  Vault,
   X,
 } from 'lucide-react';
 import {
@@ -42,7 +43,8 @@ const BUILDING_HUD_META: Record<BuildingId, BuildingHudMeta> = {
   restaurant: { shortName: 'ESF', icon: Flame, accent: '#f97316' },
   dojo: { shortName: 'Dojo', icon: Swords, accent: '#ec4899' },
   university: { shortName: 'UKH Uni', icon: GraduationCap, accent: '#d4a84b' },
-  neural: { shortName: 'AI Lab', icon: BrainCircuit, accent: '#3b82f6' },
+  cinema: { shortName: 'Cinema', icon: Clapperboard, accent: '#e11d48' },
+  vault: { shortName: 'Vault', icon: Vault, accent: '#059669' },
 };
 
 interface CompassLandmark {
@@ -97,11 +99,18 @@ const COMPASS_LANDMARKS: CompassLandmark[] = [
     color: '#d4a84b',
   },
   {
-    id: 'neural',
-    label: 'AI',
-    x: MC_GRID_OFFSETS.neural[0] * VOXEL_SIZE,
-    z: MC_GRID_OFFSETS.neural[2] * VOXEL_SIZE,
-    color: '#3b82f6',
+    id: 'cinema',
+    label: 'Cinema',
+    x: MC_GRID_OFFSETS.cinema[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.cinema[2] * VOXEL_SIZE,
+    color: '#e11d48',
+  },
+  {
+    id: 'vault',
+    label: 'Vault',
+    x: MC_GRID_OFFSETS.vault[0] * VOXEL_SIZE,
+    z: MC_GRID_OFFSETS.vault[2] * VOXEL_SIZE,
+    color: '#059669',
   },
 ];
 

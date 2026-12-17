@@ -73,7 +73,8 @@ const FPS_BUILDING_DETECT_RADIUS_BLOCKS: Record<BuildingId, number> = {
   university: 10.5,
   dojo: 9.5,
   restaurant: 9.5,
-  neural: 9.5,
+  cinema: 9.5,
+  vault: 9.5,
 };
 
 export interface CityCanvasProps {
@@ -659,7 +660,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
           dojo: [7.5 * VOXEL_SIZE, -7.5 * VOXEL_SIZE],
           restaurant: [-7.5 * VOXEL_SIZE, -7.5 * VOXEL_SIZE],
           university: [0, 9.5 * VOXEL_SIZE],
-          neural: [9.5 * VOXEL_SIZE, 0],
+          cinema: [9.5 * VOXEL_SIZE, 0],
+          vault: [-9.5 * VOXEL_SIZE, 0],
         };
         const [ox, oz] = dOff[spec.id];
         livingDoorwayPositions[spec.id] = new THREE.Vector3(gp.x + ox, 0.04, gp.z + oz);
@@ -1766,7 +1768,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       dojo: { camOffset: [7.4, 5.4, -7.4], targetOffset: [0.6, 3.0, -0.6] },
       restaurant: { camOffset: [-7.4, 4.8, -7.4], targetOffset: [-0.6, 2.6, -0.6] },
       university: { camOffset: [0, 5.4, 11.2], targetOffset: [0, 3.2, 0] },
-      neural: { camOffset: [11.2, 5.4, 0], targetOffset: [0, 3.2, 0] },
+      cinema: { camOffset: [11.2, 5.4, 0], targetOffset: [0, 3.2, 0] },
+      vault: { camOffset: [-11.2, 5.4, 0], targetOffset: [0, 3.2, 0] },
     };
     const projectedMarkers: Array<{
       id: BuildingId;
@@ -1795,7 +1798,8 @@ export const CityCanvas: React.FC<CityCanvasProps> = ({
       restaurant: 0,
       dojo: 0,
       university: 0,
-      neural: 0,
+      cinema: 0,
+      vault: 0,
     };
 
     const tick = (now: number) => {

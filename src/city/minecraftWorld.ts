@@ -180,7 +180,8 @@ export const MC_GRID_OFFSETS: Record<BuildingId, [number, number, number]> = {
   dojo: [-33, 0, 33],
   gym: [-33, 0, -33],
   university: [0, 0, -45],
-  neural: [-45, 0, 0],
+  cinema: [-45, 0, 0],
+  vault: [45, 0, 0],
 };
 
 const MC_GRID_STEPS: Record<BuildingId, number> = {
@@ -190,7 +191,8 @@ const MC_GRID_STEPS: Record<BuildingId, number> = {
   restaurant: 2,  // SE corner -> local (+X, +Z) faces NW toward Town Hall
   masjid: 3,      // NE corner -> local (+X, +Z) faces SW toward Town Hall
   university: 0,  // North axial crown -> faces +Z (South) straight toward Town Hall HQ
-  neural: 1,      // West axial landmark -> local +Z rotates to +X (East) straight toward Town Hall HQ
+  cinema: 1,      // West axial landmark -> local +Z rotates to +X (East) straight toward Town Hall HQ
+  vault: 3,       // East axial landmark -> local +Z rotates to -X (West) straight toward Town Hall HQ
 };
 
 function getBuildingGridTransform(spec: BuildingPlacement): BuildingGridTransform {
@@ -1211,18 +1213,80 @@ function enrichBuildingInterior(id: BuildingId, batch: VoxelBatch): void {
       break;
     }
 
-    case 'neural': {
-      // Central glass-encased Server / Matrix Pillar connecting floor hub (0, -1, 0) to suspended neural core (0, 6, 0)
-      batch.set('obsidian', 0, 0, 0);
-      for (let y = 1; y <= 4; y++) {
-        batch.set('glass', 0, y, 0);
+    case 'cinema': {
+      // Glowing wide cinema screen wall along the back (gz = -7, gx = -5..5, gy = 1..5)
+      for (let x = -6; x <= 6; x++) {
+        batch.set('obsidian', x, 0, -7);
+        batch.set('goldBlock', x, 6, -7);
       }
-      batch.set('goldBlock', 0, 5, 0);
+      for (let y = 1; y <= 5; y++) {
+        batch.set('obsidian', -6, y, -7);
+        batch.set('obsidian', 6, y, -7);
+        for (let x = -5; x <= 5; x++) {
+          const isEdge = Math.abs(x) === 5 || y === 1 || y === 5;
+          batch.set(isEdge ? 'quartz' : 'glowstone', x, y, -7);
+        }
+      }
+      // Tiered crimson theater seating flanking the central carpet aisle (leaving gx = -2..2 clear)
+      for (const [rz, tierY] of [
+        [-3, 0],
+        [-1, 0],
+        [1, 1],
+        [3, 1],
+        [5, 2],
+      ] as const) {
+        for (const sx of [-6, -5, -4, -3, 3, 4, 5, 6]) {
+          if (tierY > 0) {
+            batch.fill('darkOakPlanks', sx, 0, rz, sx, tierY - 1, rz);
+          }
+          batch.set('netherBrick', sx, tierY, rz);
+        }
+        // Soft aisle step glow markers
+        batch.set('glowstone', -2, -1, rz);
+        batch.set('glowstone', 2, -1, rz);
+      }
+      // Overhead Art Deco ceiling coves
+      for (const lx of [-5, 0, 5]) {
+        for (const lz of [-2, 3]) {
+          batch.set('glowstone', lx, 8, lz);
+        }
+      }
+      break;
+    }
 
-      // Recessed perimeter floor glow nodes for crisp futuristic visibility
+    case 'vault': {
+      // Central illuminated emerald-framed gold bullion display podium (gx = -1..1, gz = -2..0)
+      batch.fill('obsidian', -1, 0, -2, 1, 0, 0);
+      batch.set('goldBlock', 0, 1, -1);
+      batch.set('goldBlock', -1, 1, -2);
+      batch.set('goldBlock', 1, 1, -2);
+      batch.set('glowstone', 0, 0, -1);
+
+      // Fortified back gold bullion reserve stacks (gz = -6..-5)
+      for (const bx of [-5, -4, -3, -1, 0, 1, 3, 4, 5]) {
+        const h = Math.abs(bx) <= 1 ? 3 : 2;
+        batch.fill('goldBlock', bx, 0, -6, bx, h - 1, -6);
+        if (Math.abs(bx) === 0 || Math.abs(bx) === 4) {
+          batch.set('goldBlock', bx, 0, -5);
+        }
+      }
+
+      // Flanking ironBlock safe-deposit alcoves along West/East interior walls (gx = ±7)
+      for (const sx of [-7, 7]) {
+        for (const sz of [-5, -4, -2, -1, 1, 2, 4]) {
+          batch.set('obsidian', sx, 0, sz);
+          batch.set('ironBlock', sx, 1, sz);
+          batch.set('ironBlock', sx, 2, sz);
+          batch.set('goldBlock', sx, 3, sz);
+          batch.set('ironBlock', sx, 4, sz);
+        }
+      }
+
+      // Recessed floor & ceiling security lighting strips
       for (const sx of [-4, 4]) {
-        for (const sz of [-4, 4]) {
+        for (const sz of [-4, 0, 4]) {
           batch.set('glowstone', sx, -1, sz);
+          batch.set('glowstone', sx, 7, sz);
         }
       }
       break;
@@ -1517,15 +1581,14 @@ export function createMinecraftWorld(
     }
   }
 
-  // Cardinal 5-block StoneBrick & Cobblestone Avenue on East side (gx = 13..24)
-  for (let t = 13; t <= 24; t++) {
-    for (let w = -2; w <= 2; w++) {
-      const mat = Math.abs(w) === 2 ? 'cobblestone' : 'stoneBrick';
-      islandBatch.set(mat, t, -1, w);
+  // Wide East Royal Avenue: 7 blocks wide (gz = -3..3, gx = 13..34 at gy = -1) connecting Town Hall HQ to The Vault
+  for (let gx = 13; gx <= 34; gx++) {
+    for (let gz = -3; gz <= 3; gz++) {
+      islandBatch.set(Math.abs(gz) === 3 ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
     }
   }
 
-  // Wide West Royal Avenue: 7 blocks wide (gz = -3..3, gx = -34..-13 at gy = -1) connecting Town Hall HQ to Neural Lab
+  // Wide West Royal Avenue: 7 blocks wide (gz = -3..3, gx = -34..-13 at gy = -1) connecting Town Hall HQ to The Cinema
   for (let gx = -34; gx <= -13; gx++) {
     for (let gz = -3; gz <= 3; gz++) {
       islandBatch.set(Math.abs(gz) === 3 ? 'cobblestone' : 'stoneBrick', gx, -1, gz);
@@ -1588,8 +1651,12 @@ export function createMinecraftWorld(
     [-23, 4],
     [-29, -4],
     [-29, 4],
-    [18, -3],
-    [18, 3],
+    [17, -4],
+    [17, 4],
+    [23, -4],
+    [23, 4],
+    [29, -4],
+    [29, 4],
     [-4, 16],
     [4, 16],
     [-4, 24],
@@ -1656,8 +1723,11 @@ export function createMinecraftWorld(
   const isBlockedByWestAxis = (gx: number, gz: number): boolean =>
     (gx <= -31 && gx >= -58 && Math.abs(gz) <= 13) ||
     (gx <= -11 && gx >= -35 && Math.abs(gz) <= 5);
+  const isBlockedByEastAxis = (gx: number, gz: number): boolean =>
+    (gx >= 31 && gx <= 58 && Math.abs(gz) <= 13) ||
+    (gx >= 11 && gx <= 35 && Math.abs(gz) <= 5);
   for (const [tx, tz] of oakSpots) {
-    if (!isBlockedByNorthAxis(tx, tz) && !isBlockedByWestAxis(tx, tz)) {
+    if (!isBlockedByNorthAxis(tx, tz) && !isBlockedByWestAxis(tx, tz) && !isBlockedByEastAxis(tx, tz)) {
       addOakTree(islandBatch, tx, tz);
     }
   }
@@ -3138,86 +3208,6 @@ export function createMinecraftWorld(
   beaconGroup.add(beaconObsidian, beaconStarMesh, beaconCore, beaconAura);
   buildingGroups.townhall.add(beaconGroup);
 
-  // ---- Neural Lab Glowing Blue Server / Matrix Pillar (inside (0, 1..4, 0) glass column) ----
-  const neuralTransform = buildingTransforms.neural;
-  const neuralMatrixGroup = new THREE.Group();
-  neuralMatrixGroup.name = 'NeuralMatrixPillar';
-  neuralMatrixGroup.position.set(0, neuralTransform.offsetY * S, 0);
-
-  const neuralCoreMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-    })
-  );
-  const neuralAuraMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x0ea5e9,
-      transparent: true,
-      opacity: 0.28,
-      depthWrite: false,
-    })
-  );
-  const neuralRingMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
-
-  const neuralCoreMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(S * 0.42, S * 4.0, S * 0.42)),
-    neuralCoreMat
-  );
-  neuralCoreMesh.position.y = S * 3.0;
-  neuralCoreMesh.castShadow = false;
-  neuralCoreMesh.receiveShadow = false;
-  neuralCoreMesh.renderOrder = 3;
-  neuralCoreMesh.userData.buildingId = 'neural';
-
-  const neuralAuraMesh = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(S * 0.68, S * 3.9, S * 0.68)),
-    neuralAuraMat
-  );
-  neuralAuraMesh.position.y = S * 3.0;
-  neuralAuraMesh.castShadow = false;
-  neuralAuraMesh.receiveShadow = false;
-  neuralAuraMesh.renderOrder = 4;
-  neuralAuraMesh.userData.buildingId = 'neural';
-
-  const neuralRingGeo = trackGeo(new THREE.RingGeometry(S * 0.56, S * 0.72, 4, 1));
-  neuralRingGeo.rotateX(-Math.PI / 2);
-  const neuralRings: THREE.Mesh[] = [];
-  for (let i = 0; i < 3; i++) {
-    const ring = new THREE.Mesh(neuralRingGeo, neuralRingMat);
-    ring.position.y = S * (1.8 + i * 1.15);
-    ring.castShadow = false;
-    ring.receiveShadow = false;
-    ring.renderOrder = 4;
-    ring.userData.buildingId = 'neural';
-    neuralMatrixGroup.add(ring);
-    neuralRings.push(ring);
-  }
-
-  // Subtle glowing cyan server LED strip along the North Mainframe console (local gz = -7 -> rotated)
-  const mfRx = -6.45 * neuralTransform.sin;
-  const mfRz = -6.45 * neuralTransform.cos;
-  const mfStripGeo = trackGeo(new THREE.BoxGeometry(S * 0.12, S * 1.4, S * 2.4));
-  const mfStrip = new THREE.Mesh(mfStripGeo, neuralCoreMat);
-  mfStrip.position.set(mfRx * S, S * 2.0, mfRz * S);
-  mfStrip.castShadow = false;
-  mfStrip.receiveShadow = false;
-  mfStrip.renderOrder = 3;
-  mfStrip.userData.buildingId = 'neural';
-
-  neuralMatrixGroup.add(neuralCoreMesh, neuralAuraMesh, mfStrip);
-  buildingGroups.neural.add(neuralMatrixGroup);
-
   // ---- ESF BBQ Rising Voxel Smoke Cubes (Single InstancedMesh, local to buildingGroups.restaurant) ----
   const restTransform = buildingTransforms.restaurant;
   const [cx, cy, cz] = ESF_CHIMNEY_LOCAL;
@@ -3732,12 +3722,6 @@ export function createMinecraftWorld(
       beaconCore.rotation.y = elapsed * (1.1 + powerNorm * 0.6);
       beaconAura.rotation.y = -elapsed * 0.9;
       beaconAuraMat.opacity = 0.18 + powerNorm * 0.22 + pulse * 0.06;
-
-      neuralCoreMesh.rotation.y = elapsed * 0.75;
-      neuralAuraMat.opacity = 0.24 + pulse * 0.1;
-      for (let i = 0; i < neuralRings.length; i++) {
-        neuralRings[i].rotation.y = elapsed * (i % 2 === 0 ? 1.15 : -0.95) + i * 0.8;
-      }
     }
 
     // Update transient break debris, place pop-in, and place dust pools

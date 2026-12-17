@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
-import { Building2, Check, ChefHat, Flame, Layers, Link2, Sparkles, X } from 'lucide-react';
+import { Building2, Check, ChefHat, Clapperboard, Flame, Layers, Link2, Loader2, Sparkles, X } from 'lucide-react';
 import { useModalFocusTrap } from '../hooks/useModalFocusTrap';
+import { ingestCinemaUrl } from '../services/cinemaApi';
 import { classifyLinkHeuristic, classifySharedVideo, type ClassifiedLinkResult } from '../services/gemini';
 import { usePhoenix } from '../store/phoenixContext';
 import type { BuildingId, DailyPromise, RecipeItem, RestaurantTask } from '../types/phoenix';
@@ -15,7 +16,11 @@ interface ShareRouterModalProps {
   onRouted: (building: BuildingId) => void;
 }
 
-type ClassificationWithOptionalReason = ClassifiedLinkResult & { errorReason?: string };
+type RouterDestination = 'gym' | 'restaurant' | 'townhall' | 'cinema';
+type ClassificationWithOptionalReason = Omit<ClassifiedLinkResult, 'destination'> & {
+  destination: RouterDestination;
+  errorReason?: string;
+};
 
 export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
   initialUrl = '',
@@ -28,6 +33,8 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
   const [urlInput, setUrlInput] = useState(initialUrl);
   const [noteInput, setNoteInput] = useState(initialNote);
   const [analyzing, setAnalyzing] = useState(false);
+  const [savingCinema, setSavingCinema] = useState(false);
+  const [cinemaError, setCinemaError] = useState<string | null>(null);
   const [result, setResult] = useState<ClassificationWithOptionalReason | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -67,15 +74,56 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
       state.settings.geminiApiKey,
       state.settings.geminiModel
     ).then((classified) => {
-      if (!cancelled) setResult(classified as ClassificationWithOptionalReason);
+      if (!cancelled) {
+        setResult(classified as ClassificationWithOptionalReason);
+        if (cleanUrl && !initialUrl) setUrlInput(cleanUrl);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [initialUrl, initialNote, state.settings.geminiApiKey, state.settings.geminiModel]);
 
-  const commitRoute = () => {
-    if (!result) return;
+  const saveToCinema = async (rawUrl: string, rawNote: string) => {
+    const safeUrl = sanitizeHttpUrl(rawUrl) || extractFirstUrl(rawNote);
+    if (!safeUrl) {
+      setCinemaError('Please enter a valid video URL to save to The Cinema.');
+      return;
+    }
+    if (!state.settings.vpsToken.trim()) {
+      setCinemaError('Please configure your VPS Token in Settings before saving to The Cinema.');
+      return;
+    }
+    setCinemaError(null);
+    setSavingCinema(true);
+    try {
+      const res = await ingestCinemaUrl(state.settings.vpsUrl, state.settings.vpsToken, {
+        url: safeUrl,
+        note: rawNote.trim() || undefined,
+        source: 'share_target',
+        analyze: true,
+      });
+      if (!res.ok) {
+        setCinemaError(res.error || 'Failed to save video to The Cinema.');
+        return;
+      }
+      playWarmChime(state.settings.soundEnabled);
+      onRouted('cinema');
+      onClose();
+    } finally {
+      setSavingCinema(false);
+    }
+  };
+
+  const commitRoute = async () => {
+    if (!result || savingCinema) return;
+    if (result.destination === 'cinema') {
+      await saveToCinema(
+        urlInput || extractFirstUrl(noteInput),
+        result.summary.trim() || noteInput.trim()
+      );
+      return;
+    }
     const safeUrl = sanitizeHttpUrl(urlInput) || extractFirstUrl(noteInput);
     playWarmChime(state.settings.soundEnabled);
 
@@ -209,7 +257,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
             </div>
             <div>
               <h2 id="share-router-title">Smart Reel Router</h2>
-              <div className="sheet-subtitle">Auto-sort shared links to Gym, ESF BBQ, or Town Hall</div>
+              <div className="sheet-subtitle">Save to The Cinema, Gym, ESF BBQ, or Town Hall</div>
             </div>
           </div>
           <GlassButton
@@ -219,7 +267,7 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
             icon={<X size={18} aria-hidden="true" />}
             aria-label="Close router"
             onClick={onClose}
-            style={{ width: 42, height: 42, minWidth: 42, minHeight: 42 }}
+            style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
           />
         </div>
 
@@ -247,7 +295,10 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                   className="input"
                   placeholder="Instagram, TikTok, YouTube, GitHub URL"
                   value={urlInput}
-                  onChange={(e) => setUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    setUrlInput(e.target.value);
+                    if (cinemaError) setCinemaError(null);
+                  }}
                 />
               </label>
 
@@ -262,19 +313,42 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                 />
               </label>
 
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={analyzing || (!urlInput.trim() && !noteInput.trim())}
-                onClick={() => void runClassify()}
-              >
-                <Sparkles size={16} aria-hidden="true" />
-                {analyzing
-                  ? 'Analyzing link...'
-                  : state.settings.geminiApiKey
-                  ? 'Analyze with Gemini'
-                  : 'Auto-Classify Link'}
-              </button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: '1 1 160px', minHeight: 44 }}
+                  disabled={savingCinema || analyzing || (!urlInput.trim() && !noteInput.trim())}
+                  onClick={() => void saveToCinema(urlInput, noteInput)}
+                >
+                  {savingCinema ? (
+                    <Loader2 size={16} className="spin" aria-hidden="true" />
+                  ) : (
+                    <Clapperboard size={16} aria-hidden="true" />
+                  )}
+                  {savingCinema ? 'Saving to Cinema...' : 'Save to Cinema'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ flex: '1 1 160px', minHeight: 44 }}
+                  disabled={analyzing || savingCinema || (!urlInput.trim() && !noteInput.trim())}
+                  onClick={() => void runClassify()}
+                >
+                  <Sparkles size={16} aria-hidden="true" />
+                  {analyzing
+                    ? 'Analyzing link...'
+                    : state.settings.geminiApiKey
+                    ? 'Analyze with Gemini'
+                    : 'Auto-Classify Link'}
+                </button>
+              </div>
+
+              {cinemaError && (
+                <p className="router-fallback-note" role="alert">
+                  {cinemaError}
+                </p>
+              )}
 
               {result && (
                 <div className="panel-section">
@@ -285,22 +359,45 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
                     <div className="router-dest-grid">
                       <button
                         type="button"
+                        className={`btn btn-sm ${result.destination === 'cinema' ? 'btn-primary' : 'btn-secondary'}`}
+                        style={{ minHeight: 44 }}
+                        onClick={() => {
+                          setCinemaError(null);
+                          setResult({ ...result, destination: 'cinema' });
+                        }}
+                      >
+                        <Clapperboard size={14} aria-hidden="true" /> The Cinema
+                      </button>
+                      <button
+                        type="button"
                         className={`btn btn-sm ${result.destination === 'gym' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => setResult({ ...result, destination: 'gym' })}
+                        style={{ minHeight: 44 }}
+                        onClick={() => {
+                          setCinemaError(null);
+                          setResult({ ...result, destination: 'gym' });
+                        }}
                       >
                         <ChefHat size={14} aria-hidden="true" /> Gym Nutrition
                       </button>
                       <button
                         type="button"
                         className={`btn btn-sm ${result.destination === 'restaurant' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => setResult({ ...result, destination: 'restaurant' })}
+                        style={{ minHeight: 44 }}
+                        onClick={() => {
+                          setCinemaError(null);
+                          setResult({ ...result, destination: 'restaurant' });
+                        }}
                       >
                         <Flame size={14} aria-hidden="true" /> ESF BBQ
                       </button>
                       <button
                         type="button"
                         className={`btn btn-sm ${result.destination === 'townhall' ? 'btn-primary' : 'btn-secondary'}`}
-                        onClick={() => setResult({ ...result, destination: 'townhall' })}
+                        style={{ minHeight: 44 }}
+                        onClick={() => {
+                          setCinemaError(null);
+                          setResult({ ...result, destination: 'townhall' });
+                        }}
                       >
                         <Building2 size={14} aria-hidden="true" /> Town Hall
                       </button>
@@ -378,14 +475,29 @@ export const ShareRouterModal: React.FC<ShareRouterModalProps> = ({
 
         {mode === 'single' && result && (
           <div className="modal-footer">
-            <button type="button" className="btn btn-primary" onClick={commitRoute}>
-              <Check size={16} aria-hidden="true" />
-              Save to{' '}
-              {result.destination === 'gym'
-                ? 'Gym Nutrition'
-                : result.destination === 'restaurant'
-                  ? 'ESF BBQ'
-                  : 'Town Hall'}
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ minHeight: 44 }}
+              disabled={savingCinema}
+              onClick={() => void commitRoute()}
+            >
+              {savingCinema ? (
+                <Loader2 size={16} className="spin" aria-hidden="true" />
+              ) : (
+                <Check size={16} aria-hidden="true" />
+              )}
+              {savingCinema
+                ? 'Saving to The Cinema...'
+                : `Save to ${
+                    result.destination === 'cinema'
+                      ? 'The Cinema'
+                      : result.destination === 'gym'
+                        ? 'Gym Nutrition'
+                        : result.destination === 'restaurant'
+                          ? 'ESF BBQ'
+                          : 'Town Hall'
+                  }`}
             </button>
           </div>
         )}

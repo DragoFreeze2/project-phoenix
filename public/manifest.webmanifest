@@ -1,7 +1,7 @@
 {
   "name": "Project Phoenix",
   "short_name": "Phoenix",
-  "description": "Your 3D City Personal OS — Gym, Kitchen, Restaurant HQ, Data Center, Masjid, Dojo, and Town Hall.",
+  "description": "Your 3D City Personal OS — Town Hall HQ, Masjid, Gym, ESF Restaurant, Dojo, University, Cinema, and Vault.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

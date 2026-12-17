@@ -3,8 +3,8 @@ import { Button as GlassButton, TabBar as GlassTabBar } from 'glisse';
 import {
   Bot,
   Box,
-  BrainCircuit,
   Building2,
+  Clapperboard,
   Cloud,
   CloudLightning,
   CloudRain,
@@ -19,6 +19,7 @@ import {
   SunMoon,
   Sunset,
   Swords,
+  Vault,
   X,
 } from 'lucide-react';
 import {
@@ -43,7 +44,7 @@ import { fetchWorkerHealthData } from './services/pushNotifications';
 import { computePrayerSchedule } from './services/prayers';
 import { PhoenixProvider } from './store/usePhoenixStore';
 import { usePhoenix } from './store/phoenixContext';
-import type { BuildingId, NeuralLabState, TimeOfDayMode, UniversityState } from './types/phoenix';
+import type { BuildingId, TimeOfDayMode, UniversityState, VaultState } from './types/phoenix';
 import { extractFirstUrl, sanitizeHttpUrl } from './utils/safety';
 
 type ExtendedCityCanvasProps = React.ComponentProps<typeof CityCanvas> & {
@@ -59,7 +60,8 @@ const loadGymPanel = () => import('./components/buildings/GymPanel');
 const loadRestaurantPanel = () => import('./components/buildings/RestaurantPanel');
 const loadDojoPanel = () => import('./components/buildings/DojoPanel');
 const loadUniversityPanel = () => import('./components/buildings/UniversityPanel');
-const loadNeuralLabPanel = () => import('./components/buildings/NeuralLabPanel');
+const loadCinemaPanel = () => import('./components/buildings/CinemaPanel');
+const loadVaultPanel = () => import('./components/buildings/VaultPanel');
 const loadMinecraftFpsHud = () => import('./components/MinecraftFpsHud');
 const loadProgressModal = () => import('./components/ProgressModal');
 const loadBriefingModal = () => import('./components/BriefingModal');
@@ -71,7 +73,8 @@ const buildingLoaders: Record<BuildingId, () => Promise<unknown>> = {
   restaurant: loadRestaurantPanel,
   dojo: loadDojoPanel,
   university: loadUniversityPanel,
-  neural: loadNeuralLabPanel,
+  cinema: loadCinemaPanel,
+  vault: loadVaultPanel,
 };
 
 const preloadedBuildings = new Set<BuildingId>();
@@ -94,9 +97,8 @@ const DojoPanel = lazy(() => loadDojoPanel().then((m) => ({ default: m.DojoPanel
 const UniversityPanel = lazy(() =>
   loadUniversityPanel().then((m) => ({ default: m.UniversityPanel }))
 );
-const NeuralLabPanel = lazy(() =>
-  loadNeuralLabPanel().then((m) => ({ default: m.NeuralLabPanel }))
-);
+const CinemaPanel = lazy(() => loadCinemaPanel().then((m) => ({ default: m.CinemaPanel })));
+const VaultPanel = lazy(() => loadVaultPanel().then((m) => ({ default: m.VaultPanel })));
 const MinecraftFpsHud = lazy(() =>
   loadMinecraftFpsHud().then((m) => ({ default: m.MinecraftFpsHud }))
 );
@@ -225,18 +227,28 @@ function readInitialShareParams(): { hasShare: boolean; url: string; note: strin
   return { hasShare: true, url: detectedUrl, note: combinedNote };
 }
 
-function parseMoodleAlertQuery(input: string): { openUniversity: boolean; alertId: string | null } {
+function parseMoodleAlertQuery(input: string): {
+  openUniversity: boolean;
+  alertId: string | null;
+  targetBuilding: BuildingId | null;
+} {
   try {
     const search = input.includes('?') ? input.slice(input.indexOf('?')) : input;
     const params = new URLSearchParams(search);
     const building = (params.get('building') || '').trim().toLowerCase();
     const alertId = (params.get('moodleAlert') || '').trim().slice(0, 200) || null;
+    const openUniversity = building === 'university' || Boolean(alertId);
+    const targetBuilding: BuildingId | null =
+      building === 'cinema' || building === 'vault' || building === 'university'
+        ? (building as BuildingId)
+        : null;
     return {
-      openUniversity: building === 'university' || Boolean(alertId),
+      openUniversity,
       alertId,
+      targetBuilding,
     };
   } catch {
-    return { openUniversity: false, alertId: null };
+    return { openUniversity: false, alertId: null, targetBuilding: null };
   }
 }
 
@@ -294,12 +306,20 @@ const BUILDINGS: BuildingMeta[] = [
     color: '#d4a84b',
   },
   {
-    id: 'neural',
-    shortName: 'AI',
-    fullName: 'Neural Lab',
-    subtitle: 'XOR Neural Nets · Live Code, RAM & Math',
-    icon: BrainCircuit,
-    color: '#3b82f6',
+    id: 'cinema',
+    shortName: 'Cinema',
+    fullName: 'The Cinema',
+    subtitle: 'Media & Reel Vault · IG, YouTube & TikTok',
+    icon: Clapperboard,
+    color: '#e11d48',
+  },
+  {
+    id: 'vault',
+    shortName: 'Vault',
+    fullName: 'The Vault',
+    subtitle: 'IQD & USD · Income, Expenses, Goals & IOUs',
+    icon: Vault,
+    color: '#059669',
   },
 ];
 
@@ -432,12 +452,18 @@ const PhoenixAppShell: React.FC = () => {
     }
   }, []);
 
-  // Consume ?building=university&moodleAlert=<id> on launch & listen for SW PHOENIX_OPEN_URL messages
+  // Consume ?building=<id>&moodleAlert=<id> on launch & listen for SW PHOENIX_OPEN_URL messages
   useEffect(() => {
     const initial = parseMoodleAlertQuery(window.location.search);
     if (initial.openUniversity) {
       queueMicrotask(() => {
         openUniversityForMoodleAlert(initial.alertId);
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (initial.targetBuilding) {
+      const target = initial.targetBuilding;
+      queueMicrotask(() => {
+        navigateToBuilding(target);
       });
       window.history.replaceState({}, '', window.location.pathname);
     }
@@ -449,13 +475,15 @@ const PhoenixAppShell: React.FC = () => {
       const parsed = parseMoodleAlertQuery(data.url);
       if (parsed.openUniversity) {
         openUniversityForMoodleAlert(parsed.alertId);
+      } else if (parsed.targetBuilding) {
+        navigateToBuilding(parsed.targetBuilding);
       }
     };
     navigator.serviceWorker.addEventListener('message', onSwMessage);
     return () => {
       navigator.serviceWorker.removeEventListener('message', onSwMessage);
     };
-  }, [openUniversityForMoodleAlert]);
+  }, [openUniversityForMoodleAlert, navigateToBuilding]);
 
   // Track desktop breakpoint reactively for 3D camera drawer framing & drag gating
   useEffect(() => {
@@ -890,7 +918,8 @@ const PhoenixAppShell: React.FC = () => {
   const stepsToday = state.dailySteps[todayKey] ?? 0;
   const openRestTasks = state.restaurantTasks.filter((t) => !t.done).length;
   const uniPendingDeadlines = state.university.deadlines.filter((d) => !d.completed).length;
-  const neuralCompletedSteps = Math.min(8, new Set(state.neural.completedStepIds).size);
+  const vaultOpenIous = state.vault.ious.filter((i) => !i.paid).length;
+  const vaultTxCount = state.vault.transactions.length;
 
   const cityVitality: CityVitalitySnapshot = useMemo(() => {
     const todayPrayers = state.prayersCompleted[todayKey] ?? [];
@@ -989,13 +1018,21 @@ const PhoenixAppShell: React.FC = () => {
         color: 'var(--accent-university)',
       },
       {
-        id: 'neural',
-        name: 'AI Lab',
+        id: 'cinema',
+        name: 'Cinema',
+        meta: 'Reels & Media',
+        color: 'var(--accent-cinema)',
+      },
+      {
+        id: 'vault',
+        name: 'Vault',
         meta:
-          state.neural.epochsTrained > 0
-            ? `${neuralCompletedSteps}/8 · ${state.neural.epochsTrained} ep`
-            : `${neuralCompletedSteps}/8 steps`,
-        color: 'var(--accent-neural)',
+          vaultOpenIous > 0
+            ? `${vaultOpenIous} ${vaultOpenIous === 1 ? 'IOU' : 'IOUs'}`
+            : vaultTxCount > 0
+              ? `${vaultTxCount} logs`
+              : 'IQD · USD',
+        color: 'var(--accent-vault)',
       },
     ],
     [
@@ -1009,8 +1046,8 @@ const PhoenixAppShell: React.FC = () => {
       state.university.currentYear,
       state.university.currentSemester,
       uniPendingDeadlines,
-      neuralCompletedSteps,
-      state.neural.epochsTrained,
+      vaultOpenIous,
+      vaultTxCount,
     ]
   );
 
@@ -1836,17 +1873,31 @@ const PhoenixAppShell: React.FC = () => {
                     }))
                   }
                 />
-              ) : activeMeta.id === 'neural' ? (
-                <NeuralLabPanel
-                  neural={state.neural}
-                  geminiApiKey={state.settings.geminiApiKey}
-                  geminiModel={state.settings.geminiModel}
+              ) : activeMeta.id === 'cinema' ? (
+                <CinemaPanel
                   onClose={() => navigateToBuilding(null)}
-                  onUpdateNeural={(updater: NeuralLabState | ((prev: NeuralLabState) => NeuralLabState)) =>
+                  onOpenSettings={() => {
+                    navigateToBuilding(null);
+                    setSettingsOpen(true);
+                  }}
+                  onOpenPhoenixAI={(prompt?: string) => {
+                    if (prompt) setAiPrefill(prompt);
+                    setAiOpen(true);
+                  }}
+                />
+              ) : activeMeta.id === 'vault' ? (
+                <VaultPanel
+                  vault={state.vault}
+                  onClose={() => navigateToBuilding(null)}
+                  onOpenPhoenixAI={(prompt?: string) => {
+                    if (prompt) setAiPrefill(prompt);
+                    setAiOpen(true);
+                  }}
+                  onUpdateVault={(updater: VaultState | ((prev: VaultState) => VaultState)) =>
                     updateState((prev) => ({
                       ...prev,
-                      neural:
-                        typeof updater === 'function' ? updater(prev.neural) : updater,
+                      vault:
+                        typeof updater === 'function' ? updater(prev.vault) : updater,
                     }))
                   }
                 />
@@ -1879,6 +1930,10 @@ const PhoenixAppShell: React.FC = () => {
             onOpenSettings={() => {
               setAiOpen(false);
               setSettingsOpen(true);
+            }}
+            onNavigateBuilding={(id) => {
+              setAiOpen(false);
+              navigateToBuilding(id);
             }}
           />
         </Suspense>

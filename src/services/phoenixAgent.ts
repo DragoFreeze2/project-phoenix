@@ -1,3 +1,12 @@
+import {
+  deleteCinemaItem,
+  ingestCinemaUrl,
+  listCinemaItems,
+  searchCinemaItems,
+  syncCinemaTelegram,
+  toLightweightMediaCard,
+  updateCinemaItem,
+} from './cinemaApi';
 import { DEFAULT_GEMINI_MODEL, sanitizeGeminiChatHistory } from './gemini';
 import { checkDevInboxOnWorker } from './devBridge';
 import { retrieveRagContext, type RagRetrievalResult } from './phoenixRag';
@@ -14,14 +23,29 @@ import {
 import type {
   BuildingId,
   ChatActionLog,
+  ChatRichCard,
+  CinemaMediaItem,
   FastingType,
   FoodEntry,
   PhoenixState,
   PrayerName,
   RestaurantTask,
   UniDeadlineKind,
+  VaultCurrency,
+  VaultIou,
+  VaultState,
+  VaultTransaction,
 } from '../types/phoenix';
 import { newId } from '../utils/safety';
+import {
+  applyIouPayment,
+  computeVaultTotals,
+  formatMoney,
+  getIouPaidAmount,
+  getIouRemainingAmount,
+  roundMoney,
+  toggleIouPaid,
+} from '../utils/vaultHelpers';
 
 export interface PhoenixProgressStep {
   id: string;
@@ -43,6 +67,7 @@ export interface PhoenixAgentResult {
   actions: ChatActionLog[];
   ragStats?: Pick<RagRetrievalResult, 'retrievedCount' | 'totalChunks' | 'retrievalMs' | 'topSources'>;
   pendingDevTicket?: PendingDevTicket;
+  mediaCards?: ChatRichCard[];
 }
 
 export interface MoodleAlertAiSummary {
@@ -81,7 +106,8 @@ const VALID_BUILDINGS = new Set<BuildingId>([
   'restaurant',
   'dojo',
   'university',
-  'neural',
+  'cinema',
+  'vault',
 ]);
 const VALID_FASTING_TYPES = new Set<FastingType>([
   'voluntary',
@@ -285,7 +311,7 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
         text: { type: 'STRING', description: 'The promise or task description' },
         category: {
           type: 'STRING',
-          description: 'Optional building category: townhall, masjid, gym, restaurant, dojo, university, neural',
+          description: 'Optional building category: townhall, masjid, gym, restaurant, dojo, university, cinema, vault',
         },
         date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
       },
@@ -490,6 +516,149 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
     },
   },
   {
+    name: 'search_cinema_media',
+    description:
+      'Search, filter, or list the user\'s saved videos & reels in The Cinema (Instagram, YouTube, TikTok) stored on phoenix-vm. Returns summaries, transcripts, likely save reasons, and user notes, and attaches playable video cards directly in chat.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        query: {
+          type: 'STRING',
+          description: 'Search keywords (leave empty to list recent items)',
+        },
+        category: {
+          type: 'STRING',
+          description: 'Optional category filter (e.g. "Gym & Fitness", "Coding & AI", "Food & Cooking")',
+        },
+        platform: {
+          type: 'STRING',
+          description: 'Optional platform filter: instagram, youtube, tiktok, or other',
+        },
+        limit: {
+          type: 'NUMBER',
+          description: 'Max items to return (default 6, max 20)',
+        },
+      },
+    },
+  },
+  {
+    name: 'ingest_cinema_media',
+    description:
+      'Save a video/reel URL (Instagram, YouTube, TikTok) into The Cinema on phoenix-vm, analyze it with Gemini, and attach a playable video card in chat.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        url: { type: 'STRING', description: 'The video or reel URL to save' },
+        note: { type: 'STRING', description: 'Optional user note explaining why it was saved' },
+        category: { type: 'STRING', description: 'Optional category override' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'update_cinema_media',
+    description:
+      'Update metadata for an existing saved video in The Cinema (userNote, category, title, saveReason).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        id: { type: 'STRING', description: 'The Cinema media item ID' },
+        userNote: { type: 'STRING', description: 'Updated personal note' },
+        category: { type: 'STRING', description: 'Updated category' },
+        title: { type: 'STRING', description: 'Updated title' },
+        saveReason: { type: 'STRING', description: 'Updated reason the video was saved' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'delete_cinema_media',
+    description: 'Permanently delete a saved video/reel from The Cinema on phoenix-vm.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        id: { type: 'STRING', description: 'The Cinema media item ID to delete' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'sync_cinema_telegram',
+    description:
+      'Trigger an immediate scan of Telegram Saved Messages on phoenix-vm to pull and analyze newly saved Instagram, YouTube, and TikTok links.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'get_vault_summary',
+    description:
+      'Get the user\'s Vault financial summary: IQD & USD income/expenses/net/savings, combined net, open IOU counts/totals, recent 5 transactions, and open IOUs. Attaches a Vault summary card in chat.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {},
+    },
+  },
+  {
+    name: 'add_vault_transaction',
+    description: 'Record an income or expense transaction in The Vault (IQD or USD).',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        type: { type: 'STRING', description: 'Transaction type: income or expense' },
+        amount: { type: 'NUMBER', description: 'Positive numeric amount' },
+        currency: { type: 'STRING', description: 'Currency: IQD or USD' },
+        category: { type: 'STRING', description: 'Category (e.g. Food & Dining, Salary, Shopping, Other)' },
+        note: { type: 'STRING', description: 'Optional note or description' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['type', 'amount', 'currency', 'category'],
+    },
+  },
+  {
+    name: 'list_vault_ious',
+    description: 'List IOUs in The Vault (people who owe the user or people the user owes) with paid and remaining amounts.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        direction: { type: 'STRING', description: 'Optional filter: owed_to_me or i_owe' },
+        includePaid: { type: 'BOOLEAN', description: 'Whether to include already-paid IOUs (default false)' },
+      },
+    },
+  },
+  {
+    name: 'add_vault_iou',
+    description: 'Create a new IOU in The Vault (owed_to_me or i_owe) in IQD or USD.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        direction: { type: 'STRING', description: 'owed_to_me or i_owe' },
+        personName: { type: 'STRING', description: 'Name of the other person' },
+        amount: { type: 'NUMBER', description: 'Positive numeric amount' },
+        currency: { type: 'STRING', description: 'Currency: IQD or USD' },
+        note: { type: 'STRING', description: 'Optional note describing the IOU' },
+        dueDate: { type: 'STRING', description: 'Optional YYYY-MM-DD due date' },
+        date: { type: 'STRING', description: 'Optional YYYY-MM-DD date (defaults to today)' },
+      },
+      required: ['direction', 'personName', 'amount', 'currency'],
+    },
+  },
+  {
+    name: 'record_iou_payment',
+    description: 'Record a partial or full payment on an existing IOU in The Vault, or toggle it paid.',
+    parameters: {
+      type: 'OBJECT',
+      properties: {
+        iouId: { type: 'STRING', description: 'IOU ID (if known)' },
+        personName: { type: 'STRING', description: 'Person name to match if iouId is omitted' },
+        amount: { type: 'NUMBER', description: 'Positive payment amount (optional if markPaid is true)' },
+        note: { type: 'STRING', description: 'Optional payment note' },
+        markPaid: { type: 'BOOLEAN', description: 'If true, mark the IOU fully paid' },
+      },
+    },
+  },
+  {
     name: 'check_dev_inbox',
     description:
       'Check the live Antigravity Dev Inbox (/dev/inbox) to see which feedback/bug tickets are still open vs already cleared/resolved. Use this whenever the user asks "is it fixed?", "so?", "did Antigravity see it?", or asks about ticket status—NEVER file a duplicate ticket with send_to_dev_ai on status follow-ups.',
@@ -499,6 +668,39 @@ const PHOENIX_FUNCTION_DECLARATIONS = [
     },
   },
 ];
+
+function summarizeCinemaItemForAgent(item: CinemaMediaItem): Record<string, unknown> {
+  return {
+    id: item.id,
+    platform: item.platform,
+    url: item.url,
+    creator: item.creator,
+    title: item.title,
+    category: item.category,
+    summary: item.summary,
+    transcript: item.transcript.slice(0, 1200),
+    saveReason: item.saveReason,
+    userNote: item.userNote,
+    caption: item.caption.slice(0, 400),
+    tags: item.tags,
+    savedAt: item.savedAt,
+  };
+}
+
+function buildVaultSummaryCard(vault: VaultState): ChatRichCard {
+  const totals = computeVaultTotals(vault);
+  return {
+    kind: 'vault_summary',
+    iqdNet: totals.iqd.net,
+    usdNet: totals.usd.net,
+    owedToMeCount: totals.owedToMe.count,
+    iOweCount: totals.iOwe.count,
+  };
+}
+
+function normalizeVaultCurrencyArg(raw: unknown): VaultCurrency {
+  return String(raw ?? 'IQD').trim().toUpperCase() === 'USD' ? 'USD' : 'IQD';
+}
 
 async function executePhoenixTool(
   name: string,
@@ -513,6 +715,9 @@ async function executePhoenixTool(
     vpsToken: string;
     attachedScreenshotDataUrl?: string | null;
     onQueueDevTicket: (ticket: PendingDevTicket) => void;
+    onAttachMediaCards?: (cards: ChatRichCard[]) => void;
+    getVault: () => VaultState;
+    updateVault: (updater: (prev: VaultState) => VaultState) => VaultState;
   }
 ): Promise<{ log: ChatActionLog; result: Record<string, unknown> }> {
   if (name === 'check_dev_inbox') {
@@ -802,6 +1007,387 @@ async function executePhoenixTool(
         ok: true,
       },
       result: { ok: true, loggedIn: res.loggedIn, totalLinks: res.totalLinks },
+    };
+  }
+
+  if (name === 'search_cinema_media') {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    const category = typeof args.category === 'string' ? args.category.trim() : '';
+    const platform = typeof args.platform === 'string' ? args.platform.trim().toLowerCase() : '';
+    const rawLimit = typeof args.limit === 'number' && Number.isFinite(args.limit) ? args.limit : 6;
+    const limit = Math.max(1, Math.min(20, Math.floor(rawLimit)));
+
+    const res = query
+      ? await searchCinemaItems(runtime.vpsUrl, runtime.vpsToken, query, {
+          category: category || undefined,
+          platform: platform || undefined,
+          limit,
+        })
+      : await listCinemaItems(runtime.vpsUrl, runtime.vpsToken, {
+          category: category || undefined,
+          platform: platform || undefined,
+          limit,
+        });
+
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Cinema search failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error },
+      };
+    }
+
+    if (res.items.length > 0) {
+      runtime.onAttachMediaCards?.(res.items.slice(0, 6).map(toLightweightMediaCard));
+    }
+
+    return {
+      log: {
+        tool: name,
+        label: `Found ${res.items.length} Cinema ${res.items.length === 1 ? 'item' : 'items'}${category ? ` in ${category}` : ''}`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        total: res.total,
+        count: res.items.length,
+        items: res.items.map(summarizeCinemaItemForAgent),
+      },
+    };
+  }
+
+  if (name === 'ingest_cinema_media') {
+    const url = typeof args.url === 'string' ? args.url.trim() : '';
+    const note = typeof args.note === 'string' ? args.note.trim() : '';
+    const category = typeof args.category === 'string' ? args.category.trim() : '';
+    if (!url) {
+      return {
+        log: { tool: name, label: 'Missing video URL', ok: false },
+        result: { ok: false, error: 'Please provide a valid URL.' },
+      };
+    }
+    const res = await ingestCinemaUrl(runtime.vpsUrl, runtime.vpsToken, {
+      url,
+      note: note || undefined,
+      category: category || undefined,
+      source: 'manual',
+      analyze: true,
+    });
+    if (!res.ok || !res.item) {
+      return {
+        log: { tool: name, label: `Failed to save video: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error || 'Failed to save video.' },
+      };
+    }
+    runtime.onAttachMediaCards?.([toLightweightMediaCard(res.item)]);
+    return {
+      log: {
+        tool: name,
+        label: `Saved to The Cinema: ${res.item.title || res.item.platform}`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        created: res.created,
+        analysisError: res.analysisError,
+        item: summarizeCinemaItemForAgent(res.item),
+      },
+    };
+  }
+
+  if (name === 'update_cinema_media') {
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    if (!id) {
+      return {
+        log: { tool: name, label: 'Missing Cinema item ID', ok: false },
+        result: { ok: false, error: 'Item ID is required.' },
+      };
+    }
+    const patch: { userNote?: string; category?: string; title?: string; saveReason?: string } = {};
+    if (typeof args.userNote === 'string') patch.userNote = args.userNote;
+    if (typeof args.category === 'string') patch.category = args.category;
+    if (typeof args.title === 'string') patch.title = args.title;
+    if (typeof args.saveReason === 'string') patch.saveReason = args.saveReason;
+
+    const res = await updateCinemaItem(runtime.vpsUrl, runtime.vpsToken, id, patch);
+    if (!res.ok || !res.item) {
+      return {
+        log: { tool: name, label: `Failed to update Cinema item: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error || 'Failed to update item.' },
+      };
+    }
+    runtime.onAttachMediaCards?.([toLightweightMediaCard(res.item)]);
+    return {
+      log: { tool: name, label: `Updated Cinema item: ${res.item.title || id}`, ok: true },
+      result: { ok: true, item: summarizeCinemaItemForAgent(res.item) },
+    };
+  }
+
+  if (name === 'delete_cinema_media') {
+    const id = typeof args.id === 'string' ? args.id.trim() : '';
+    if (!id) {
+      return {
+        log: { tool: name, label: 'Missing Cinema item ID', ok: false },
+        result: { ok: false, error: 'Item ID is required.' },
+      };
+    }
+    const res = await deleteCinemaItem(runtime.vpsUrl, runtime.vpsToken, id);
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Failed to delete Cinema item: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error || 'Failed to delete item.' },
+      };
+    }
+    return {
+      log: { tool: name, label: `Deleted Cinema item (${id})`, ok: true },
+      result: { ok: true, deleted: true, id },
+    };
+  }
+
+  if (name === 'sync_cinema_telegram') {
+    const res = await syncCinemaTelegram(runtime.vpsUrl, runtime.vpsToken);
+    if (!res.ok) {
+      return {
+        log: { tool: name, label: `Cinema Telegram sync failed: ${res.error || 'error'}`, ok: false },
+        result: { ok: false, error: res.error || 'Sync failed.' },
+      };
+    }
+    return {
+      log: { tool: name, label: 'Started Cinema Telegram sync', ok: true },
+      result: { ok: true, started: res.started ?? true },
+    };
+  }
+
+  if (name === 'get_vault_summary') {
+    const vault = runtime.getVault();
+    const totals = computeVaultTotals(vault);
+    runtime.onAttachMediaCards?.([buildVaultSummaryCard(vault)]);
+    const recentTransactions = [...vault.transactions]
+      .sort((a, b) => (b.date + b.createdAt).localeCompare(a.date + a.createdAt))
+      .slice(0, 5);
+    const openIous = vault.ious
+      .filter((i) => !i.paid)
+      .map((i) => ({
+        id: i.id,
+        direction: i.direction,
+        personName: i.personName,
+        amount: i.amount,
+        currency: i.currency,
+        paidAmount: getIouPaidAmount(i),
+        remainingAmount: getIouRemainingAmount(i),
+        date: i.date,
+        dueDate: i.dueDate,
+        note: i.note,
+      }));
+    return {
+      log: {
+        tool: name,
+        label: `Vault: ${formatMoney(totals.iqd.net, 'IQD')} · ${formatMoney(totals.usd.net, 'USD')}`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        usdToIqdRate: vault.usdToIqdRate,
+        defaultCurrency: vault.defaultCurrency,
+        totals,
+        recentTransactions,
+        openIous,
+      },
+    };
+  }
+
+  if (name === 'add_vault_transaction') {
+    const type = String(args.type ?? '').trim().toLowerCase() === 'income' ? 'income' : 'expense';
+    const rawAmount = typeof args.amount === 'number' ? args.amount : Number(args.amount);
+    const currency = normalizeVaultCurrencyArg(args.currency);
+    const amount = roundMoney(rawAmount, currency);
+    const category = String(args.category ?? 'Other').trim() || 'Other';
+    const note = typeof args.note === 'string' ? args.note.trim().slice(0, 400) : '';
+    const date = safeDate(args.date, todayKey);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return {
+        log: { tool: name, label: 'Invalid transaction amount', ok: false },
+        result: { ok: false, error: 'Amount must be a positive number.' },
+      };
+    }
+    const tx: VaultTransaction = {
+      id: newId('vtx'),
+      type,
+      amount,
+      currency,
+      category: category.slice(0, 80),
+      note,
+      date,
+      createdAt: new Date().toISOString(),
+    };
+    const nextVault = runtime.updateVault((prev) => ({
+      ...prev,
+      transactions: [tx, ...prev.transactions],
+    }));
+    runtime.onAttachMediaCards?.([buildVaultSummaryCard(nextVault)]);
+    return {
+      log: {
+        tool: name,
+        label: `Logged ${type}: ${formatMoney(amount, currency)} (${tx.category})`,
+        ok: true,
+      },
+      result: { ok: true, transaction: tx, totals: computeVaultTotals(nextVault) },
+    };
+  }
+
+  if (name === 'list_vault_ious') {
+    const vault = runtime.getVault();
+    const dirRaw = typeof args.direction === 'string' ? args.direction.trim() : '';
+    const direction = dirRaw === 'owed_to_me' || dirRaw === 'i_owe' ? dirRaw : null;
+    const includePaid = Boolean(args.includePaid);
+    const items = vault.ious
+      .filter((i) => (includePaid || !i.paid) && (!direction || i.direction === direction))
+      .map((i) => ({
+        id: i.id,
+        direction: i.direction,
+        personName: i.personName,
+        amount: i.amount,
+        currency: i.currency,
+        paidAmount: getIouPaidAmount(i),
+        remainingAmount: getIouRemainingAmount(i),
+        paid: i.paid,
+        date: i.date,
+        dueDate: i.dueDate,
+        note: i.note,
+      }));
+    return {
+      log: {
+        tool: name,
+        label: `Found ${items.length} ${includePaid ? '' : 'open '}${items.length === 1 ? 'IOU' : 'IOUs'}`,
+        ok: true,
+      },
+      result: { ok: true, count: items.length, ious: items },
+    };
+  }
+
+  if (name === 'add_vault_iou') {
+    const dirRaw = String(args.direction ?? '').trim();
+    if (dirRaw !== 'owed_to_me' && dirRaw !== 'i_owe') {
+      return {
+        log: { tool: name, label: 'Invalid IOU direction', ok: false },
+        result: { ok: false, error: 'direction must be owed_to_me or i_owe.' },
+      };
+    }
+    const personName = String(args.personName ?? '').trim().slice(0, 120);
+    const rawAmount = typeof args.amount === 'number' ? args.amount : Number(args.amount);
+    const currency = normalizeVaultCurrencyArg(args.currency);
+    const amount = roundMoney(rawAmount, currency);
+    const note = typeof args.note === 'string' ? args.note.trim().slice(0, 400) : '';
+    const date = safeDate(args.date, todayKey);
+    const dueDate =
+      typeof args.dueDate === 'string' && DATE_RE.test(args.dueDate.trim())
+        ? args.dueDate.trim()
+        : undefined;
+    if (!personName) {
+      return {
+        log: { tool: name, label: 'Missing person name', ok: false },
+        result: { ok: false, error: 'personName is required.' },
+      };
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return {
+        log: { tool: name, label: 'Invalid IOU amount', ok: false },
+        result: { ok: false, error: 'amount must be a positive number.' },
+      };
+    }
+    const iou: VaultIou = {
+      id: newId('iou'),
+      direction: dirRaw,
+      personName,
+      amount,
+      currency,
+      date,
+      ...(dueDate ? { dueDate } : {}),
+      note,
+      payments: [],
+      paid: false,
+      createdAt: new Date().toISOString(),
+    };
+    const nextVault = runtime.updateVault((prev) => ({
+      ...prev,
+      ious: [iou, ...prev.ious],
+    }));
+    runtime.onAttachMediaCards?.([buildVaultSummaryCard(nextVault)]);
+    const dirLabel = dirRaw === 'owed_to_me' ? `${personName} owes you` : `You owe ${personName}`;
+    return {
+      log: {
+        tool: name,
+        label: `Added IOU: ${dirLabel} ${formatMoney(amount, currency)}`,
+        ok: true,
+      },
+      result: { ok: true, iou, totals: computeVaultTotals(nextVault) },
+    };
+  }
+
+  if (name === 'record_iou_payment') {
+    const vault = runtime.getVault();
+    const iouId = typeof args.iouId === 'string' ? args.iouId.trim() : '';
+    const personName = typeof args.personName === 'string' ? args.personName.trim().toLowerCase() : '';
+    const markPaid = Boolean(args.markPaid);
+    const rawAmount = typeof args.amount === 'number' ? args.amount : Number(args.amount);
+    const note = typeof args.note === 'string' ? args.note.trim().slice(0, 200) : undefined;
+
+    const target = iouId
+      ? vault.ious.find((i) => i.id === iouId)
+      : personName
+        ? vault.ious.find((i) => !i.paid && i.personName.toLowerCase().includes(personName)) ??
+          vault.ious.find((i) => i.personName.toLowerCase().includes(personName))
+        : undefined;
+
+    if (!target) {
+      return {
+        log: { tool: name, label: 'Matching IOU not found', ok: false },
+        result: { ok: false, error: 'Could not find a matching IOU by iouId or personName.' },
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const paymentId = newId('ipay');
+    let updatedIou: VaultIou = target;
+
+    if (Number.isFinite(rawAmount) && rawAmount > 0) {
+      updatedIou = applyIouPayment(
+        target,
+        { id: paymentId, amount: rawAmount, date: todayKey, note },
+        nowIso
+      );
+      if (markPaid && !updatedIou.paid) {
+        updatedIou = toggleIouPaid(updatedIou, nowIso);
+      }
+    } else if (markPaid) {
+      updatedIou = target.paid ? target : toggleIouPaid(target, nowIso);
+    } else {
+      return {
+        log: { tool: name, label: 'Missing payment amount', ok: false },
+        result: { ok: false, error: 'Provide a positive amount or set markPaid: true.' },
+      };
+    }
+
+    const nextVault = runtime.updateVault((prev) => ({
+      ...prev,
+      ious: prev.ious.map((i) => (i.id === target.id ? updatedIou : i)),
+    }));
+    runtime.onAttachMediaCards?.([buildVaultSummaryCard(nextVault)]);
+    const remaining = getIouRemainingAmount(updatedIou);
+    return {
+      log: {
+        tool: name,
+        label: updatedIou.paid
+          ? `IOU settled: ${updatedIou.personName}`
+          : `Recorded payment for ${updatedIou.personName} (${formatMoney(remaining, updatedIou.currency)} left)`,
+        ok: true,
+      },
+      result: {
+        ok: true,
+        iou: updatedIou,
+        paidAmount: getIouPaidAmount(updatedIou),
+        remainingAmount: remaining,
+        totals: computeVaultTotals(nextVault),
+      },
     };
   }
 
@@ -1555,6 +2141,28 @@ function formatToolProgressLabel(toolName: string, args: Record<string, unknown>
       return `Adding UKH deadline${args.title ? ` (${String(args.title).slice(0, 24)})` : ''}…`;
     case 'log_water':
       return 'Logging water intake…';
+    case 'search_cinema_media': {
+      const q = String(args.query ?? '').trim();
+      return q ? `Searching The Cinema for "${q.slice(0, 32)}"…` : 'Browsing The Cinema…';
+    }
+    case 'ingest_cinema_media':
+      return 'Saving & analyzing video in The Cinema…';
+    case 'update_cinema_media':
+      return 'Updating Cinema item…';
+    case 'delete_cinema_media':
+      return 'Deleting Cinema item…';
+    case 'sync_cinema_telegram':
+      return 'Syncing Telegram Saved Messages…';
+    case 'get_vault_summary':
+      return 'Reading Vault balances & IOUs…';
+    case 'add_vault_transaction':
+      return 'Logging Vault transaction…';
+    case 'list_vault_ious':
+      return 'Checking Vault IOUs…';
+    case 'add_vault_iou':
+      return 'Adding Vault IOU…';
+    case 'record_iou_payment':
+      return 'Recording IOU payment…';
     default:
       return `Running ${toolName.replace(/_/g, ' ')}…`;
   }
@@ -1633,13 +2241,15 @@ export async function runPhoenixAgentTurn(
 
   const model = state.settings.geminiModel || DEFAULT_GEMINI_MODEL;
   const sys = `You are Phoenix, the direct, sharp personal AI assistant built into the user's 3D city OS ("Project Phoenix").
-The user is a UKH (Erbil) CS & AI student building discipline across 7 buildings: Town Hall HQ, The Masjid, Phoenix Gym, UKH University, The Dojo, Ember Smoke & Flavor HQ, and Neural Lab.
+The user is a UKH (Erbil) CS & AI student building discipline across 8 buildings: Town Hall HQ, The Masjid, Phoenix Gym, UKH University, The Dojo, Ember Smoke & Flavor HQ, The Cinema (Media & Reel Vault), and The Vault (Money & IOUs).
 
 RULES:
 - Be concise, direct, grounded, and practical. No fluff or cheesy clichés.
 - HONESTY FIRST: Never bluff, guess, or fabricate status or facts. If you do not know something or cannot verify it with your tools/context, say plainly "I don't know" or "I can't see that from here."
-- Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
-- You also have sandboxes & VPS tools: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), search_moodle_slides to full-text search across every page/slide of the user's downloaded UKH Moodle PDFs/PPTXs/DOCXs indexed 24/7 on phoenix-vm (cite course, slide title, and page/slide number!), search_saved_ig_links / sync_telegram_ig_links to search or sync the user's sorted Instagram links from Telegram Saved Messages, and run_js_sandbox for quick in-browser JS math/logic checks.
+- Whenever the user asks to log, add, record, mark done, or update anything (prayers, fasting, meals/food, water, bodyweight, exams/quizzes/assignments, promises, habits, dojo sessions, ESF tasks, Vault transactions/IOUs, or Cinema videos), ALWAYS call the matching tool function(s) immediately—you can call multiple tools in one turn.
+- The Cinema tools (on phoenix-vm): use search_cinema_media to search/list saved Instagram, YouTube, and TikTok videos (tell the user what it's about, what it says from transcript/summary, and why they saved it; playable cards attach automatically in chat), ingest_cinema_media to save & analyze a new video URL, update_cinema_media to update note/category/title/saveReason, delete_cinema_media to remove a video when asked, and sync_cinema_telegram to pull newly saved links from Telegram Saved Messages. (Legacy search_saved_ig_links / sync_telegram_ig_links remain available if needed.)
+- The Vault tools (IQD & USD): use get_vault_summary to report balances/open IOUs, add_vault_transaction to log income or expenses, list_vault_ious to list IOUs, add_vault_iou to create an IOU (owed_to_me or i_owe), and record_iou_payment to log partial payments or mark an IOU paid.
+- You also have sandboxes & VPS tools: use watch_youtube_video whenever the user shares a YouTube link (you actually watch the video + audio), visit_website to read public URLs, run_vps_sandbox to execute real Python 3.12, Java 21 (CSE102!), Node 22, or Bash inside an isolated Docker container on phoenix-vm (${state.settings.vpsToken?.trim() ? 'CONNECTED' : 'not configured yet — tell user to add VPS Token in Settings if needed'}), search_moodle_slides to full-text search across every page/slide of the user's downloaded UKH Moodle PDFs/PPTXs/DOCXs indexed 24/7 on phoenix-vm (cite course, slide title, and page/slide number!), and run_js_sandbox for quick in-browser JS math/logic checks.
 - Whenever the user reports a NEW bug/UI issue or asks to tell Antigravity (the developer AI), call send_to_dev_ai with a clear title, their feedback, your concise technical summary, and includeScreenshot: true. It shows a Send/Cancel confirmation card to the user—NEVER claim it was already sent or that Antigravity is actively coding/patching right now.
 - Whenever the user asks a status follow-up like "So?", "Sure?", "Is it fixed?", or "Did Antigravity see it?", call check_dev_inbox instead of filing a duplicate ticket, and report honestly whether the ticket is still open or cleared (and say you can't directly see live GitHub deploys).
 - For food/meals where the user doesn't specify exact macros, estimate realistic calories, protein, carbs, and fat and call log_food immediately.
@@ -1649,6 +2259,31 @@ RETRIEVED VECTOR CONTEXT:
 ${rag.contextText}`;
 
   let pendingDevTicket: PendingDevTicket | undefined;
+  const collectedMediaCards: ChatRichCard[] = [];
+  const MAX_MEDIA_CARDS = 6;
+  const attachMediaCards = (cards: ChatRichCard[]) => {
+    for (const card of cards) {
+      if (card.kind === 'cinema_media') {
+        const existingIdx = collectedMediaCards.findIndex(
+          (c) => c.kind === 'cinema_media' && c.item.id === card.item.id
+        );
+        if (existingIdx >= 0) {
+          collectedMediaCards[existingIdx] = card;
+        } else if (collectedMediaCards.length < MAX_MEDIA_CARDS) {
+          collectedMediaCards.push(card);
+        }
+      } else if (card.kind === 'vault_summary') {
+        const existingIdx = collectedMediaCards.findIndex((c) => c.kind === 'vault_summary');
+        if (existingIdx >= 0) {
+          collectedMediaCards[existingIdx] = card;
+        } else if (collectedMediaCards.length < MAX_MEDIA_CARDS) {
+          collectedMediaCards.push(card);
+        }
+      }
+    }
+  };
+
+  let latestVault: VaultState = state.vault;
   const runtime = {
     apiKey,
     model,
@@ -1658,6 +2293,17 @@ ${rag.contextText}`;
     attachedScreenshotDataUrl: options?.attachedScreenshotDataUrl ?? null,
     onQueueDevTicket: (ticket: PendingDevTicket) => {
       pendingDevTicket = ticket;
+    },
+    onAttachMediaCards: attachMediaCards,
+    getVault: () => latestVault,
+    updateVault: (updater: (prev: VaultState) => VaultState) => {
+      const next = updater(latestVault);
+      latestVault = next;
+      updateState((prev) => ({
+        ...prev,
+        vault: updater(prev.vault),
+      }));
+      return next;
     },
   };
 
@@ -1720,6 +2366,7 @@ ${rag.contextText}`;
         actions: actionLogs,
         ragStats,
         pendingDevTicket,
+        mediaCards: collectedMediaCards.length > 0 ? collectedMediaCards : undefined,
       };
     }
 
@@ -1766,6 +2413,7 @@ ${rag.contextText}`;
     actions: actionLogs,
     ragStats,
     pendingDevTicket,
+    mediaCards: collectedMediaCards.length > 0 ? collectedMediaCards : undefined,
   };
 }
 
