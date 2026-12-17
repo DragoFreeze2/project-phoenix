@@ -27,6 +27,7 @@ export interface PhoenixProgressStep {
   id: string;
   label: string;
   status: 'running' | 'done' | 'error';
+  kind?: 'spin' | 'think' | 'tool';
 }
 
 export interface PendingDevTicket {
@@ -1180,23 +1181,110 @@ async function executePhoenixTool(
   }
 }
 
+interface GeminiStreamCallbacks {
+  onStreamText?: (accumulatedText: string) => void;
+  onThought?: (summary: string) => void;
+  onStatus?: (status: string) => void;
+}
+
+const STREAM_CHUNK_TIMEOUT_MS = 12000;
+const BACKGROUND_NETWORK_ERR_RE =
+  /load failed|network connection was lost|failed to fetch|networkerror|internet connection appears to be offline/i;
+
+function getModelTimeoutMs(modelName: string): number {
+  if (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-4-carbon') return 18000;
+  if (modelName === 'gemini-3.8-flash' || modelName === 'gemini-3.6-flash') return 14000;
+  return 10000;
+}
+
+function isLikelyBackgroundNetworkError(err: unknown): boolean {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return BACKGROUND_NETWORK_ERR_RE.test(msg);
+}
+
+function waitForForeground(maxWaitMs = 60000): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    let done = false;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      clearTimeout(maxTimer);
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      resolve();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        settleTimer = setTimeout(finish, 450);
+      }
+    };
+    const maxTimer = setTimeout(finish, maxWaitMs);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (document.visibilityState === 'visible') {
+      onVisibilityChange();
+    }
+  });
+}
+
+function extractThoughtSummary(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const boldMatches = Array.from(trimmed.matchAll(/\*\*([^*\n]{2,120})\*\*/g));
+  if (boldMatches.length > 0) {
+    const latest = boldMatches[boldMatches.length - 1][1].replace(/\s+/g, ' ').trim();
+    if (latest) {
+      return latest.length > 85 ? `${latest.slice(0, 82).trimEnd()}…` : latest;
+    }
+  }
+
+  const segments = trimmed
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.replace(/^[\s\-*#>`]+/, '').replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length >= 3);
+  if (segments.length === 0) return '';
+  const last = segments[segments.length - 1];
+  return last.length > 85 ? `${last.slice(0, 82).trimEnd()}…` : last;
+}
+
+function isAbortError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') return true;
+  if (err instanceof Error && err.name === 'AbortError') return true;
+  return false;
+}
+
 async function callGeminiWithTools(
   apiKey: string,
   model: string,
   systemInstruction: string,
   contents: Array<Record<string, unknown>>,
-  includeTools: boolean
+  includeTools: boolean,
+  streamCallbacks?: GeminiStreamCallbacks
 ): Promise<Record<string, unknown>> {
   const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
-  const payload: Record<string, unknown> = {
-    systemInstruction: { parts: [{ text: systemInstruction }] },
-    contents,
-    generationConfig: { temperature: 0.45 },
+  const buildPayload = (includeThoughts: boolean): Record<string, unknown> => {
+    const generationConfig: Record<string, unknown> = includeThoughts
+      ? { temperature: 0.45, thinkingConfig: { includeThoughts: true } }
+      : { temperature: 0.45 };
+    const payload: Record<string, unknown> = {
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      contents,
+      generationConfig,
+    };
+    if (includeTools) {
+      payload.tools = [{ functionDeclarations: PHOENIX_FUNCTION_DECLARATIONS }];
+    }
+    return payload;
   };
-  if (includeTools) {
-    payload.tools = [{ functionDeclarations: PHOENIX_FUNCTION_DECLARATIONS }];
-  }
 
   const cascade: string[] = [safeModel];
   if (!cascade.includes('gemini-3.8-flash') && safeModel !== 'gemini-3.5-flash-lite') {
@@ -1211,38 +1299,216 @@ async function callGeminiWithTools(
 
   let lastStatus = 0;
   let lastErrText = '';
+  let lastFailureWasBackground = false;
+  let lastFailureWasTimeout = false;
 
   for (let i = 0; i < cascade.length; i += 1) {
     const candidate = cascade[i];
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
+    const nextModel = cascade[i + 1];
+    const firstByteTimeoutMs = getModelTimeoutMs(candidate);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:streamGenerateContent?alt=sse`;
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify(payload),
-    });
+    let includeThoughts = true;
+    let retriedBackground = false;
+    let retriedWithoutThoughts = false;
 
-    if (res.ok) {
-      return (await res.json()) as Record<string, unknown>;
-    }
+    while (true) {
+      const controller = new AbortController();
+      let timedOut = false;
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
 
-    lastStatus = res.status;
-    lastErrText = await res.text().catch(() => res.statusText);
+      const resetTimer = (ms: number) => {
+        if (timerId !== null) clearTimeout(timerId);
+        timerId = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, ms);
+      };
+      const clearTimer = () => {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+      };
 
-    // On 503 (temporary spike), 429 (free-tier RPM/RPD limit), or 404, seamlessly cascade to next model
-    if (res.status === 503 || res.status === 429 || res.status === 404) {
-      if (res.status === 503 && i === 0) {
-        await new Promise((resolve) => setTimeout(resolve, 450));
+      try {
+        resetTimer(firstByteTimeoutMs);
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(buildPayload(includeThoughts)),
+          signal: controller.signal,
+        });
+
+        if (!res.ok) {
+          resetTimer(STREAM_CHUNK_TIMEOUT_MS);
+          lastStatus = res.status;
+          lastErrText = await res.text().catch(() => res.statusText);
+          clearTimer();
+          lastFailureWasBackground = false;
+          lastFailureWasTimeout = false;
+
+          if (
+            res.status === 400 &&
+            includeThoughts &&
+            !retriedWithoutThoughts &&
+            /thinking|includethoughts/i.test(lastErrText)
+          ) {
+            includeThoughts = false;
+            retriedWithoutThoughts = true;
+            continue;
+          }
+
+          // On 503 (temporary spike), 429 (free-tier RPM/RPD limit), or 404, seamlessly cascade to next model
+          if (res.status === 503 || res.status === 429 || res.status === 404) {
+            if (nextModel) {
+              streamCallbacks?.onStatus?.(
+                `${candidate} busy (${res.status}) — switching to ${nextModel}…`
+              );
+            }
+            if (res.status === 503 && i === 0) {
+              await new Promise((resolve) => setTimeout(resolve, 450));
+            }
+            break;
+          }
+
+          throw new Error(`Gemini API ${res.status}: ${lastErrText.slice(0, 180) || res.statusText}`);
+        }
+
+        let accumulatedText = '';
+        let accumulatedThought = '';
+        let lastEmittedThought = '';
+        const functionCallParts: Array<Record<string, unknown>> = [];
+
+        const processSseLine = (rawLine: string) => {
+          const line = rawLine.trim();
+          if (!line.startsWith('data:')) return;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr || dataStr === '[DONE]') return;
+
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(dataStr) as Record<string, unknown>;
+          } catch {
+            return;
+          }
+
+          const eventCandidates = Array.isArray(parsed.candidates) ? parsed.candidates : [];
+          const eventParts =
+            (
+              eventCandidates[0] as
+                | { content?: { parts?: Array<Record<string, unknown>> } }
+                | undefined
+            )?.content?.parts ?? [];
+
+          for (const part of eventParts) {
+            if (!part || typeof part !== 'object') continue;
+            if (part.thought === true && typeof part.text === 'string') {
+              accumulatedThought += part.text;
+              const summary = extractThoughtSummary(accumulatedThought);
+              if (summary && summary !== lastEmittedThought) {
+                lastEmittedThought = summary;
+                streamCallbacks?.onThought?.(summary);
+              }
+            } else if (typeof part.text === 'string' && !part.thought) {
+              accumulatedText += part.text;
+              streamCallbacks?.onStreamText?.(accumulatedText);
+            }
+            if (part.functionCall && typeof part.functionCall === 'object') {
+              functionCallParts.push(part);
+            }
+          }
+        };
+
+        if (res.body) {
+          reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+          let receivedAnyChunk = false;
+
+          while (true) {
+            resetTimer(receivedAnyChunk ? STREAM_CHUNK_TIMEOUT_MS : firstByteTimeoutMs);
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) {
+              receivedAnyChunk = true;
+              buffer += decoder.decode(value, { stream: true });
+              const lines = buffer.split(/\r?\n/);
+              buffer = lines.pop() ?? '';
+              for (const line of lines) {
+                processSseLine(line);
+              }
+            }
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            for (const line of buffer.split(/\r?\n/)) {
+              processSseLine(line);
+            }
+          }
+        } else {
+          resetTimer(firstByteTimeoutMs);
+          const fullText = await res.text();
+          for (const line of fullText.split(/\r?\n/)) {
+            processSseLine(line);
+          }
+        }
+
+        clearTimer();
+        const parts: Array<Record<string, unknown>> = [];
+        if (accumulatedText) {
+          parts.push({ text: accumulatedText });
+        }
+        parts.push(...functionCallParts);
+        return { candidates: [{ content: { parts } }] };
+      } catch (err) {
+        clearTimer();
+        if (reader) {
+          reader.cancel().catch(() => {});
+        }
+
+        if (isLikelyBackgroundNetworkError(err)) {
+          lastFailureWasBackground = true;
+          lastFailureWasTimeout = false;
+          lastErrText = err instanceof Error ? err.message : String(err ?? 'Network error');
+          if (!retriedBackground) {
+            retriedBackground = true;
+            streamCallbacks?.onStreamText?.('');
+            streamCallbacks?.onStatus?.('Connection paused in background — resuming…');
+            await waitForForeground();
+            continue;
+          }
+          break;
+        }
+
+        if (timedOut || isAbortError(err)) {
+          lastFailureWasBackground = false;
+          lastFailureWasTimeout = true;
+          lastErrText = `${candidate} timed out`;
+          streamCallbacks?.onStreamText?.('');
+          if (nextModel) {
+            streamCallbacks?.onStatus?.(`${candidate} timed out — switching to ${nextModel}…`);
+          }
+          break;
+        }
+
+        throw err;
+      } finally {
+        clearTimer();
       }
-      continue;
     }
-
-    throw new Error(`Gemini API ${res.status}: ${lastErrText.slice(0, 180) || res.statusText}`);
   }
 
+  if (lastFailureWasBackground) {
+    throw new Error('Connection paused while the app was in the background. Tap Retry to continue.');
+  }
+  if (lastFailureWasTimeout) {
+    throw new Error('Gemini took too long to respond across models. Tap Retry to try again.');
+  }
   if (lastStatus === 503) {
     throw new Error('Gemini servers are temporarily busy (503). Tap send to try again.');
   }
@@ -1302,17 +1568,36 @@ export async function runPhoenixAgentTurn(
   options?: {
     attachedScreenshotDataUrl?: string | null;
     onProgress?: (steps: PhoenixProgressStep[]) => void;
+    onStreamText?: (partialText: string) => void;
   }
 ): Promise<PhoenixAgentResult> {
   const progressSteps: PhoenixProgressStep[] = [];
   const emitProgress = () => {
-    options?.onProgress?.([...progressSteps]);
+    options?.onProgress?.(progressSteps.map((s) => ({ ...s })));
   };
-  const pushStep = (label: string): string => {
+  const pushStep = (label: string, kind: PhoenixProgressStep['kind'] = 'spin'): string => {
     const id = newId('step');
-    progressSteps.push({ id, label, status: 'running' });
+    progressSteps.push({ id, label, status: 'running', kind });
     emitProgress();
     return id;
+  };
+  const updateStep = (
+    id: string,
+    patch: Partial<Pick<PhoenixProgressStep, 'label' | 'kind'>>
+  ) => {
+    const target = progressSteps.find((s) => s.id === id);
+    if (target && target.status === 'running') {
+      let changed = false;
+      if (patch.label !== undefined && patch.label !== target.label) {
+        target.label = patch.label;
+        changed = true;
+      }
+      if (patch.kind !== undefined && patch.kind !== target.kind) {
+        target.kind = patch.kind;
+        changed = true;
+      }
+      if (changed) emitProgress();
+    }
   };
   const finishStep = (id: string, status: 'done' | 'error', label?: string) => {
     const target = progressSteps.find((s) => s.id === id);
@@ -1324,7 +1609,7 @@ export async function runPhoenixAgentTurn(
   };
 
   const apiKey = state.settings.geminiApiKey.trim();
-  const ragStepId = pushStep('Searching Phoenix memory…');
+  const ragStepId = pushStep('Searching Phoenix memory…', 'spin');
   const rag = await retrieveRagContext(userPrompt, state, todayKey, 5);
   const ragStats = {
     retrievedCount: rag.retrievedCount,
@@ -1386,8 +1671,28 @@ ${rag.contextText}`;
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
     const allowMoreTools = round < MAX_TOOL_ROUNDS - 1;
-    const thinkStepId = pushStep(round === 0 ? 'Planning response…' : 'Synthesizing results…');
-    const res = await callGeminiWithTools(apiKey, model, sys, contents, allowMoreTools);
+    const thinkStepId = pushStep(
+      round === 0 ? 'Connecting to Gemini…' : 'Sending results to Gemini…',
+      'spin'
+    );
+    let res: Record<string, unknown>;
+    try {
+      res = await callGeminiWithTools(apiKey, model, sys, contents, allowMoreTools, {
+        onStatus: (status) => {
+          updateStep(thinkStepId, { label: status, kind: 'spin' });
+        },
+        onThought: (summary) => {
+          updateStep(thinkStepId, { label: summary, kind: 'think' });
+        },
+        onStreamText: (partialText) => {
+          options?.onStreamText?.(partialText);
+        },
+      });
+    } catch (err) {
+      finishStep(thinkStepId, 'error', err instanceof Error ? err.message : 'Request failed');
+      throw err;
+    }
+
     const candidates = Array.isArray(res.candidates) ? res.candidates : [];
     const content = (
       candidates[0] as { content?: { parts?: Array<Record<string, unknown>> } } | undefined
@@ -1423,13 +1728,14 @@ ${rag.contextText}`;
       'done',
       `Using ${functionCalls.length} ${functionCalls.length === 1 ? 'tool' : 'tools'}`
     );
+    options?.onStreamText?.('');
 
     const functionResponseParts: Array<Record<string, unknown>> = [];
     for (const part of functionCalls) {
       const fc = part.functionCall as { name?: string; args?: Record<string, unknown> };
       const toolName = String(fc.name ?? '');
       const toolArgs = fc.args && typeof fc.args === 'object' ? fc.args : {};
-      const toolStepId = pushStep(formatToolProgressLabel(toolName, toolArgs));
+      const toolStepId = pushStep(formatToolProgressLabel(toolName, toolArgs), 'tool');
       const { log, result } = await executePhoenixTool(
         toolName,
         toolArgs,

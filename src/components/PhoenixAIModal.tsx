@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Button as GlassButton } from 'glisse';
 import {
   AlertCircle,
@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -92,6 +93,48 @@ const GeminiSparkle: React.FC<{ size?: number; pulse?: boolean }> = ({
     />
   </svg>
 );
+
+const GeminiSpinner: React.FC<{ size?: number }> = ({ size = 18 }) => {
+  const gradId = useId();
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      style={{
+        flexShrink: 0,
+        animation: 'phoenix-ai-spin 0.85s linear infinite',
+      }}
+    >
+      <defs>
+        <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#4285F4" />
+          <stop offset="35%" stopColor="#9B72CB" />
+          <stop offset="70%" stopColor="#38BDF8" />
+          <stop offset="100%" stopColor="#D96570" />
+        </linearGradient>
+      </defs>
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        stroke="rgba(255, 255, 255, 0.08)"
+        strokeWidth="2.4"
+      />
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        stroke={`url(#${gradId})`}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeDasharray="38 20"
+      />
+    </svg>
+  );
+};
 
 function renderInlineMarkdown(text: string, keyPrefix: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -337,6 +380,8 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [progressSteps, setProgressSteps] = useState<PhoenixProgressStep[]>([]);
+  const [streamingReply, setStreamingReply] = useState('');
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
   const [copiedCtx, setCopiedCtx] = useState(false);
   const [attachedShot, setAttachedShot] = useState<string | null>(null);
   const [lastRagStats, setLastRagStats] = useState<{
@@ -362,7 +407,14 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [state.chatHistory.length, open, loading, pendingTicket, progressSteps.length]);
+  }, [
+    state.chatHistory.length,
+    open,
+    loading,
+    pendingTicket,
+    progressSteps.length,
+    streamingReply.length,
+  ]);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useModalFocusTrap(dialogRef, open);
@@ -470,6 +522,8 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     setInput('');
     setAttachedShot(null);
     setProgressSteps([]);
+    setStreamingReply('');
+    setLastFailedPrompt(null);
     setLoading(true);
 
     try {
@@ -481,6 +535,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
         {
           attachedScreenshotDataUrl: shotToSend,
           onProgress: (steps) => setProgressSteps(steps),
+          onStreamText: (txt) => setStreamingReply(txt),
         }
       );
       if (ragStats) {
@@ -510,6 +565,11 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
         ],
       }));
     } catch (err) {
+      const rawMessage = err instanceof Error ? err.message : 'Request failed';
+      const errorContent = rawMessage.startsWith('Connection paused')
+        ? rawMessage
+        : `Error talking to Gemini: ${rawMessage}. Check your API key in Settings.`;
+      setLastFailedPrompt(prompt);
       updateState((prev) => ({
         ...prev,
         chatHistory: [
@@ -517,7 +577,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
           {
             id: newId('msg'),
             role: 'assistant',
-            content: `Error talking to Gemini: ${err instanceof Error ? err.message : 'Request failed'}. Check your API key in Settings.`,
+            content: errorContent,
             timestamp: new Date().toISOString(),
           },
         ],
@@ -525,6 +585,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
     } finally {
       setLoading(false);
       setProgressSteps([]);
+      setStreamingReply('');
     }
   };
 
@@ -558,6 +619,7 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
         justifyContent: 'center',
       }}
     >
+      <style>{`@keyframes phoenix-ai-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }`}</style>
       <div
         ref={dialogRef}
         tabIndex={-1}
@@ -667,12 +729,18 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
               type="button"
               aria-label="Clear chat history"
               title="Clear chat"
-              onClick={() =>
+              onClick={() => {
+                triggerHaptic('light');
                 updateState((prev) => ({
                   ...prev,
-                  chatHistory: prev.chatHistory.slice(0, 1),
-                }))
-              }
+                  chatHistory: [],
+                }));
+                setPendingTicket(null);
+                setAttachedShot(null);
+                setLastFailedPrompt(null);
+                setStreamingReply('');
+                setProgressSteps([]);
+              }}
               style={{
                 width: 36,
                 height: 36,
@@ -897,13 +965,14 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
             >
               {progressSteps.length === 0 ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <GeminiSparkle size={18} pulse />
-                  <span style={{ fontSize: '14px', color: '#c4c7c5' }}>Starting…</span>
+                  <GeminiSpinner size={18} />
+                  <span style={{ fontSize: '14px', color: '#c4c7c5' }}>Connecting…</span>
                 </div>
               ) : (
                 progressSteps.map((step) => {
                   const isRunning = step.status === 'running';
                   const isError = step.status === 'error';
+                  const isThinking = step.kind === 'think';
                   return (
                     <div
                       key={step.id}
@@ -917,7 +986,11 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                       }}
                     >
                       {isRunning ? (
-                        <GeminiSparkle size={16} pulse />
+                        isThinking ? (
+                          <GeminiSparkle size={16} pulse />
+                        ) : (
+                          <GeminiSpinner size={16} />
+                        )
                       ) : isError ? (
                         <AlertCircle size={14} color="#fca5a5" aria-hidden="true" />
                       ) : (
@@ -928,6 +1001,51 @@ export const PhoenixAIModal: React.FC<PhoenixAIModalProps> = ({
                   );
                 })
               )}
+
+              {streamingReply.trim() && (
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '12px',
+                    width: '100%',
+                    marginTop: '4px',
+                  }}
+                >
+                  <div style={{ paddingTop: '2px' }}>
+                    <GeminiSparkle size={18} pulse />
+                  </div>
+                  <div
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: '14.5px',
+                      lineHeight: 1.62,
+                      color: '#e3e3e3',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {renderGeminiMarkdown(streamingReply)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!loading && lastFailedPrompt && (
+            <div style={{ display: 'flex', alignItems: 'center', paddingLeft: '30px' }}>
+              <GlassButton
+                variant="glass"
+                size="lg"
+                tint="#f4f1ea"
+                onClick={() => void sendMessage(lastFailedPrompt)}
+                style={{ height: 44, minHeight: 44, padding: '0 18px', fontWeight: 600 }}
+              >
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  Retry
+                </span>
+              </GlassButton>
             </div>
           )}
 
