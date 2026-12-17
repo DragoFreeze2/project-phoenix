@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import html as html_lib
 import ipaddress
 import json
 import os
@@ -580,10 +581,10 @@ def fetch_media_metadata(url: str) -> dict:
         img_m = re.search(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', html, re.I)
         return {
             "creator": "",
-            "title": (title_m.group(1) if title_m else "").strip()[:240],
-            "caption": (desc_m.group(1) if desc_m else "").strip()[:2000],
+            "title": html_lib.unescape((title_m.group(1) if title_m else "").strip())[:240],
+            "caption": html_lib.unescape((desc_m.group(1) if desc_m else "").strip())[:2000],
             "duration_sec": None,
-            "thumbnail": (img_m.group(1) if img_m else "").strip(),
+            "thumbnail": html_lib.unescape((img_m.group(1) if img_m else "").strip()),
         }
     except Exception:
         return empty

@@ -89,6 +89,30 @@ function normalizeTags(val: unknown): string[] {
   return [];
 }
 
+function decodeHtmlEntities(input: string): string {
+  if (!input || !input.includes('&')) return input;
+  return input
+    .replace(/&#x([0-9a-fA-F]{1,6});/g, (full, hex: string) => {
+      const cp = Number.parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    })
+    .replace(/&#([0-9]{1,7});/g, (full, dec: string) => {
+      const cp = Number.parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : full;
+    })
+    .replace(/&(quot|apos|lt|gt|nbsp|amp);/g, (_full, name: string) => {
+      switch (name) {
+        case 'quot': return '"';
+        case 'apos': return "'";
+        case 'lt': return '<';
+        case 'gt': return '>';
+        case 'nbsp': return ' ';
+        case 'amp': return '&';
+        default: return _full;
+      }
+    });
+}
+
 function normalizeMediaItem(raw: unknown): CinemaMediaItem | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -101,6 +125,7 @@ function normalizeMediaItem(raw: unknown): CinemaMediaItem | null {
   if (!id || !url) return null;
 
   const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+  const txt = (v: unknown): string => decodeHtmlEntities(str(v));
   const numOrNull = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null;
 
@@ -108,13 +133,13 @@ function normalizeMediaItem(raw: unknown): CinemaMediaItem | null {
     id,
     platform: normalizePlatform(r.platform, url),
     url,
-    creator: str(r.creator),
-    title: str(r.title),
-    caption: str(r.caption),
-    summary: str(r.summary),
-    transcript: str(r.transcript),
-    saveReason: str(r.saveReason ?? r.save_reason),
-    userNote: str(r.userNote ?? r.user_note),
+    creator: txt(r.creator),
+    title: txt(r.title),
+    caption: txt(r.caption),
+    summary: txt(r.summary),
+    transcript: txt(r.transcript),
+    saveReason: txt(r.saveReason ?? r.save_reason),
+    userNote: txt(r.userNote ?? r.user_note),
     category: str(r.category) || 'Other',
     tags: normalizeTags(r.tags),
     durationSec: numOrNull(r.durationSec ?? r.duration_sec),
