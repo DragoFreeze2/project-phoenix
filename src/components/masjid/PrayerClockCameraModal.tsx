@@ -20,6 +20,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const hwZoomRef = useRef<{ min: number; max: number } | null>(null);
+  const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(() =>
     typeof navigator !== 'undefined' &&
     (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function')
@@ -28,6 +30,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   );
   const [ready, setReady] = useState(false);
   const [orientation, setOrientation] = useState<'portrait' | 'wide'>('portrait');
+  const [zoom, setZoom] = useState(1);
+  const [usingHwZoom, setUsingHwZoom] = useState(false);
   const [capturing, setCapturing] = useState(false);
 
   const stopStream = () => {
@@ -37,8 +41,22 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       }
       streamRef.current = null;
     }
+    hwZoomRef.current = null;
     if (videoRef.current) {
       videoRef.current.srcObject = null;
+    }
+  };
+
+  const applyZoom = (nextRaw: number) => {
+    const clamped = Math.min(4, Math.max(1, Math.round(nextRaw * 10) / 10));
+    setZoom(clamped);
+    const track = streamRef.current?.getVideoTracks()[0];
+    const hw = hwZoomRef.current;
+    if (track && hw) {
+      const target = Math.min(hw.max, Math.max(hw.min, clamped));
+      void track
+        .applyConstraints({ advanced: [{ zoom: target } as MediaTrackConstraintSet] })
+        .catch(() => {});
     }
   };
 
@@ -68,6 +86,16 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           return;
         }
         streamRef.current = stream;
+        const track = stream.getVideoTracks()[0];
+        if (track && typeof track.getCapabilities === 'function') {
+          const caps = track.getCapabilities() as MediaTrackCapabilities & {
+            zoom?: { min?: number; max?: number };
+          };
+          if (caps?.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+            hwZoomRef.current = { min: caps.zoom.min, max: caps.zoom.max };
+            setUsingHwZoom(true);
+          }
+        }
         const video = videoRef.current;
         if (video) {
           video.srcObject = stream;
@@ -105,7 +133,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     const videoRect = video.getBoundingClientRect();
     const frameRect = frameEl.getBoundingClientRect();
 
-    // Map object-fit: cover display coordinates back to native video pixels
+    // Map object-fit: cover display coordinates (already includes CSS transform on getBoundingClientRect) back to native video pixels
     const scale = Math.max(videoRect.width / vw, videoRect.height / vh);
     const renderedW = vw * scale;
     const renderedH = vh * scale;
@@ -162,13 +190,42 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     onPickFromLibrary();
   };
 
+  const getTouchDist = (t1: React.Touch, t2: React.Touch) =>
+    Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2) {
+      pinchStartRef.current = {
+        dist: getTouchDist(e.touches[0], e.touches[1]),
+        zoom,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchStartRef.current && pinchStartRef.current.dist > 10) {
+      const dist = getTouchDist(e.touches[0], e.touches[1]);
+      applyZoom(pinchStartRef.current.zoom * (dist / pinchStartRef.current.dist));
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchStartRef.current = null;
+    }
+  };
+
   const isPortrait = orientation === 'portrait';
+  const digitalScale = usingHwZoom ? 1 : zoom;
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Scan masjid prayer clock"
+      onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
+      onTouchEnd={handleTouchEnd}
       style={{
         position: 'fixed',
         inset: 0,
@@ -177,6 +234,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
+        touchAction: 'none',
       }}
     >
       {/* Live Camera Feed */}
@@ -192,6 +250,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           width: '100%',
           height: '100%',
           objectFit: 'cover',
+          transform: digitalScale > 1 ? `scale(${digitalScale})` : undefined,
+          transformOrigin: 'center center',
+          transition: pinchStartRef.current ? 'none' : 'transform 120ms ease-out',
         }}
       />
 
@@ -328,10 +389,10 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               position: 'relative',
               width: isPortrait ? 'min(74vw, 310px)' : 'min(92vw, 480px)',
               aspectRatio: isPortrait ? '0.56 / 1' : '1.45 / 1',
-              maxHeight: '64dvh',
-              borderRadius: 18,
-              boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.68)',
-              border: '1.5px solid rgba(74, 222, 128, 0.55)',
+              maxHeight: '60dvh',
+              borderRadius: 0,
+              boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.72)',
+              border: '1.5px solid rgba(74, 222, 128, 0.6)',
               transition: 'width 180ms ease, aspect-ratio 180ms ease',
               display: 'flex',
               flexDirection: 'column',
@@ -339,7 +400,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               padding: isPortrait ? '24% 8% 12%' : '16% 6% 12%',
             }}
           >
-            {/* 4 crisp corner brackets */}
+            {/* 4 crisp sharp 90-degree corner brackets */}
             {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => {
               const isTop = corner.startsWith('t');
               const isLeft = corner.endsWith('l');
@@ -359,10 +420,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
                     borderBottom: !isTop ? '4px solid #4ade80' : undefined,
                     borderLeft: isLeft ? '4px solid #4ade80' : undefined,
                     borderRight: !isLeft ? '4px solid #4ade80' : undefined,
-                    borderTopLeftRadius: corner === 'tl' ? 14 : undefined,
-                    borderTopRightRadius: corner === 'tr' ? 14 : undefined,
-                    borderBottomLeftRadius: corner === 'bl' ? 14 : undefined,
-                    borderBottomRightRadius: corner === 'br' ? 14 : undefined,
+                    borderRadius: 0,
                   }}
                 />
               );
@@ -418,6 +476,63 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           </div>
         )}
       </div>
+
+      {/* Zoom Controls (tap presets + pinch-to-zoom supported anywhere) */}
+      {!cameraError && (
+        <div
+          style={{
+            position: 'relative',
+            zIndex: 3,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 8,
+            paddingBottom: 4,
+          }}
+        >
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '4px',
+              borderRadius: 14,
+              background: 'rgba(0, 0, 0, 0.58)',
+              backdropFilter: 'blur(10px)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+            }}
+          >
+            {[1, 2, 3, 4].map((preset) => {
+              const active = Math.abs(zoom - preset) < 0.25;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    applyZoom(preset);
+                  }}
+                  aria-label={`Zoom ${preset}x`}
+                  aria-pressed={active}
+                  style={{
+                    minWidth: 40,
+                    minHeight: 36,
+                    borderRadius: 10,
+                    border: 'none',
+                    background: active ? 'rgba(74, 222, 128, 0.28)' : 'transparent',
+                    color: active ? '#4ade80' : '#e2e8f0',
+                    fontSize: 12.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {active && Math.abs(zoom - preset) >= 0.05 ? `${zoom.toFixed(1)}×` : `${preset}×`}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Bottom Shutter Bar */}
       <div
