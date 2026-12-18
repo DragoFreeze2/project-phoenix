@@ -203,7 +203,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
   if (!open) return null;
 
-  const handleCapture = () => {
+  const handleCapture = async () => {
     const video = videoRef.current;
     const frameEl = frameRef.current;
     if (!video || !frameEl || !ready || capturing) return;
@@ -250,7 +250,21 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       return;
     }
 
+    // Anti-flicker burst: capture 7 frames at 53ms intervals (non-harmonic with 50/60Hz PWM)
+    // and composite with 'lighten' (per-pixel max) so every multiplexed LED segment stays lit.
+    const burstCount = 7;
+    const intervalMs = 53;
+    ctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+    ctx.globalCompositeOperation = 'lighten';
+
+    for (let i = 1; i < burstCount; i += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, intervalMs));
+      if (!videoRef.current || !streamRef.current) break;
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
     canvas.toBlob(
       (blob) => {
         setCapturing(false);
@@ -397,7 +411,11 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
             transition: 'background 180ms ease, border-color 180ms ease',
           }}
         >
-          {isLocked ? 'Clock detected · Tap shutter' : 'Align the prayer clock inside the frame'}
+          {capturing
+            ? 'Hold steady · Anti-flicker burst…'
+            : isLocked
+              ? 'Clock detected · Tap shutter'
+              : 'Align the prayer clock inside the frame'}
         </div>
 
         <button
@@ -837,7 +855,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
         <button
           type="button"
-          onClick={handleCapture}
+          onClick={() => void handleCapture()}
           disabled={!ready || capturing || Boolean(cameraError)}
           aria-label="Capture prayer clock"
           style={{
