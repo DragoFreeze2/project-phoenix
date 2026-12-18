@@ -1,0 +1,499 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Camera, Image as ImageIcon, RotateCw, X } from 'lucide-react';
+import { triggerHaptic } from '../../services/haptics';
+
+interface PrayerClockCameraModalProps {
+  open: boolean;
+  onClose: () => void;
+  onCaptureFile: (file: File) => void;
+  onPickFromLibrary: () => void;
+}
+
+const ARABIC_ROWS = ['الفجر', 'الشروق', 'الظهر', 'العصر', 'المغرب', 'العشاء'];
+
+export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
+  open,
+  onClose,
+  onCaptureFile,
+  onPickFromLibrary,
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [cameraError, setCameraError] = useState<string | null>(() =>
+    typeof navigator !== 'undefined' &&
+    (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function')
+      ? 'Live camera preview is unavailable in this browser. Pick or snap a photo instead.'
+      : null
+  );
+  const [ready, setReady] = useState(false);
+  const [orientation, setOrientation] = useState<'portrait' | 'wide'>('portrait');
+  const [capturing, setCapturing] = useState(false);
+
+  const stopStream = () => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        track.stop();
+      }
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!open) {
+      stopStream();
+      return;
+    }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      return;
+    }
+
+    let cancelled = false;
+
+    void navigator.mediaDevices
+      .getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      })
+      .then((stream) => {
+        if (cancelled) {
+          for (const t of stream.getTracks()) t.stop();
+          return;
+        }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          void video.play().catch(() => {});
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const msg =
+          err instanceof Error && /denied|notallowed/i.test(err.name + err.message)
+            ? 'Camera permission was blocked. Allow camera access or choose a photo below.'
+            : 'Could not open rear camera. Use the photo picker below instead.';
+        setCameraError(msg);
+      });
+
+    return () => {
+      cancelled = true;
+      stopStream();
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleCapture = () => {
+    const video = videoRef.current;
+    const frameEl = frameRef.current;
+    if (!video || !frameEl || !ready || capturing) return;
+    if (!video.videoWidth || !video.videoHeight) return;
+
+    triggerHaptic('medium');
+    setCapturing(true);
+
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const videoRect = video.getBoundingClientRect();
+    const frameRect = frameEl.getBoundingClientRect();
+
+    // Map object-fit: cover display coordinates back to native video pixels
+    const scale = Math.max(videoRect.width / vw, videoRect.height / vh);
+    const renderedW = vw * scale;
+    const renderedH = vh * scale;
+    const offsetX = (videoRect.width - renderedW) / 2;
+    const offsetY = (videoRect.height - renderedH) / 2;
+
+    const relLeft = frameRect.left - videoRect.left;
+    const relTop = frameRect.top - videoRect.top;
+
+    // Add a small 6% safety margin around the rectangle so edge digits never clip
+    const padX = frameRect.width * 0.06;
+    const padY = frameRect.height * 0.06;
+
+    const sx = Math.max(0, Math.round((relLeft - padX - offsetX) / scale));
+    const sy = Math.max(0, Math.round((relTop - padY - offsetY) / scale));
+    const sw = Math.min(vw - sx, Math.round((frameRect.width + padX * 2) / scale));
+    const sh = Math.min(vh - sy, Math.round((frameRect.height + padY * 2) / scale));
+
+    const maxDim = 1600;
+    const outScale = Math.min(1, maxDim / Math.max(sw, sh));
+    const outW = Math.max(1, Math.round(sw * outScale));
+    const outH = Math.max(1, Math.round(sh * outScale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      setCapturing(false);
+      return;
+    }
+
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+    canvas.toBlob(
+      (blob) => {
+        setCapturing(false);
+        if (!blob) return;
+        const file = new File([blob], `prayer-clock-${Date.now()}.jpg`, {
+          type: 'image/jpeg',
+        });
+        stopStream();
+        onClose();
+        onCaptureFile(file);
+      },
+      'image/jpeg',
+      0.92
+    );
+  };
+
+  const handleFallbackLibrary = () => {
+    triggerHaptic('light');
+    stopStream();
+    onClose();
+    onPickFromLibrary();
+  };
+
+  const isPortrait = orientation === 'portrait';
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Scan masjid prayer clock"
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1200,
+        background: '#000',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      }}
+    >
+      {/* Live Camera Feed */}
+      <video
+        ref={videoRef}
+        playsInline
+        muted
+        autoPlay
+        onLoadedMetadata={() => setReady(true)}
+        style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+        }}
+      />
+
+      {/* Top bar */}
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 3,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          padding: 'calc(14px + env(safe-area-inset-top, 0px)) 16px 12px',
+          background: 'linear-gradient(180deg, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0) 100%)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('light');
+            stopStream();
+            onClose();
+          }}
+          aria-label="Close camera"
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 14,
+            border: '1px solid rgba(255,255,255,0.2)',
+            background: 'rgba(15,23,42,0.55)',
+            backdropFilter: 'blur(12px)',
+            color: '#fff',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <X size={20} aria-hidden="true" />
+        </button>
+
+        <div
+          style={{
+            padding: '7px 14px',
+            borderRadius: 12,
+            background: 'rgba(0,0,0,0.55)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(74, 222, 128, 0.28)',
+            color: '#f8fafc',
+            fontSize: 12.5,
+            fontWeight: 600,
+            textAlign: 'center',
+          }}
+        >
+          Align the prayer clock inside the frame
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            triggerHaptic('light');
+            setOrientation((prev) => (prev === 'portrait' ? 'wide' : 'portrait'));
+          }}
+          aria-label={isPortrait ? 'Switch to wide clock frame' : 'Switch to vertical clock frame'}
+          title={isPortrait ? 'Wide clock' : 'Vertical clock'}
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 14,
+            border: '1px solid rgba(255,255,255,0.2)',
+            background: 'rgba(15,23,42,0.55)',
+            backdropFilter: 'blur(12px)',
+            color: '#4ade80',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <RotateCw size={18} aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Center Guided Cutout Overlay */}
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 2,
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '12px 20px',
+          pointerEvents: 'none',
+        }}
+      >
+        {cameraError ? (
+          <div
+            style={{
+              pointerEvents: 'auto',
+              maxWidth: 320,
+              padding: '20px 18px',
+              borderRadius: 20,
+              background: 'rgba(15, 23, 42, 0.9)',
+              border: '1px solid rgba(255,255,255,0.14)',
+              color: '#e2e8f0',
+              textAlign: 'center',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>{cameraError}</p>
+            <button
+              type="button"
+              onClick={handleFallbackLibrary}
+              style={{
+                minHeight: 46,
+                borderRadius: 14,
+                border: '1px solid rgba(74, 222, 128, 0.45)',
+                background: 'rgba(34, 197, 94, 0.2)',
+                color: '#4ade80',
+                fontWeight: 700,
+                fontSize: 14,
+                cursor: 'pointer',
+              }}
+            >
+              Choose / Take Photo
+            </button>
+          </div>
+        ) : (
+          <div
+            ref={frameRef}
+            style={{
+              position: 'relative',
+              width: isPortrait ? 'min(74vw, 310px)' : 'min(92vw, 480px)',
+              aspectRatio: isPortrait ? '0.56 / 1' : '1.45 / 1',
+              maxHeight: '64dvh',
+              borderRadius: 18,
+              boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.68)',
+              border: '1.5px solid rgba(74, 222, 128, 0.55)',
+              transition: 'width 180ms ease, aspect-ratio 180ms ease',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              padding: isPortrait ? '24% 8% 12%' : '16% 6% 12%',
+            }}
+          >
+            {/* 4 crisp corner brackets */}
+            {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => {
+              const isTop = corner.startsWith('t');
+              const isLeft = corner.endsWith('l');
+              return (
+                <span
+                  key={corner}
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    width: 26,
+                    height: 26,
+                    top: isTop ? -3 : undefined,
+                    bottom: !isTop ? -3 : undefined,
+                    left: isLeft ? -3 : undefined,
+                    right: !isLeft ? -3 : undefined,
+                    borderTop: isTop ? '4px solid #4ade80' : undefined,
+                    borderBottom: !isTop ? '4px solid #4ade80' : undefined,
+                    borderLeft: isLeft ? '4px solid #4ade80' : undefined,
+                    borderRight: !isLeft ? '4px solid #4ade80' : undefined,
+                    borderTopLeftRadius: corner === 'tl' ? 14 : undefined,
+                    borderTopRightRadius: corner === 'tr' ? 14 : undefined,
+                    borderBottomLeftRadius: corner === 'bl' ? 14 : undefined,
+                    borderBottomRightRadius: corner === 'br' ? 14 : undefined,
+                  }}
+                />
+              );
+            })}
+
+            {/* Faint vertical-clock row guide (matches standard Erbil LED clocks) */}
+            {isPortrait && (
+              <div
+                aria-hidden="true"
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-evenly',
+                  gap: 4,
+                  opacity: 0.42,
+                }}
+              >
+                {ARABIC_ROWS.map((label) => (
+                  <div
+                    key={label}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      borderBottom: '1px dashed rgba(255,255,255,0.28)',
+                      paddingBottom: 2,
+                    }}
+                  >
+                    <span
+                      style={{
+                        fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                        fontSize: 10,
+                        letterSpacing: 1.5,
+                        color: 'rgba(248, 113, 113, 0.85)',
+                      }}
+                    >
+                      88:88
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: 'rgba(253, 230, 138, 0.88)',
+                      }}
+                    >
+                      {label}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Shutter Bar */}
+      <div
+        style={{
+          position: 'relative',
+          zIndex: 3,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-around',
+          padding: '16px 24px calc(22px + env(safe-area-inset-bottom, 0px))',
+          background: 'linear-gradient(0deg, rgba(0,0,0,0.82) 0%, rgba(0,0,0,0) 100%)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={handleFallbackLibrary}
+          aria-label="Choose photo from library"
+          style={{
+            minWidth: 52,
+            minHeight: 52,
+            padding: '0 12px',
+            borderRadius: 16,
+            border: '1px solid rgba(255,255,255,0.22)',
+            background: 'rgba(15,23,42,0.6)',
+            backdropFilter: 'blur(12px)',
+            color: '#f8fafc',
+            display: 'inline-flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 2,
+            fontSize: 10.5,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          <ImageIcon size={18} aria-hidden="true" />
+          <span>Photos</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleCapture}
+          disabled={!ready || capturing || Boolean(cameraError)}
+          aria-label="Capture prayer clock"
+          style={{
+            width: 74,
+            height: 74,
+            borderRadius: '50%',
+            border: '4px solid #fff',
+            background: ready && !cameraError ? 'rgba(74, 222, 128, 0.92)' : 'rgba(255,255,255,0.25)',
+            boxShadow: ready ? '0 0 24px rgba(74, 222, 128, 0.45)' : 'none',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: '#052e16',
+            cursor: ready && !capturing && !cameraError ? 'pointer' : 'not-allowed',
+            transition: 'transform 120ms ease',
+            transform: capturing ? 'scale(0.92)' : 'scale(1)',
+          }}
+        >
+          <Camera size={28} aria-hidden="true" />
+        </button>
+
+        <div
+          style={{
+            minWidth: 52,
+            textAlign: 'center',
+            color: 'rgba(226, 232, 240, 0.78)',
+            fontSize: 11,
+            fontWeight: 600,
+          }}
+        >
+          {isPortrait ? 'Vertical' : 'Wide'}
+        </div>
+      </div>
+    </div>
+  );
+};

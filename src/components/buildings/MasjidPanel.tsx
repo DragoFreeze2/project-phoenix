@@ -33,6 +33,7 @@ import type { FastingType, PrayerName, PrayerSettings } from '../../types/phoeni
 import { playWarmChime } from '../../utils/sound';
 import { AzkarView } from '../masjid/AzkarView';
 import { HadithLibraryView } from '../masjid/HadithLibraryView';
+import { PrayerClockCameraModal } from '../masjid/PrayerClockCameraModal';
 import { PrayerHeatmapAndFastingCard } from '../masjid/PrayerHeatmapAndFastingCard';
 import { QiblaCompassView } from '../masjid/QiblaCompassView';
 import { QuranMushafView } from '../masjid/QuranMushafView';
@@ -183,6 +184,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
   // Clock / Timetable OCR Scanner state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
   const [isScanning, setIsScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -392,22 +394,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     });
   };
 
-  const handleScanButtonClick = () => {
-    if (isScanning) return;
-    setScanError(null);
-    if (!hasGeminiKey) {
-      setShowApiKeyBanner(true);
-      return;
-    }
-    setShowApiKeyBanner(false);
-    fileInputRef.current?.click();
-  };
-
-  const handleClockPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-
+  const scanClockFile = async (file: File) => {
     const apiKey = state.settings.geminiApiKey?.trim() ?? '';
     if (!apiKey) {
       setShowApiKeyBanner(true);
@@ -430,6 +417,24 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     } finally {
       setIsScanning(false);
     }
+  };
+
+  const handleScanButtonClick = () => {
+    if (isScanning) return;
+    setScanError(null);
+    if (!hasGeminiKey) {
+      setShowApiKeyBanner(true);
+      return;
+    }
+    setShowApiKeyBanner(false);
+    setCameraOpen(true);
+  };
+
+  const handleClockPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await scanClockFile(file);
   };
 
   const handleScannedTimeEdit = (key: PrayerName, nextVal: string) => {
@@ -1266,6 +1271,17 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
           />
         </div>
       </div>
+
+      {cameraOpen && (
+        <PrayerClockCameraModal
+          open={cameraOpen}
+          onClose={() => setCameraOpen(false)}
+          onCaptureFile={(file) => void scanClockFile(file)}
+          onPickFromLibrary={() => {
+            window.setTimeout(() => fileInputRef.current?.click(), 80);
+          }}
+        />
+      )}
     </div>
   );
 };
