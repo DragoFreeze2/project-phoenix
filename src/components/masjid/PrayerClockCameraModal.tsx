@@ -493,22 +493,20 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
                       'left 140ms ease-out, top 140ms ease-out, width 140ms ease-out, height 140ms ease-out, border-color 140ms ease',
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    padding: '22% 8% 12%',
+                    padding: '4%',
                   }
                 : {
                     position: 'relative',
-                    width: isPortrait ? 'min(74vw, 310px)' : 'min(92vw, 480px)',
-                    aspectRatio: isPortrait ? '0.56 / 1' : '1.45 / 1',
-                    maxHeight: '60dvh',
+                    width: isPortrait ? 'min(74vw, 305px)' : 'min(92vw, 480px)',
+                    aspectRatio: isPortrait ? '0.54 / 1' : '1.45 / 1',
+                    maxHeight: '61dvh',
                     borderRadius: 0,
-                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.72)',
-                    border: '1.5px solid rgba(74, 222, 128, 0.6)',
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.74)',
+                    border: '1.5px solid rgba(212, 175, 55, 0.65)',
                     transition: 'width 180ms ease, aspect-ratio 180ms ease',
                     display: 'flex',
                     flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    padding: isPortrait ? '24% 8% 12%' : '16% 6% 12%',
+                    padding: '4%',
                   }
             }
           >
@@ -516,73 +514,224 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
             {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => {
               const isTop = corner.startsWith('t');
               const isLeft = corner.endsWith('l');
+              const bracketColor = isLocked ? '#4ade80' : '#facc15';
               return (
                 <span
                   key={corner}
                   aria-hidden="true"
                   style={{
                     position: 'absolute',
-                    width: 26,
-                    height: 26,
+                    width: 24,
+                    height: 24,
                     top: isTop ? -3 : undefined,
                     bottom: !isTop ? -3 : undefined,
                     left: isLeft ? -3 : undefined,
                     right: !isLeft ? -3 : undefined,
-                    borderTop: isTop ? '4px solid #4ade80' : undefined,
-                    borderBottom: !isTop ? '4px solid #4ade80' : undefined,
-                    borderLeft: isLeft ? '4px solid #4ade80' : undefined,
-                    borderRight: !isLeft ? '4px solid #4ade80' : undefined,
+                    borderTop: isTop ? `3.5px solid ${bracketColor}` : undefined,
+                    borderBottom: !isTop ? `3.5px solid ${bracketColor}` : undefined,
+                    borderLeft: isLeft ? `3.5px solid ${bracketColor}` : undefined,
+                    borderRight: !isLeft ? `3.5px solid ${bracketColor}` : undefined,
                     borderRadius: 0,
+                    transition: 'border-color 180ms ease',
                   }}
                 />
               );
             })}
 
-            {/* Faint vertical-clock row guide (matches standard Erbil LED clocks) */}
+            {/* Translucent Erbil Bang12A-style Masjid Clock Blueprint */}
             {isPortrait && (
               <div
                 aria-hidden="true"
                 style={{
                   flex: 1,
+                  border: '1px solid rgba(212, 175, 55, 0.45)',
+                  padding: '5% 5.5% 4%',
                   display: 'flex',
                   flexDirection: 'column',
-                  justifyContent: 'space-evenly',
-                  gap: 4,
-                  opacity: 0.42,
+                  justifyContent: 'space-between',
+                  gap: '2.2%',
+                  opacity: isLocked ? 0.28 : 0.62,
+                  transition: 'opacity 200ms ease',
                 }}
               >
-                {ARABIC_ROWS.map((label) => (
+                {/* Top day dot-matrix strip */}
+                <div style={{ display: 'flex', justifyContent: 'center' }}>
                   <div
-                    key={label}
                     style={{
+                      width: '34%',
+                      height: 12,
+                      border: '1px dashed rgba(248, 113, 113, 0.7)',
+                      background: 'rgba(248, 113, 113, 0.08)',
+                    }}
+                  />
+                </div>
+
+                {/* Current time (HH:MM + ss) */}
+                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'flex-end', gap: 5 }}>
+                  <div
+                    style={{
+                      width: '54%',
+                      height: 22,
+                      border: '1px solid rgba(248, 113, 113, 0.72)',
+                      background: 'rgba(248, 113, 113, 0.07)',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'space-between',
-                      borderBottom: '1px dashed rgba(255,255,255,0.28)',
-                      paddingBottom: 2,
+                      justifyContent: 'center',
+                      fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                      fontSize: 11,
+                      letterSpacing: 1.5,
+                      color: 'rgba(248, 113, 113, 0.85)',
                     }}
                   >
-                    <span
+                    88:88
+                  </div>
+                  <div
+                    style={{
+                      width: '14%',
+                      height: 13,
+                      border: '1px dashed rgba(248, 113, 113, 0.6)',
+                      background: 'rgba(248, 113, 113, 0.06)',
+                    }}
+                  />
+                </div>
+
+                {/* Green date row (YYYY MM DD) */}
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '4%' }}>
+                  {['8888', '88', '88'].map((ph, idx) => (
+                    <div
+                      key={idx}
                       style={{
+                        flex: idx === 0 ? 1.85 : 1,
+                        height: 18,
+                        border: '1px solid rgba(74, 222, 128, 0.72)',
+                        background: 'rgba(74, 222, 128, 0.07)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                        fontSize: 9.5,
+                        letterSpacing: 1,
+                        color: 'rgba(74, 222, 128, 0.85)',
+                      }}
+                    >
+                      {ph}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 6 Prayer time rows (red LED box left, gold Arabic label right) */}
+                <div
+                  style={{
+                    flex: 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-evenly',
+                    gap: '2.5%',
+                    padding: '2% 0',
+                  }}
+                >
+                  {ARABIC_ROWS.map((label) => (
+                    <div
+                      key={label}
+                      style={{
+                        flex: 1,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6%',
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: '56%',
+                          height: '82%',
+                          maxHeight: 28,
+                          border: '1px solid rgba(248, 113, 113, 0.78)',
+                          background: 'rgba(248, 113, 113, 0.06)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                          fontSize: 11,
+                          letterSpacing: 1.8,
+                          color: 'rgba(248, 113, 113, 0.82)',
+                        }}
+                      >
+                        88:88
+                      </div>
+                      <span
+                        style={{
+                          flex: 1,
+                          textAlign: 'right',
+                          fontSize: 13.5,
+                          fontWeight: 700,
+                          color: 'rgba(234, 198, 112, 0.92)',
+                          textShadow: '0 1px 2px rgba(0,0,0,0.85)',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {label}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Bottom row: Iqama (green) + label + Temp (red) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    justifyContent: 'space-between',
+                    gap: '4%',
+                    paddingTop: '1%',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, width: '58%' }}>
+                    <div
+                      style={{
+                        width: 34,
+                        height: 20,
+                        border: '1px solid rgba(74, 222, 128, 0.72)',
+                        background: 'rgba(74, 222, 128, 0.07)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                         fontFamily: 'ui-monospace, SFMono-Regular, monospace',
                         fontSize: 10,
-                        letterSpacing: 1.5,
-                        color: 'rgba(248, 113, 113, 0.85)',
+                        color: 'rgba(74, 222, 128, 0.82)',
                       }}
                     >
-                      88:88
-                    </span>
+                      88
+                    </div>
                     <span
                       style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        color: 'rgba(253, 230, 138, 0.88)',
+                        fontSize: 10.5,
+                        fontWeight: 700,
+                        color: 'rgba(234, 198, 112, 0.88)',
                       }}
                     >
-                      {label}
+                      الإقامة
                     </span>
                   </div>
-                ))}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1 }}>
+                    <span style={{ fontSize: 8, color: 'rgba(234, 198, 112, 0.8)' }}>الحرارة</span>
+                    <div
+                      style={{
+                        width: 34,
+                        height: 20,
+                        border: '1px solid rgba(248, 113, 113, 0.68)',
+                        background: 'rgba(248, 113, 113, 0.06)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontFamily: 'ui-monospace, SFMono-Regular, monospace',
+                        fontSize: 10,
+                        color: 'rgba(248, 113, 113, 0.8)',
+                      }}
+                    >
+                      88
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>
