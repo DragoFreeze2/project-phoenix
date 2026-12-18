@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Image as ImageIcon, RotateCw, X } from 'lucide-react';
 import { triggerHaptic } from '../../services/haptics';
+import { detectLedClockBox, type DetectedClockBox } from '../../services/offlineClockReader';
 
 interface PrayerClockCameraModalProps {
   open: boolean;
@@ -22,6 +23,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const streamRef = useRef<MediaStream | null>(null);
   const hwZoomRef = useRef<{ min: number; max: number } | null>(null);
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
+  const manualZoomRef = useRef(false);
+  const smoothBoxRef = useRef<DetectedClockBox | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(() =>
     typeof navigator !== 'undefined' &&
     (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function')
@@ -32,6 +35,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const [orientation, setOrientation] = useState<'portrait' | 'wide'>('portrait');
   const [zoom, setZoom] = useState(1);
   const [usingHwZoom, setUsingHwZoom] = useState(false);
+  const [isPinching, setIsPinching] = useState(false);
+  const [trackedBox, setTrackedBox] = useState<DetectedClockBox | null>(null);
   const [capturing, setCapturing] = useState(false);
 
   const stopStream = () => {
@@ -117,6 +122,85 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     };
   }, [open]);
 
+  // Live QR-style offline LED clock detection + gentle auto-zoom (~7 FPS on tiny canvas)
+  useEffect(() => {
+    if (!open || !ready || cameraError) return;
+    const probeW = 140;
+    const probeH = 240;
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = probeW;
+    probeCanvas.height = probeH;
+    const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+    if (!probeCtx) return;
+
+    let misses = 0;
+    const id = window.setInterval(() => {
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || !video.videoHeight) return;
+
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const rect = video.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      // Sample the visible cover-cropped center matching the screen
+      const coverScale = Math.max(rect.width / vw, rect.height / vh);
+      const visW = rect.width / coverScale;
+      const visH = rect.height / coverScale;
+      const sx = (vw - visW) / 2;
+      const sy = (vh - visH) / 2;
+
+      probeCtx.drawImage(video, sx, sy, visW, visH, 0, 0, probeW, probeH);
+      const imgData = probeCtx.getImageData(0, 0, probeW, probeH);
+      const hit = detectLedClockBox(imgData);
+
+      if (hit && hit.confidence >= 0.62) {
+        misses = 0;
+        const prev = smoothBoxRef.current;
+        const alpha = prev ? 0.35 : 1;
+        const next: DetectedClockBox = prev
+          ? {
+              x: prev.x + (hit.x - prev.x) * alpha,
+              y: prev.y + (hit.y - prev.y) * alpha,
+              w: prev.w + (hit.w - prev.w) * alpha,
+              h: prev.h + (hit.h - prev.h) * alpha,
+              confidence: hit.confidence,
+              rowsFound: hit.rowsFound,
+            }
+          : hit;
+        smoothBoxRef.current = next;
+        setTrackedBox(next);
+
+        // Gently auto-zoom if clock is small (< 42% of viewport height) and user hasn't manually zoomed
+        if (!manualZoomRef.current && next.h < 0.42 && next.rowsFound >= 5) {
+          const desired = Math.min(2.4, Math.max(1.2, 0.52 / next.h));
+          setZoom((cur) => {
+            const stepped = cur + (desired - cur) * 0.25;
+            const rounded = Math.min(4, Math.max(1, Math.round(stepped * 10) / 10));
+            const track = streamRef.current?.getVideoTracks()[0];
+            const hw = hwZoomRef.current;
+            if (track && hw) {
+              void track
+                .applyConstraints({
+                  advanced: [{ zoom: Math.min(hw.max, Math.max(hw.min, rounded)) } as MediaTrackConstraintSet],
+                })
+                .catch(() => {});
+            }
+            return rounded;
+          });
+        }
+      } else {
+        misses += 1;
+        if (misses >= 6 && smoothBoxRef.current) {
+          smoothBoxRef.current = null;
+          setTrackedBox(null);
+        }
+      }
+    }, 150);
+
+    return () => window.clearInterval(id);
+  }, [open, ready, cameraError]);
+
   if (!open) return null;
 
   const handleCapture = () => {
@@ -195,6 +279,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
+      manualZoomRef.current = true;
+      setIsPinching(true);
       pinchStartRef.current = {
         dist: getTouchDist(e.touches[0], e.touches[1]),
         zoom,
@@ -212,11 +298,13 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length < 2) {
       pinchStartRef.current = null;
+      setIsPinching(false);
     }
   };
 
   const isPortrait = orientation === 'portrait';
   const digitalScale = usingHwZoom ? 1 : zoom;
+  const isLocked = Boolean(trackedBox && trackedBox.rowsFound >= 5);
 
   return (
     <div
@@ -252,7 +340,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           objectFit: 'cover',
           transform: digitalScale > 1 ? `scale(${digitalScale})` : undefined,
           transformOrigin: 'center center',
-          transition: pinchStartRef.current ? 'none' : 'transform 120ms ease-out',
+          transition: isPinching ? 'none' : 'transform 160ms ease-out',
         }}
       />
 
@@ -297,16 +385,19 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           style={{
             padding: '7px 14px',
             borderRadius: 12,
-            background: 'rgba(0,0,0,0.55)',
+            background: isLocked ? 'rgba(22, 101, 52, 0.78)' : 'rgba(0,0,0,0.55)',
             backdropFilter: 'blur(10px)',
-            border: '1px solid rgba(74, 222, 128, 0.28)',
-            color: '#f8fafc',
+            border: isLocked
+              ? '1px solid rgba(74, 222, 128, 0.85)'
+              : '1px solid rgba(74, 222, 128, 0.28)',
+            color: isLocked ? '#dcfce7' : '#f8fafc',
             fontSize: 12.5,
             fontWeight: 600,
             textAlign: 'center',
+            transition: 'background 180ms ease, border-color 180ms ease',
           }}
         >
-          Align the prayer clock inside the frame
+          {isLocked ? 'Clock detected · Tap shutter' : 'Align the prayer clock inside the frame'}
         </div>
 
         <button
@@ -335,7 +426,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
         </button>
       </div>
 
-      {/* Center Guided Cutout Overlay */}
+      {/* Center Guided Cutout Overlay (morphs around detected clock like a QR scanner) */}
       <div
         style={{
           position: 'relative',
@@ -385,20 +476,41 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
         ) : (
           <div
             ref={frameRef}
-            style={{
-              position: 'relative',
-              width: isPortrait ? 'min(74vw, 310px)' : 'min(92vw, 480px)',
-              aspectRatio: isPortrait ? '0.56 / 1' : '1.45 / 1',
-              maxHeight: '60dvh',
-              borderRadius: 0,
-              boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.72)',
-              border: '1.5px solid rgba(74, 222, 128, 0.6)',
-              transition: 'width 180ms ease, aspect-ratio 180ms ease',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              padding: isPortrait ? '24% 8% 12%' : '16% 6% 12%',
-            }}
+            style={
+              trackedBox
+                ? {
+                    position: 'fixed',
+                    left: `${(trackedBox.x * 100).toFixed(2)}%`,
+                    top: `${(trackedBox.y * 100).toFixed(2)}%`,
+                    width: `${(trackedBox.w * 100).toFixed(2)}%`,
+                    height: `${(trackedBox.h * 100).toFixed(2)}%`,
+                    borderRadius: 0,
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.72)',
+                    border: isLocked
+                      ? '2px solid #4ade80'
+                      : '1.5px solid rgba(250, 204, 21, 0.75)',
+                    transition:
+                      'left 140ms ease-out, top 140ms ease-out, width 140ms ease-out, height 140ms ease-out, border-color 140ms ease',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    padding: '22% 8% 12%',
+                  }
+                : {
+                    position: 'relative',
+                    width: isPortrait ? 'min(74vw, 310px)' : 'min(92vw, 480px)',
+                    aspectRatio: isPortrait ? '0.56 / 1' : '1.45 / 1',
+                    maxHeight: '60dvh',
+                    borderRadius: 0,
+                    boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.72)',
+                    border: '1.5px solid rgba(74, 222, 128, 0.6)',
+                    transition: 'width 180ms ease, aspect-ratio 180ms ease',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    padding: isPortrait ? '24% 8% 12%' : '16% 6% 12%',
+                  }
+            }
           >
             {/* 4 crisp sharp 90-degree corner brackets */}
             {(['tl', 'tr', 'bl', 'br'] as const).map((corner) => {
@@ -510,6 +622,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
                   type="button"
                   onClick={() => {
                     triggerHaptic('light');
+                    manualZoomRef.current = true;
                     applyZoom(preset);
                   }}
                   aria-label={`Zoom ${preset}x`}

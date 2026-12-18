@@ -22,6 +22,7 @@ import {
 import { triggerHaptic } from '../../services/haptics';
 import { formatHijriDate } from '../../services/masjidApi';
 import { computePrayerSchedule, resolvePrayerTimeZone } from '../../services/prayers';
+import { readPrayerClockOffline } from '../../services/offlineClockReader';
 import {
   computeCalibratedOffsets,
   scanPrayerClockPhoto,
@@ -395,17 +396,34 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   };
 
   const scanClockFile = async (file: File) => {
-    const apiKey = state.settings.geminiApiKey?.trim() ?? '';
-    if (!apiKey) {
-      setShowApiKeyBanner(true);
-      return;
-    }
-
     setScanError(null);
     setShowApiKeyBanner(false);
     setIsScanning(true);
 
     try {
+      // 1. Try 100% offline 7-segment LED reader first (0 Gemini tokens, works in airplane mode)
+      const offline = await readPrayerClockOffline(file);
+      if (offline) {
+        triggerHaptic('success');
+        setScannedClock(offline);
+        return;
+      }
+
+      // 2. Fallback to Gemini Vision if glare / angle / printed timetable tripped offline reader
+      const apiKey = state.settings.geminiApiKey?.trim() ?? '';
+      if (!apiKey) {
+        setScanError(
+          'Could not read the LED clock offline. Hold steady closer to the clock, or add a Gemini API key in Settings for AI fallback.'
+        );
+        return;
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setScanError(
+          'Could not read the LED clock offline, and you have no internet connection for AI fallback. Try stepping closer or zooming in.'
+        );
+        return;
+      }
+
       const result = await scanPrayerClockPhoto({
         file,
         apiKey,
@@ -422,10 +440,6 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const handleScanButtonClick = () => {
     if (isScanning) return;
     setScanError(null);
-    if (!hasGeminiKey) {
-      setShowApiKeyBanner(true);
-      return;
-    }
     setShowApiKeyBanner(false);
     setCameraOpen(true);
   };
