@@ -8,6 +8,12 @@
     handle /media/* {
         reverse_proxy telegram:8789
     }
+    handle /mcp* {
+        reverse_proxy mcp:8790
+    }
+    handle /.well-known/oauth-* {
+        reverse_proxy mcp:8790
+    }
     handle {
         reverse_proxy sandbox:8787
     }

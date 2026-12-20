@@ -34,6 +34,21 @@ services:
     volumes:
       - telegram_data:/data
 
+  mcp:
+    build: ../mcp
+    container_name: phoenix-mcp
+    restart: unless-stopped
+    environment:
+      PORT: "8790"
+      VPS_TOKEN: "${VPS_TOKEN}"
+      VPS_DOMAIN: "${VPS_DOMAIN}"
+      MCP_CLIENT_ID: "${MCP_CLIENT_ID:-phoenix-mcp-client}"
+      MCP_CLIENT_SECRET: "${MCP_CLIENT_SECRET:-}"
+      MOODLE_INTERNAL_URL: "http://moodle:8788"
+      TELEGRAM_INTERNAL_URL: "http://telegram:8789"
+    volumes:
+      - mcp_data:/data
+
   caddy:
     image: caddy:2-alpine
     container_name: phoenix-caddy
@@ -42,6 +57,7 @@ services:
       - sandbox
       - moodle
       - telegram
+      - mcp
     environment:
       VPS_DOMAIN: "${VPS_DOMAIN}"
     ports:
@@ -57,3 +73,4 @@ volumes:
   caddy_config:
   moodle_data:
   telegram_data:
+  mcp_data:

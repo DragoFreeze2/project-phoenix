@@ -42,9 +42,15 @@ import {
 import { syncMoodleAlertsToDeadlines } from './services/moodleAutoExam';
 import { fetchWorkerHealthData } from './services/pushNotifications';
 import { computePrayerSchedule } from './services/prayers';
+import {
+  ackMcpCommands,
+  applyMcpCommands,
+  fetchPendingMcpCommands,
+  pushMcpSnapshot,
+} from './services/mcpSync';
 import { PhoenixProvider } from './store/usePhoenixStore';
 import { usePhoenix } from './store/phoenixContext';
-import type { BuildingId, TimeOfDayMode, UniversityState, VaultState } from './types/phoenix';
+import type { BuildingId, PhoenixState, TimeOfDayMode, UniversityState, VaultState } from './types/phoenix';
 import { extractFirstUrl, sanitizeHttpUrl } from './utils/safety';
 
 type ExtendedCityCanvasProps = React.ComponentProps<typeof CityCanvas> & {
@@ -850,12 +856,138 @@ const PhoenixAppShell: React.FC = () => {
     };
   }, [state.settings.pushWorkerUrl, pullWorkerHealth, pullWorkerMoodle]);
 
-  // Auto-dismiss sync toast after 5s
+  // MCP Sync: selective non-sensitive snapshot push + auditable command queue drain with Undo
+  const mcpUndoSnapshotRef = useRef<PhoenixState | null>(null);
+  const [mcpCanUndo, setMcpCanUndo] = useState(false);
+  const lastMcpDrainAtRef = useRef<number>(0);
+  const lastMcpSnapshotSigRef = useRef<string>('');
+  const latestStateRef = useRef<PhoenixState>(state);
+  latestStateRef.current = state;
+
+  const drainMcpCommands = useCallback(
+    async (force = false) => {
+      const vpsToken = latestStateRef.current.settings.vpsToken?.trim() || '';
+      if (!vpsToken) return;
+      const nowMs = Date.now();
+      if (!force && nowMs - lastMcpDrainAtRef.current < 10_000) return;
+      lastMcpDrainAtRef.current = nowMs;
+
+      try {
+        const pending = await fetchPendingMcpCommands(latestStateRef.current.settings.vpsUrl, vpsToken);
+        if (pending.length === 0) return;
+
+        let appliedIds: string[] = [];
+        let descriptions: string[] = [];
+        updateState((prev) => {
+          const res = applyMcpCommands(prev, pending);
+          appliedIds = res.appliedIds;
+          descriptions = res.descriptions;
+          if (res.descriptions.length > 0) {
+            mcpUndoSnapshotRef.current = prev;
+          }
+          return res.nextState;
+        });
+
+        if (appliedIds.length > 0) {
+          void ackMcpCommands(latestStateRef.current.settings.vpsUrl, vpsToken, appliedIds, 'applied');
+        }
+        if (descriptions.length > 0) {
+          setMcpCanUndo(true);
+          setSyncToast(
+            descriptions.length === 1
+              ? `MCP: ${descriptions[0]}`
+              : `MCP applied ${descriptions.length} updates (${descriptions[0]})`
+          );
+        }
+      } catch {
+        // Silent background fail when offline or VPS is unreachable
+      }
+    },
+    [updateState]
+  );
+
+  const handleUndoMcp = useCallback(() => {
+    const prev = mcpUndoSnapshotRef.current;
+    if (!prev) return;
+    mcpUndoSnapshotRef.current = null;
+    setMcpCanUndo(false);
+    updateState(() => prev);
+    setSyncToast('Undid last MCP update.');
+  }, [updateState]);
+
+  useEffect(() => {
+    const vpsToken = state.settings.vpsToken?.trim() || '';
+    if (!vpsToken) return;
+
+    void drainMcpCommands(true);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void drainMcpCommands(false);
+    };
+    const onFocus = () => void drainMcpCommands(false);
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [state.settings.vpsToken, state.settings.vpsUrl, drainMcpCommands]);
+
+  useEffect(() => {
+    const vpsToken = state.settings.vpsToken?.trim() || '';
+    if (!vpsToken) return;
+
+    const sig = JSON.stringify({
+      p: state.promises.length,
+      d: state.university.deadlines.length,
+      rt: state.restaurantTasks.length,
+      f: state.foodEntries.length,
+      w: state.workouts.length,
+      r: state.recipes.length,
+      dc: (state.dataCenterItems || []).length,
+      pr: state.prayersCompleted[todayKey]?.length || 0,
+      wa: state.dailyWater[todayKey] || 0,
+      d0: state.university.deadlines[0]?.id,
+      d0c: state.university.deadlines[0]?.completed,
+      p0: state.promises[0]?.id,
+      p0s: state.promises[0]?.status,
+    });
+    if (sig === lastMcpSnapshotSigRef.current) return;
+
+    const timer = window.setTimeout(() => {
+      lastMcpSnapshotSigRef.current = sig;
+      void pushMcpSnapshot(state.settings.vpsUrl, vpsToken, latestStateRef.current)
+        .then((res) => {
+          if (res.pendingCommands > 0) void drainMcpCommands(true);
+        })
+        .catch(() => {});
+    }, 3000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    state.settings.vpsToken,
+    state.settings.vpsUrl,
+    state.promises,
+    state.university.deadlines,
+    state.restaurantTasks,
+    state.foodEntries,
+    state.workouts,
+    state.recipes,
+    state.dataCenterItems,
+    state.prayersCompleted,
+    state.dailyWater,
+    todayKey,
+    drainMcpCommands,
+  ]);
+
+  // Auto-dismiss sync toast after 5s (8s when MCP Undo is available)
   useEffect(() => {
     if (!syncToast) return;
-    const t = window.setTimeout(() => setSyncToast(null), 5000);
+    const t = window.setTimeout(() => {
+      setSyncToast(null);
+      setMcpCanUndo(false);
+    }, mcpCanUndo ? 8000 : 5000);
     return () => window.clearTimeout(t);
-  }, [syncToast]);
+  }, [syncToast, mcpCanUndo]);
 
   // Clean share_target query parameters from URL once consumed
   useEffect(() => {
@@ -1555,11 +1687,38 @@ const PhoenixAppShell: React.FC = () => {
         </header>
       )}
 
-      {/* Subtle Toast for Apple Health Sync or Fly-In Arrival */}
+      {/* Subtle Toast for Apple Health Sync, MCP Updates, or Fly-In Arrival */}
       {syncToast && (
         <div className="phoenix-toast" role="status" aria-live="polite">
           <span>{syncToast}</span>
-          <button type="button" className="phoenix-toast-close" aria-label="Dismiss notification" onClick={() => setSyncToast(null)}>
+          {mcpCanUndo && (
+            <button
+              type="button"
+              onClick={handleUndoMcp}
+              style={{
+                marginLeft: 8,
+                padding: '2px 8px',
+                borderRadius: 6,
+                border: '1px solid rgba(251, 191, 36, 0.5)',
+                background: 'rgba(251, 191, 36, 0.15)',
+                color: '#fbbf24',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Undo
+            </button>
+          )}
+          <button
+            type="button"
+            className="phoenix-toast-close"
+            aria-label="Dismiss notification"
+            onClick={() => {
+              setSyncToast(null);
+              setMcpCanUndo(false);
+            }}
+          >
             <X size={14} aria-hidden="true" />
           </button>
         </div>

@@ -84,8 +84,18 @@ Chosen over live server-backed state because it:
   - `log_workout` — Record a workout or cardio entry in Gym.
   - `save_reel_link` — Route a saved link/note into Kitchen or Data Center.
 
-### Implementation Checklist (Ready for Next Chat)
-1. Scaffold `vps/mcp/` (Node.js/TypeScript or Python FastMCP) implementing Streamable HTTP MCP + REST mirror + SQLite/JSON queue & snapshot store.
-2. Add `mcp` service to `vps/sandbox/docker-compose.yml` and `/mcp*` route to `vps/sandbox/Caddyfile`.
-3. Add `src/services/mcpSync.ts` in the PWA to push selective snapshots and drain/apply pending commands with an Undo toast.
-4. Generate a companion Gemini Tasks Skill prompt + OAuth/token config for connecting Gemini web/mobile.
+### V1 Implementation Status (Shipped)
+- **VPS MCP Server:** `vps/mcp/server.mjs` + `vps/mcp/Dockerfile` (zero-dependency Node 22 ESM, Streamable HTTP MCP `/mcp`, OAuth 2.1 with DCR + static `MCP_CLIENT_ID`/`MCP_CLIENT_SECRET` + `VPS_TOKEN` approval screen, REST mirror `/mcp/api/*`, PWA sync `/mcp/sync/*`, internal Docker calls to `moodle:8788` & `telegram:8789`).
+- **VPS Routing:** Wired into `vps/sandbox/docker-compose.yml` (`phoenix-mcp` on `:8790`, `mcp_data` volume) and `vps/sandbox/Caddyfile` (`/mcp*` and `/.well-known/oauth-*`).
+- **PWA Sync:** `src/services/mcpSync.ts` wired into `src/App.tsx` (3s debounced selective snapshot push + mount/focus/visibility command-queue drain with inline **Undo** toast).
+
+### Deploying on VPS & Connecting Gemini
+1. **On the VPS** (inside `vps/sandbox/`):
+   ```bash
+   git pull origin main
+   docker compose up -d --build mcp caddy
+   ```
+2. **In Gemini (`gemini.google.com` → Settings → Connected Apps → Connect to an MCP server):**
+   - **MCP Server URL:** `https://158.158.106.124.sslip.io/mcp` (or `https://<your-VPS_DOMAIN>/mcp`)
+   - Leave Client ID / Client secret blank for automatic Dynamic Client Registration (or enter `MCP_CLIENT_ID` / `MCP_CLIENT_SECRET` if you set them in `.env`).
+   - Tap **Next** → enter your `VPS_TOKEN` on the approval screen → **Approve & Connect**.
