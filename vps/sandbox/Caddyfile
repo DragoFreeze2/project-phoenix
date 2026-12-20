@@ -11,7 +11,7 @@
     handle /mcp* {
         reverse_proxy mcp:8790
     }
-    handle /.well-known/oauth-* {
+    handle /.well-known/* {
         reverse_proxy mcp:8790
     }
     handle {

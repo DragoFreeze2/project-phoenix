@@ -895,6 +895,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
+    console.log(`[phoenix-mcp] ${req.method} ${pathname}`);
 
     if (req.method === 'OPTIONS') {
       setCorsHeaders(res);
@@ -924,6 +925,7 @@ const server = http.createServer(async (req, res) => {
     if (
       req.method === 'GET' &&
       (pathname === '/.well-known/oauth-authorization-server' ||
+        pathname === '/.well-known/openid-configuration' ||
         pathname === '/mcp/.well-known/oauth-authorization-server')
     ) {
       sendJson(res, 200, {
