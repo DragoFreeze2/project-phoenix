@@ -89,12 +89,12 @@ Chosen over live server-backed state because it:
 - **VPS Routing:** Wired into `vps/sandbox/docker-compose.yml` (`phoenix-mcp` on `:8790`, `mcp_data` volume) and `vps/sandbox/Caddyfile` (`/mcp*` and `/.well-known/oauth-*`).
 - **PWA Sync:** `src/services/mcpSync.ts` wired into `src/App.tsx` (3s debounced selective snapshot push + mount/focus/visibility command-queue drain with inline **Undo** toast).
 
-### Deploying on VPS & Connecting Gemini
-1. **On the VPS** (inside `vps/sandbox/`):
+### Deploying on VPS (`phoenix-vm` via Termius, from `~`) & Connecting Gemini
+1. **Fast targeted MCP + Caddy update** (paste directly in `~` — no `cd` needed):
    ```bash
-   git pull origin main
-   docker compose up -d --build mcp caddy
+   git -C ~/phoenix-vps pull --ff-only && sudo docker compose -f ~/phoenix-vps/vps/sandbox/docker-compose.yml up -d --build mcp caddy && sudo docker exec phoenix-caddy caddy reload --config /etc/caddy/Caddyfile
    ```
+   *(Or full stack update from `~`: `bash ~/phoenix-vps/vps/sandbox/install.sh` — preserves `.env`, `VPS_TOKEN`, Telegram session, and HTTPS certs.)*
 2. **In Gemini (`gemini.google.com` → Settings → Connected Apps → Connect to an MCP server):**
    - **MCP Server URL:** `https://158.158.106.124.sslip.io/mcp` (or `https://<your-VPS_DOMAIN>/mcp`)
    - Leave Client ID / Client secret blank for automatic Dynamic Client Registration (or enter `MCP_CLIENT_ID` / `MCP_CLIENT_SECRET` if you set them in `.env`).
