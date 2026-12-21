@@ -70,16 +70,14 @@
 | `phoenix-caddy` | `vps/sandbox/Caddyfile` | 80/443 | HTTPS reverse proxy for `/moodle/*`, `/telegram/*`, `/media/*`, `/mcp*`, `/.well-known/*`, default → `sandbox` |
 | Cloudflare Worker | `worker/phoenix-push-worker.js` | — | `https://phoenix-push.muhannedausama-us.workers.dev` (Push, Moodle proxy, Health sync, Dev Inbox) |
 
-- **Tailscale:** VPS advertises an exit node. iPhone keeps Tailscale ON with exit node = None for daily use (DNS still works); switch to `phoenix-vm` only for public Wi-Fi or Spain IP.
+- **Tailscale:** VPS IP is `100.97.104.43` (exit node approved & active; AdGuard Home DNS running at `100.97.104.43:8080` with Tailscale Override DNS ON; 2 GB swap active). iPhone keeps Tailscale ON with exit node = None for daily use; enable `phoenix-vm` exit node only for public Wi-Fi or Spain IP.
 - **Deeper docs in repo:** `PROJECT.md` (Cinema/Vault architecture), `docs/graphify/PHOENIX_MCP_AND_INFRA.md` (MCP & infra blueprint).
 
 ## 6. Tooling Split
-- **Video editing / reel creation:** Handled in **Gemini app Task Mode** (uses Google's persistent remote Linux computer with FFmpeg/Whisper/Remotion/HyperFrames/video-use — zero Antigravity quota, won't overload the 1 GiB VPS).
+- **Video editing / reel creation:** Handled in **Gemini app Task Mode** (uses Google's persistent remote Linux computer with `~/tools/make_reel.sh`, `~/reels/{raw,inspo,out}`, FFmpeg + `faster-whisper` + ASS captions — zero Antigravity quota, won't overload the 1 GiB VPS).
 - **Project Phoenix (The Cinema):** Organizes, searches, and plays saved reels.
 
 ## 7. Parked / Future Projects (Backlog)
-- **Black Shark 5 Pro → home server:** Factory reset, USB-C hub (HDMI + OTG mouse/keyboard), bypass charging, Tailscale, Termux + `openssh`, RustDesk (`adb shell appops set com.carriez.flutter_hbb PROJECT_MEDIA allow`). Handle Android first-unlock on reboot via no lock or USB keyboard.
-- **VPS add-ons (watch 1 GiB RAM — ensure 2 GB swap is active first):** AdGuard Home (`vps/adguard/install.sh`, Tailscale IP only, admin port `8080`), Uptime Kuma, Dozzle, n8n, Telegram weekly digest.
-- **Offline ML prayer-clock reader:** 30–50 real masjid photos + scraped datasets → label 4 corners in Roboflow *before* augmentation/splits → Colab `YOLOv11n-pose` + tiny digit CNN → ONNX in `public/models/` via `onnxruntime-web` behind `src/services/offlineClockReader.ts`. (User's ML background: NumPy XOR in Pydroid — explain simply.)
-- **Uni:** CSE102 Project 33 (Student ID).
-- **Cleanup:** Delete empty Azure resource groups `Phoenixrgvm` and `Phoenix-vm_group`.
+- **Black Shark 5 Pro → home server (waiting on mouse + USB-C-to-HDMI hub):** Factory reset, USB-C hub (HDMI + OTG mouse/keyboard), bypass charging, Tailscale, Termux + `openssh`, RustDesk (`adb shell appops set com.carriez.flutter_hbb PROJECT_MEDIA allow`). Handle Android first-unlock on reboot via no lock or USB keyboard.
+- **Offline ML prayer-clock reader (waiting on more real masjid photos):** **User wants to write the code and build this project himself — AI should guide and explain simply, NOT write the ML code for him unless he asks.** (User's ML background: NumPy XOR in Pydroid.) Plan: 30–50 real masjid photos + scraped datasets → label 4 corners in Roboflow *before* augmentation/splits → Colab `YOLOv11n-pose` + tiny digit CNN → ONNX in `public/models/` via `onnxruntime-web` behind `src/services/offlineClockReader.ts`.
+- **Optional VPS add-ons (not needed unless requested):** Dozzle, Uptime Kuma, Telegram weekly digest.
