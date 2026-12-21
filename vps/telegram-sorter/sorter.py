@@ -167,6 +167,15 @@ def init_db() -> None:
             )
             """
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS deleted_items (
+                shortcode TEXT PRIMARY KEY,
+                url TEXT NOT NULL DEFAULT '',
+                deleted_at TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
 
         existing_cols = {
             r["name"] for r in conn.execute("PRAGMA table_info(ig_links)").fetchall()
@@ -1174,6 +1183,15 @@ async def _scan_saved_messages(cfg: dict) -> dict:
         conn.close()
         existing_ids = {str(r["shortcode"]) for r in rows}
         existing_urls = {str(r["url"]).strip().rstrip("/") for r in rows if r["url"]}
+        # Deleted items (tombstones) must never be re-imported from Saved Messages.
+        tconn = get_db()
+        try:
+            for t in tconn.execute("SELECT shortcode, url FROM deleted_items").fetchall():
+                existing_ids.add(str(t["shortcode"]))
+                if t["url"]:
+                    existing_urls.add(str(t["url"]).strip().rstrip("/"))
+        finally:
+            tconn.close()
 
         raw_items: list[dict] = []
         seen_msg_ids: set[int] = set()
@@ -1783,6 +1801,7 @@ class TelegramHandler(BaseHTTPRequestHandler):
                 created = True
                 item_id = parsed["id"]
                 with conn:
+                    conn.execute("DELETE FROM deleted_items WHERE shortcode = ?", (item_id,))
                     conn.execute(
                         """
                         INSERT INTO ig_links
@@ -2010,7 +2029,7 @@ class TelegramHandler(BaseHTTPRequestHandler):
         conn = get_db()
         try:
             row = conn.execute(
-                "SELECT thumb_path, video_path FROM ig_links WHERE shortcode = ?",
+                "SELECT thumb_path, video_path, url FROM ig_links WHERE shortcode = ?",
                 (item_id,),
             ).fetchone()
             if not row:
@@ -2020,6 +2039,10 @@ class TelegramHandler(BaseHTTPRequestHandler):
             video_name = str(row["video_path"] or "")
             with conn:
                 conn.execute("DELETE FROM ig_links WHERE shortcode = ?", (item_id,))
+                conn.execute(
+                    "INSERT OR REPLACE INTO deleted_items (shortcode, url, deleted_at) VALUES (?, ?, ?)",
+                    (item_id, str(row["url"] or ""), now_utc_iso()),
+                )
         finally:
             conn.close()
         delete_media_files(item_id, thumb_name=thumb_name, video_name=video_name)
