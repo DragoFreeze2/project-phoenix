@@ -336,6 +336,7 @@ export interface PrayerSettings {
   method: PrayerMethodKey;
   madhab: 'shafi' | 'hanafi';
   offsets: Record<PrayerName, number>; // minutes offset per prayer
+  iqamaOffsets?: Partial<Record<PrayerName, number>>; // minutes after adhan until iqama
 }
 
 export type FastingType = 'voluntary' | 'sunnah' | 'qada' | 'ramadan' | 'white-days';

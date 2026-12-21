@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { triggerHaptic } from '../../services/haptics';
 import { formatHijriDate } from '../../services/masjidApi';
-import { computePrayerSchedule, resolvePrayerTimeZone } from '../../services/prayers';
+import { DEFAULT_IQAMA_OFFSETS, computePrayerSchedule, resolvePrayerTimeZone } from '../../services/prayers';
 import { readPrayerClockOffline } from '../../services/offlineClockReader';
 import {
   computeCalibratedOffsets,
@@ -269,9 +269,14 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const hasGeminiKey = Boolean(state.settings.geminiApiKey?.trim());
 
   const nextPrayer = todaySchedule.nextPrayer;
+  const activeIqama = todaySchedule.activeIqama;
   const countdownHms = nextPrayer
     ? formatHmsCountdown(nextPrayer.adjustedTime.getTime() - liveNow.getTime())
     : '00:00:00';
+  const iqamaCountdownHms =
+    activeIqama && activeIqama.iqamaTime
+      ? formatHmsCountdown(activeIqama.iqamaTime.getTime() - liveNow.getTime())
+      : null;
 
   const completedForDay = state.prayersCompleted[viewedDateKey] ?? [];
   const cityShort = state.prayerSettings.cityLabel.split(',')[0].trim() || 'Erbil';
@@ -390,6 +395,20 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
         prayerSettings: {
           ...prev.prayerSettings,
           offsets: { ...prev.prayerSettings.offsets, [key]: next },
+        },
+      };
+    });
+  };
+
+  const nudgeIqamaOffset = (key: PrayerName, delta: number) => {
+    updateState((prev) => {
+      const current = prev.prayerSettings.iqamaOffsets?.[key] ?? DEFAULT_IQAMA_OFFSETS[key] ?? 15;
+      const next = Math.max(0, Math.min(60, current + delta));
+      return {
+        ...prev,
+        prayerSettings: {
+          ...prev.prayerSettings,
+          iqamaOffsets: { ...(prev.prayerSettings.iqamaOffsets ?? {}), [key]: next },
         },
       };
     });
@@ -591,14 +610,42 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
 
           <div className="masjid-hero-center">
             <span className="masjid-next-label">
-              {nextPrayer ? nextPrayer.label.replace(' (Tomorrow)', '') : 'Fajr'}
+              {activeIqama
+                ? `${activeIqama.label} Iqama`
+                : nextPrayer
+                  ? nextPrayer.label.replace(' (Tomorrow)', '')
+                  : 'Fajr'}
             </span>
             <strong className="masjid-next-time">
-              {nextPrayer ? nextPrayer.adjustedTimeFormatted : '--:--'}
+              {activeIqama && activeIqama.iqamaTimeFormatted
+                ? activeIqama.iqamaTimeFormatted
+                : nextPrayer
+                  ? nextPrayer.adjustedTimeFormatted
+                  : '--:--'}
             </strong>
             <span className="masjid-next-countdown">
-              Next prayer in <span className="mono">{countdownHms}</span>
+              {activeIqama && iqamaCountdownHms ? (
+                <>
+                  Iqama in <span className="mono" style={{ color: '#4ade80' }}>{iqamaCountdownHms}</span>
+                </>
+              ) : (
+                <>
+                  Next prayer in <span className="mono">{countdownHms}</span>
+                </>
+              )}
             </span>
+            {!activeIqama && nextPrayer?.isObligatory && nextPrayer.iqamaTimeFormatted && (
+              <span
+                style={{
+                  marginTop: 4,
+                  fontSize: 12,
+                  color: 'rgba(244, 241, 234, 0.72)',
+                  fontWeight: 500,
+                }}
+              >
+                Iqama <span className="mono">{nextPrayer.iqamaTimeFormatted}</span> (+{nextPrayer.iqamaOffsetMinutes}m)
+              </span>
+            )}
           </div>
         </section>
 
@@ -1108,13 +1155,30 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                           background: isEditing ? 'rgba(34, 197, 94, 0.14)' : 'transparent',
                           border: isEditing ? '1px solid rgba(74, 222, 128, 0.42)' : '1px solid transparent',
                           borderRadius: 10,
-                          padding: '6px 8px',
-                          minHeight: 40,
+                          padding: '4px 8px',
+                          minHeight: 44,
                           cursor: 'pointer',
                           color: isEditing ? '#4ade80' : undefined,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'flex-end',
+                          justifyContent: 'center',
+                          lineHeight: 1.15,
                         }}
                       >
-                        {p.adjustedTimeFormatted}
+                        <span>{p.adjustedTimeFormatted}</span>
+                        {p.isObligatory && p.iqamaTimeFormatted && (
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 600,
+                              color: 'rgba(134, 239, 172, 0.78)',
+                              marginTop: 2,
+                            }}
+                          >
+                            Iqama {p.iqamaTimeFormatted}
+                          </span>
+                        )}
                       </button>
                       <button
                         type="button"
@@ -1135,9 +1199,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                     <div
                       style={{
                         display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        flexWrap: 'wrap',
+                        flexDirection: 'column',
                         gap: 8,
                         padding: '10px 12px',
                         borderRadius: 12,
@@ -1145,69 +1207,136 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                         border: '1px solid rgba(74, 222, 128, 0.25)',
                       }}
                     >
-                      <input
-                        type="time"
-                        aria-label={`Set ${p.label} time`}
-                        value={formatDateToHHMM(p.adjustedTime)}
-                        onChange={(e) => handleManualTimeChange(p.key, e.target.value, p.baseTime)}
+                      <div
                         style={{
-                          minHeight: 44,
-                          padding: '6px 10px',
-                          borderRadius: 10,
-                          background: '#080c0a',
-                          border: '1px solid rgba(255, 255, 255, 0.12)',
-                          color: '#f3f5f8',
-                          fontSize: 15,
-                          fontWeight: 700,
-                          fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: 8,
                         }}
-                      />
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="cal-soft-pill-btn"
-                          style={{ minWidth: 44, minHeight: 44 }}
-                          aria-label={`Decrease ${p.label} by 1 minute`}
-                          onClick={() => nudgePrayerOffset(p.key, -1)}
-                        >
-                          −1m
-                        </button>
-                        <button
-                          type="button"
-                          className="cal-soft-pill-btn"
-                          style={{ minWidth: 44, minHeight: 44 }}
-                          aria-label={`Increase ${p.label} by 1 minute`}
-                          onClick={() => nudgePrayerOffset(p.key, 1)}
-                        >
-                          +1m
-                        </button>
-                        {p.offsetMinutes !== 0 && (
+                      >
+                        <input
+                          type="time"
+                          aria-label={`Set ${p.label} time`}
+                          value={formatDateToHHMM(p.adjustedTime)}
+                          onChange={(e) => handleManualTimeChange(p.key, e.target.value, p.baseTime)}
+                          style={{
+                            minHeight: 44,
+                            padding: '6px 10px',
+                            borderRadius: 10,
+                            background: '#080c0a',
+                            border: '1px solid rgba(255, 255, 255, 0.12)',
+                            color: '#f3f5f8',
+                            fontSize: 15,
+                            fontWeight: 700,
+                            fontFamily: 'var(--font-mono, ui-monospace, monospace)',
+                          }}
+                        />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="cal-soft-pill-btn"
+                            style={{ minWidth: 44, minHeight: 44 }}
+                            aria-label={`Decrease ${p.label} by 1 minute`}
+                            onClick={() => nudgePrayerOffset(p.key, -1)}
+                          >
+                            −1m
+                          </button>
+                          <button
+                            type="button"
+                            className="cal-soft-pill-btn"
+                            style={{ minWidth: 44, minHeight: 44 }}
+                            aria-label={`Increase ${p.label} by 1 minute`}
+                            onClick={() => nudgePrayerOffset(p.key, 1)}
+                          >
+                            +1m
+                          </button>
+                          {p.offsetMinutes !== 0 && (
+                            <button
+                              type="button"
+                              className="cal-text-btn"
+                              style={{ minHeight: 44, padding: '0 8px', color: 'var(--cal-muted)', fontSize: 12.5 }}
+                              onClick={() =>
+                                updateState((prev) => ({
+                                  ...prev,
+                                  prayerSettings: {
+                                    ...prev.prayerSettings,
+                                    offsets: { ...prev.prayerSettings.offsets, [p.key]: 0 },
+                                  },
+                                }))
+                              }
+                            >
+                              Reset
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="cal-text-btn"
-                            style={{ minHeight: 44, padding: '0 8px', color: 'var(--cal-muted)', fontSize: 12.5 }}
-                            onClick={() =>
-                              updateState((prev) => ({
-                                ...prev,
-                                prayerSettings: {
-                                  ...prev.prayerSettings,
-                                  offsets: { ...prev.prayerSettings.offsets, [p.key]: 0 },
-                                },
-                              }))
-                            }
+                            style={{ minHeight: 44, padding: '0 8px', color: '#4ade80', fontWeight: 700, fontSize: 13 }}
+                            onClick={() => setEditingPrayer(null)}
                           >
-                            Reset
+                            Done
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          className="cal-text-btn"
-                          style={{ minHeight: 44, padding: '0 8px', color: '#4ade80', fontWeight: 700, fontSize: 13 }}
-                          onClick={() => setEditingPrayer(null)}
-                        >
-                          Done
-                        </button>
+                        </div>
                       </div>
+
+                      {p.isObligatory && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: 8,
+                            paddingTop: 8,
+                            borderTop: '1px solid rgba(255, 255, 255, 0.08)',
+                          }}
+                        >
+                          <span style={{ fontSize: 12.5, color: 'rgba(243, 245, 248, 0.84)', fontWeight: 600 }}>
+                            Iqama: <span className="mono" style={{ color: '#4ade80' }}>+{p.iqamaOffsetMinutes}m</span>
+                            {p.iqamaTimeFormatted ? ` (${p.iqamaTimeFormatted})` : ' (Off)'}
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="cal-soft-pill-btn"
+                              style={{ minWidth: 44, minHeight: 44 }}
+                              aria-label={`Decrease ${p.label} Iqama by 5 minutes`}
+                              onClick={() => nudgeIqamaOffset(p.key, -5)}
+                            >
+                              −5m
+                            </button>
+                            <button
+                              type="button"
+                              className="cal-soft-pill-btn"
+                              style={{ minWidth: 44, minHeight: 44 }}
+                              aria-label={`Decrease ${p.label} Iqama by 1 minute`}
+                              onClick={() => nudgeIqamaOffset(p.key, -1)}
+                            >
+                              −1m
+                            </button>
+                            <button
+                              type="button"
+                              className="cal-soft-pill-btn"
+                              style={{ minWidth: 44, minHeight: 44 }}
+                              aria-label={`Increase ${p.label} Iqama by 1 minute`}
+                              onClick={() => nudgeIqamaOffset(p.key, 1)}
+                            >
+                              +1m
+                            </button>
+                            <button
+                              type="button"
+                              className="cal-soft-pill-btn"
+                              style={{ minWidth: 44, minHeight: 44 }}
+                              aria-label={`Increase ${p.label} Iqama by 5 minutes`}
+                              onClick={() => nudgeIqamaOffset(p.key, 5)}
+                            >
+                              +5m
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

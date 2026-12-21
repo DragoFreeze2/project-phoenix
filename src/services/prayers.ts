@@ -3,6 +3,15 @@ import type { PrayerMethodKey, PrayerName, PrayerSettings } from '../types/phoen
 
 export const DEFAULT_PRAYER_TIMEZONE = 'Asia/Baghdad';
 
+export const DEFAULT_IQAMA_OFFSETS: Record<PrayerName, number> = {
+  fajr: 20,
+  sunrise: 0,
+  dhuhr: 15,
+  asr: 15,
+  maghrib: 10,
+  isha: 15,
+};
+
 export interface ComputedPrayer {
   key: PrayerName;
   label: string;
@@ -13,11 +22,15 @@ export interface ComputedPrayer {
   adjustedTimeFormatted: string;
   offsetMinutes: number;
   isObligatory: boolean;
+  iqamaOffsetMinutes: number;
+  iqamaTime: Date | null;
+  iqamaTimeFormatted: string | null;
 }
 
 export interface PrayerSchedule {
   prayers: ComputedPrayer[];
   nextPrayer: ComputedPrayer | null;
+  activeIqama: ComputedPrayer | null;
   minutesToNext: number;
   countdownLabel: string;
   solarPhase: 'night' | 'dawn' | 'day' | 'dusk';
@@ -135,9 +148,20 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
     { key: 'isha', label: 'Isha', arabic: 'العشاء', base: raw.isha, obligatory: true },
   ];
 
+  const resolveIqamaOffset = (key: PrayerName, obligatory: boolean): number => {
+    if (!obligatory) return 0;
+    const custom = settings.iqamaOffsets?.[key];
+    if (typeof custom === 'number' && Number.isFinite(custom)) {
+      return Math.max(0, Math.min(60, Math.round(custom)));
+    }
+    return DEFAULT_IQAMA_OFFSETS[key] ?? 15;
+  };
+
   const prayers: ComputedPrayer[] = defs.map((d) => {
     const offset = settings.offsets[d.key] ?? 0;
     const adjustedTime = addMinutes(d.base, offset);
+    const iqamaOffsetMinutes = resolveIqamaOffset(d.key, d.obligatory);
+    const iqamaTime = d.obligatory && iqamaOffsetMinutes > 0 ? addMinutes(adjustedTime, iqamaOffsetMinutes) : null;
     return {
       key: d.key,
       label: d.label,
@@ -148,8 +172,21 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
       adjustedTimeFormatted: formatTime12h(adjustedTime, timeZone),
       offsetMinutes: offset,
       isObligatory: d.obligatory,
+      iqamaOffsetMinutes,
+      iqamaTime,
+      iqamaTimeFormatted: iqamaTime ? formatTime12h(iqamaTime, timeZone) : null,
     };
   });
+
+  // Active Iqama window: an obligatory prayer's adhan just passed, and iqama hasn't started yet
+  const activeIqama =
+    prayers.find(
+      (p) =>
+        p.isObligatory &&
+        p.iqamaTime !== null &&
+        now.getTime() >= p.adjustedTime.getTime() &&
+        now.getTime() < p.iqamaTime.getTime()
+    ) ?? null;
 
   // Determine next upcoming prayer (including tomorrow's Fajr if past Isha)
   let nextPrayer = prayers.find((p) => p.adjustedTime.getTime() > now.getTime()) ?? null;
@@ -162,6 +199,8 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
     const tomorrowRaw = new PrayerTimes(coords, tomorrowDate, params);
     const fajrOffset = settings.offsets.fajr ?? 0;
     const tomorrowFajr = addMinutes(tomorrowRaw.fajr, fajrOffset);
+    const fajrIqamaOffset = resolveIqamaOffset('fajr', true);
+    const tomorrowFajrIqama = fajrIqamaOffset > 0 ? addMinutes(tomorrowFajr, fajrIqamaOffset) : null;
     nextPrayer = {
       key: 'fajr',
       label: 'Fajr (Tomorrow)',
@@ -172,6 +211,9 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
       adjustedTimeFormatted: formatTime12h(tomorrowFajr, timeZone),
       offsetMinutes: fajrOffset,
       isObligatory: true,
+      iqamaOffsetMinutes: fajrIqamaOffset,
+      iqamaTime: tomorrowFajrIqama,
+      iqamaTimeFormatted: tomorrowFajrIqama ? formatTime12h(tomorrowFajrIqama, timeZone) : null,
     };
     minutesToNext = (tomorrowFajr.getTime() - now.getTime()) / 60_000;
   }
@@ -208,6 +250,7 @@ export function computePrayerSchedule(settings: PrayerSettings, now: Date = new 
   return {
     prayers,
     nextPrayer,
+    activeIqama,
     minutesToNext,
     countdownLabel: formatCountdown(minutesToNext),
     solarPhase,
