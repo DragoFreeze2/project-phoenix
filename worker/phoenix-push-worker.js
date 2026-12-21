@@ -1346,12 +1346,30 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
       }
 
       const materials = [];
+      const notices = [];
       const seenMaterialUrls = new Set();
       if (contentsRes.status === 'fulfilled' && Array.isArray(contentsRes.value)) {
         for (const section of contentsRes.value) {
-          if (!section || !Array.isArray(section.modules)) continue;
+          if (!section) continue;
           const sectionName =
             typeof section.name === 'string' ? decodeHtmlEntities(section.name.trim()) : '';
+
+          if (typeof section.summary === 'string' && section.summary.trim()) {
+            const summaryText = decodeHtmlEntities(stripHtml(section.summary))
+              .replace(/\s+/g, ' ')
+              .trim();
+            if (summaryText.length >= 10) {
+              notices.push({
+                id: `section-${section.id ?? sectionName}`,
+                section: sectionName || 'Course Overview',
+                title: sectionName ? `${sectionName} (Notice)` : 'Course Overview Notice',
+                kind: 'section_summary',
+                text: summaryText.slice(0, 4000),
+              });
+            }
+          }
+
+          if (!Array.isArray(section.modules)) continue;
 
           for (const mod of section.modules) {
             if (!mod) continue;
@@ -1359,6 +1377,23 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
             const modName =
               typeof mod.name === 'string' ? decodeHtmlEntities(mod.name.trim()) : '';
             const contents = Array.isArray(mod.contents) ? mod.contents : [];
+
+            if (typeof mod.description === 'string' && mod.description.trim()) {
+              const descText = decodeHtmlEntities(stripHtml(mod.description))
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (descText.length >= 10) {
+                notices.push({
+                  id: `mod-${modId}`,
+                  section: sectionName || 'Course Overview',
+                  title:
+                    modName ||
+                    (mod.modname === 'label' ? 'Course Notice' : `${mod.modname || 'Module'} Info`),
+                  kind: typeof mod.modname === 'string' ? mod.modname : 'label',
+                  text: descText.slice(0, 4000),
+                });
+              }
+            }
 
             if (contents.length > 0) {
               contents.forEach((item, idx) => {
@@ -1448,6 +1483,7 @@ async function fetchMoodleCoursesData(baseUrl, wstoken, userid) {
           typeof course.fullname === 'string' ? decodeHtmlEntities(course.fullname.trim()) : '',
         grades,
         materials,
+        notices,
       };
     })
   );

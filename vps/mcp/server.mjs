@@ -320,7 +320,7 @@ const MCP_TOOLS = [
   {
     name: 'search_moodle_files',
     description:
-      'Search indexed UKH Moodle course PDFs/slides/docs on the VPS to summarize lectures, find quiz topics, or list available course files.',
+      'Search indexed UKH Moodle course PDFs/slides/docs AND course-page quiz notices/section banners on the VPS to summarize lectures, find quiz dates/topics, or list available course files.',
     inputSchema: {
       type: 'object',
       properties: {

@@ -263,8 +263,9 @@ def run_moodle_sync() -> dict:
 
         courses = payload.get("courses") or []
         conn = get_db()
-        existing_urls = {
-            row["file_url"] for row in conn.execute("SELECT file_url FROM files").fetchall()
+        existing_hashes = {
+            row["file_url"]: row["content_hash"]
+            for row in conn.execute("SELECT file_url, content_hash FROM files").fetchall()
         }
         conn.close()
 
@@ -273,13 +274,71 @@ def run_moodle_sync() -> dict:
                 continue
             course_code = extract_course_code(course)
             course_name = str(course.get("fullname") or course_code).strip()
+            course_id = course.get("id", course_code)
             materials = course.get("materials") or []
+            notices = course.get("notices") or []
+
+            # Index course page notices / section summaries / Text & Media quiz cards (re-indexed when edited)
+            for notice in notices:
+                if not isinstance(notice, dict):
+                    continue
+                notice_text = str(notice.get("text") or "").strip()
+                if not notice_text:
+                    continue
+                notice_id = str(notice.get("id") or hashlib.sha256(notice_text.encode("utf-8")).hexdigest()[:10]).strip()
+                notice_url = f"moodle://notice/{course_id}/{notice_id}"
+                title = str(notice.get("title") or "Course Notice").strip()
+                section = str(notice.get("section") or "Course Overview").strip()
+                full_text = f"{title}\n{notice_text}"
+                content_hash = hashlib.sha256(full_text.encode("utf-8")).hexdigest()[:16]
+                if existing_hashes.get(notice_url) == content_hash:
+                    continue
+
+                chunks = chunk_segments([("Course Page Notice", full_text)])
+                if not chunks:
+                    continue
+                now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                conn = get_db()
+                with conn:
+                    conn.execute("DELETE FROM chunks WHERE file_url = ?", (notice_url,))
+                    for loc, txt in chunks:
+                        conn.execute(
+                            """
+                            INSERT INTO chunks (file_url, course_code, course_name, title, section, location, text)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (notice_url, course_code, course_name, title, section, loc, txt),
+                        )
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO files
+                        (file_url, course_code, course_name, section, title, file_name, ext, page_count, chunk_count, content_hash, indexed_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            notice_url,
+                            course_code,
+                            course_name,
+                            section,
+                            title,
+                            f"{notice_id}.txt",
+                            "notice",
+                            1,
+                            len(chunks),
+                            content_hash,
+                            now_iso,
+                        ),
+                    )
+                conn.close()
+                existing_hashes[notice_url] = content_hash
+                new_files += 1
+                print(f"[phoenix-moodle] Indexed notice {course_code} | {title} ({len(chunks)} chunks)")
 
             for mat in materials:
                 if not isinstance(mat, dict):
                     continue
                 file_url = str(mat.get("fileUrl") or "").strip()
-                if not file_url or file_url in existing_urls:
+                if not file_url or file_url in existing_hashes:
                     continue
                 if not mat.get("isPluginFile"):
                     continue
@@ -333,7 +392,7 @@ def run_moodle_sync() -> dict:
                             ),
                         )
                     conn.close()
-                    existing_urls.add(file_url)
+                    existing_hashes[file_url] = content_hash
                     new_files += 1
                     print(
                         f"[phoenix-moodle] Indexed {course_code} | {title} ({len(segments)} pages, {len(chunks)} chunks)"
@@ -346,7 +405,7 @@ def run_moodle_sync() -> dict:
         sync_state["lastDurationSec"] = round(time.time() - started, 2)
         sync_state["lastNewFiles"] = new_files
         print(
-            f"[phoenix-moodle] Sync complete: +{new_files} new files, {errors} skipped ({sync_state['lastDurationSec']}s)"
+            f"[phoenix-moodle] Sync complete: +{new_files} new/updated items, {errors} skipped ({sync_state['lastDurationSec']}s)"
         )
         return {"ok": True, "newFiles": new_files, "errors": errors}
     except Exception as exc:
