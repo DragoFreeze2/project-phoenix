@@ -13,12 +13,26 @@ const MODULE_NAME = 'phoenix-widget-core';
 
   // Fast-path when tapped from widget to open the app immediately
   const qp = typeof args !== 'undefined' && args && args.queryParameters ? args.queryParameters : {};
-  const skipUpdateCheck = !config.runsInWidget && qp.open === 'pwa' && fm.fileExists(corePath);
+  const hasCore = fm.fileExists(corePath);
+  const skipUpdateCheck = !config.runsInWidget && qp.open === 'pwa' && hasCore;
 
-  if (!skipUpdateCheck) {
+  // During background widget refreshes, only check GitHub Pages every 6h to stay well inside iOS's widget timeout
+  let needsCoreCheck = !hasCore || !config.runsInWidget;
+  if (!needsCoreCheck && hasCore) {
+    try {
+      const mtime = fm.modificationDate(corePath);
+      if (!mtime || Date.now() - mtime.getTime() > 6 * 60 * 60 * 1000) {
+        needsCoreCheck = true;
+      }
+    } catch {
+      needsCoreCheck = true;
+    }
+  }
+
+  if (!skipUpdateCheck && needsCoreCheck) {
     try {
       const req = new Request(`${CORE_URL}?v=${Math.floor(Date.now() / 60000)}`);
-      req.timeoutInterval = 6;
+      req.timeoutInterval = 4;
       const code = await req.loadString();
       if (code && code.includes('module.exports')) {
         fm.writeString(corePath, code);

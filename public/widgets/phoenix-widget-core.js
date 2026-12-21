@@ -52,8 +52,9 @@ function writeCachedData(data) {
 
 async function loadSummary() {
   try {
-    const req = new Request(API_URL);
+    const req = new Request(`${API_URL}?t=${Math.floor(Date.now() / 60000)}`);
     req.timeoutInterval = 8;
+    req.headers = { 'Cache-Control': 'no-cache' };
     const data = await req.loadJSON();
     if (data && typeof data === 'object') {
       writeCachedData(data);
@@ -82,6 +83,54 @@ async function loadSummary() {
   };
 }
 
+function getPrayerTargetDate(data) {
+  const prayer = data && data.nextPrayer;
+  if (!prayer || typeof prayer.minutesUntil !== 'number') return null;
+  const baseMs = typeof data.updatedAt === 'number' && data.updatedAt > 0 ? data.updatedAt : Date.now();
+  // Round to the nearest minute so the native iOS countdown aligns cleanly with the prayer clock
+  const targetMs = Math.round((baseMs + prayer.minutesUntil * 60 * 1000) / 60000) * 60000;
+  return new Date(targetMs);
+}
+
+function computeRefreshAfterDate(data) {
+  const now = Date.now();
+  const fiveMin = now + 5 * 60 * 1000;
+  const prayerDate = getPrayerTargetDate(data);
+  if (prayerDate) {
+    const afterPrayer = prayerDate.getTime() + 15 * 1000;
+    if (afterPrayer > now + 30 * 1000 && afterPrayer < fiveMin) {
+      return new Date(afterPrayer);
+    }
+  }
+  return new Date(fiveMin);
+}
+
+function addLiveCountdown(parent, targetDate, fallbackText, font, color, minScale) {
+  if (targetDate) {
+    if (targetDate.getTime() <= Date.now()) {
+      const nowTxt = parent.addText('Now');
+      nowTxt.font = font;
+      nowTxt.textColor = color;
+      nowTxt.lineLimit = 1;
+      if (minScale) nowTxt.minimumScaleFactor = minScale;
+      return nowTxt;
+    }
+    const d = parent.addDate(targetDate);
+    d.applyRelativeStyle();
+    d.font = font;
+    d.textColor = color;
+    d.lineLimit = 1;
+    if (minScale) d.minimumScaleFactor = minScale;
+    return d;
+  }
+  const t = parent.addText(fallbackText || '');
+  t.font = font;
+  t.textColor = color;
+  t.lineLimit = 1;
+  if (minScale) t.minimumScaleFactor = minScale;
+  return t;
+}
+
 function truncateText(text, maxLen) {
   if (!text || typeof text !== 'string') return '';
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -99,18 +148,28 @@ function formatClassSlot(nextClass, compact) {
 function buildLockScreenWidget(data) {
   const w = new ListWidget();
   w.url = getWidgetTapUrl(data);
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  w.refreshAfterDate = computeRefreshAfterDate(data);
   w.setPadding(2, 4, 2, 4);
 
   const prayer = data.nextPrayer;
-  const line1Text = prayer
-    ? `${prayer.name} ${prayer.time} · ${prayer.inText}`
-    : `Phoenix · ${data.erbilDate || 'Erbil'}`;
-  const line1 = w.addText(line1Text);
-  line1.font = Font.boldSystemFont(13);
-  line1.textColor = COLOR_WHITE;
-  line1.lineLimit = 1;
-  line1.minimumScaleFactor = 0.8;
+  const prayerTarget = getPrayerTargetDate(data);
+  if (prayer) {
+    const line1Row = w.addStack();
+    line1Row.layoutHorizontally();
+    line1Row.centerAlignContent();
+    const pPrefix = line1Row.addText(`${prayer.name} ${prayer.time} · `);
+    pPrefix.font = Font.boldSystemFont(13);
+    pPrefix.textColor = COLOR_WHITE;
+    pPrefix.lineLimit = 1;
+    pPrefix.minimumScaleFactor = 0.8;
+    addLiveCountdown(line1Row, prayerTarget, prayer.inText, Font.boldSystemFont(13), COLOR_WHITE, 0.75);
+  } else {
+    const line1 = w.addText(`Phoenix · ${data.erbilDate || 'Erbil'}`);
+    line1.font = Font.boldSystemFont(13);
+    line1.textColor = COLOR_WHITE;
+    line1.lineLimit = 1;
+    line1.minimumScaleFactor = 0.8;
+  }
 
   w.addSpacer(2);
 
@@ -153,7 +212,7 @@ function buildSmallWidget(data, offline) {
   const w = new ListWidget();
   w.backgroundColor = COLOR_BG;
   w.url = getWidgetTapUrl(data);
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  w.refreshAfterDate = computeRefreshAfterDate(data);
   w.setPadding(13, 14, 13, 14);
 
   // Top row: amber dot + PHOENIX + live Erbil temp
@@ -188,6 +247,7 @@ function buildSmallWidget(data, offline) {
 
   // Emerald Next Prayer hero
   const prayer = data.nextPrayer;
+  const prayerTarget = getPrayerTargetDate(data);
   if (prayer) {
     const pName = w.addText(prayer.name);
     pName.font = Font.boldSystemFont(13);
@@ -206,11 +266,14 @@ function buildSmallWidget(data, offline) {
 
     pRow.addSpacer(5);
 
-    const pIn = pRow.addText(prayer.inText);
-    pIn.font = Font.semiboldSystemFont(10.5);
-    pIn.textColor = COLOR_EMERALD;
-    pIn.lineLimit = 1;
-    pIn.minimumScaleFactor = 0.75;
+    addLiveCountdown(
+      pRow,
+      prayerTarget,
+      prayer.inText,
+      Font.semiboldSystemFont(10.5),
+      COLOR_EMERALD,
+      0.7
+    );
   } else {
     const fallback = w.addText(data.erbilDate || 'Erbil');
     fallback.font = Font.boldSystemFont(16);
@@ -276,7 +339,7 @@ function buildMediumWidget(data, offline) {
   const w = new ListWidget();
   w.backgroundColor = COLOR_BG;
   w.url = getWidgetTapUrl(data);
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
+  w.refreshAfterDate = computeRefreshAfterDate(data);
   w.setPadding(14, 16, 14, 16);
 
   const root = w.addStack();
@@ -321,6 +384,7 @@ function buildMediumWidget(data, offline) {
   left.addSpacer(10);
 
   const prayer = data.nextPrayer;
+  const prayerTarget = getPrayerTargetDate(data);
   if (prayer) {
     const pName = left.addText(prayer.name.toUpperCase());
     pName.font = Font.boldSystemFont(11);
@@ -344,10 +408,14 @@ function buildMediumWidget(data, offline) {
     pill.cornerRadius = 999;
     pill.setPadding(3, 8, 3, 8);
 
-    const pillText = pill.addText(prayer.inText);
-    pillText.font = Font.boldSystemFont(10.5);
-    pillText.textColor = COLOR_EMERALD;
-    pillText.lineLimit = 1;
+    addLiveCountdown(
+      pill,
+      prayerTarget,
+      prayer.inText,
+      Font.boldSystemFont(10.5),
+      COLOR_EMERALD,
+      0.75
+    );
   } else {
     const noPrayer = left.addText('Prayer times');
     noPrayer.font = Font.boldSystemFont(15);
