@@ -8,6 +8,12 @@
     handle /media/* {
         reverse_proxy telegram:8789
     }
+    handle /favicon.ico {
+        redir https://dragofreeze2.github.io/project-phoenix/icons/icon-192.png 302
+    }
+    handle /apple-touch-icon.png {
+        redir https://dragofreeze2.github.io/project-phoenix/icons/icon-180.png 302
+    }
     handle /mcp* {
         reverse_proxy mcp:8790
     }

@@ -827,8 +827,21 @@ async function handleJsonRpcMessage(msg) {
             tools: { listChanged: false },
           },
           serverInfo: {
-            name: 'project-phoenix-mcp',
+            name: 'project-phoenix',
+            title: 'Project Phoenix',
             version: '1.0.0',
+            icons: [
+              {
+                src: 'https://dragofreeze2.github.io/project-phoenix/icons/icon-192.png',
+                mimeType: 'image/png',
+                sizes: ['192x192'],
+              },
+              {
+                src: 'https://dragofreeze2.github.io/project-phoenix/icons/icon-512.png',
+                mimeType: 'image/png',
+                sizes: ['512x512'],
+              },
+            ],
           },
         },
       };
