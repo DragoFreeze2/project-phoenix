@@ -195,7 +195,7 @@ function requireMcpAuth(req, res) {
     401,
     { error: 'unauthorized', error_description: 'Valid Bearer token or OAuth access token required.' },
     {
-      'WWW-Authenticate': `Bearer realm="project-phoenix-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+      'WWW-Authenticate': `Bearer realm="project-phoenix-mcp", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
     }
   );
   return false;
@@ -895,7 +895,9 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
-    const safeLogPath = pathname.startsWith('/mcp/k/') ? '/mcp/k/<redacted>' : pathname;
+    const safeLogPath = pathname.includes('/mcp/k/')
+      ? pathname.replace(/\/mcp\/k\/[^/?#]+/, '/mcp/k/<redacted>')
+      : pathname;
     console.log(`[phoenix-mcp] ${req.method} ${safeLogPath}`);
 
     if (req.method === 'OPTIONS') {
@@ -907,16 +909,15 @@ const server = http.createServer(async (req, res) => {
 
     const origin = getPublicOrigin(req);
 
-    // ---- OAuth 2.1 Discovery Metadata ----
+    // ---- OAuth 2.1 Discovery Metadata (scoped to /mcp only so /mcp/k/<token> skips OAuth) ----
     if (
       req.method === 'GET' &&
-      (pathname === '/.well-known/oauth-protected-resource' ||
-        pathname === '/.well-known/oauth-protected-resource/mcp' ||
+      (pathname === '/.well-known/oauth-protected-resource/mcp' ||
         pathname === '/mcp/.well-known/oauth-protected-resource')
     ) {
       sendJson(res, 200, {
         resource: `${origin}/mcp`,
-        authorization_servers: [origin],
+        authorization_servers: [`${origin}/mcp`],
         bearer_methods_supported: ['header'],
         scopes_supported: ['phoenix:read', 'phoenix:write'],
       });
@@ -925,12 +926,11 @@ const server = http.createServer(async (req, res) => {
 
     if (
       req.method === 'GET' &&
-      (pathname === '/.well-known/oauth-authorization-server' ||
-        pathname === '/.well-known/openid-configuration' ||
+      (pathname === '/.well-known/oauth-authorization-server/mcp' ||
         pathname === '/mcp/.well-known/oauth-authorization-server')
     ) {
       sendJson(res, 200, {
-        issuer: origin,
+        issuer: `${origin}/mcp`,
         authorization_endpoint: `${origin}/mcp/oauth/authorize`,
         token_endpoint: `${origin}/mcp/oauth/token`,
         registration_endpoint: `${origin}/mcp/oauth/register`,
