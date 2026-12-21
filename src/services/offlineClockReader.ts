@@ -18,13 +18,21 @@ interface Band {
   pixels: number;
 }
 
-function isGlowingRed(r: number, g: number, b: number): boolean {
-  const maxOther = g > b ? g : b;
-  const minOther = g < b ? g : b;
+function isGlowingLed(r: number, g: number, b: number): boolean {
+  const maxGB = g > b ? g : b;
+  const minGB = g < b ? g : b;
   // Standard red/amber LEDs in normal lighting
-  if (r >= 120 && r - maxOther >= 36 && r >= maxOther * 1.22) return true;
+  if (r >= 120 && r - maxGB >= 36 && r >= maxGB * 1.22) return true;
   // Bright red/pink LEDs in dim masjids where camera sensors saturate R~255 and bleed into G/B
-  if (r >= 205 && r - g >= 24 && r >= b + 8 && r - minOther >= 30) return true;
+  if (r >= 205 && r - g >= 24 && r >= b + 8 && r - minGB >= 30) return true;
+
+  // Standard bright green LEDs (thresholds high enough to ignore dark green carpets/walls)
+  const maxRB = r > b ? r : b;
+  const minRB = r < b ? r : b;
+  if (g >= 135 && g - maxRB >= 38 && g >= maxRB * 1.25) return true;
+  // Blown-out bright green/mint LEDs in dim masjids
+  if (g >= 210 && g - r >= 26 && g >= b + 8 && g - minRB >= 32) return true;
+
   return false;
 }
 
@@ -44,7 +52,7 @@ function findHorizontalRedBands(
     const rowOff = y * width * 4;
     for (let x = 0; x < width; x += 1) {
       const i = rowOff + x * 4;
-      if (isGlowingRed(data[i], data[i + 1], data[i + 2])) {
+      if (isGlowingLed(data[i], data[i + 1], data[i + 2])) {
         count += 1;
         if (x < mn) mn = x;
         if (x > mx) mx = x;
@@ -209,7 +217,7 @@ function decodeSevenSegmentDigit(
       for (let x = sx0; x <= sx1; x += 1) {
         total += 1;
         const i = off + x * 4;
-        if (isGlowingRed(data[i], data[i + 1], data[i + 2])) lit += 1;
+        if (isGlowingLed(data[i], data[i + 1], data[i + 2])) lit += 1;
       }
     }
     return total > 0 ? lit / total : 0;
@@ -257,7 +265,7 @@ function decodeRowTime(
     let c = 0;
     for (let y = band.start; y <= band.end; y += 1) {
       const i = (y * imgW + x) * 4;
-      if (isGlowingRed(data[i], data[i + 1], data[i + 2])) c += 1;
+      if (isGlowingLed(data[i], data[i + 1], data[i + 2])) c += 1;
     }
     colCounts[x - band.minX] = c;
   }
@@ -291,7 +299,7 @@ function decodeRowTime(
     for (let y = band.start; y <= band.end; y += 1) {
       for (let x = bl.x0; x <= bl.x1; x += 1) {
         const i = (y * imgW + x) * 4;
-        if (isGlowingRed(data[i], data[i + 1], data[i + 2])) {
+        if (isGlowingLed(data[i], data[i + 1], data[i + 2])) {
           if (y < firstY) firstY = y;
           if (y > lastY) lastY = y;
         }
