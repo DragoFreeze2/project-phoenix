@@ -945,31 +945,37 @@ const server = http.createServer(async (req, res) => {
     // ---- OAuth 2.1 Dynamic Client Registration ----
     if (req.method === 'POST' && pathname === '/mcp/oauth/register') {
       const body = await readJsonBody(req, 32 * 1024);
+      const authMethod = String(body.token_endpoint_auth_method || 'client_secret_post');
+      const isPublic = authMethod === 'none';
       const clientId = `dcr_${randomToken(12)}`;
-      const clientSecret = randomToken(24);
+      const clientSecret = isPublic ? '' : randomToken(24);
       const record = {
         client_id: clientId,
         client_secret: clientSecret,
         client_name: String(body.client_name || 'MCP Client').slice(0, 100),
         redirect_uris: Array.isArray(body.redirect_uris) ? body.redirect_uris.slice(0, 10) : [],
-        grant_types: ['authorization_code', 'refresh_token'],
-        response_types: ['code'],
-        token_endpoint_auth_method: body.token_endpoint_auth_method || 'client_secret_post',
+        grant_types: Array.isArray(body.grant_types) && body.grant_types.length > 0 ? body.grant_types : ['authorization_code', 'refresh_token'],
+        response_types: Array.isArray(body.response_types) && body.response_types.length > 0 ? body.response_types : ['code'],
+        token_endpoint_auth_method: authMethod,
         createdAt: Date.now(),
       };
       oauthStore.clients[clientId] = record;
       saveOAuth();
-      sendJson(res, 201, {
+      console.log(`[phoenix-mcp] DCR registered client=${clientId} auth_method=${authMethod} redirects=${record.redirect_uris.length}`);
+      const dcrResp = {
         client_id: record.client_id,
-        client_secret: record.client_secret,
         client_id_issued_at: Math.floor(record.createdAt / 1000),
-        client_secret_expires_at: 0,
         client_name: record.client_name,
         redirect_uris: record.redirect_uris,
         grant_types: record.grant_types,
         response_types: record.response_types,
         token_endpoint_auth_method: record.token_endpoint_auth_method,
-      });
+      };
+      if (!isPublic) {
+        dcrResp.client_secret = record.client_secret;
+        dcrResp.client_secret_expires_at = 0;
+      }
+      sendJson(res, 201, dcrResp);
       return;
     }
 
@@ -1008,6 +1014,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (!safeTokenEquals(providedToken, VPS_TOKEN)) {
+        console.log(`[phoenix-mcp] OAuth authorize REJECTED (invalid VPS_TOKEN) client=${clientId}`);
         sendHtml(
           res,
           401,
@@ -1037,6 +1044,7 @@ const server = http.createServer(async (req, res) => {
       const target = new URL(redirectUri);
       target.searchParams.set('code', code);
       if (state) target.searchParams.set('state', state);
+      console.log(`[phoenix-mcp] OAuth authorize APPROVED (302) client=${clientId} redirect_host=${target.host}`);
       res.writeHead(302, { Location: target.toString(), 'Cache-Control': 'no-store' });
       res.end();
       return;
@@ -1260,6 +1268,13 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'DELETE') {
         setCorsHeaders(res);
         res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (req.method === 'HEAD') {
+        setCorsHeaders(res);
+        res.writeHead(200);
         res.end();
         return;
       }
