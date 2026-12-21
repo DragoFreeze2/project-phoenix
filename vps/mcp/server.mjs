@@ -895,7 +895,8 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     const pathname = url.pathname.replace(/\/+$/, '') || '/';
-    console.log(`[phoenix-mcp] ${req.method} ${pathname}`);
+    const safeLogPath = pathname.startsWith('/mcp/k/') ? '/mcp/k/<redacted>' : pathname;
+    console.log(`[phoenix-mcp] ${req.method} ${safeLogPath}`);
 
     if (req.method === 'OPTIONS') {
       setCorsHeaders(res);
@@ -1261,9 +1262,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // ---- MCP Streamable HTTP Endpoint (/mcp) ----
-    if (pathname === '/mcp') {
-      if (!requireMcpAuth(req, res)) return;
+    // ---- MCP Streamable HTTP Endpoint (/mcp and no-OAuth capability URL /mcp/k/<VPS_TOKEN>) ----
+    const isCapabilityMcp = pathname.startsWith('/mcp/k/');
+    if (pathname === '/mcp' || isCapabilityMcp) {
+      if (isCapabilityMcp) {
+        const pathToken = decodeURIComponent(pathname.slice('/mcp/k/'.length));
+        if (!safeTokenEquals(pathToken, VPS_TOKEN)) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden' });
+          return;
+        }
+      } else {
+        if (!requireMcpAuth(req, res)) return;
+      }
 
       if (req.method === 'DELETE') {
         setCorsHeaders(res);
@@ -1283,7 +1293,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 405, {
           jsonrpc: '2.0',
           id: null,
-          error: { code: -32000, message: 'Use POST /mcp for Streamable HTTP JSON-RPC requests.' },
+          error: { code: -32000, message: 'Use POST for Streamable HTTP JSON-RPC requests.' },
         });
         return;
       }
@@ -1293,6 +1303,7 @@ const server = http.createServer(async (req, res) => {
         const sessionId = String(req.headers['mcp-session-id'] || randomToken(16));
 
         if (Array.isArray(payload)) {
+          console.log(`[phoenix-mcp] RPC batch (${payload.length}): ${payload.map((m) => m?.method).join(', ')}`);
           const responses = [];
           for (const item of payload) {
             const out = await handleJsonRpcMessage(item);
@@ -1308,6 +1319,7 @@ const server = http.createServer(async (req, res) => {
           return;
         }
 
+        console.log(`[phoenix-mcp] RPC method=${payload?.method || 'unknown'}`);
         const response = await handleJsonRpcMessage(payload);
         if (!response) {
           setCorsHeaders(res);
