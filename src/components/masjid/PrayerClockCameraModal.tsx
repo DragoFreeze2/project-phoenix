@@ -53,7 +53,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   };
 
   const applyZoom = (nextRaw: number) => {
-    const clamped = Math.min(4, Math.max(1, Math.round(nextRaw * 10) / 10));
+    const clamped = Math.min(8, Math.max(1, Math.round(nextRaw * 10) / 10));
     setZoom(clamped);
     const track = streamRef.current?.getVideoTracks()[0];
     const hw = hwZoomRef.current;
@@ -80,8 +80,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       .getUserMedia({
         video: {
           facingMode: { ideal: 'environment' },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
+          width: { ideal: 3840 },
+          height: { ideal: 2160 },
         },
         audio: false,
       })
@@ -781,8 +781,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               border: '1px solid rgba(255, 255, 255, 0.14)',
             }}
           >
-            {[1, 2, 3, 4].map((preset) => {
-              const active = Math.abs(zoom - preset) < 0.25;
+            {[1, 2, 4, 8].map((preset) => {
+              const active = Math.abs(zoom - preset) < 0.35;
               return (
                 <button
                   key={preset}

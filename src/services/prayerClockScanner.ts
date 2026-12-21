@@ -167,56 +167,92 @@ export async function scanPrayerClockPhoto(opts: {
   const safeModel =
     (opts.model || DEFAULT_GEMINI_MODEL).replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
-  const requestWithModel = async (targetModel: string): Promise<Response> => {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent`;
-    return fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: CLOCK_SCAN_PROMPT },
-              {
-                inline_data: {
-                  mime_type: 'image/jpeg',
-                  data: base64,
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.0,
-          responseMimeType: 'application/json',
-        },
-      }),
-    });
-  };
-
-  let res = await requestWithModel(safeModel);
-  if (res.status === 404 && safeModel !== DEFAULT_GEMINI_MODEL) {
-    res = await requestWithModel(DEFAULT_GEMINI_MODEL);
+  const cascade: string[] = [];
+  for (const m of [
+    safeModel,
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ]) {
+    if (m && !cascade.includes(m)) cascade.push(m);
   }
 
-  if (!res.ok) {
+  let res: Response | null = null;
+  let lastErrMsg = '';
+  for (let i = 0; i < cascade.length; i += 1) {
+    const candidate = cascade[i];
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
+      res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: CLOCK_SCAN_PROMPT },
+                {
+                  inline_data: {
+                    mime_type: 'image/jpeg',
+                    data: base64,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.0,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+    } catch (err) {
+      res = null;
+      lastErrMsg = err instanceof Error && err.name === 'AbortError'
+        ? `Gemini (${candidate}) timed out`
+        : err instanceof Error
+          ? err.message
+          : 'Network error contacting Gemini';
+      continue;
+    } finally {
+      window.clearTimeout(timer);
+    }
+
+    if (res.ok) break;
+
     const errText = await res.text().catch(() => '');
-    let errMsg = `Gemini API ${res.status}: ${res.statusText}`;
+    lastErrMsg = `Gemini API ${res.status}: ${res.statusText}`;
     try {
       const parsedErr = JSON.parse(errText) as { error?: { message?: string } };
       if (parsedErr?.error?.message) {
-        errMsg = `Gemini API ${res.status}: ${parsedErr.error.message}`;
+        lastErrMsg = `Gemini API ${res.status}: ${parsedErr.error.message}`;
       }
     } catch {
       if (errText.trim()) {
-        errMsg = `Gemini API ${res.status}: ${errText.slice(0, 180)}`;
+        lastErrMsg = `Gemini API ${res.status}: ${errText.slice(0, 180)}`;
       }
     }
-    throw new Error(errMsg);
+
+    const retryable = res.status === 404 || res.status === 429 || res.status >= 500;
+    if (!retryable) {
+      throw new Error(lastErrMsg);
+    }
+    if (i < cascade.length - 1) {
+      await new Promise((r) => window.setTimeout(r, 250));
+    }
+  }
+
+  if (!res || !res.ok) {
+    throw new Error(lastErrMsg || 'Gemini servers are temporarily busy. Please try again.');
   }
 
   const data = (await res.json()) as {

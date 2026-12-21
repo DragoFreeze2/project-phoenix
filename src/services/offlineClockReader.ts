@@ -20,7 +20,12 @@ interface Band {
 
 function isGlowingRed(r: number, g: number, b: number): boolean {
   const maxOther = g > b ? g : b;
-  return r >= 135 && r - maxOther >= 55 && r >= maxOther * 1.4;
+  const minOther = g < b ? g : b;
+  // Standard red/amber LEDs in normal lighting
+  if (r >= 120 && r - maxOther >= 36 && r >= maxOther * 1.22) return true;
+  // Bright red/pink LEDs in dim masjids where camera sensors saturate R~255 and bleed into G/B
+  if (r >= 205 && r - g >= 24 && r >= b + 8 && r - minOther >= 30) return true;
+  return false;
 }
 
 function findHorizontalRedBands(
@@ -106,7 +111,7 @@ function findHorizontalRedBands(
 export function detectLedClockBox(imageData: ImageData): DetectedClockBox | null {
   const { data, width, height } = imageData;
   const bands = findHorizontalRedBands(data, width, height);
-  if (bands.length < 4) return null;
+  if (bands.length < 3) return null;
 
   // Prefer bands that look like horizontally aligned prayer-time rows (similar width/x-range)
   let minX = width;
@@ -114,7 +119,7 @@ export function detectLedClockBox(imageData: ImageData): DetectedClockBox | null
   let minY = height;
   let maxY = 0;
 
-  // Pick the densest contiguous vertical run of 4..8 rows
+  // Pick the densest contiguous vertical run of 3..8 rows
   const slice = bands.length > 8 ? bands.slice(0, 8) : bands;
   for (const b of slice) {
     if (b.minX < minX) minX = b.minX;
@@ -125,7 +130,7 @@ export function detectLedClockBox(imageData: ImageData): DetectedClockBox | null
 
   const ledW = maxX - minX;
   const ledH = maxY - minY;
-  if (ledW < width * 0.1 || ledH < height * 0.16) return null;
+  if (ledW < width * 0.06 || ledH < height * 0.1) return null;
 
   // Expand slightly around the red digits to include the Arabic labels on the right & frame borders
   const padLeft = ledW * 0.22;
@@ -140,7 +145,7 @@ export function detectLedClockBox(imageData: ImageData): DetectedClockBox | null
   const bw = bx2 - bx;
   const bh = by2 - by;
 
-  if (bw < 0.2 || bh < 0.24) return null;
+  if (bw < 0.12 || bh < 0.15) return null;
 
   const confidence = Math.min(1, 0.35 + Math.min(bands.length, 7) * 0.09);
   return {
