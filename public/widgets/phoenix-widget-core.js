@@ -131,6 +131,27 @@ function addLiveCountdown(parent, targetDate, fallbackText, font, color, minScal
   return t;
 }
 
+const IQAMA_OFFSETS_MIN = {
+  fajr: 20,
+  dhuhr: 15,
+  asr: 15,
+  maghrib: 10,
+  isha: 15,
+};
+
+function getIqamaInfo(prayer) {
+  if (!prayer || typeof prayer.name !== 'string' || typeof prayer.time !== 'string') return null;
+  const key = prayer.name.toLowerCase().trim();
+  const offsetMin = IQAMA_OFFSETS_MIN[key];
+  if (!offsetMin) return null;
+  const match = prayer.time.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const totalMin = (Number(match[1]) * 60 + Number(match[2]) + offsetMin) % (24 * 60);
+  const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+  const mm = String(totalMin % 60).padStart(2, '0');
+  return { offsetMin, time: `${hh}:${mm}` };
+}
+
 function truncateText(text, maxLen) {
   if (!text || typeof text !== 'string') return '';
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -153,16 +174,18 @@ function buildLockScreenWidget(data) {
 
   const prayer = data.nextPrayer;
   const prayerTarget = getPrayerTargetDate(data);
+  const iqama = getIqamaInfo(prayer);
   if (prayer) {
     const line1Row = w.addStack();
     line1Row.layoutHorizontally();
     line1Row.centerAlignContent();
-    const pPrefix = line1Row.addText(`${prayer.name} ${prayer.time} · `);
+    const iqPart = iqama ? ` (${iqama.time})` : '';
+    const pPrefix = line1Row.addText(`${prayer.name} ${prayer.time}${iqPart} · `);
     pPrefix.font = Font.boldSystemFont(13);
     pPrefix.textColor = COLOR_WHITE;
     pPrefix.lineLimit = 1;
-    pPrefix.minimumScaleFactor = 0.8;
-    addLiveCountdown(line1Row, prayerTarget, prayer.inText, Font.boldSystemFont(13), COLOR_WHITE, 0.75);
+    pPrefix.minimumScaleFactor = 0.75;
+    addLiveCountdown(line1Row, prayerTarget, prayer.inText, Font.boldSystemFont(13), COLOR_WHITE, 0.7);
   } else {
     const line1 = w.addText(`Phoenix · ${data.erbilDate || 'Erbil'}`);
     line1.font = Font.boldSystemFont(13);
@@ -248,11 +271,24 @@ function buildSmallWidget(data, offline) {
   // Emerald Next Prayer hero
   const prayer = data.nextPrayer;
   const prayerTarget = getPrayerTargetDate(data);
+  const iqama = getIqamaInfo(prayer);
   if (prayer) {
-    const pName = w.addText(prayer.name);
+    const pHeader = w.addStack();
+    pHeader.layoutHorizontally();
+    pHeader.centerAlignContent();
+
+    const pName = pHeader.addText(prayer.name);
     pName.font = Font.boldSystemFont(13);
     pName.textColor = COLOR_EMERALD;
     pName.lineLimit = 1;
+
+    if (iqama) {
+      pHeader.addSpacer();
+      const iqTxt = pHeader.addText(`Iq ${iqama.time}`);
+      iqTxt.font = Font.semiboldSystemFont(10);
+      iqTxt.textColor = COLOR_MUTED;
+      iqTxt.lineLimit = 1;
+    }
 
     const pRow = w.addStack();
     pRow.layoutHorizontally();
@@ -385,11 +421,25 @@ function buildMediumWidget(data, offline) {
 
   const prayer = data.nextPrayer;
   const prayerTarget = getPrayerTargetDate(data);
+  const iqama = getIqamaInfo(prayer);
   if (prayer) {
-    const pName = left.addText(prayer.name.toUpperCase());
+    const pHeader = left.addStack();
+    pHeader.layoutHorizontally();
+    pHeader.centerAlignContent();
+
+    const pName = pHeader.addText(prayer.name.toUpperCase());
     pName.font = Font.boldSystemFont(11);
     pName.textColor = COLOR_EMERALD;
     pName.lineLimit = 1;
+
+    if (iqama) {
+      pHeader.addSpacer(6);
+      const iqTxt = pHeader.addText(`IQ ${iqama.time}`);
+      iqTxt.font = Font.semiboldSystemFont(10);
+      iqTxt.textColor = COLOR_MUTED;
+      iqTxt.lineLimit = 1;
+      iqTxt.minimumScaleFactor = 0.8;
+    }
 
     left.addSpacer(1);
 
