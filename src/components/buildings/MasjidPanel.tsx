@@ -1125,7 +1125,10 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
               const isSunrise = p.key === 'sunrise';
               const isDone = completedForDay.includes(p.key);
               const isUpcoming =
-                dayOffset === 0 && nextPrayer && nextPrayer.key === p.key && !nextPrayer.label.includes('Tomorrow');
+                dayOffset === 0 &&
+                (activeIqama
+                  ? activeIqama.key === p.key
+                  : Boolean(nextPrayer && nextPrayer.key === p.key && !nextPrayer.label.includes('Tomorrow')));
 
               const isEditing = editingPrayer === p.key;
 

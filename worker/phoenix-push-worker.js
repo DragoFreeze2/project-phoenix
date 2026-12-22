@@ -2537,6 +2537,14 @@ const WIDGET_PRAYER_LABELS = {
   isha: 'Isha',
 };
 
+const WIDGET_IQAMA_OFFSETS_MIN = {
+  fajr: 20,
+  dhuhr: 15,
+  asr: 15,
+  maghrib: 10,
+  isha: 15,
+};
+
 async function fetchNextSyncedPrayerFromKv(env, nowMs) {
   if (!env || !env.PHOENIX_KV) return null;
   try {
@@ -2548,22 +2556,33 @@ async function fetchNextSyncedPrayerFromKv(env, nowMs) {
     let nearest = null;
     for (const ev of stored.events) {
       if (!ev || typeof ev.id !== 'string' || typeof ev.fireAtMs !== 'number') continue;
-      if (ev.fireAtMs <= nowMs) continue;
       const match = ev.id.match(/^phoenix-(fajr|dhuhr|asr|maghrib|isha)-at-/i);
       if (!match) continue;
-      if (!nearest || ev.fireAtMs < nearest.fireAtMs) {
-        nearest = { key: match[1].toLowerCase(), fireAtMs: ev.fireAtMs };
+      const key = match[1].toLowerCase();
+      const iqamaOffsetMin = WIDGET_IQAMA_OFFSETS_MIN[key] || 0;
+      const iqamaAtMs = ev.fireAtMs + iqamaOffsetMin * 60000;
+      // Stay on this prayer until its Iqama finishes
+      if (iqamaAtMs <= nowMs) continue;
+      const isIqama = ev.fireAtMs <= nowMs && nowMs < iqamaAtMs;
+      const targetMs = isIqama ? iqamaAtMs : ev.fireAtMs;
+      if (!nearest || targetMs < nearest.targetMs) {
+        nearest = { key, fireAtMs: ev.fireAtMs, iqamaAtMs, targetMs, isIqama };
       }
     }
 
     if (!nearest) return null;
 
-    const erbilAt = new Date(nearest.fireAtMs + BAGHDAD_OFFSET_MS);
-    const time = `${pad2(erbilAt.getUTCHours())}:${pad2(erbilAt.getUTCMinutes())}`;
-    const minutesUntil = Math.max(1, Math.round((nearest.fireAtMs - nowMs) / 60000));
+    const adhanAt = new Date(nearest.fireAtMs + BAGHDAD_OFFSET_MS);
+    const iqamaAt = new Date(nearest.iqamaAtMs + BAGHDAD_OFFSET_MS);
+    const adhanTime = `${pad2(adhanAt.getUTCHours())}:${pad2(adhanAt.getUTCMinutes())}`;
+    const iqamaTime = `${pad2(iqamaAt.getUTCHours())}:${pad2(iqamaAt.getUTCMinutes())}`;
+    const minutesUntil = Math.max(1, Math.round((nearest.targetMs - nowMs) / 60000));
     return {
       name: WIDGET_PRAYER_LABELS[nearest.key] || nearest.key,
-      time,
+      time: nearest.isIqama ? iqamaTime : adhanTime,
+      adhanTime,
+      iqamaTime,
+      isIqama: nearest.isIqama,
       inText: formatWidgetMinutesInText(minutesUntil),
       minutesUntil,
     };
@@ -2600,11 +2619,20 @@ async function fetchErbilNextPrayer(erbilDateObj, env, nowMs) {
     }
 
     for (const p of parsedPrayers) {
-      if (p.minutes > currentMinutes) {
-        const minutesUntil = p.minutes - currentMinutes;
+      const key = p.name.toLowerCase();
+      const iqamaOffset = WIDGET_IQAMA_OFFSETS_MIN[key] || 0;
+      const iqamaMinutes = p.minutes + iqamaOffset;
+      if (currentMinutes < iqamaMinutes) {
+        const isIqama = currentMinutes >= p.minutes && iqamaOffset > 0;
+        const iqamaTotal = iqamaMinutes % (24 * 60);
+        const iqamaTime = `${pad2(Math.floor(iqamaTotal / 60))}:${pad2(iqamaTotal % 60)}`;
+        const minutesUntil = Math.max(1, (isIqama ? iqamaMinutes : p.minutes) - currentMinutes);
         return {
           name: p.name,
-          time: p.time,
+          time: isIqama ? iqamaTime : p.time,
+          adhanTime: p.time,
+          iqamaTime: iqamaOffset > 0 ? iqamaTime : null,
+          isIqama,
           inText: formatWidgetMinutesInText(minutesUntil),
           minutesUntil,
         };

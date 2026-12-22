@@ -83,6 +83,131 @@ async function loadSummary() {
   };
 }
 
+const IQAMA_OFFSETS_MIN = {
+  fajr: 20,
+  dhuhr: 15,
+  asr: 15,
+  maghrib: 10,
+  isha: 15,
+};
+const IQAMA_STATE_FILENAME = 'phoenix-widget-iqama-v1.json';
+
+function readIqamaState() {
+  try {
+    const fm = FileManager.local();
+    const path = fm.joinPath(fm.documentsDirectory(), IQAMA_STATE_FILENAME);
+    if (!fm.fileExists(path)) return null;
+    const raw = fm.readString(path);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeIqamaState(state) {
+  try {
+    const fm = FileManager.local();
+    const path = fm.joinPath(fm.documentsDirectory(), IQAMA_STATE_FILENAME);
+    fm.writeString(path, JSON.stringify(state));
+  } catch {
+    // Ignore local cache write errors
+  }
+}
+
+function getIqamaInfo(prayer) {
+  if (!prayer || typeof prayer.name !== 'string' || typeof prayer.time !== 'string') return null;
+  const key = prayer.name.toLowerCase().trim();
+  const offsetMin = IQAMA_OFFSETS_MIN[key];
+  if (!offsetMin) return null;
+  const match = prayer.time.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const totalMin = (Number(match[1]) * 60 + Number(match[2]) + offsetMin) % (24 * 60);
+  const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+  const mm = String(totalMin % 60).padStart(2, '0');
+  return { offsetMin, time: `${hh}:${mm}` };
+}
+
+function resolveDisplayPrayer(data) {
+  const now = Date.now();
+  const prayer = data && data.nextPrayer;
+  const prayerTarget = getPrayerTargetDate(data);
+
+  // 1. If the Worker explicitly reports an active Iqama window, honor it directly
+  if (prayer && prayer.isIqama && prayerTarget && prayerTarget.getTime() > now) {
+    return {
+      name: prayer.name,
+      displayTime: prayer.iqamaTime || prayer.time,
+      adhanTime: prayer.adhanTime || null,
+      iqamaTime: prayer.iqamaTime || prayer.time,
+      targetDate: prayerTarget,
+      inText: prayer.inText,
+      isIqama: true,
+    };
+  }
+
+  // 2. If we have a saved obligatory prayer whose Adhan passed and Iqama is still active, stay on it
+  const saved = readIqamaState();
+  if (
+    saved &&
+    typeof saved.adhanMs === 'number' &&
+    typeof saved.iqamaMs === 'number' &&
+    now >= saved.adhanMs &&
+    now < saved.iqamaMs
+  ) {
+    const minsLeft = Math.max(1, Math.ceil((saved.iqamaMs - now) / 60000));
+    return {
+      name: saved.name,
+      displayTime: saved.iqamaTime,
+      adhanTime: saved.adhanTime,
+      iqamaTime: saved.iqamaTime,
+      targetDate: new Date(saved.iqamaMs),
+      inText: `in ${minsLeft}m`,
+      isIqama: true,
+    };
+  }
+
+  if (!prayer) return null;
+
+  const iqama = getIqamaInfo(prayer);
+  // 3. If the current payload's prayer itself just passed Adhan but is still within its Iqama window
+  if (prayerTarget && iqama) {
+    const adhanMs = prayerTarget.getTime();
+    const iqamaMs = adhanMs + iqama.offsetMin * 60 * 1000;
+    if (now >= adhanMs && now < iqamaMs) {
+      const minsLeft = Math.max(1, Math.ceil((iqamaMs - now) / 60000));
+      return {
+        name: prayer.name,
+        displayTime: iqama.time,
+        adhanTime: prayer.time,
+        iqamaTime: iqama.time,
+        targetDate: new Date(iqamaMs),
+        inText: `in ${minsLeft}m`,
+        isIqama: true,
+      };
+    }
+    // Persist upcoming obligatory prayer so we stay on it through its Iqama window after Adhan passes
+    if (adhanMs > now) {
+      writeIqamaState({
+        name: prayer.name,
+        adhanTime: prayer.time,
+        iqamaTime: iqama.time,
+        adhanMs,
+        iqamaMs,
+      });
+    }
+  }
+
+  return {
+    name: prayer.name,
+    displayTime: prayer.time,
+    adhanTime: prayer.time,
+    iqamaTime: iqama ? iqama.time : null,
+    targetDate: prayerTarget,
+    inText: prayer.inText,
+    isIqama: false,
+  };
+}
+
 function getPrayerTargetDate(data) {
   const prayer = data && data.nextPrayer;
   if (!prayer || typeof prayer.minutesUntil !== 'number') return null;
@@ -95,11 +220,11 @@ function getPrayerTargetDate(data) {
 function computeRefreshAfterDate(data) {
   const now = Date.now();
   const fiveMin = now + 5 * 60 * 1000;
-  const prayerDate = getPrayerTargetDate(data);
-  if (prayerDate) {
-    const afterPrayer = prayerDate.getTime() + 15 * 1000;
-    if (afterPrayer > now + 30 * 1000 && afterPrayer < fiveMin) {
-      return new Date(afterPrayer);
+  const display = resolveDisplayPrayer(data);
+  if (display && display.targetDate) {
+    const afterTarget = display.targetDate.getTime() + 15 * 1000;
+    if (afterTarget > now + 30 * 1000 && afterTarget < fiveMin) {
+      return new Date(afterTarget);
     }
   }
   return new Date(fiveMin);
@@ -131,27 +256,6 @@ function addLiveCountdown(parent, targetDate, fallbackText, font, color, minScal
   return t;
 }
 
-const IQAMA_OFFSETS_MIN = {
-  fajr: 20,
-  dhuhr: 15,
-  asr: 15,
-  maghrib: 10,
-  isha: 15,
-};
-
-function getIqamaInfo(prayer) {
-  if (!prayer || typeof prayer.name !== 'string' || typeof prayer.time !== 'string') return null;
-  const key = prayer.name.toLowerCase().trim();
-  const offsetMin = IQAMA_OFFSETS_MIN[key];
-  if (!offsetMin) return null;
-  const match = prayer.time.match(/^(\d{1,2}):(\d{2})$/);
-  if (!match) return null;
-  const totalMin = (Number(match[1]) * 60 + Number(match[2]) + offsetMin) % (24 * 60);
-  const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
-  const mm = String(totalMin % 60).padStart(2, '0');
-  return { offsetMin, time: `${hh}:${mm}` };
-}
-
 function truncateText(text, maxLen) {
   if (!text || typeof text !== 'string') return '';
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -172,20 +276,20 @@ function buildLockScreenWidget(data) {
   w.refreshAfterDate = computeRefreshAfterDate(data);
   w.setPadding(2, 4, 2, 4);
 
-  const prayer = data.nextPrayer;
-  const prayerTarget = getPrayerTargetDate(data);
-  const iqama = getIqamaInfo(prayer);
-  if (prayer) {
+  const display = resolveDisplayPrayer(data);
+  if (display) {
     const line1Row = w.addStack();
     line1Row.layoutHorizontally();
     line1Row.centerAlignContent();
-    const iqPart = iqama ? ` (${iqama.time})` : '';
-    const pPrefix = line1Row.addText(`${prayer.name} ${prayer.time}${iqPart} · `);
+    const prefixText = display.isIqama
+      ? `${display.name} Iqama ${display.displayTime} · `
+      : `${display.name} ${display.displayTime}${display.iqamaTime ? ` (${display.iqamaTime})` : ''} · `;
+    const pPrefix = line1Row.addText(prefixText);
     pPrefix.font = Font.boldSystemFont(13);
     pPrefix.textColor = COLOR_WHITE;
     pPrefix.lineLimit = 1;
-    pPrefix.minimumScaleFactor = 0.75;
-    addLiveCountdown(line1Row, prayerTarget, prayer.inText, Font.boldSystemFont(13), COLOR_WHITE, 0.7);
+    pPrefix.minimumScaleFactor = 0.72;
+    addLiveCountdown(line1Row, display.targetDate, display.inText, Font.boldSystemFont(13), COLOR_WHITE, 0.7);
   } else {
     const line1 = w.addText(`Phoenix · ${data.erbilDate || 'Erbil'}`);
     line1.font = Font.boldSystemFont(13);
@@ -269,22 +373,21 @@ function buildSmallWidget(data, offline) {
   w.addSpacer(8);
 
   // Emerald Next Prayer hero
-  const prayer = data.nextPrayer;
-  const prayerTarget = getPrayerTargetDate(data);
-  const iqama = getIqamaInfo(prayer);
-  if (prayer) {
+  const display = resolveDisplayPrayer(data);
+  if (display) {
     const pHeader = w.addStack();
     pHeader.layoutHorizontally();
     pHeader.centerAlignContent();
 
-    const pName = pHeader.addText(prayer.name);
+    const pName = pHeader.addText(display.isIqama ? `${display.name} Iqama` : display.name);
     pName.font = Font.boldSystemFont(13);
-    pName.textColor = COLOR_EMERALD;
+    pName.textColor = display.isIqama ? COLOR_GOLD : COLOR_EMERALD;
     pName.lineLimit = 1;
+    pName.minimumScaleFactor = 0.8;
 
-    if (iqama) {
+    if (!display.isIqama && display.iqamaTime) {
       pHeader.addSpacer();
-      const iqTxt = pHeader.addText(`Iq ${iqama.time}`);
+      const iqTxt = pHeader.addText(`Iq ${display.iqamaTime}`);
       iqTxt.font = Font.semiboldSystemFont(10);
       iqTxt.textColor = COLOR_MUTED;
       iqTxt.lineLimit = 1;
@@ -294,7 +397,7 @@ function buildSmallWidget(data, offline) {
     pRow.layoutHorizontally();
     pRow.bottomAlignContent();
 
-    const pTime = pRow.addText(prayer.time);
+    const pTime = pRow.addText(display.displayTime);
     pTime.font = Font.boldSystemFont(24);
     pTime.textColor = COLOR_WHITE;
     pTime.lineLimit = 1;
@@ -304,10 +407,10 @@ function buildSmallWidget(data, offline) {
 
     addLiveCountdown(
       pRow,
-      prayerTarget,
-      prayer.inText,
+      display.targetDate,
+      display.inText,
       Font.semiboldSystemFont(10.5),
-      COLOR_EMERALD,
+      display.isIqama ? COLOR_GOLD : COLOR_EMERALD,
       0.7
     );
   } else {
@@ -419,22 +522,23 @@ function buildMediumWidget(data, offline) {
 
   left.addSpacer(10);
 
-  const prayer = data.nextPrayer;
-  const prayerTarget = getPrayerTargetDate(data);
-  const iqama = getIqamaInfo(prayer);
-  if (prayer) {
+  const display = resolveDisplayPrayer(data);
+  if (display) {
     const pHeader = left.addStack();
     pHeader.layoutHorizontally();
     pHeader.centerAlignContent();
 
-    const pName = pHeader.addText(prayer.name.toUpperCase());
+    const pName = pHeader.addText(
+      display.isIqama ? `${display.name.toUpperCase()} IQAMA` : display.name.toUpperCase()
+    );
     pName.font = Font.boldSystemFont(11);
-    pName.textColor = COLOR_EMERALD;
+    pName.textColor = display.isIqama ? COLOR_GOLD : COLOR_EMERALD;
     pName.lineLimit = 1;
+    pName.minimumScaleFactor = 0.8;
 
-    if (iqama) {
+    if (!display.isIqama && display.iqamaTime) {
       pHeader.addSpacer(6);
-      const iqTxt = pHeader.addText(`IQ ${iqama.time}`);
+      const iqTxt = pHeader.addText(`IQ ${display.iqamaTime}`);
       iqTxt.font = Font.semiboldSystemFont(10);
       iqTxt.textColor = COLOR_MUTED;
       iqTxt.lineLimit = 1;
@@ -443,7 +547,7 @@ function buildMediumWidget(data, offline) {
 
     left.addSpacer(1);
 
-    const pTime = left.addText(prayer.time);
+    const pTime = left.addText(display.displayTime);
     pTime.font = Font.boldSystemFont(28);
     pTime.textColor = COLOR_WHITE;
     pTime.lineLimit = 1;
@@ -460,10 +564,10 @@ function buildMediumWidget(data, offline) {
 
     addLiveCountdown(
       pill,
-      prayerTarget,
-      prayer.inText,
+      display.targetDate,
+      display.inText,
       Font.boldSystemFont(10.5),
-      COLOR_EMERALD,
+      display.isIqama ? COLOR_GOLD : COLOR_EMERALD,
       0.75
     );
   } else {
