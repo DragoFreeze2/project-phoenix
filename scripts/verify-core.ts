@@ -618,13 +618,18 @@ async function runChecks() {
     );
     assert.equal(
       getSurahAudioUrl(76, 'AlLuhaidan'),
-      'https://server8.mp3quran.net/lhdan/076.mp3',
-      'Sheikh Muhammad Al-Luhaidan Surah Al-Insan must point to MP3Quran 076.mp3'
+      'https://cdn.mp3quran.net/audio/muhammad-luhaidan/r1/076.mp3',
+      'Sheikh Muhammad Al-Luhaidan Surah Al-Insan must point to MP3Quran CDN 076.mp3'
     );
     assert.equal(
       getAyahAudioUrl(76, 1, 'AlLuhaidan'),
-      'https://server8.mp3quran.net/lhdan/076.mp3',
+      'https://cdn.mp3quran.net/audio/muhammad-luhaidan/r1/076.mp3',
       'Surah-mode reciter ayah audio helper must resolve to full Surah MP3'
+    );
+    assert.equal(
+      getSurahAudioUrl(76, 'Dibirov'),
+      'https://cdn.mp3quran.net/audio/muhammad-dibirov/r1/076.mp3',
+      'Sheikh Muhammad Dibirov Surah Al-Insan must point to MP3Quran CDN 076.mp3'
     );
     assert.equal(
       LUHAIDAN_FEATURED_SURAHS[0],

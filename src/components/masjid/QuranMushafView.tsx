@@ -29,6 +29,7 @@ import {
 import { triggerHaptic } from '../../services/haptics';
 import {
   ARABIC_TAFSIR_BOOKS,
+  DIBIROV_AVAILABLE_SURAHS,
   JUZ_LIST,
   LUHAIDAN_FEATURED_SURAHS,
   QARI_RECITERS,
@@ -421,7 +422,13 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const [reciterId, setReciterId] = useState<QariReciterMeta['id']>(() => {
     if (typeof window !== 'undefined') {
       const saved = window.localStorage.getItem('phoenix_quran_reciter_v1');
-      if (saved === 'AlLuhaidan' || saved === 'Alafasy' || saved === 'Minshawi' || saved === 'AbdulBaset') {
+      if (
+        saved === 'AlLuhaidan' ||
+        saved === 'Dibirov' ||
+        saved === 'Alafasy' ||
+        saved === 'Minshawi' ||
+        saved === 'AbdulBaset'
+      ) {
         return saved;
       }
     }
@@ -1388,13 +1395,21 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     targetReciterId: QariReciterMeta['id'] = reciterId,
     autoAdvanceNextSurah = true
   ) => {
+    const recMeta = getReciterMeta(targetReciterId);
+    const meta = getSurahMeta(surahNumber);
+    if (recMeta.availableSurahs && !recMeta.availableSurahs.includes(surahNumber)) {
+      triggerHaptic('light');
+      showJumpToast(
+        `${recMeta.nameAr}: ${meta.nameEn} not recorded (${recMeta.availableSurahs.length} surahs in Settings ⚙️)`
+      );
+      return;
+    }
     if (playingSurahNumber === surahNumber && audioRef.current && targetReciterId === reciterId) {
       toggleAudioPause();
       return;
     }
     triggerHaptic('light');
     stopAudioPlayback();
-    const meta = getSurahMeta(surahNumber);
     const url = getSurahAudioUrl(surahNumber, targetReciterId);
     const audio = new Audio(url);
     audioRef.current = audio;
@@ -1417,11 +1432,22 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       }
     };
     audio.onended = () => {
-      if (autoAdvanceNextSurah && surahNumber < 114) {
-        const nextSurah = getSurahMeta(surahNumber + 1);
-        goToPage(nextSurah.startPage);
-        playSurahAudio(nextSurah.number, targetReciterId, true);
-        return;
+      if (autoAdvanceNextSurah) {
+        let nextSurahNum: number | null = null;
+        if (recMeta.availableSurahs) {
+          const idx = recMeta.availableSurahs.indexOf(surahNumber);
+          if (idx >= 0 && idx + 1 < recMeta.availableSurahs.length) {
+            nextSurahNum = recMeta.availableSurahs[idx + 1];
+          }
+        } else if (surahNumber < 114) {
+          nextSurahNum = surahNumber + 1;
+        }
+        if (nextSurahNum !== null) {
+          const nextSurah = getSurahMeta(nextSurahNum);
+          goToPage(nextSurah.startPage);
+          playSurahAudio(nextSurah.number, targetReciterId, true);
+          return;
+        }
       }
       stopAudioPlayback();
     };
@@ -1434,13 +1460,17 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     });
   };
 
-  const handlePlayFeaturedSurah = (surahNumber: number) => {
+  const handlePlayFeaturedSurah = (
+    surahNumber: number,
+    targetReciter: 'AlLuhaidan' | 'Dibirov' = 'AlLuhaidan'
+  ) => {
     const meta = getSurahMeta(surahNumber);
-    selectReciter('AlLuhaidan');
+    const recMeta = getReciterMeta(targetReciter);
+    selectReciter(targetReciter);
     setShowSettings(false);
     goToPage(meta.startPage);
-    playSurahAudio(surahNumber, 'AlLuhaidan', true);
-    showJumpToast(`محمد اللحيدان · سورة ${meta.nameAr}`);
+    playSurahAudio(surahNumber, targetReciter, true);
+    showJumpToast(`${recMeta.nameAr} · سورة ${meta.nameAr}`);
   };
 
   const playAyahAudio = (ayah: MushafAyah, autoAdvancePage = false) => {
@@ -2919,32 +2949,42 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                 </div>
               </div>
 
-              {/* Quick-Play Famous Recitations by Sheikh Muhammad Al-Luhaidan */}
+              {/* Quick-Play Recitations for Sheikh Muhammad Al-Luhaidan or Sheikh Muhammad Dibirov */}
               <div className="cal-stack" style={{ gap: 6 }}>
-                <span className="cal-field-label">محمد اللحيدان · Famous Recitations</span>
+                <span className="cal-field-label">
+                  {reciterId === 'Dibirov'
+                    ? 'محمد ديبيروف · Available Surahs (24)'
+                    : 'محمد اللحيدان · Famous Recitations'}
+                </span>
                 <div className="masjid-chip-row" dir="rtl">
-                  {LUHAIDAN_FEATURED_SURAHS.map((surahNum) => {
-                    const meta = getSurahMeta(surahNum);
-                    const isPlayingThis =
-                      reciterId === 'AlLuhaidan' && playingSurahNumber === surahNum && !audioPaused;
-                    const isAlInsan = surahNum === 76;
-                    return (
-                      <button
-                        key={surahNum}
-                        type="button"
-                        className={`masjid-pill-tab ${isPlayingThis || isAlInsan ? 'active' : ''}`}
-                        style={{ minHeight: 38, display: 'inline-flex', alignItems: 'center', gap: 6 }}
-                        onClick={() => handlePlayFeaturedSurah(surahNum)}
-                      >
-                        {isPlayingThis ? (
-                          <Pause size={13} aria-hidden="true" />
-                        ) : (
-                          <Play size={13} aria-hidden="true" />
-                        )}
-                        <span>سورة {meta.nameAr}</span>
-                      </button>
-                    );
-                  })}
+                  {(reciterId === 'Dibirov' ? DIBIROV_AVAILABLE_SURAHS : LUHAIDAN_FEATURED_SURAHS).map(
+                    (surahNum) => {
+                      const activeFeaturedReciter: 'AlLuhaidan' | 'Dibirov' =
+                        reciterId === 'Dibirov' ? 'Dibirov' : 'AlLuhaidan';
+                      const meta = getSurahMeta(surahNum);
+                      const isPlayingThis =
+                        reciterId === activeFeaturedReciter &&
+                        playingSurahNumber === surahNum &&
+                        !audioPaused;
+                      const isHighlight = activeFeaturedReciter === 'AlLuhaidan' && surahNum === 76;
+                      return (
+                        <button
+                          key={surahNum}
+                          type="button"
+                          className={`masjid-pill-tab ${isPlayingThis || isHighlight ? 'active' : ''}`}
+                          style={{ minHeight: 38, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                          onClick={() => handlePlayFeaturedSurah(surahNum, activeFeaturedReciter)}
+                        >
+                          {isPlayingThis ? (
+                            <Pause size={13} aria-hidden="true" />
+                          ) : (
+                            <Play size={13} aria-hidden="true" />
+                          )}
+                          <span>سورة {meta.nameAr}</span>
+                        </button>
+                      );
+                    }
+                  )}
                 </div>
               </div>
 

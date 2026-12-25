@@ -98,11 +98,12 @@ export interface TafsirBookMeta {
 }
 
 export interface QariReciterMeta {
-  id: 'AlLuhaidan' | 'Alafasy' | 'Minshawi' | 'AbdulBaset';
+  id: 'AlLuhaidan' | 'Dibirov' | 'Alafasy' | 'Minshawi' | 'AbdulBaset';
   nameAr: string;
   mode: 'surah' | 'ayah';
   pathPrefix: string;
   subtitleAr?: string;
+  availableSurahs?: number[];
 }
 
 export interface HadithCollectionMeta {
@@ -1522,13 +1523,26 @@ export async function findAyahAcrossQuran(
   };
 }
 
+/** All 24 surahs officially recorded by Sheikh Muhammad Dibirov on MP3Quran. */
+export const DIBIROV_AVAILABLE_SURAHS: number[] = [
+  2, 12, 13, 17, 18, 19, 20, 24, 26, 27, 31, 32, 36, 37, 41, 44, 53, 55, 56, 67, 70, 72, 76, 79,
+];
+
 export const QARI_RECITERS: QariReciterMeta[] = [
   {
     id: 'AlLuhaidan',
     nameAr: 'محمد اللحيدان',
     subtitleAr: 'تلاوة السورة كاملة · ١١٤ سورة',
     mode: 'surah',
-    pathPrefix: 'https://server8.mp3quran.net/lhdan',
+    pathPrefix: 'https://cdn.mp3quran.net/audio/muhammad-luhaidan/r1',
+  },
+  {
+    id: 'Dibirov',
+    nameAr: 'محمد ديبيروف',
+    subtitleAr: 'تلاوة السورة كاملة · ٢٤ سورة',
+    mode: 'surah',
+    pathPrefix: 'https://cdn.mp3quran.net/audio/muhammad-dibirov/r1',
+    availableSurahs: DIBIROV_AVAILABLE_SURAHS,
   },
   { id: 'Alafasy', nameAr: 'مشاري راشد العفاسي', mode: 'ayah', pathPrefix: 'Alafasy/mp3' },
   { id: 'Minshawi', nameAr: 'محمد صديق المنشاوي', mode: 'ayah', pathPrefix: 'Minshawi/Murattal/mp3' },
