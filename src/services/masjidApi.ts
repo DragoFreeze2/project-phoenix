@@ -98,9 +98,11 @@ export interface TafsirBookMeta {
 }
 
 export interface QariReciterMeta {
-  id: 'Alafasy' | 'Minshawi' | 'AbdulBaset';
+  id: 'AlLuhaidan' | 'Alafasy' | 'Minshawi' | 'AbdulBaset';
   nameAr: string;
+  mode: 'surah' | 'ayah';
   pathPrefix: string;
+  subtitleAr?: string;
 }
 
 export interface HadithCollectionMeta {
@@ -1521,19 +1523,48 @@ export async function findAyahAcrossQuran(
 }
 
 export const QARI_RECITERS: QariReciterMeta[] = [
-  { id: 'Alafasy', nameAr: 'مشاري راشد العفاسي', pathPrefix: 'Alafasy/mp3' },
-  { id: 'Minshawi', nameAr: 'محمد صديق المنشاوي', pathPrefix: 'Minshawi/Murattal/mp3' },
-  { id: 'AbdulBaset', nameAr: 'عبد الباسط عبد الصمد', pathPrefix: 'AbdulBaset/Murattal/mp3' },
+  {
+    id: 'AlLuhaidan',
+    nameAr: 'محمد اللحيدان',
+    subtitleAr: 'تلاوة السورة كاملة · ١١٤ سورة',
+    mode: 'surah',
+    pathPrefix: 'https://server8.mp3quran.net/lhdan',
+  },
+  { id: 'Alafasy', nameAr: 'مشاري راشد العفاسي', mode: 'ayah', pathPrefix: 'Alafasy/mp3' },
+  { id: 'Minshawi', nameAr: 'محمد صديق المنشاوي', mode: 'ayah', pathPrefix: 'Minshawi/Murattal/mp3' },
+  { id: 'AbdulBaset', nameAr: 'عبد الباسط عبد الصمد', mode: 'ayah', pathPrefix: 'AbdulBaset/Murattal/mp3' },
 ];
+
+/** Iconic recitations of Sheikh Muhammad Al-Luhaidan (starting with his famous Surah Al-Insan). */
+export const LUHAIDAN_FEATURED_SURAHS: number[] = [76, 67, 18, 19, 25, 50, 69, 75];
+
+export function getReciterMeta(reciterId: QariReciterMeta['id'] = 'AlLuhaidan'): QariReciterMeta {
+  return QARI_RECITERS.find((r) => r.id === reciterId) ?? QARI_RECITERS[0];
+}
+
+export function getSurahAudioUrl(
+  surah: number,
+  reciterId: QariReciterMeta['id'] = 'AlLuhaidan'
+): string {
+  const rec = getReciterMeta(reciterId);
+  const s = String(Math.max(1, Math.min(114, Math.round(surah)))).padStart(3, '0');
+  if (rec.mode === 'surah') {
+    return `${rec.pathPrefix}/${s}.mp3`;
+  }
+  return `https://verses.quran.foundation/${rec.pathPrefix}/${s}001.mp3`;
+}
 
 export function getAyahAudioUrl(
   surah: number,
   ayah: number,
   reciterId: QariReciterMeta['id'] = 'Alafasy'
 ): string {
-  const rec = QARI_RECITERS.find((r) => r.id === reciterId) ?? QARI_RECITERS[0];
-  const s = String(surah).padStart(3, '0');
-  const a = String(ayah).padStart(3, '0');
+  const rec = getReciterMeta(reciterId);
+  const s = String(Math.max(1, Math.min(114, Math.round(surah)))).padStart(3, '0');
+  if (rec.mode === 'surah') {
+    return `${rec.pathPrefix}/${s}.mp3`;
+  }
+  const a = String(Math.max(1, Math.round(ayah))).padStart(3, '0');
   return `https://verses.quran.foundation/${rec.pathPrefix}/${s}${a}.mp3`;
 }
 

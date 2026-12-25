@@ -40,9 +40,11 @@ import {
   AZKAR_CATEGORIES,
   HADITH_COLLECTIONS,
   JUZ_LIST,
+  LUHAIDAN_FEATURED_SURAHS,
   SURAH_LIST,
   computeQuranStreak,
   getAyahAudioUrl,
+  getSurahAudioUrl,
   isChainOnlyCrossRefHadith,
   mapHadithGradeAr,
   matchSpokenWordsProgress,
@@ -613,6 +615,21 @@ async function runChecks() {
       getAyahAudioUrl(1, 1, 'Alafasy'),
       'https://verses.quran.foundation/Alafasy/mp3/001001.mp3',
       'Qari MP3 audio URL must point to official Quran Foundation CDN'
+    );
+    assert.equal(
+      getSurahAudioUrl(76, 'AlLuhaidan'),
+      'https://server8.mp3quran.net/lhdan/076.mp3',
+      'Sheikh Muhammad Al-Luhaidan Surah Al-Insan must point to MP3Quran 076.mp3'
+    );
+    assert.equal(
+      getAyahAudioUrl(76, 1, 'AlLuhaidan'),
+      'https://server8.mp3quran.net/lhdan/076.mp3',
+      'Surah-mode reciter ayah audio helper must resolve to full Surah MP3'
+    );
+    assert.equal(
+      LUHAIDAN_FEATURED_SURAHS[0],
+      76,
+      'Surah Al-Insan (76) must lead Al-Luhaidan featured recitations'
     );
 
     // Smart Quran search: verse numbers ("67:18", "45 12", Arabic digits), Surah names (EN/AR), and pages

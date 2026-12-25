@@ -30,6 +30,7 @@ import { triggerHaptic } from '../../services/haptics';
 import {
   ARABIC_TAFSIR_BOOKS,
   JUZ_LIST,
+  LUHAIDAN_FEATURED_SURAHS,
   QARI_RECITERS,
   SURAH_LIST,
   TOTAL_QURAN_AYAHS,
@@ -46,6 +47,8 @@ import {
   getAyahAudioUrl,
   getOfflineQuranStatus,
   getQpcDarkPalette,
+  getReciterMeta,
+  getSurahAudioUrl,
   getSurahMeta,
   loadQpcPageFont,
   matchPageRecitation,
@@ -415,7 +418,15 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const [tajweedEnabled, setTajweedEnabled] = useState(true);
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [activeTafsirSlug, setActiveTafsirSlug] = useState<string>('ar-tafsir-muyassar');
-  const [reciterId, setReciterId] = useState<QariReciterMeta['id']>('Alafasy');
+  const [reciterId, setReciterId] = useState<QariReciterMeta['id']>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = window.localStorage.getItem('phoenix_quran_reciter_v1');
+      if (saved === 'AlLuhaidan' || saved === 'Alafasy' || saved === 'Minshawi' || saved === 'AbdulBaset') {
+        return saved;
+      }
+    }
+    return 'AlLuhaidan';
+  });
 
   // Overlays & sheets
   const [showDrawer, setShowDrawer] = useState(false);
@@ -435,8 +446,12 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const [tafsirText, setTafsirText] = useState('');
   const [tafsirLoading, setTafsirLoading] = useState(false);
 
-  // Qari Audio Playback
+  // Qari Audio Playback (supports both full-surah reciters like Al-Luhaidan and ayah-by-ayah reciters)
   const [playingVerseKey, setPlayingVerseKey] = useState<string | null>(null);
+  const [playingSurahNumber, setPlayingSurahNumber] = useState<number | null>(null);
+  const [audioPaused, setAudioPaused] = useState(false);
+  const [audioTimeSec, setAudioTimeSec] = useState(0);
+  const [audioDurationSec, setAudioDurationSec] = useState(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Hide-Verses Memorization & Live Arabic Mic Recitation (IMG_3271)
@@ -924,6 +939,10 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       audioRef.current = null;
     }
     setPlayingVerseKey(null);
+    setPlayingSurahNumber(null);
+    setAudioPaused(false);
+    setAudioTimeSec(0);
+    setAudioDurationSec(0);
   };
 
   const updateHeardText = (next: string) => {
@@ -1332,7 +1351,104 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     spawnSpeechRecognizer();
   };
 
+  const selectReciter = (nextId: QariReciterMeta['id']) => {
+    triggerHaptic('light');
+    setReciterId(nextId);
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('phoenix_quran_reciter_v1', nextId);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  };
+
+  const toggleAudioPause = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    triggerHaptic('light');
+    if (audio.paused) {
+      setAudioPaused(false);
+      void audio.play().catch(() => stopAudioPlayback());
+    } else {
+      audio.pause();
+      setAudioPaused(true);
+    }
+  };
+
+  const seekAudio = (nextSec: number) => {
+    const audio = audioRef.current;
+    if (!audio || !Number.isFinite(nextSec)) return;
+    audio.currentTime = Math.max(0, nextSec);
+    setAudioTimeSec(audio.currentTime);
+  };
+
+  const playSurahAudio = (
+    surahNumber: number,
+    targetReciterId: QariReciterMeta['id'] = reciterId,
+    autoAdvanceNextSurah = true
+  ) => {
+    if (playingSurahNumber === surahNumber && audioRef.current && targetReciterId === reciterId) {
+      toggleAudioPause();
+      return;
+    }
+    triggerHaptic('light');
+    stopAudioPlayback();
+    const meta = getSurahMeta(surahNumber);
+    const url = getSurahAudioUrl(surahNumber, targetReciterId);
+    const audio = new Audio(url);
+    audioRef.current = audio;
+    setPlayingSurahNumber(surahNumber);
+    setAudioPaused(false);
+    setAudioTimeSec(0);
+    setAudioDurationSec(0);
+
+    audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration)) {
+        setAudioDurationSec(audio.duration);
+      }
+    };
+    audio.ontimeupdate = () => {
+      if (Number.isFinite(audio.currentTime)) {
+        setAudioTimeSec(audio.currentTime);
+      }
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setAudioDurationSec(audio.duration);
+      }
+    };
+    audio.onended = () => {
+      if (autoAdvanceNextSurah && surahNumber < 114) {
+        const nextSurah = getSurahMeta(surahNumber + 1);
+        goToPage(nextSurah.startPage);
+        playSurahAudio(nextSurah.number, targetReciterId, true);
+        return;
+      }
+      stopAudioPlayback();
+    };
+    audio.onerror = () => {
+      stopAudioPlayback();
+      showJumpToast(`Could not stream ${meta.nameEn} — check your connection.`);
+    };
+    void audio.play().catch(() => {
+      stopAudioPlayback();
+    });
+  };
+
+  const handlePlayFeaturedSurah = (surahNumber: number) => {
+    const meta = getSurahMeta(surahNumber);
+    selectReciter('AlLuhaidan');
+    setShowSettings(false);
+    goToPage(meta.startPage);
+    playSurahAudio(surahNumber, 'AlLuhaidan', true);
+    showJumpToast(`محمد اللحيدان · سورة ${meta.nameAr}`);
+  };
+
   const playAyahAudio = (ayah: MushafAyah, autoAdvancePage = false) => {
+    const activeReciter = getReciterMeta(reciterId);
+    if (activeReciter.mode === 'surah') {
+      playSurahAudio(ayah.surahNumber, reciterId, autoAdvancePage);
+      return;
+    }
     if (playingVerseKey === ayah.verseKey) {
       triggerHaptic('light');
       stopAudioPlayback();
@@ -2025,6 +2141,72 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
       {/* Exact Tarteel Floating Bottom Overlay Bar (IMG_3260 & IMG_3271) */}
       <div className="tr-floating-dock">
+        {/* Sleek Full-Surah Mini Audio Player (e.g., Sheikh Muhammad Al-Luhaidan) */}
+        {playingSurahNumber !== null && (() => {
+          const playingMeta = getSurahMeta(playingSurahNumber);
+          const recMeta = getReciterMeta(reciterId);
+          return (
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+                padding: '8px 12px',
+                borderRadius: 16,
+                background: 'rgba(18, 22, 20, 0.94)',
+                border: '1px solid rgba(74, 222, 128, 0.35)',
+                boxShadow: '0 8px 24px rgba(0, 0, 0, 0.6)',
+                backdropFilter: 'blur(12px)',
+                WebkitBackdropFilter: 'blur(12px)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <button
+                  type="button"
+                  className="tr-circle-btn"
+                  style={{ minWidth: 36, minHeight: 36, background: 'rgba(74, 222, 128, 0.16)', color: '#4ade80' }}
+                  aria-label={audioPaused ? 'Resume recitation' : 'Pause recitation'}
+                  onClick={toggleAudioPause}
+                >
+                  {audioPaused ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}
+                </button>
+                <div style={{ flex: 1, minWidth: 0, textAlign: 'right' }} dir="rtl">
+                  <strong style={{ display: 'block', fontSize: 13.5, color: '#fff', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    سورة {playingMeta.nameAr} · {recMeta.nameAr}
+                  </strong>
+                  <span className="cal-tiny-date mono" dir="ltr">
+                    {formatTimerClock(Math.floor(audioTimeSec))}
+                    {audioDurationSec > 0 ? ` / ${formatTimerClock(Math.floor(audioDurationSec))}` : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="tr-icon-btn"
+                  style={{ minWidth: 36, minHeight: 36 }}
+                  aria-label="Stop recitation audio"
+                  onClick={() => {
+                    triggerHaptic('light');
+                    stopAudioPlayback();
+                  }}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </div>
+              {audioDurationSec > 0 && (
+                <input
+                  type="range"
+                  min={0}
+                  max={Math.ceil(audioDurationSec)}
+                  value={Math.min(Math.ceil(audioDurationSec), Math.floor(audioTimeSec))}
+                  aria-label="Seek Surah recitation"
+                  onChange={(e) => seekAudio(Number(e.target.value))}
+                  style={{ width: '100%', accentColor: '#4ade80', height: 4, margin: 0 }}
+                />
+              )}
+            </div>
+          );
+        })()}
+
         {/* Live Speech Feedback / Status Chip when Recording */}
         {recording && (heardText || micStatus) && (
           <div className="tr-live-hearing-bar" dir={heardText ? 'rtl' : 'ltr'}>
@@ -2054,6 +2236,31 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                 <span>Mistakes</span>
                 {progress.mistakes.length > 0 && (
                   <span className="masjid-mistake-count">{progress.mistakes.length}</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="tr-circle-btn"
+                aria-label={
+                  playingSurahNumber !== null || playingVerseKey !== null
+                    ? 'Pause Qari audio'
+                    : `Play ${getReciterMeta(reciterId).nameAr}`
+                }
+                onClick={() => {
+                  const activeRec = getReciterMeta(reciterId);
+                  if (activeRec.mode === 'surah') {
+                    const targetSurah = pageData?.primarySurahNumber ?? progress.lastSurah ?? 1;
+                    playSurahAudio(targetSurah, reciterId, true);
+                  } else if (activeAyahForTools) {
+                    playAyahAudio(activeAyahForTools, true);
+                  }
+                }}
+              >
+                {(playingSurahNumber !== null && !audioPaused) || playingVerseKey !== null ? (
+                  <Pause size={16} style={{ color: '#4ade80' }} aria-hidden="true" />
+                ) : (
+                  <Volume2 size={16} aria-hidden="true" />
                 )}
               </button>
 
@@ -2695,13 +2902,49 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                       key={q.id}
                       type="button"
                       className={`cal-seg-btn ${reciterId === q.id ? 'active' : ''}`}
-                      style={{ justifyContent: 'space-between', padding: '9px 12px' }}
-                      onClick={() => setReciterId(q.id)}
+                      style={{ justifyContent: 'space-between', padding: '9px 12px', minHeight: 44 }}
+                      onClick={() => selectReciter(q.id)}
                     >
-                      <span>{q.nameAr}</span>
+                      <div style={{ textAlign: 'right' }}>
+                        <span style={{ display: 'block' }}>{q.nameAr}</span>
+                        {q.subtitleAr && (
+                          <span className="cal-tiny-date" style={{ display: 'block', opacity: 0.78 }}>
+                            {q.subtitleAr}
+                          </span>
+                        )}
+                      </div>
                       {reciterId === q.id && <Check size={15} aria-hidden="true" />}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Quick-Play Famous Recitations by Sheikh Muhammad Al-Luhaidan */}
+              <div className="cal-stack" style={{ gap: 6 }}>
+                <span className="cal-field-label">محمد اللحيدان · Famous Recitations</span>
+                <div className="masjid-chip-row" dir="rtl">
+                  {LUHAIDAN_FEATURED_SURAHS.map((surahNum) => {
+                    const meta = getSurahMeta(surahNum);
+                    const isPlayingThis =
+                      reciterId === 'AlLuhaidan' && playingSurahNumber === surahNum && !audioPaused;
+                    const isAlInsan = surahNum === 76;
+                    return (
+                      <button
+                        key={surahNum}
+                        type="button"
+                        className={`masjid-pill-tab ${isPlayingThis || isAlInsan ? 'active' : ''}`}
+                        style={{ minHeight: 38, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                        onClick={() => handlePlayFeaturedSurah(surahNum)}
+                      >
+                        {isPlayingThis ? (
+                          <Pause size={13} aria-hidden="true" />
+                        ) : (
+                          <Play size={13} aria-hidden="true" />
+                        )}
+                        <span>سورة {meta.nameAr}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -2789,24 +3032,37 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
 
             {/* Play Qari Audio Bar */}
             <div className="cal-seg-row">
-              <button
-                type="button"
-                className="masjid-primary-btn"
-                style={{ flex: 1 }}
-                onClick={() => playAyahAudio(selectedAyah, true)}
-              >
-                {playingVerseKey === selectedAyah.verseKey ? (
-                  <>
-                    <Pause size={16} aria-hidden="true" />
-                    <span>Pause Recitation</span>
-                  </>
-                ) : (
-                  <>
-                    <Play size={16} aria-hidden="true" />
-                    <span>Play Qari Audio</span>
-                  </>
-                )}
-              </button>
+              {(() => {
+                const activeRec = getReciterMeta(reciterId);
+                const isActivePlaying =
+                  activeRec.mode === 'surah'
+                    ? playingSurahNumber === selectedAyah.surahNumber && !audioPaused
+                    : playingVerseKey === selectedAyah.verseKey;
+                return (
+                  <button
+                    type="button"
+                    className="masjid-primary-btn"
+                    style={{ flex: 1 }}
+                    onClick={() => playAyahAudio(selectedAyah, true)}
+                  >
+                    {isActivePlaying ? (
+                      <>
+                        <Pause size={16} aria-hidden="true" />
+                        <span>Pause · {activeRec.nameAr}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play size={16} aria-hidden="true" />
+                        <span>
+                          {activeRec.mode === 'surah'
+                            ? `Play Surah · ${activeRec.nameAr}`
+                            : `Play · ${activeRec.nameAr}`}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                );
+              })()}
               <button
                 type="button"
                 className="cal-soft-btn"
