@@ -1,5 +1,5 @@
-const CACHE_NAME = 'project-phoenix-v111';
-const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1']);
+const CACHE_NAME = 'project-phoenix-v112';
+const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1', 'phoenix-quran-fonts-v1']);
 const CORE_ASSETS = [
   './',
   './index.html',

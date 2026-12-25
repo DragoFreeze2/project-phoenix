@@ -9,6 +9,8 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronsLeft,
+  CloudOff,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -31,24 +33,34 @@ import {
   QARI_RECITERS,
   SURAH_LIST,
   TOTAL_QURAN_AYAHS,
+  clearOfflineQuranStorage,
   computeQuranStreak,
   countArabicLetters,
+  downloadFullQuranOffline,
+  ensureFallbackUthmaniFontCached,
+  estimateVersePage,
   fetchAyahTafsir,
   fetchMushafPage,
   fetchVersePageNumber,
   findAyahAcrossQuran,
   getAyahAudioUrl,
+  getOfflineQuranStatus,
   getQpcDarkPalette,
   getSurahMeta,
   loadQpcPageFont,
   matchPageRecitation,
   matchSpokenWordsProgress,
   normalizeArabicForMatch,
+  normalizeSearchDigits,
+  parseQuranReference,
   searchQuranArabic,
+  searchSurahs,
   toArabicDigits,
   type MushafAyah,
   type MushafPageData,
   type MushafWord,
+  type OfflineDownloadProgress,
+  type OfflineQuranStatus,
   type PageWordItem,
   type QariReciterMeta,
   type QuranSearchHit,
@@ -177,6 +189,7 @@ interface MushafPageBlockProps {
   isRecitePage: boolean;
   recCursor: { ayahIdx: number; wordIdx: number };
   playingVerseKey: string | null;
+  highlightedVerseKey: string | null;
   onRetryPage: (p: number) => void;
   onRevealAyah: (pageNum: number, ayahIdx: number, ayah: MushafAyah) => void;
   onSelectAyah: (ayah: MushafAyah) => void;
@@ -197,6 +210,7 @@ const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
     isRecitePage,
     recCursor,
     playingVerseKey,
+    highlightedVerseKey,
     onRetryPage,
     onRevealAyah,
     onSelectAyah,
@@ -300,7 +314,9 @@ const MushafPageBlock: React.FC<MushafPageBlockProps> = React.memo(
                           (pageHideState === 'active' &&
                             (tok.ayahIdx < recCursor.ayahIdx ||
                               (tok.ayahIdx === recCursor.ayahIdx && tok.wordInAyahIdx < recCursor.wordIdx)));
-                        const isPlaying = playingVerseKey === tok.ayah.verseKey;
+                        const isPlaying =
+                          playingVerseKey === tok.ayah.verseKey ||
+                          highlightedVerseKey === tok.ayah.verseKey;
                         const isRecitingWord =
                           recording &&
                           isRecitePage &&
@@ -433,7 +449,19 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const [micStatus, setMicStatus] = useState<string | null>(null);
   const [speechActive, setSpeechActive] = useState(false);
   const [jumpToast, setJumpToast] = useState<string | null>(null);
+  const [highlightedVerseKey, setHighlightedVerseKey] = useState<string | null>(null);
   const [showMistakes, setShowMistakes] = useState(false);
+
+  // Full Offline Quran state (604 pages in IndexedDB + QPC fonts in Cache Storage)
+  const [offlineStatus, setOfflineStatus] = useState<OfflineQuranStatus>({
+    cachedPages: 0,
+    totalPages: 604,
+    cachedTajweedFonts: 0,
+    cachedPlainFonts: 0,
+    hasFallbackFont: false,
+  });
+  const [offlineDownloading, setOfflineDownloading] = useState(false);
+  const [offlineProgress, setOfflineProgress] = useState<OfflineDownloadProgress | null>(null);
 
   const recordingRef = useRef(false);
   const recRef = useRef<SpeechRecInstance | null>(null);
@@ -466,6 +494,8 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const speechDecayTimerRef = useRef<number | null>(null);
   const recRestartTimerRef = useRef<number | null>(null);
   const jumpToastTimerRef = useRef<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const offlineAbortRef = useRef<AbortController | null>(null);
   const pendingJumpVerseKeyRef = useRef<string | null>(null);
   const pendingJumpSpokenRef = useRef<string>('');
   const lastGlobalSearchAtRef = useRef(0);
@@ -569,9 +599,14 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
       })
       .catch((err) => {
         fetchingPagesRef.current.delete(p);
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
         setPageErrors((prev) => ({
           ...prev,
-          [p]: err instanceof Error ? err.message : `Could not load Quran page ${p} from Quran.com.`,
+          [p]: isOffline
+            ? `Offline — Page ${p} is not downloaded yet. Connect once and open Settings → Download Full Quran Offline.`
+            : err instanceof Error
+              ? err.message
+              : `Could not load Quran page ${p} from Quran.com.`,
         }));
       });
   }, []);
@@ -953,12 +988,20 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   };
 
   useEffect(() => {
+    void ensureFallbackUthmaniFontCached();
+    void getOfflineQuranStatus().then((st) => setOfflineStatus(st));
     return () => {
       cleanupMicResources();
       if (jumpToastTimerRef.current !== null) {
         window.clearTimeout(jumpToastTimerRef.current);
         jumpToastTimerRef.current = null;
       }
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      offlineAbortRef.current?.abort();
+      offlineAbortRef.current = null;
       stopAudioPlayback();
     };
   }, []);
@@ -1054,6 +1097,20 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     setActivePage(clamped);
     setRecCursor({ ayahIdx: 0, wordIdx: 0 });
     pendingScrollTargetRef.current = { page: clamped, verseKey: targetVerseKey, smooth: true };
+
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    if (targetVerseKey) {
+      setHighlightedVerseKey(targetVerseKey);
+      highlightTimerRef.current = window.setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedVerseKey(null);
+      }, 2800);
+    } else {
+      setHighlightedVerseKey(null);
+    }
   };
 
   const spawnSpeechRecognizer = () => {
@@ -1361,12 +1418,63 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     [activeTafsirSlug]
   );
 
+  const parsedSearchRef = useMemo(() => parseQuranReference(searchInput), [searchInput]);
+  const matchedSearchSurahs = useMemo(() => {
+    const q = searchInput.trim();
+    if (!q) return [];
+    if (parsedSearchRef?.kind === 'verse' || parsedSearchRef?.kind === 'page') return [];
+    return searchSurahs(q).slice(0, 10);
+  }, [searchInput, parsedSearchRef]);
+
+  const directSearchPageNum = useMemo(() => {
+    const cleaned = normalizeSearchDigits(searchInput).trim();
+    if (!/^\d{1,3}$/.test(cleaned)) return null;
+    const n = Number(cleaned);
+    return n >= 1 && n <= 604 ? n : null;
+  }, [searchInput]);
+
+  const handleJumpVerseRef = async (surahNumber: number, ayahNumber: number) => {
+    const verseKey = `${surahNumber}:${ayahNumber}`;
+    const surahMeta = getSurahMeta(surahNumber);
+    const exactPage = await fetchVersePageNumber(verseKey);
+    const targetPage = exactPage ?? estimateVersePage(surahNumber, ayahNumber);
+    goToPage(targetPage, verseKey);
+    showJumpToast(`${surahMeta.nameEn} ${verseKey} · Page ${targetPage}`);
+  };
+
   const handleRunSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchInput.trim().length < 2) return;
+    const raw = searchInput.trim();
+    if (!raw) return;
+
+    // 1. Direct verse reference ("67:18", "45 12", "Mulk 18", "الملك ١٨")
+    if (parsedSearchRef?.kind === 'verse' && parsedSearchRef.surah && parsedSearchRef.ayah) {
+      await handleJumpVerseRef(parsedSearchRef.surah.number, parsedSearchRef.ayah);
+      return;
+    }
+
+    // 2. Direct explicit page reference ("p 562", "page 562", "صفحة 562")
+    if (parsedSearchRef?.kind === 'page' && parsedSearchRef.page) {
+      goToPage(parsedSearchRef.page);
+      return;
+    }
+
+    // 3. Direct surah jump when user typed an English surah name or surah number and pressed Enter
+    const hasArabic = normalizeArabicForMatch(raw).length >= 2;
+    if (!hasArabic && matchedSearchSurahs.length > 0) {
+      goToPage(matchedSearchSurahs[0].startPage);
+      return;
+    }
+    if (!hasArabic && directSearchPageNum !== null) {
+      goToPage(directSearchPageNum);
+      return;
+    }
+
+    // 4. Arabic full-text verse search (offline IndexedDB first, then online fallback)
+    if (!hasArabic) return;
     setSearching(true);
     try {
-      const hits = await searchQuranArabic(searchInput);
+      const hits = await searchQuranArabic(raw);
       setSearchResults(hits);
     } finally {
       setSearching(false);
@@ -1376,6 +1484,48 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
   const handleJumpSearchHit = async (hit: QuranSearchHit) => {
     const exactPage = await fetchVersePageNumber(hit.verseKey);
     goToPage(exactPage ?? hit.page, hit.verseKey);
+  };
+
+  const handleStartOfflineDownload = async () => {
+    if (offlineDownloading) return;
+    triggerHaptic('light');
+    const controller = new AbortController();
+    offlineAbortRef.current = controller;
+    setOfflineDownloading(true);
+    try {
+      await downloadFullQuranOffline({
+        includeFonts: true,
+        fontMode: tajweedEnabled ? 'tajweed' : 'plain',
+        signal: controller.signal,
+        onProgress: (prog) => {
+          setOfflineProgress(prog);
+        },
+      });
+    } finally {
+      offlineAbortRef.current = null;
+      setOfflineDownloading(false);
+      const st = await getOfflineQuranStatus();
+      setOfflineStatus(st);
+      if (st.cachedPages >= st.totalPages) {
+        showJumpToast('Full Quran saved offline (all 604 pages)');
+      }
+    }
+  };
+
+  const handlePauseOfflineDownload = () => {
+    triggerHaptic('light');
+    offlineAbortRef.current?.abort();
+    offlineAbortRef.current = null;
+  };
+
+  const handleClearOfflineCache = async () => {
+    triggerHaptic('light');
+    offlineAbortRef.current?.abort();
+    offlineAbortRef.current = null;
+    await clearOfflineQuranStorage();
+    setOfflineProgress(null);
+    const st = await getOfflineQuranStatus();
+    setOfflineStatus(st);
   };
 
   const isPageBookmarked = progress.bookmarks.some((b) => b.page === activePage);
@@ -1417,16 +1567,14 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
     }));
   };
 
+  const drawerParsedRef = useMemo(() => parseQuranReference(drawerFilter), [drawerFilter]);
+
   const filteredSurahs = useMemo(() => {
-    const q = drawerFilter.trim().toLowerCase();
+    const q = drawerFilter.trim();
     if (!q) return SURAH_LIST;
-    return SURAH_LIST.filter(
-      (s) =>
-        s.nameEn.toLowerCase().includes(q) ||
-        s.nameAr.includes(q) ||
-        String(s.number) === q
-    );
-  }, [drawerFilter]);
+    if (drawerParsedRef?.surah) return [drawerParsedRef.surah];
+    return searchSurahs(q);
+  }, [drawerFilter, drawerParsedRef]);
 
   const streakInfo = useMemo(
     () => computeQuranStreak(progress.readingDays, todayKey),
@@ -1778,6 +1926,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           aria-label="Mushaf settings and Tafsir"
           onClick={() => {
             triggerHaptic('light');
+            void getOfflineQuranStatus().then((st) => setOfflineStatus(st));
             setShowSettings(true);
           }}
         >
@@ -1857,6 +2006,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                 isRecitePage={p === activePage}
                 recCursor={recCursor}
                 playingVerseKey={playingVerseKey}
+                highlightedVerseKey={highlightedVerseKey}
                 onRetryPage={retryPage}
                 onRevealAyah={handleRevealAyah}
                 onSelectAyah={openTafsirForAyah}
@@ -2045,12 +2195,48 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
             </div>
 
             {drawerTab === 'chapters' && (
-              <input
-                className="cal-input"
-                placeholder="Filter surah (e.g. Kahf, Yasin, ق)…"
-                value={drawerFilter}
-                onChange={(e) => setDrawerFilter(e.target.value)}
-              />
+              <>
+                <input
+                  className="cal-input"
+                  dir="auto"
+                  placeholder="Surah name or verse (e.g. Kahf, 67:18, 45 12)…"
+                  value={drawerFilter}
+                  onChange={(e) => setDrawerFilter(e.target.value)}
+                />
+                {drawerParsedRef?.kind === 'verse' && drawerParsedRef.surah && drawerParsedRef.ayah && (
+                  <button
+                    type="button"
+                    className="masjid-recent-pill"
+                    onClick={() =>
+                      void handleJumpVerseRef(drawerParsedRef.surah!.number, drawerParsedRef.ayah!)
+                    }
+                  >
+                    <span className="masjid-recent-ref">{drawerParsedRef.verseKey}</span>
+                    <div style={{ flex: 1, textAlign: 'left' }}>
+                      <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                        {drawerParsedRef.surah.nameEn} · Verse {drawerParsedRef.ayah}
+                      </strong>
+                      <span className="cal-tiny-date">سورة {drawerParsedRef.surah.nameAr}</span>
+                    </div>
+                    <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
+                  </button>
+                )}
+                {drawerParsedRef?.kind === 'page' && drawerParsedRef.page && (
+                  <button
+                    type="button"
+                    className="masjid-recent-pill"
+                    onClick={() => goToPage(drawerParsedRef.page!)}
+                  >
+                    <span className="masjid-recent-ref">PG {drawerParsedRef.page}</span>
+                    <div style={{ flex: 1, textAlign: 'left' }}>
+                      <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                        Jump to Page {drawerParsedRef.page}
+                      </strong>
+                    </div>
+                    <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
 
             <div className="masjid-drawer-list">
@@ -2163,46 +2349,162 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
           <div className="cal-modal-sheet masjid-drawer-sheet tr-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="cal-sheet-grabber" aria-hidden="true" />
             <div className="cal-row-between">
-              <h3 className="cal-card-title">البحث في القرآن الكريم</h3>
+              <h3 className="cal-card-title">Search Quran · البحث</h3>
               <button type="button" className="tr-icon-btn" aria-label="Close search" onClick={() => setShowSearch(false)}>
                 <X size={17} aria-hidden="true" />
               </button>
             </div>
 
-            <form style={{ display: 'flex', gap: 8 }} dir="rtl" onSubmit={(e) => void handleRunSearch(e)}>
+            <form style={{ display: 'flex', gap: 8 }} onSubmit={(e) => void handleRunSearch(e)}>
               <input
                 className="cal-input"
-                placeholder="ابحث بكلمة أو آية (مثلاً: الكرسي، الرحمن)…"
+                dir="auto"
+                placeholder="Surah, 67:18, 45 12, or Arabic text…"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 autoFocus
               />
-              <button type="submit" className="masjid-primary-btn" style={{ padding: '0 16px' }} disabled={searching}>
-                {searching ? '…' : 'بحث'}
+              <button
+                type="submit"
+                className="masjid-primary-btn"
+                style={{ padding: '0 16px', minHeight: 44, flexShrink: 0 }}
+                disabled={searching}
+              >
+                {searching ? '…' : parsedSearchRef?.kind === 'verse' || parsedSearchRef?.kind === 'page' ? 'Go' : 'Search'}
               </button>
             </form>
 
-            <div className="masjid-drawer-list" dir="rtl">
-              {searchResults.length === 0 ? (
-                <p className="cal-muted-text" style={{ textAlign: 'center', padding: 18 }}>
-                  {searching ? 'جاري البحث عبر Quran.com…' : 'اكتب كلمة عربية للبحث في جميع آيات المصحف.'}
-                </p>
-              ) : (
-                searchResults.map((hit) => (
-                  <button
-                    key={hit.verseKey}
-                    type="button"
-                    className="cal-hairline-btn"
-                    style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: '10px 4px', textAlign: 'right' }}
-                    onClick={() => void handleJumpSearchHit(hit)}
-                  >
-                    <span className="masjid-emerald-badge">
-                      سورة {hit.surahNameAr} · آية {toArabicDigits(hit.ayahNumber)}
+            <div className="masjid-drawer-list" style={{ gap: 6 }}>
+              {/* Instant Direct Verse Jump (e.g. 67:18, 45 12, Mulk 18, الملك ١٨) */}
+              {parsedSearchRef?.kind === 'verse' && parsedSearchRef.surah && parsedSearchRef.ayah && (
+                <button
+                  type="button"
+                  className="masjid-recent-pill"
+                  onClick={() =>
+                    void handleJumpVerseRef(parsedSearchRef.surah!.number, parsedSearchRef.ayah!)
+                  }
+                >
+                  <span className="masjid-recent-ref">{parsedSearchRef.verseKey}</span>
+                  <div style={{ flex: 1, textAlign: 'left' }}>
+                    <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                      {parsedSearchRef.surah.nameEn} · Verse {parsedSearchRef.ayah}
+                    </strong>
+                    <span className="cal-tiny-date">
+                      سورة {parsedSearchRef.surah.nameAr} · آية {toArabicDigits(parsedSearchRef.ayah)}
                     </span>
-                    <span className="tr-search-ayah">{hit.textAr}</span>
-                  </button>
-                ))
+                  </div>
+                  <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
+                </button>
               )}
+
+              {/* Helpful out-of-range ayah hint (e.g. 67:99 -> Al-Mulk has 30 verses) */}
+              {parsedSearchRef?.kind === 'surah' && parsedSearchRef.surah && parsedSearchRef.invalidAyahHint && (
+                <button
+                  type="button"
+                  className="masjid-recent-pill"
+                  onClick={() => goToPage(parsedSearchRef.surah!.startPage)}
+                >
+                  <span className="masjid-recent-ref">{parsedSearchRef.surah.number}</span>
+                  <div style={{ flex: 1, textAlign: 'left' }}>
+                    <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                      {parsedSearchRef.surah.nameEn} ({parsedSearchRef.surah.nameAr})
+                    </strong>
+                    <span className="cal-tiny-date" style={{ color: '#fbbf24' }}>
+                      {parsedSearchRef.invalidAyahHint} — tap to open Surah
+                    </span>
+                  </div>
+                  <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
+                </button>
+              )}
+
+              {/* Instant Page Jump (e.g. "p 562", "page 562", or pure number 1..604) */}
+              {(parsedSearchRef?.kind === 'page' && parsedSearchRef.page) || directSearchPageNum !== null ? (
+                (() => {
+                  const targetPg = parsedSearchRef?.page ?? directSearchPageNum!;
+                  return (
+                    <button
+                      type="button"
+                      className="masjid-recent-pill"
+                      onClick={() => goToPage(targetPg)}
+                    >
+                      <span className="masjid-recent-ref">PG {targetPg}</span>
+                      <div style={{ flex: 1, textAlign: 'left' }}>
+                        <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                          Go to Mushaf Page {targetPg}
+                        </strong>
+                        <span className="cal-tiny-date">صفحة {toArabicDigits(targetPg)}</span>
+                      </div>
+                      <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
+                    </button>
+                  );
+                })()
+              ) : null}
+
+              {/* Instant Surah Name / Number Matches (English, Arabic, or Surah #) */}
+              {matchedSearchSurahs.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="cal-tiny-date" style={{ padding: '4px 4px 2px', color: '#a3a3a3' }}>
+                    Surahs ({matchedSearchSurahs.length})
+                  </span>
+                  {matchedSearchSurahs.map((s) => (
+                    <button
+                      key={s.number}
+                      type="button"
+                      className="cal-hairline-btn"
+                      style={{ padding: '10px 4px' }}
+                      onClick={() => goToPage(s.startPage)}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}>
+                        <span className="masjid-sec-num">{s.number}</span>
+                        <div>
+                          <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                            {s.nameEn}
+                          </strong>
+                          <span className="cal-tiny-date">
+                            {s.ayahs} Verses · {s.revelation} · Pg {s.startPage}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="masjid-surah-ar-label">{s.nameAr}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Arabic Verse Text Matches */}
+              {searchResults.length > 0 && (
+                <div dir="rtl" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <span className="cal-tiny-date" style={{ padding: '6px 4px 2px', color: '#a3a3a3' }}>
+                    الآيات المطابقة ({toArabicDigits(searchResults.length)})
+                  </span>
+                  {searchResults.map((hit) => (
+                    <button
+                      key={hit.verseKey}
+                      type="button"
+                      className="cal-hairline-btn"
+                      style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4, padding: '10px 4px', textAlign: 'right' }}
+                      onClick={() => void handleJumpSearchHit(hit)}
+                    >
+                      <span className="masjid-emerald-badge">
+                        سورة {hit.surahNameAr} · آية {toArabicDigits(hit.ayahNumber)} ({hit.verseKey})
+                      </span>
+                      <span className="tr-search-ayah">{hit.textAr}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Empty / Guidance State */}
+              {!parsedSearchRef &&
+                directSearchPageNum === null &&
+                matchedSearchSurahs.length === 0 &&
+                searchResults.length === 0 && (
+                  <p className="cal-muted-text" style={{ textAlign: 'center', padding: 18, lineHeight: 1.55 }}>
+                    {searching
+                      ? 'Searching Quran…'
+                      : 'Try a surah name (Al-Mulk, الكهف), verse numbers (67:18 or 45 12), page number (p 562), or any Arabic word.'}
+                  </p>
+                )}
             </div>
           </div>
         </div>
@@ -2249,6 +2551,104 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
                 </div>
                 <ChevronRight size={17} style={{ color: '#4ade80' }} aria-hidden="true" />
               </button>
+
+              {/* Full Offline Quran Storage Card (All 604 Pages + Mushaf Fonts) */}
+              {(() => {
+                const pagesCount = offlineDownloading && offlineProgress ? offlineProgress.pagesDone : offlineStatus.cachedPages;
+                const activeFontsCount = tajweedEnabled
+                  ? offlineDownloading && offlineProgress
+                    ? offlineProgress.fontsDone
+                    : offlineStatus.cachedTajweedFonts
+                  : offlineDownloading && offlineProgress
+                    ? offlineProgress.fontsDone
+                    : offlineStatus.cachedPlainFonts;
+                const pagesReady = pagesCount >= offlineStatus.totalPages;
+                const fullyReady = pagesReady && activeFontsCount >= offlineStatus.totalPages;
+                const pctPages = Math.min(100, Math.round((pagesCount / offlineStatus.totalPages) * 100));
+                const pctFonts = Math.min(100, Math.round((activeFontsCount / offlineStatus.totalPages) * 100));
+                const overallPct = Math.round((pctPages + pctFonts) / 2);
+
+                return (
+                  <div
+                    className="cal-card"
+                    style={{
+                      background: '#161616',
+                      border: fullyReady
+                        ? '1px solid rgba(74, 222, 128, 0.35)'
+                        : '1px solid rgba(255, 255, 255, 0.08)',
+                      padding: 12,
+                      gap: 10,
+                    }}
+                  >
+                    <div className="cal-row-between" style={{ alignItems: 'flex-start', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        {fullyReady ? (
+                          <Check size={17} style={{ color: '#4ade80', flexShrink: 0 }} aria-hidden="true" />
+                        ) : (
+                          <CloudOff size={17} style={{ color: '#a3a3a3', flexShrink: 0 }} aria-hidden="true" />
+                        )}
+                        <div>
+                          <strong style={{ display: 'block', fontSize: 14.5, color: '#fff' }}>
+                            Offline Quran (All 604 Pages)
+                          </strong>
+                          <span className="cal-tiny-date">
+                            {offlineDownloading
+                              ? offlineProgress?.phase === 'fonts'
+                                ? `Saving Mushaf fonts… ${activeFontsCount}/604`
+                                : `Downloading pages… ${pagesCount}/604`
+                              : fullyReady
+                                ? 'All 604 pages & Mushaf fonts saved offline'
+                                : `${pagesCount}/604 pages · ${activeFontsCount}/604 fonts saved`}
+                          </span>
+                        </div>
+                      </div>
+                      {fullyReady && <span className="masjid-emerald-badge">Ready</span>}
+                    </div>
+
+                    {(offlineDownloading || pagesCount > 0) && !fullyReady && (
+                      <div className="masjid-mem-bar" style={{ height: 5 }}>
+                        <div className="masjid-mem-bar-fill" style={{ width: `${overallPct}%` }} />
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      {offlineDownloading ? (
+                        <button
+                          type="button"
+                          className="cal-seg-btn"
+                          style={{ flex: 1, minHeight: 44, justifyContent: 'center', gap: 6 }}
+                          onClick={handlePauseOfflineDownload}
+                        >
+                          <Pause size={15} aria-hidden="true" />
+                          <span>Pause Download</span>
+                        </button>
+                      ) : !fullyReady ? (
+                        <button
+                          type="button"
+                          className="masjid-primary-btn"
+                          style={{ flex: 1, minHeight: 44, justifyContent: 'center', gap: 6 }}
+                          onClick={() => void handleStartOfflineDownload()}
+                        >
+                          <Download size={15} aria-hidden="true" />
+                          <span>{pagesCount > 0 ? 'Resume Offline Download' : 'Download Full Quran Offline'}</span>
+                        </button>
+                      ) : null}
+
+                      {(pagesCount > 0 || activeFontsCount > 0) && !offlineDownloading && (
+                        <button
+                          type="button"
+                          className="cal-seg-btn"
+                          style={{ minHeight: 44, padding: '0 12px' }}
+                          aria-label="Clear offline Quran cache"
+                          onClick={() => void handleClearOfflineCache()}
+                        >
+                          <Trash2 size={15} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Tajweed Colors Toggle */}
               <div className="cal-row-between" style={{ padding: '4px 2px' }}>

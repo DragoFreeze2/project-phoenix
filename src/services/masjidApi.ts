@@ -1,3 +1,20 @@
+import {
+  QURAN_FONT_CACHE_NAME,
+  QURAN_TOTAL_PAGES,
+  UTHMANI_FALLBACK_FONT_URL,
+  clearOfflineQuranStorage,
+  getOfflineCachedFontPages,
+  getOfflineCachedPageNumbers,
+  getOfflineMushafPage,
+  getOfflineQuranStatus,
+  getOfflineVersePage,
+  saveOfflineMushafPage,
+  searchOfflineQuranPages,
+  type OfflineQuranStatus,
+} from './quranOfflineDb.ts';
+
+export { clearOfflineQuranStorage, getOfflineQuranStatus, type OfflineQuranStatus };
+
 export interface SurahMeta {
   number: number;
   nameAr: string;
@@ -749,6 +766,209 @@ const pageMemCache = new Map<number, MushafPageData>();
 const PAGE_STORAGE_PREFIX = 'phoenix_qpc_v4_p_';
 const loadedQpcFonts = new Map<string, Promise<string>>();
 const injectedDarkPalettes = new Set<number>();
+let fallbackFontLoaded = false;
+
+export interface ParsedQuranRef {
+  kind: 'verse' | 'surah' | 'page';
+  surah?: SurahMeta;
+  ayah?: number;
+  verseKey?: string;
+  page?: number;
+  invalidAyahHint?: string;
+}
+
+export interface OfflineDownloadProgress {
+  phase: 'pages' | 'fonts' | 'done';
+  pagesDone: number;
+  fontsDone: number;
+  totalPages: number;
+  failedPages: number;
+}
+
+/** Converts Arabic-Indic (٠-٩) and Extended Arabic-Indic (۰-۹) numerals to ASCII digits 0-9. */
+export function normalizeSearchDigits(input: string): string {
+  return input
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+function normalizeSurahEn(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/^(?:surah|surat|sura|chapter)\s+/i, '')
+    .replace(/['’`\-_.\s]/g, '')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/aa/g, 'a')
+    .replace(/h$/g, '');
+}
+
+function stripArabicPrefixEn(norm: string): string {
+  return norm.replace(/^(?:al|an|as|at|ar|ash|ad|az|adh)/, '');
+}
+
+function normalizeSurahAr(raw: string): string {
+  const norm = normalizeArabicForMatch(raw).replace(/^سوره\s+/, '').trim();
+  return norm;
+}
+
+/** Searches all 114 Surahs by English name, Arabic name, or Surah number (diacritic & spelling tolerant). */
+export function searchSurahs(query: string): SurahMeta[] {
+  const cleaned = normalizeSearchDigits(query).trim();
+  if (!cleaned) return [];
+
+  const qNum = /^\d{1,3}$/.test(cleaned) ? Number(cleaned) : null;
+  const qEn = normalizeSurahEn(cleaned);
+  const qEnBare = stripArabicPrefixEn(qEn);
+  const qAr = normalizeSurahAr(cleaned);
+  const qArBare = qAr.replace(/^ال/, '');
+
+  const scored: Array<{ surah: SurahMeta; score: number }> = [];
+
+  for (const s of SURAH_LIST) {
+    let score = 0;
+
+    if (qNum !== null && s.number === qNum) {
+      score = Math.max(score, 1000);
+    }
+
+    if (qEn.length > 0 && /[a-z]/i.test(cleaned)) {
+      const sEn = normalizeSurahEn(s.nameEn);
+      const sEnBare = stripArabicPrefixEn(sEn);
+      if (sEn === qEn || sEnBare === qEn || (qEnBare.length >= 2 && sEnBare === qEnBare)) {
+        score = Math.max(score, 900);
+      } else if (
+        sEn.startsWith(qEn) ||
+        sEnBare.startsWith(qEn) ||
+        (qEnBare.length >= 2 && sEnBare.startsWith(qEnBare))
+      ) {
+        score = Math.max(score, 700);
+      } else if (
+        (qEn.length >= 2 && (sEn.includes(qEn) || sEnBare.includes(qEn))) ||
+        (qEnBare.length >= 2 && sEnBare.includes(qEnBare))
+      ) {
+        score = Math.max(score, 500);
+      }
+    }
+
+    if (qAr.length > 0) {
+      const sAr = normalizeSurahAr(s.nameAr);
+      const sArBare = sAr.replace(/^ال/, '');
+      if (sAr === qAr || sArBare === qAr || (qArBare.length >= 1 && sArBare === qArBare)) {
+        score = Math.max(score, 900);
+      } else if (
+        sAr.startsWith(qAr) ||
+        sArBare.startsWith(qAr) ||
+        (qArBare.length >= 2 && sArBare.startsWith(qArBare))
+      ) {
+        score = Math.max(score, 700);
+      } else if (
+        (qAr.length >= 2 && (sAr.includes(qAr) || sArBare.includes(qAr))) ||
+        (qArBare.length >= 2 && sArBare.includes(qArBare))
+      ) {
+        score = Math.max(score, 500);
+      }
+    }
+
+    if (score > 0) {
+      scored.push({ surah: s, score });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.surah.number - b.surah.number);
+  return scored.map((item) => item.surah);
+}
+
+/** Estimates Medina Mushaf page number for a verse when exact page isn't cached offline yet. */
+export function estimateVersePage(surahNumber: number, ayahNumber: number): number {
+  const meta = getSurahMeta(surahNumber);
+  const nextSurahStart = surahNumber < 114 ? getSurahMeta(surahNumber + 1).startPage : QURAN_TOTAL_PAGES;
+  const span = Math.max(0, nextSurahStart - meta.startPage);
+  return Math.max(
+    1,
+    Math.min(
+      QURAN_TOTAL_PAGES,
+      meta.startPage + Math.floor(((Math.max(1, ayahNumber) - 1) / Math.max(1, meta.ayahs)) * span)
+    )
+  );
+}
+
+/**
+ * Parses direct Quran references such as:
+ * - "67:18", "45 12", "67/18", "67-18", "٦٧:١٨", "٤٥ ١٢"
+ * - "Mulk 18", "Al-Mulk 18", "baqarah 255", "الملك 18", "سورة الملك ١٨"
+ * - "page 562", "p.562", "pg 562", "صفحة 562"
+ */
+export function parseQuranReference(query: string): ParsedQuranRef | null {
+  const cleaned = normalizeSearchDigits(query).trim();
+  if (!cleaned) return null;
+
+  // Explicit page reference: "p 562", "p.562", "pg 562", "page 562", "صفحة 562"
+  const pageMatch = cleaned.match(/^(?:p\.?|pg\.?|page|صفحة|صفحه|ص)\s*(\d{1,3})$/i);
+  if (pageMatch) {
+    const page = Number(pageMatch[1]);
+    if (page >= 1 && page <= QURAN_TOTAL_PAGES) {
+      return { kind: 'page', page };
+    }
+    return null;
+  }
+
+  // Two-number reference: "67:18", "45 12", "67/18", "67-18", "67.18", "67,18"
+  const numPair = cleaned.match(/^(\d{1,3})\s*[:/\-.,\s]\s*(\d{1,3})$/);
+  if (numPair) {
+    const surahNum = Number(numPair[1]);
+    const ayahNum = Number(numPair[2]);
+    if (surahNum >= 1 && surahNum <= 114 && ayahNum >= 1) {
+      const surah = getSurahMeta(surahNum);
+      if (ayahNum <= surah.ayahs) {
+        return {
+          kind: 'verse',
+          surah,
+          ayah: ayahNum,
+          verseKey: `${surah.number}:${ayahNum}`,
+          page: estimateVersePage(surah.number, ayahNum),
+        };
+      }
+      return {
+        kind: 'surah',
+        surah,
+        page: surah.startPage,
+        invalidAyahHint: `${surah.nameEn} has ${surah.ayahs} verses (1–${surah.ayahs})`,
+      };
+    }
+    return null;
+  }
+
+  // Surah name + trailing ayah number: "Mulk 18", "Al-Mulk:18", "الملك ١٨", "سورة الكهف 10"
+  const nameAndNum = cleaned.match(/^(.+?)[\s:/\-.,]+(\d{1,3})$/);
+  if (nameAndNum) {
+    const namePart = nameAndNum[1].trim();
+    const ayahNum = Number(nameAndNum[2]);
+    if (namePart.length >= 1 && !/^\d+$/.test(namePart) && ayahNum >= 1) {
+      const matches = searchSurahs(namePart);
+      if (matches.length > 0) {
+        const surah = matches[0];
+        if (ayahNum <= surah.ayahs) {
+          return {
+            kind: 'verse',
+            surah,
+            ayah: ayahNum,
+            verseKey: `${surah.number}:${ayahNum}`,
+            page: estimateVersePage(surah.number, ayahNum),
+          };
+        }
+        return {
+          kind: 'surah',
+          surah,
+          page: surah.startPage,
+          invalidAyahHint: `${surah.nameEn} has ${surah.ayahs} verses (1–${surah.ayahs})`,
+        };
+      }
+    }
+  }
+
+  return null;
+}
 
 /** Returns the CSS @font-palette-values identifier for a QPC v4 COLRv1 dark-mode page font. */
 export function getQpcDarkPalette(pageNum: number): string {
@@ -772,8 +992,59 @@ function ensureQpcDarkPaletteCss(page: number, family: string): void {
   );
 }
 
+function getQpcFontUrl(page: number, mode: 'tajweed' | 'plain'): string {
+  return mode === 'tajweed'
+    ? `https://verses.quran.foundation/fonts/quran/hafs/v4/colrv1/woff2/p${page}.woff2`
+    : `https://verses.quran.foundation/fonts/quran/hafs/v2/woff2/p${page}.woff2`;
+}
+
+async function fetchFontBufferCached(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(QURAN_FONT_CACHE_NAME);
+      const cached = await cache.match(url);
+      if (cached) {
+        return await cached.arrayBuffer();
+      }
+      const res = await fetch(url, { mode: 'cors', signal });
+      if (!res.ok) {
+        throw new Error(`Font fetch failed (${res.status})`);
+      }
+      const copy = res.clone();
+      await cache.put(url, copy).catch(() => {});
+      return await res.arrayBuffer();
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // Fall through to direct fetch if Cache Storage threw
+    }
+  }
+
+  const res = await fetch(url, { mode: 'cors', signal });
+  if (!res.ok) {
+    throw new Error(`Font fetch failed (${res.status})`);
+  }
+  return await res.arrayBuffer();
+}
+
+/** Caches and loads the fallback KFGQPC Uthmanic HAFS font (~150 KB) for offline rendering. */
+export async function ensureFallbackUthmaniFontCached(signal?: AbortSignal): Promise<void> {
+  if (fallbackFontLoaded) return;
+  try {
+    const buffer = await fetchFontBufferCached(UTHMANI_FALLBACK_FONT_URL, signal);
+    if (typeof document !== 'undefined' && typeof FontFace !== 'undefined') {
+      const face = new FontFace('KFGQPC Uthmanic HAFS', buffer);
+      const loaded = await face.load();
+      document.fonts.add(loaded);
+    }
+    fallbackFontLoaded = true;
+  } catch {
+    // Non-fatal: system Arabic font remains available
+  }
+}
+
 /**
- * Dynamically loads the official King Fahd Complex (QPC) Medina Mushaf WOFF2 font for a given page (1..604).
+ * Dynamically loads the official King Fahd Complex (QPC) Medina Mushaf WOFF2 font for a given page (1..604),
+ * backed by persistent Cache Storage (`phoenix-quran-fonts-v1`) so cached pages render 100% offline.
  * - 'tajweed': QPC v4 COLRv1 Color-Tajweed font (every letter & Tajweed rule printed verbatim by KFGQPC) with official dark-mode palette 1.
  * - 'plain': QPC v2 Monochrome Medina Mushaf font.
  */
@@ -789,13 +1060,10 @@ export function loadQpcPageFont(pageNum: number, mode: 'tajweed' | 'plain'): Pro
   const existing = loadedQpcFonts.get(family);
   if (existing) return existing;
 
-  const url =
-    mode === 'tajweed'
-      ? `https://verses.quran.foundation/fonts/quran/hafs/v4/colrv1/woff2/p${page}.woff2`
-      : `https://verses.quran.foundation/fonts/quran/hafs/v2/woff2/p${page}.woff2`;
+  const url = getQpcFontUrl(page, mode);
 
-  const promise = new FontFace(family, `url(${url}) format('woff2')`)
-    .load()
+  const promise = fetchFontBufferCached(url)
+    .then((buffer) => new FontFace(family, buffer).load())
     .then((loaded) => {
       document.fonts.add(loaded);
       return family;
@@ -812,12 +1080,24 @@ export function loadQpcPageFont(pageNum: number, mode: 'tajweed' | 'plain'): Pro
 /**
  * Fetches an authentic Medina Mushaf page (1..604) verbatim from Quran Foundation (api.quran.com/api/v4)
  * with official QPC `code_v2` glyphs, scholarly Tajweed tags, and exact 15-line word coordinates.
+ * Persists all pages in IndexedDB (`phoenix-quran-offline-v1`) so all 604 pages work fully offline.
  */
-export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> {
+export async function fetchMushafPage(pageNum: number, signal?: AbortSignal): Promise<MushafPageData> {
   const page = Math.max(1, Math.min(604, Math.round(pageNum)));
   const cached = pageMemCache.get(page);
   if (cached) return cached;
 
+  // 1. Check IndexedDB offline store (holds all 604 pages reliably without 5MB localStorage limit)
+  const idbPage = await getOfflineMushafPage(page);
+  if (idbPage) {
+    pageMemCache.set(page, idbPage);
+    for (const a of idbPage.ayahs) {
+      if (a.verseKey) versePageCache.set(a.verseKey, idbPage.page);
+    }
+    return idbPage;
+  }
+
+  // 2. Migrate any legacy localStorage page into IndexedDB
   if (typeof window !== 'undefined') {
     try {
       const stored = window.localStorage.getItem(`${PAGE_STORAGE_PREFIX}${page}`);
@@ -832,6 +1112,10 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
           parsed.ayahs[0].words[0].codeV2.length > 0
         ) {
           pageMemCache.set(page, parsed);
+          for (const a of parsed.ayahs) {
+            if (a.verseKey) versePageCache.set(a.verseKey, parsed.page);
+          }
+          void saveOfflineMushafPage(parsed);
           return parsed;
         }
       }
@@ -845,7 +1129,7 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
     `?words=true&per_page=50&fields=text_uthmani_tajweed,text_uthmani,juz_number,hizb_number,page_number` +
     `&word_fields=text_uthmani,code_v2,line_number,char_type_name`;
 
-  const res = await fetch(url);
+  const res = await fetch(url, { signal });
   if (!res.ok) {
     throw new Error(`Could not load Quran.com Mushaf page ${page} (HTTP ${res.status}).`);
   }
@@ -916,66 +1200,218 @@ export async function fetchMushafPage(pageNum: number): Promise<MushafPageData> 
   };
 
   pageMemCache.set(page, data);
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.setItem(`${PAGE_STORAGE_PREFIX}${page}`, JSON.stringify(data));
-    } catch {
-      // Storage quota full — memory cache remains active
-    }
+  for (const a of data.ayahs) {
+    if (a.verseKey) versePageCache.set(a.verseKey, data.page);
   }
+  await saveOfflineMushafPage(data);
   return data;
 }
 
-/** Searches all 6,236 verified Quran verses (diacritic-insensitive Arabic via AlQuran.cloud). */
+/**
+ * Downloads all 604 Medina Mushaf pages into IndexedDB and caches all 604 QPC v4 Tajweed WOFF2 fonts
+ * (+ fallback Uthmani HAFS font) into Cache Storage for 100% offline reading & search.
+ * Skips already-cached items so interrupted downloads resume cleanly.
+ */
+export async function downloadFullQuranOffline(options?: {
+  includeFonts?: boolean;
+  fontMode?: 'tajweed' | 'plain';
+  signal?: AbortSignal;
+  onProgress?: (progress: OfflineDownloadProgress) => void;
+}): Promise<OfflineDownloadProgress> {
+  const includeFonts = options?.includeFonts ?? true;
+  const fontMode = options?.fontMode ?? 'tajweed';
+  const signal = options?.signal;
+  const onProgress = options?.onProgress;
+
+  // Request persistent storage so iOS/browsers don't evict the offline Quran
+  try {
+    await navigator.storage?.persist?.();
+  } catch {
+    // Optional API
+  }
+
+  // Always cache the ~150 KB fallback Uthmani font first
+  await ensureFallbackUthmaniFontCached(signal);
+
+  const cachedPages = await getOfflineCachedPageNumbers();
+  const cachedFonts = includeFonts ? await getOfflineCachedFontPages(fontMode) : new Set<number>();
+
+  let pagesDone = cachedPages.size;
+  let fontsDone = cachedFonts.size;
+  let failedPages = 0;
+
+  const emit = (phase: OfflineDownloadProgress['phase']) => {
+    onProgress?.({
+      phase,
+      pagesDone,
+      fontsDone,
+      totalPages: QURAN_TOTAL_PAGES,
+      failedPages,
+    });
+  };
+
+  emit('pages');
+
+  // Stage 1: Fetch all missing pages (1..604) with concurrency 6 + retry backoff
+  const missingPages: number[] = [];
+  for (let p = 1; p <= QURAN_TOTAL_PAGES; p += 1) {
+    if (!cachedPages.has(p)) missingPages.push(p);
+  }
+
+  const runPool = async (items: number[], concurrency: number, worker: (item: number) => Promise<void>) => {
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (idx < items.length) {
+        if (signal?.aborted) return;
+        const current = items[idx];
+        idx += 1;
+        await worker(current);
+      }
+    });
+    await Promise.all(workers);
+  };
+
+  await runPool(missingPages, 6, async (p) => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      if (signal?.aborted) return;
+      try {
+        await fetchMushafPage(p, signal);
+        pagesDone += 1;
+        emit('pages');
+        return;
+      } catch {
+        if (signal?.aborted) return;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        }
+      }
+    }
+    failedPages += 1;
+    emit('pages');
+  });
+
+  if (signal?.aborted) {
+    return { phase: 'pages', pagesDone, fontsDone, totalPages: QURAN_TOTAL_PAGES, failedPages };
+  }
+
+  // Stage 2: Cache all 604 QPC page fonts so authentic Medina Mushaf calligraphy + Tajweed render offline
+  if (includeFonts) {
+    emit('fonts');
+    const missingFonts: number[] = [];
+    for (let p = 1; p <= QURAN_TOTAL_PAGES; p += 1) {
+      if (!cachedFonts.has(p)) missingFonts.push(p);
+    }
+
+    await runPool(missingFonts, 8, async (p) => {
+      const url = getQpcFontUrl(p, fontMode);
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (signal?.aborted) return;
+        try {
+          await fetchFontBufferCached(url, signal);
+          fontsDone += 1;
+          emit('fonts');
+          return;
+        } catch {
+          if (signal?.aborted) return;
+          if (attempt < 1) {
+            await new Promise((r) => setTimeout(r, 300));
+          }
+        }
+      }
+    });
+  }
+
+  const finalProgress: OfflineDownloadProgress = {
+    phase: 'done',
+    pagesDone,
+    fontsDone,
+    totalPages: QURAN_TOTAL_PAGES,
+    failedPages,
+  };
+  onProgress?.(finalProgress);
+  return finalProgress;
+}
+
+/**
+ * Searches Quran verses (diacritic-insensitive Arabic).
+ * Offline-first: searches all downloaded pages in IndexedDB immediately (works in airplane mode).
+ * If the full 604-page offline archive is not downloaded yet and online, also queries AlQuran.cloud.
+ */
 export async function searchQuranArabic(query: string): Promise<QuranSearchHit[]> {
   const q = normalizeArabicForMatch(query);
   if (q.length < 2) return [];
-  const res = await fetch(
-    `https://api.alquran.cloud/v1/search/${encodeURIComponent(q)}/all/quran-simple-clean`
-  );
-  if (!res.ok) return [];
-  const json = (await res.json()) as {
-    data?: {
-      matches?: Array<{
-        numberInSurah: number;
-        text: string;
-        surah: { number: number };
-      }>;
-    };
-  };
 
-  const matches = (json.data?.matches ?? []).slice(0, 25);
-  const hits: QuranSearchHit[] = [];
-  for (const m of matches) {
-    const surahNumber = m.surah?.number;
-    const ayahNumber = m.numberInSurah;
-    if (!surahNumber || !ayahNumber) continue;
-    const meta = getSurahMeta(surahNumber);
-    const nextSurahStart = surahNumber < 114 ? getSurahMeta(surahNumber + 1).startPage : 604;
-    const span = Math.max(0, nextSurahStart - meta.startPage);
-    const approxPage = Math.min(
-      604,
-      meta.startPage + Math.floor(((ayahNumber - 1) / Math.max(1, meta.ayahs)) * span)
-    );
-    hits.push({
-      verseKey: `${surahNumber}:${ayahNumber}`,
-      surahNumber,
-      ayahNumber,
-      surahNameAr: meta.nameAr,
-      surahNameEn: meta.nameEn,
-      page: approxPage,
-      textAr: (m.text ?? '').replace(/^\uFEFF/, '').trim(),
-    });
+  const [cachedSet, offlineHits] = await Promise.all([
+    getOfflineCachedPageNumbers(),
+    searchOfflineQuranPages(q, normalizeArabicForMatch, 25),
+  ]);
+
+  // If all 604 pages are offline (or browser is offline), offline search is complete & instant
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (cachedSet.size >= QURAN_TOTAL_PAGES || isOffline) {
+    return offlineHits;
   }
-  return hits;
+
+  try {
+    const res = await fetch(
+      `https://api.alquran.cloud/v1/search/${encodeURIComponent(q)}/all/quran-simple-clean`
+    );
+    if (!res.ok) return offlineHits;
+    const json = (await res.json()) as {
+      data?: {
+        matches?: Array<{
+          numberInSurah: number;
+          text: string;
+          surah: { number: number };
+        }>;
+      };
+    };
+
+    const matches = (json.data?.matches ?? []).slice(0, 25);
+    const hits: QuranSearchHit[] = [...offlineHits];
+    const seen = new Set(offlineHits.map((h) => h.verseKey));
+
+    for (const m of matches) {
+      if (hits.length >= 25) break;
+      const surahNumber = m.surah?.number;
+      const ayahNumber = m.numberInSurah;
+      if (!surahNumber || !ayahNumber) continue;
+      const verseKey = `${surahNumber}:${ayahNumber}`;
+      if (seen.has(verseKey)) continue;
+      seen.add(verseKey);
+      const meta = getSurahMeta(surahNumber);
+      hits.push({
+        verseKey,
+        surahNumber,
+        ayahNumber,
+        surahNameAr: meta.nameAr,
+        surahNameEn: meta.nameEn,
+        page: estimateVersePage(surahNumber, ayahNumber),
+        textAr: (m.text ?? '').replace(/^\uFEFF/, '').trim(),
+      });
+    }
+    return hits;
+  } catch {
+    return offlineHits;
+  }
 }
 
 const versePageCache = new Map<string, number>();
 
-/** Resolves exact Medina Mushaf page number for any verseKey (e.g. "2:255" -> 42), cached in memory. */
+/**
+ * Resolves exact Medina Mushaf page number for any verseKey (e.g. "67:18" -> 563).
+ * Checks memory → IndexedDB offline verse index → Quran.com API → estimated page fallback.
+ */
 export async function fetchVersePageNumber(verseKey: string): Promise<number | null> {
   const cached = versePageCache.get(verseKey);
   if (cached !== undefined) return cached;
+
+  const offlinePage = await getOfflineVersePage(verseKey);
+  if (offlinePage !== null) {
+    versePageCache.set(verseKey, offlinePage);
+    return offlinePage;
+  }
+
   try {
     const res = await fetch(`https://api.quran.com/api/v4/verses/by_key/${encodeURIComponent(verseKey)}`);
     if (!res.ok) return null;

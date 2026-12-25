@@ -47,6 +47,8 @@ import {
   mapHadithGradeAr,
   matchSpokenWordsProgress,
   parseQuranComTajweedHtml,
+  parseQuranReference,
+  searchSurahs,
   splitHadithIsnadAndMatn,
 } from '../src/services/masjidApi.ts';
 import {
@@ -612,6 +614,40 @@ async function runChecks() {
       'https://verses.quran.foundation/Alafasy/mp3/001001.mp3',
       'Qari MP3 audio URL must point to official Quran Foundation CDN'
     );
+
+    // Smart Quran search: verse numbers ("67:18", "45 12", Arabic digits), Surah names (EN/AR), and pages
+    const refColon = parseQuranReference('67:18');
+    assert.equal(refColon?.kind, 'verse', '67:18 must parse as verse reference');
+    assert.equal(refColon?.verseKey, '67:18', '67:18 verseKey mismatch');
+    assert.equal(refColon?.surah?.nameEn, 'Al-Mulk', 'Surah 67 must resolve to Al-Mulk');
+
+    const refSpace = parseQuranReference('45 12');
+    assert.equal(refSpace?.kind, 'verse', '45 12 must parse as verse reference');
+    assert.equal(refSpace?.verseKey, '45:12', '45 12 verseKey mismatch');
+    assert.equal(refSpace?.surah?.nameEn, 'Al-Jathiyah', 'Surah 45 must resolve to Al-Jathiyah');
+
+    const refArDigits = parseQuranReference('٦٧:١٨');
+    assert.equal(refArDigits?.verseKey, '67:18', 'Arabic-Indic ٦٧:١٨ must normalize to 67:18');
+
+    const refNameNum = parseQuranReference('Mulk 18');
+    assert.equal(refNameNum?.verseKey, '67:18', 'Mulk 18 must resolve to 67:18');
+
+    const refArNameNum = parseQuranReference('سورة الملك ١٨');
+    assert.equal(refArNameNum?.verseKey, '67:18', 'Arabic surah name + ayah must resolve to 67:18');
+
+    const refInvalidAyah = parseQuranReference('67:99');
+    assert.equal(refInvalidAyah?.kind, 'surah', 'Out-of-range ayah should fall back to surah with hint');
+    assert.ok(refInvalidAyah?.invalidAyahHint?.includes('30'), 'Hint must mention Al-Mulk has 30 verses');
+
+    const refPage = parseQuranReference('p 562');
+    assert.equal(refPage?.kind, 'page', 'p 562 must parse as page reference');
+    assert.equal(refPage?.page, 562, 'Page number must be 562');
+
+    assert.equal(searchSurahs('mulk')[0]?.number, 67, 'English surah search "mulk" must find Al-Mulk');
+    assert.equal(searchSurahs('baqara')[0]?.number, 2, 'Spelling-tolerant "baqara" must find Al-Baqarah');
+    assert.equal(searchSurahs('yaseen')[0]?.number, 36, 'Spelling-tolerant "yaseen" must find Ya-Sin');
+    assert.equal(searchSurahs('الانعام')[0]?.number, 6, 'Hamza-insensitive Arabic "الانعام" must find الأنعام');
+    assert.equal(searchSurahs('ق')[0]?.number, 50, 'Single-letter Arabic surah "ق" must find Qaf');
 
     const officialTajweedHtml =
       'بِسْمِ <tajweed class=ham_wasl>ٱ</tajweed>للَّهِ <tajweed class=ham_wasl>ٱ</tajweed><tajweed class=laam_shamsiyah>ل</tajweed>رَّحْمَ<tajweed class=madda_normal>ـٰ</tajweed>نِ <tajweed class=ham_wasl>ٱ</tajweed><tajweed class=laam_shamsiyah>ل</tajweed>رَّح<tajweed class=madda_permissible>ِي</tajweed>مِ <span class=end>١</span>';
