@@ -104,6 +104,7 @@ export interface QariReciterMeta {
   pathPrefix: string;
   subtitleAr?: string;
   availableSurahs?: number[];
+  surahUrlOverrides?: Record<number, string>;
 }
 
 export interface HadithCollectionMeta {
@@ -1523,10 +1524,24 @@ export async function findAyahAcrossQuran(
   };
 }
 
-/** All 24 surahs officially recorded by Sheikh Muhammad Dibirov on MP3Quran. */
+/** All 34 verified surahs by Sheikh Muhammad Dibirov (24 MP3Quran + 4 Way2Quran + 6 Archive.org). */
 export const DIBIROV_AVAILABLE_SURAHS: number[] = [
-  2, 12, 13, 17, 18, 19, 20, 24, 26, 27, 31, 32, 36, 37, 41, 44, 53, 55, 56, 67, 70, 72, 76, 79,
+  1, 2, 12, 13, 14, 17, 18, 19, 20, 21, 24, 25, 26, 27, 31, 32, 35, 36, 37, 41, 44, 50, 53, 54, 55,
+  56, 67, 68, 70, 72, 75, 76, 79, 89,
 ];
+
+const DIBIROV_EXTRA_SURAH_URLS: Record<number, string> = {
+  1: 'https://archive.org/download/01.-suratul-fatiha/01.%20Suratul%20Fatiha.mp3',
+  14: 'https://archive.org/download/012.-surat-yusuf/014.%20Surat%20Ibrahim.mp3',
+  21: 'https://archive.org/download/012.-surat-yusuf/021.%20Suuratul%20Anbiyaa.mp3',
+  25: 'https://archive.org/download/01.-suratul-fatiha/25.Surat%20Al-Furqan.mp3',
+  35: 'https://archive.org/download/a251119aaaaaaaa/035.mp3',
+  50: 'https://media.way2quran.com/muhammad-dybyrwf/hafs-an-asim/050.mp3',
+  54: 'https://archive.org/download/012.-surat-yusuf/054.%20Sura%20Al-Qamar.mp3',
+  68: 'https://media.way2quran.com/muhammad-dybyrwf/hafs-an-asim/068.mp3',
+  75: 'https://media.way2quran.com/muhammad-dybyrwf/hafs-an-asim/075.mp3',
+  89: 'https://media.way2quran.com/muhammad-dybyrwf/hafs-an-asim/089.mp3',
+};
 
 export const QARI_RECITERS: QariReciterMeta[] = [
   {
@@ -1539,10 +1554,11 @@ export const QARI_RECITERS: QariReciterMeta[] = [
   {
     id: 'Dibirov',
     nameAr: 'محمد ديبيروف',
-    subtitleAr: 'تلاوة السورة كاملة · ٢٤ سورة',
+    subtitleAr: 'تلاوة السورة كاملة · ٣٤ سورة',
     mode: 'surah',
     pathPrefix: 'https://cdn.mp3quran.net/audio/muhammad-dibirov/r1',
     availableSurahs: DIBIROV_AVAILABLE_SURAHS,
+    surahUrlOverrides: DIBIROV_EXTRA_SURAH_URLS,
   },
   { id: 'Alafasy', nameAr: 'مشاري راشد العفاسي', mode: 'ayah', pathPrefix: 'Alafasy/mp3' },
   { id: 'Minshawi', nameAr: 'محمد صديق المنشاوي', mode: 'ayah', pathPrefix: 'Minshawi/Murattal/mp3' },
@@ -1561,7 +1577,11 @@ export function getSurahAudioUrl(
   reciterId: QariReciterMeta['id'] = 'AlLuhaidan'
 ): string {
   const rec = getReciterMeta(reciterId);
-  const s = String(Math.max(1, Math.min(114, Math.round(surah)))).padStart(3, '0');
+  const clamped = Math.max(1, Math.min(114, Math.round(surah)));
+  if (rec.surahUrlOverrides?.[clamped]) {
+    return rec.surahUrlOverrides[clamped];
+  }
+  const s = String(clamped).padStart(3, '0');
   if (rec.mode === 'surah') {
     return `${rec.pathPrefix}/${s}.mp3`;
   }
@@ -1574,10 +1594,11 @@ export function getAyahAudioUrl(
   reciterId: QariReciterMeta['id'] = 'Alafasy'
 ): string {
   const rec = getReciterMeta(reciterId);
-  const s = String(Math.max(1, Math.min(114, Math.round(surah)))).padStart(3, '0');
+  const clamped = Math.max(1, Math.min(114, Math.round(surah)));
   if (rec.mode === 'surah') {
-    return `${rec.pathPrefix}/${s}.mp3`;
+    return getSurahAudioUrl(clamped, reciterId);
   }
+  const s = String(clamped).padStart(3, '0');
   const a = String(Math.max(1, Math.round(ayah))).padStart(3, '0');
   return `https://verses.quran.foundation/${rec.pathPrefix}/${s}${a}.mp3`;
 }

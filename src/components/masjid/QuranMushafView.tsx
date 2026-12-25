@@ -2953,7 +2953,7 @@ export const QuranMushafView: React.FC<QuranMushafViewProps> = ({
               <div className="cal-stack" style={{ gap: 6 }}>
                 <span className="cal-field-label">
                   {reciterId === 'Dibirov'
-                    ? 'محمد ديبيروف · Available Surahs (24)'
+                    ? `محمد ديبيروف · Available Surahs (${DIBIROV_AVAILABLE_SURAHS.length})`
                     : 'محمد اللحيدان · Famous Recitations'}
                 </span>
                 <div className="masjid-chip-row" dir="rtl">

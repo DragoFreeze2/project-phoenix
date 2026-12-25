@@ -632,6 +632,16 @@ async function runChecks() {
       'Sheikh Muhammad Dibirov Surah Al-Insan must point to MP3Quran CDN 076.mp3'
     );
     assert.equal(
+      getSurahAudioUrl(50, 'Dibirov'),
+      'https://media.way2quran.com/muhammad-dybyrwf/hafs-an-asim/050.mp3',
+      'Sheikh Muhammad Dibirov Surah Qaf must resolve via Way2Quran CDN'
+    );
+    assert.equal(
+      getSurahAudioUrl(1, 'Dibirov'),
+      'https://archive.org/download/01.-suratul-fatiha/01.%20Suratul%20Fatiha.mp3',
+      'Sheikh Muhammad Dibirov Surah Al-Fatihah must resolve via Archive.org'
+    );
+    assert.equal(
       LUHAIDAN_FEATURED_SURAHS[0],
       76,
       'Surah Al-Insan (76) must lead Al-Luhaidan featured recitations'
