@@ -147,7 +147,6 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
     let cancelled = false;
     let misses = 0;
-    let tick = 0;
     const id = window.setInterval(() => {
       const video = videoRef.current;
       if (!video || !video.videoWidth || !video.videoHeight) return;
@@ -164,9 +163,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       const sx = (vw - visW) / 2;
       const sy = (vh - visH) / 2;
 
-      tick += 1;
-      // Kick off non-overlapping ONNX pose inference roughly every 450ms (every 3rd tick)
-      if (!poseBusyRef.current && tick % 3 === 1) {
+      // Run non-overlapping ONNX pose inference back-to-back (as fast as the device finishes)
+      if (!poseBusyRef.current) {
         poseBusyRef.current = true;
         void detectClockPose(video, sx, sy, visW, visH, 0.42)
           .then((pose) => {
@@ -175,7 +173,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               misses = 0;
               poseActiveUntilRef.current = Date.now() + 1400;
               const prev = smoothBoxRef.current;
-              const alpha = prev ? 0.45 : 1;
+              const alpha = prev ? 0.38 : 1;
               const next: DetectedClockBox = prev
                 ? {
                     x: prev.x + (pose.x - prev.x) * alpha,
@@ -193,10 +191,35 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
                     confidence: pose.confidence,
                     rowsFound: 6,
                   };
+              const prevCorners = poseCornersRef.current;
+              const nextCorners: [NormPoint, NormPoint, NormPoint, NormPoint] = prevCorners
+                ? [
+                    {
+                      x: prevCorners[0].x + (pose.corners[0].x - prevCorners[0].x) * alpha,
+                      y: prevCorners[0].y + (pose.corners[0].y - prevCorners[0].y) * alpha,
+                      v: pose.corners[0].v,
+                    },
+                    {
+                      x: prevCorners[1].x + (pose.corners[1].x - prevCorners[1].x) * alpha,
+                      y: prevCorners[1].y + (pose.corners[1].y - prevCorners[1].y) * alpha,
+                      v: pose.corners[1].v,
+                    },
+                    {
+                      x: prevCorners[2].x + (pose.corners[2].x - prevCorners[2].x) * alpha,
+                      y: prevCorners[2].y + (pose.corners[2].y - prevCorners[2].y) * alpha,
+                      v: pose.corners[2].v,
+                    },
+                    {
+                      x: prevCorners[3].x + (pose.corners[3].x - prevCorners[3].x) * alpha,
+                      y: prevCorners[3].y + (pose.corners[3].y - prevCorners[3].y) * alpha,
+                      v: pose.corners[3].v,
+                    },
+                  ]
+                : pose.corners;
               smoothBoxRef.current = next;
-              poseCornersRef.current = pose.corners;
+              poseCornersRef.current = nextCorners;
               setTrackedBox(next);
-              setPoseCorners(pose.corners);
+              setPoseCorners(nextCorners);
             }
           })
           .finally(() => {
@@ -257,7 +280,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           setTrackedBox(null);
         }
       }
-    }, 150);
+    }, 80);
 
     return () => {
       cancelled = true;
