@@ -34,6 +34,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const poseBusyRef = useRef(false);
   const poseActiveUntilRef = useRef(0);
   const poseCornersRef = useRef<[NormPoint, NormPoint, NormPoint, NormPoint] | null>(null);
+  const steadySinceRef = useRef<number | null>(null);
+  const autoFiredRef = useRef(false);
+  const shutterBtnRef = useRef<HTMLButtonElement | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(() =>
     typeof navigator !== 'undefined' &&
     (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function')
@@ -47,6 +50,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const [isPinching, setIsPinching] = useState(false);
   const [trackedBox, setTrackedBox] = useState<DetectedClockBox | null>(null);
   const [poseCorners, setPoseCorners] = useState<[NormPoint, NormPoint, NormPoint, NormPoint] | null>(null);
+  const [autoProgress, setAutoProgress] = useState(0);
   const [capturing, setCapturing] = useState(false);
 
   const stopStream = () => {
@@ -147,6 +151,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
     let cancelled = false;
     let misses = 0;
+    autoFiredRef.current = false;
+    steadySinceRef.current = null;
     const id = window.setInterval(() => {
       const video = videoRef.current;
       if (!video || !video.videoWidth || !video.videoHeight) return;
@@ -220,6 +226,33 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               poseCornersRef.current = nextCorners;
               setTrackedBox(next);
               setPoseCorners(nextCorners);
+
+              // QR-style auto-capture: fire after 1.2s of steady high-confidence pose lock
+              const maxDrift = prevCorners
+                ? Math.max(
+                    ...prevCorners.map((pc, idx) =>
+                      Math.hypot(nextCorners[idx].x - pc.x, nextCorners[idx].y - pc.y)
+                    )
+                  )
+                : 0;
+              if (!autoFiredRef.current && pose.confidence >= 0.58 && maxDrift <= 0.04) {
+                const nowMs = Date.now();
+                if (steadySinceRef.current === null) {
+                  steadySinceRef.current = nowMs;
+                }
+                const elapsed = nowMs - steadySinceRef.current;
+                const progress = Math.min(1, elapsed / 1200);
+                setAutoProgress(progress);
+                if (progress >= 1) {
+                  autoFiredRef.current = true;
+                  steadySinceRef.current = null;
+                  setAutoProgress(0);
+                  shutterBtnRef.current?.click();
+                }
+              } else if (!autoFiredRef.current) {
+                steadySinceRef.current = null;
+                setAutoProgress(0);
+              }
             }
           })
           .finally(() => {
@@ -229,6 +262,10 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
       // Skip heuristic fallback while ONNX pose has a fresh lock
       if (Date.now() < poseActiveUntilRef.current) return;
+      if (steadySinceRef.current !== null) {
+        steadySinceRef.current = null;
+        setAutoProgress(0);
+      }
       if (poseCornersRef.current) {
         poseCornersRef.current = null;
         setPoseCorners(null);
@@ -297,6 +334,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     if (!video.videoWidth || !video.videoHeight) return;
 
     triggerHaptic('medium');
+    autoFiredRef.current = true;
+    steadySinceRef.current = null;
+    setAutoProgress(0);
     setCapturing(true);
 
     const vw = video.videoWidth;
@@ -503,6 +543,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
         <div
           style={{
+            position: 'relative',
+            overflow: 'hidden',
             padding: '7px 14px',
             borderRadius: 12,
             background: isLocked ? 'rgba(22, 101, 52, 0.78)' : 'rgba(0,0,0,0.55)',
@@ -521,9 +563,24 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
             ? 'Hold steady · Anti-flicker burst…'
             : isLocked
               ? poseCorners
-                ? 'AI Pose lock · Tap shutter'
+                ? autoProgress > 0
+                  ? 'Hold steady · Auto-capturing…'
+                  : 'AI Pose lock · Tap shutter'
                 : 'Clock detected · Tap shutter'
               : 'Align the prayer clock inside the frame'}
+          {!capturing && autoProgress > 0 && (
+            <div
+              style={{
+                position: 'absolute',
+                left: 0,
+                bottom: 0,
+                height: 3,
+                width: `${Math.round(autoProgress * 100)}%`,
+                background: '#4ade80',
+                transition: 'width 100ms linear',
+              }}
+            />
+          )}
         </div>
 
         <button
@@ -984,6 +1041,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
         </button>
 
         <button
+          ref={shutterBtnRef}
           type="button"
           onClick={() => void handleCapture()}
           disabled={!ready || capturing || Boolean(cameraError)}
