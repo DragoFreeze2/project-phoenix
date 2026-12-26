@@ -2,6 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Image as ImageIcon, RotateCw, X } from 'lucide-react';
 import { triggerHaptic } from '../../services/haptics';
 import { detectLedClockBox, type DetectedClockBox } from '../../services/offlineClockReader';
+import {
+  detectClockPose,
+  preloadClockPoseModel,
+  warpClockPerspective,
+  type NormPoint,
+} from '../../services/clockPoseModel';
 
 interface PrayerClockCameraModalProps {
   open: boolean;
@@ -25,6 +31,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const manualZoomRef = useRef(false);
   const smoothBoxRef = useRef<DetectedClockBox | null>(null);
+  const poseBusyRef = useRef(false);
+  const poseActiveUntilRef = useRef(0);
+  const poseCornersRef = useRef<[NormPoint, NormPoint, NormPoint, NormPoint] | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(() =>
     typeof navigator !== 'undefined' &&
     (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function')
@@ -37,6 +46,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const [usingHwZoom, setUsingHwZoom] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
   const [trackedBox, setTrackedBox] = useState<DetectedClockBox | null>(null);
+  const [poseCorners, setPoseCorners] = useState<[NormPoint, NormPoint, NormPoint, NormPoint] | null>(null);
   const [capturing, setCapturing] = useState(false);
 
   const stopStream = () => {
@@ -122,9 +132,11 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     };
   }, [open]);
 
-  // Live QR-style offline LED clock detection + gentle auto-zoom (~7 FPS on tiny canvas)
+  // Live QR-style offline detection: custom YOLOv11n-pose ONNX (with fast LED-band fallback while loading)
   useEffect(() => {
     if (!open || !ready || cameraError) return;
+    preloadClockPoseModel();
+
     const probeW = 140;
     const probeH = 240;
     const probeCanvas = document.createElement('canvas');
@@ -133,7 +145,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
     if (!probeCtx) return;
 
+    let cancelled = false;
     let misses = 0;
+    let tick = 0;
     const id = window.setInterval(() => {
       const video = videoRef.current;
       if (!video || !video.videoWidth || !video.videoHeight) return;
@@ -149,6 +163,53 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       const visH = rect.height / coverScale;
       const sx = (vw - visW) / 2;
       const sy = (vh - visH) / 2;
+
+      tick += 1;
+      // Kick off non-overlapping ONNX pose inference roughly every 450ms (every 3rd tick)
+      if (!poseBusyRef.current && tick % 3 === 1) {
+        poseBusyRef.current = true;
+        void detectClockPose(video, sx, sy, visW, visH, 0.42)
+          .then((pose) => {
+            if (cancelled) return;
+            if (pose) {
+              misses = 0;
+              poseActiveUntilRef.current = Date.now() + 1400;
+              const prev = smoothBoxRef.current;
+              const alpha = prev ? 0.45 : 1;
+              const next: DetectedClockBox = prev
+                ? {
+                    x: prev.x + (pose.x - prev.x) * alpha,
+                    y: prev.y + (pose.y - prev.y) * alpha,
+                    w: prev.w + (pose.w - prev.w) * alpha,
+                    h: prev.h + (pose.h - prev.h) * alpha,
+                    confidence: pose.confidence,
+                    rowsFound: 6,
+                  }
+                : {
+                    x: pose.x,
+                    y: pose.y,
+                    w: pose.w,
+                    h: pose.h,
+                    confidence: pose.confidence,
+                    rowsFound: 6,
+                  };
+              smoothBoxRef.current = next;
+              poseCornersRef.current = pose.corners;
+              setTrackedBox(next);
+              setPoseCorners(pose.corners);
+            }
+          })
+          .finally(() => {
+            poseBusyRef.current = false;
+          });
+      }
+
+      // Skip heuristic fallback while ONNX pose has a fresh lock
+      if (Date.now() < poseActiveUntilRef.current) return;
+      if (poseCornersRef.current) {
+        poseCornersRef.current = null;
+        setPoseCorners(null);
+      }
 
       probeCtx.drawImage(video, sx, sy, visW, visH, 0, 0, probeW, probeH);
       const imgData = probeCtx.getImageData(0, 0, probeW, probeH);
@@ -198,7 +259,10 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       }
     }, 150);
 
-    return () => window.clearInterval(id);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
   }, [open, ready, cameraError]);
 
   if (!open) return null;
@@ -231,10 +295,24 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     const padX = frameRect.width * 0.06;
     const padY = frameRect.height * 0.06;
 
-    const sx = Math.max(0, Math.round((relLeft - padX - offsetX) / scale));
-    const sy = Math.max(0, Math.round((relTop - padY - offsetY) / scale));
-    const sw = Math.min(vw - sx, Math.round((frameRect.width + padX * 2) / scale));
-    const sh = Math.min(vh - sy, Math.round((frameRect.height + padY * 2) / scale));
+    const activeCorners =
+      Date.now() < poseActiveUntilRef.current ? poseCornersRef.current : null;
+
+    let sx = Math.max(0, Math.round((relLeft - padX - offsetX) / scale));
+    let sy = Math.max(0, Math.round((relTop - padY - offsetY) / scale));
+    let sw = Math.min(vw - sx, Math.round((frameRect.width + padX * 2) / scale));
+    let sh = Math.min(vh - sy, Math.round((frameRect.height + padY * 2) / scale));
+
+    if (activeCorners) {
+      // Sample full visible cover-cropped region so normalized pose corners map 1:1
+      const coverScale = Math.max(videoRect.width / vw, videoRect.height / vh);
+      const visW = videoRect.width / coverScale;
+      const visH = videoRect.height / coverScale;
+      sx = Math.max(0, Math.round((vw - visW) / 2));
+      sy = Math.max(0, Math.round((vh - visH) / 2));
+      sw = Math.min(vw - sx, Math.round(visW));
+      sh = Math.min(vh - sy, Math.round(visH));
+    }
 
     const maxDim = 1600;
     const outScale = Math.min(1, maxDim / Math.max(sw, sh));
@@ -265,7 +343,12 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
     }
     ctx.globalCompositeOperation = 'source-over';
 
-    canvas.toBlob(
+    // If YOLOv11n-pose locked the 4 corners, flatten the tilted clock straight-on
+    const finalCanvas = activeCorners
+      ? warpClockPerspective(canvas, activeCorners, 540, 900) ?? canvas
+      : canvas;
+
+    finalCanvas.toBlob(
       (blob) => {
         setCapturing(false);
         if (!blob) return;
@@ -414,7 +497,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           {capturing
             ? 'Hold steady · Anti-flicker burst…'
             : isLocked
-              ? 'Clock detected · Tap shutter'
+              ? poseCorners
+                ? 'AI Pose lock · Tap shutter'
+                : 'Clock detected · Tap shutter'
               : 'Align the prayer clock inside the frame'}
         </div>
 
@@ -457,6 +542,28 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           pointerEvents: 'none',
         }}
       >
+        {poseCorners &&
+          poseCorners.map((pt, idx) => (
+            <div
+              key={idx}
+              style={{
+                position: 'fixed',
+                left: `${(pt.x * 100).toFixed(2)}%`,
+                top: `${(pt.y * 100).toFixed(2)}%`,
+                width: 12,
+                height: 12,
+                marginLeft: -6,
+                marginTop: -6,
+                borderRadius: '50%',
+                background: '#4ade80',
+                border: '2px solid #052e16',
+                boxShadow: '0 0 10px rgba(74, 222, 128, 0.9)',
+                pointerEvents: 'none',
+                zIndex: 5,
+                transition: 'left 140ms ease-out, top 140ms ease-out',
+              }}
+            />
+          ))}
         {cameraError ? (
           <div
             style={{
