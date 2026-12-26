@@ -1,4 +1,5 @@
 import type { ScannedPrayerClock } from './prayerClockScanner';
+import { predictDigitOnnx } from './clockPoseModel';
 
 export interface DetectedClockBox {
   /** Normalized 0..1 coordinates in the sampled image */
@@ -254,11 +255,12 @@ function decodeSevenSegmentDigit(
   return bestDist <= 1 ? bestDigit : null;
 }
 
-function decodeRowTime(
+async function decodeRowTime(
+  canvas: HTMLCanvasElement,
   data: Uint8ClampedArray,
   imgW: number,
   band: Band
-): { h: number; m: number } | null {
+): Promise<{ h: number; m: number; usedCnn: boolean } | null> {
   const rowH = band.end - band.start + 1;
   const colCounts = new Int32Array(band.maxX - band.minX + 1);
   for (let x = band.minX; x <= band.maxX; x += 1) {
@@ -313,16 +315,25 @@ function decodeRowTime(
 
   if (digitBlobs.length < 3 || digitBlobs.length > 4) return null;
 
-  const digits = digitBlobs.map((bl) =>
-    decodeSevenSegmentDigit(data, imgW, bl.x0, bl.y0, bl.x1, bl.y1)
-  );
+  let usedCnn = false;
+  const digits: Array<number | null> = [];
+  for (const bl of digitBlobs) {
+    // Try Model 2 (custom digits.onnx CNN) first; fall back to 7-segment bitmask decoder
+    const cnnHit = await predictDigitOnnx(canvas, bl.x0, bl.y0, bl.x1, bl.y1, 0.45);
+    if (cnnHit !== null) {
+      usedCnn = true;
+      digits.push(cnnHit.digit);
+    } else {
+      digits.push(decodeSevenSegmentDigit(data, imgW, bl.x0, bl.y0, bl.x1, bl.y1));
+    }
+  }
   if (digits.some((d) => d === null)) return null;
 
   const vals = digits as number[];
   const h = vals.length === 4 ? vals[0] * 10 + vals[1] : vals[0];
   const m = vals.length === 4 ? vals[2] * 10 + vals[3] : vals[1] * 10 + vals[2];
   if (h < 1 || h > 23 || m < 0 || m > 59) return null;
-  return { h, m };
+  return { h, m, usedCnn };
 }
 
 function to24h(h: number, m: number, kind: 'am' | 'dhuhr' | 'pm'): string {
@@ -376,15 +387,20 @@ export async function readPrayerClockOffline(file: File): Promise<ScannedPrayerC
     const bands = findHorizontalRedBands(imgData.data, imgData.width, imgData.height);
     if (bands.length < 6) return null;
 
-    // Decode every candidate band and pick 6 contiguous valid rows in the middle of the clock
-    const decoded = bands
-      .map((b) => ({ band: b, time: decodeRowTime(imgData.data, imgData.width, b) }))
-      .filter((entry): entry is { band: Band; time: { h: number; m: number } } => entry.time !== null);
+    // Decode every candidate band (Model 2 CNN first, 7-segment fallback) and pick 6 valid ascending rows
+    const decoded: Array<{ band: Band; time: { h: number; m: number; usedCnn: boolean } }> = [];
+    for (const b of bands) {
+      const time = await decodeRowTime(canvas, imgData.data, imgData.width, b);
+      if (time !== null) {
+        decoded.push({ band: b, time });
+      }
+    }
 
     if (decoded.length < 6) return null;
 
     for (let i = 0; i <= decoded.length - 6; i += 1) {
-      const six = decoded.slice(i, i + 6).map((e) => e.time);
+      const slice = decoded.slice(i, i + 6);
+      const six = slice.map((e) => e.time);
       const times = {
         fajr: to24h(six[0].h, six[0].m, 'am'),
         sunrise: to24h(six[1].h, six[1].m, 'am'),
@@ -411,10 +427,11 @@ export async function readPrayerClockOffline(file: File): Promise<ScannedPrayerC
         mins[5] >= 1080 && mins[5] <= 1380; // 18:00–23:00
 
       if (strictlyAscending && inRange) {
+        const usedCnn = slice.some((e) => e.time.usedCnn);
         return {
           date: null,
           times,
-          note: 'Read offline (0 Gemini tokens)',
+          note: usedCnn ? 'Read offline by AI CNN (0 Gemini tokens)' : 'Read offline (0 Gemini tokens)',
         };
       }
     }
