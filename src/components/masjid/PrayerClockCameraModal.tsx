@@ -227,7 +227,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               setTrackedBox(next);
               setPoseCorners(nextCorners);
 
-              // QR-style auto-capture: fire after 1.2s of steady high-confidence pose lock
+              // Snappy QR-style auto-capture: fire after 0.4s of steady high-confidence pose lock
               const maxDrift = prevCorners
                 ? Math.max(
                     ...prevCorners.map((pc, idx) =>
@@ -235,13 +235,13 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
                     )
                   )
                 : 0;
-              if (!autoFiredRef.current && pose.confidence >= 0.58 && maxDrift <= 0.04) {
+              if (!autoFiredRef.current && pose.confidence >= 0.56 && maxDrift <= 0.05) {
                 const nowMs = Date.now();
                 if (steadySinceRef.current === null) {
                   steadySinceRef.current = nowMs;
                 }
                 const elapsed = nowMs - steadySinceRef.current;
-                const progress = Math.min(1, elapsed / 1200);
+                const progress = Math.min(1, elapsed / 400);
                 setAutoProgress(progress);
                 if (progress >= 1) {
                   autoFiredRef.current = true;
