@@ -17,11 +17,11 @@ export interface ClockPoseDetection {
 
 const MODEL_URL = './models/clock-pose.onnx';
 const DIGIT_MODEL_URL = './models/digits.onnx';
-const MODEL_CACHE_NAME = 'phoenix-models-v1';
+const MODEL_CACHE_NAME = 'phoenix-models-v2';
 const ORT_WASM_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const DEFAULT_POSE_INPUT_SIZE = 640;
-const DIGIT_W = 32;
-const DIGIT_H = 48;
+export const ROW_STRIP_W = 128;
+export const ROW_STRIP_H = 48;
 
 type OrtModule = typeof import('onnxruntime-web');
 type OrtSession = import('onnxruntime-web').InferenceSession;
@@ -33,9 +33,6 @@ let poseInputSize = DEFAULT_POSE_INPUT_SIZE;
 let inputCanvas: HTMLCanvasElement | null = null;
 let inputCtx: CanvasRenderingContext2D | null = null;
 let inputBuffer: Float32Array | null = null;
-let digitCanvas: HTMLCanvasElement | null = null;
-let digitCtx: CanvasRenderingContext2D | null = null;
-let digitBuffer: Float32Array | null = null;
 
 async function fetchModelBytes(url: string): Promise<ArrayBuffer> {
   if (typeof caches !== 'undefined') {
@@ -132,7 +129,7 @@ export function loadDigitModelSession(): Promise<OrtSession | null> {
     try {
       const ort = await getOrt();
       const modelBytes = await fetchModelBytes(DIGIT_MODEL_URL);
-      // Tiny 32x48 CNN runs in <2ms on WASM without GPU upload/readback overhead
+      // Compact 128x48 TimeRowCNN runs in ~10-20ms on WASM without GPU upload/readback overhead
       return await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
@@ -151,81 +148,19 @@ export function preloadClockPoseModel(): void {
 }
 
 /**
- * Classifies a single cropped 7-segment digit (x0..x1, y0..y1) using Model 2 (`digits.onnx`).
- * Returns { digit, confidence } or null if unavailable / low confidence.
+ * Classifies an entire normalized 128x48 high-pass prayer-time row strip using Model 2 (`digits.onnx` TimeRowCNN).
+ * Returns raw Float32Array logits of length 44 (4 digit slots x 11 classes: 0..9 + 10=BLANK), or null if unavailable.
  */
-export async function predictDigitOnnx(
-  srcCanvas: HTMLCanvasElement,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  minConfidence = 0.45
-): Promise<{ digit: number; confidence: number } | null> {
+export async function predictTimeRowOnnx(strip128x48: Float32Array): Promise<Float32Array | null> {
+  if (strip128x48.length !== ROW_STRIP_W * ROW_STRIP_H) return null;
   const session = await loadDigitModelSession();
   if (!session) return null;
   const ort = await getOrt();
 
-  if (!digitCanvas) {
-    digitCanvas = document.createElement('canvas');
-    digitCanvas.width = DIGIT_W;
-    digitCanvas.height = DIGIT_H;
-    digitCtx = digitCanvas.getContext('2d', { willReadFrequently: true });
-    digitBuffer = new Float32Array(DIGIT_W * DIGIT_H);
-  }
-  if (!digitCtx || !digitBuffer) return null;
-
-  const w = Math.max(1, x1 - x0 + 1);
-  const h = Math.max(1, y1 - y0 + 1);
-  // Add ~22% padding around the tight digit blob to match synthetic training framing
-  const padX = w * 0.28;
-  const padY = h * 0.22;
-  const sx = Math.max(0, x0 - padX);
-  const sy = Math.max(0, y0 - padY);
-  const sw = Math.min(srcCanvas.width - sx, w + padX * 2);
-  const sh = Math.min(srcCanvas.height - sy, h + padY * 2);
-  if (sw < 2 || sh < 2) return null;
-
-  digitCtx.fillStyle = '#000000';
-  digitCtx.fillRect(0, 0, DIGIT_W, DIGIT_H);
-  digitCtx.drawImage(srcCanvas, sx, sy, sw, sh, 0, 0, DIGIT_W, DIGIT_H);
-  const rgba = digitCtx.getImageData(0, 0, DIGIT_W, DIGIT_H).data;
-
-  // Use max(R, G) for strong contrast on red, pink, amber, and green LEDs alike
-  let minV = 255;
-  let maxV = 0;
-  for (let i = 0; i < DIGIT_W * DIGIT_H; i += 1) {
-    const p = i * 4;
-    const v = rgba[p] > rgba[p + 1] ? rgba[p] : rgba[p + 1];
-    if (v < minV) minV = v;
-    if (v > maxV) maxV = v;
-    digitBuffer[i] = v;
-  }
-  const span = Math.max(1, maxV - minV);
-  for (let i = 0; i < DIGIT_W * DIGIT_H; i += 1) {
-    digitBuffer[i] = (digitBuffer[i] - minV) / span;
-  }
-
-  const tensor = new ort.Tensor('float32', digitBuffer, [1, 1, DIGIT_H, DIGIT_W]);
+  const tensor = new ort.Tensor('float32', strip128x48, [1, 1, ROW_STRIP_H, ROW_STRIP_W]);
   const outputs = await session.run({ [session.inputNames[0]]: tensor });
   const logits = outputs[session.outputNames[0]].data as Float32Array;
-  if (logits.length < 10) return null;
-
-  let maxLogit = -Infinity;
-  let bestDigit = 0;
-  for (let d = 0; d < 10; d += 1) {
-    if (logits[d] > maxLogit) {
-      maxLogit = logits[d];
-      bestDigit = d;
-    }
-  }
-  let expSum = 0;
-  for (let d = 0; d < 10; d += 1) {
-    expSum += Math.exp(logits[d] - maxLogit);
-  }
-  const confidence = expSum > 0 ? 1 / expSum : 0;
-  if (confidence < minConfidence) return null;
-  return { digit: bestDigit, confidence };
+  return logits.length >= 44 ? logits : null;
 }
 
 function sortCornersClockwise(pts: NormPoint[]): [NormPoint, NormPoint, NormPoint, NormPoint] {

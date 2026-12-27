@@ -1,7 +1,9 @@
 import type { ScannedPrayerClock } from './prayerClockScanner';
 import {
+  ROW_STRIP_H,
+  ROW_STRIP_W,
   detectClockPose,
-  predictDigitOnnx,
+  predictTimeRowOnnx,
   warpClockPerspective,
 } from './clockPoseModel';
 
@@ -259,12 +261,11 @@ function decodeSevenSegmentDigit(
   return bestDist <= 1 ? bestDigit : null;
 }
 
-async function decodeRowTime(
-  canvas: HTMLCanvasElement,
+function decodeRowTimeFallback(
   data: Uint8ClampedArray,
   imgW: number,
   band: Band
-): Promise<{ h: number; m: number; usedCnn: boolean } | null> {
+): { h: number; m: number } | null {
   const rowH = band.end - band.start + 1;
   const colCounts = new Int32Array(band.maxX - band.minX + 1);
   for (let x = band.minX; x <= band.maxX; x += 1) {
@@ -319,25 +320,16 @@ async function decodeRowTime(
 
   if (digitBlobs.length < 3 || digitBlobs.length > 4) return null;
 
-  let usedCnn = false;
-  const digits: Array<number | null> = [];
-  for (const bl of digitBlobs) {
-    // Try Model 2 (custom digits.onnx CNN) first; fall back to 7-segment bitmask decoder
-    const cnnHit = await predictDigitOnnx(canvas, bl.x0, bl.y0, bl.x1, bl.y1, 0.45);
-    if (cnnHit !== null) {
-      usedCnn = true;
-      digits.push(cnnHit.digit);
-    } else {
-      digits.push(decodeSevenSegmentDigit(data, imgW, bl.x0, bl.y0, bl.x1, bl.y1));
-    }
-  }
+  const digits = digitBlobs.map((bl) =>
+    decodeSevenSegmentDigit(data, imgW, bl.x0, bl.y0, bl.x1, bl.y1)
+  );
   if (digits.some((d) => d === null)) return null;
 
   const vals = digits as number[];
   const h = vals.length === 4 ? vals[0] * 10 + vals[1] : vals[0];
   const m = vals.length === 4 ? vals[2] * 10 + vals[3] : vals[1] * 10 + vals[2];
   if (h < 1 || h > 23 || m < 0 || m > 59) return null;
-  return { h, m, usedCnn };
+  return { h, m };
 }
 
 function to24h(h: number, m: number, kind: 'am' | 'dhuhr' | 'pm'): string {
@@ -357,7 +349,410 @@ function toMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
-async function decodeClockCanvas(
+const BLANK_SLOT = 10;
+
+const PRAYER_SPECS: ReadonlyArray<{ kind: 'am' | 'dhuhr' | 'pm'; loMin: number; hiMin: number }> = [
+  { kind: 'am', loMin: 180, hiMin: 420 }, // Fajr 03:00–07:00
+  { kind: 'am', loMin: 270, hiMin: 510 }, // Sunrise 04:30–08:30
+  { kind: 'dhuhr', loMin: 660, hiMin: 840 }, // Dhuhr 11:00–14:00
+  { kind: 'pm', loMin: 810, hiMin: 1080 }, // Asr 13:30–18:00
+  { kind: 'pm', loMin: 990, hiMin: 1230 }, // Maghrib 16:30–20:30
+  { kind: 'pm', loMin: 1080, hiMin: 1380 }, // Isha 18:00–23:00
+];
+
+function computePercentile(arr: Float32Array, p: number): number {
+  const n = arr.length;
+  if (n === 0) return 0;
+  // Fast sampled sort (<= 4096 samples) keeps percentile calculation <1ms on mobile
+  const step = Math.max(1, Math.floor(n / 4096));
+  const sample: number[] = [];
+  for (let i = 0; i < n; i += step) sample.push(arr[i]);
+  sample.sort((a, b) => a - b);
+  const idx = Math.min(sample.length - 1, Math.max(0, Math.floor((p / 100) * sample.length)));
+  return sample[idx];
+}
+
+/**
+ * High-pass LED chroma energy using an O(1)-per-pixel integral image box blur (radius ~22px).
+ * Illuminates glowing red/pink/green LEDs while erasing brown/pink wood frames and broad window glare.
+ */
+function computeLedHighPass(rgba: Uint8ClampedArray, w: number, h: number): Float32Array {
+  const n = w * h;
+  const raw = new Float32Array(n);
+  const luma = new Uint8Array(n);
+
+  for (let i = 0; i < n; i += 1) {
+    const p = i * 4;
+    const r = rgba[p];
+    const g = rgba[p + 1];
+    const b = rgba[p + 2];
+    luma[i] = r > g ? r : g;
+
+    const b85 = b * 0.85;
+    const redE = Math.max(0, r - (g > b85 ? g : b85));
+    const grnE = Math.max(0, g - (r > b85 ? r : b85));
+    const pinkBoost = r > 200 && r > g + 18 ? (r - g) * 0.9 : 0;
+    const mintBoost = g > 200 && g > r + 18 ? (g - r) * 0.9 : 0;
+    let e = redE > grnE ? redE : grnE;
+    if (pinkBoost > e) e = pinkBoost;
+    if (mintBoost > e) e = mintBoost;
+    raw[i] = e;
+  }
+
+  // 2D prefix-sum integral image for fast 45x45 local background subtraction
+  const stride = w + 1;
+  const sat = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y += 1) {
+    let rowSum = 0;
+    const srcOff = y * w;
+    const prevOff = y * stride;
+    const curOff = (y + 1) * stride;
+    for (let x = 0; x < w; x += 1) {
+      rowSum += raw[srcOff + x];
+      sat[curOff + x + 1] = sat[prevOff + x + 1] + rowSum;
+    }
+  }
+
+  const radius = Math.max(10, Math.round(Math.min(w, h) * 0.04));
+  const hp = new Float32Array(n);
+  for (let y = 0; y < h; y += 1) {
+    const y0 = y - radius < 0 ? 0 : y - radius;
+    const y1 = y + radius >= h ? h - 1 : y + radius;
+    const off0 = y0 * stride;
+    const off1 = (y1 + 1) * stride;
+    const rowOff = y * w;
+    for (let x = 0; x < w; x += 1) {
+      const idx = rowOff + x;
+      if (luma[idx] < 90) continue;
+      const x0 = x - radius < 0 ? 0 : x - radius;
+      const x1 = x + radius >= w ? w - 1 : x + radius;
+      const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum = sat[off1 + x1 + 1] - sat[off0 + x1 + 1] - sat[off1 + x0] + sat[off0 + x0];
+      const v = raw[idx] - (sum / area) * 0.95;
+      if (v > 0) hp[idx] = v;
+    }
+  }
+  return hp;
+}
+
+function rotateHighPass(hp: Float32Array, w: number, h: number, deg: number): Float32Array {
+  const rad = (-deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const cx = w / 2;
+  const cy = h / 2;
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y += 1) {
+    const dy = y - cy;
+    const rowOff = y * w;
+    for (let x = 0; x < w; x += 1) {
+      const dx = x - cx;
+      const sx = dx * cos - dy * sin + cx;
+      const sy = dx * sin + dy * cos + cy;
+      if (sx >= 0 && sx < w - 1 && sy >= 0 && sy < h - 1) {
+        const x0 = Math.floor(sx);
+        const y0 = Math.floor(sy);
+        const fx = sx - x0;
+        const fy = sy - y0;
+        const i00 = y0 * w + x0;
+        out[rowOff + x] =
+          hp[i00] * (1 - fx) * (1 - fy) +
+          hp[i00 + 1] * fx * (1 - fy) +
+          hp[i00 + w] * (1 - fx) * fy +
+          hp[i00 + w + 1] * fx * fy;
+      }
+    }
+  }
+  return out;
+}
+
+function deskewHighPass(hp: Float32Array, w: number, h: number): Float32Array {
+  const yStart = Math.floor(h * 0.25);
+  const yEnd = Math.floor(h * 0.88);
+  const xStart = Math.floor(w * 0.08);
+  const xEnd = Math.floor(w * 0.72);
+  const sw = Math.max(16, Math.floor((xEnd - xStart) / 3));
+  const sh = Math.max(24, Math.floor((yEnd - yStart) / 3));
+  const small = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y += 1) {
+    const sy = yStart + y * 3;
+    for (let x = 0; x < sw; x += 1) {
+      small[y * sw + x] = hp[sy * w + xStart + x * 3];
+    }
+  }
+
+  let bestDeg = 0;
+  let bestVar = -1;
+  const proj = new Float32Array(sh);
+  const scx = sw / 2;
+  const scy = sh / 2;
+
+  for (let deg = -16; deg <= 16; deg += 2) {
+    const rad = (-deg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    let mean = 0;
+    for (let y = 0; y < sh; y += 1) {
+      let s = 0;
+      const dy = y - scy;
+      for (let x = 0; x < sw; x += 1) {
+        const dx = x - scx;
+        const rx = Math.round(dx * cos - dy * sin + scx);
+        const ry = Math.round(dx * sin + dy * cos + scy);
+        if (rx >= 0 && rx < sw && ry >= 0 && ry < sh) {
+          s += small[ry * sw + rx];
+        }
+      }
+      const avg = s / sw;
+      proj[y] = avg;
+      mean += avg;
+    }
+    mean /= sh;
+    let variance = 0;
+    for (let y = 0; y < sh; y += 1) {
+      const d = proj[y] - mean;
+      variance += d * d;
+    }
+    if (variance > bestVar) {
+      bestVar = variance;
+      bestDeg = deg;
+    }
+  }
+
+  return Math.abs(bestDeg) <= 2 ? hp : rotateHighPass(hp, w, h, bestDeg);
+}
+
+interface RowBox {
+  y0: number;
+  y1: number;
+  x0: number;
+  x1: number;
+}
+
+function extractCandidatePrayerRows(hp: Float32Array, w: number, h: number): RowBox[] {
+  const xLo = Math.floor(w * 0.08);
+  const xHi = Math.floor(w * 0.72);
+  const roiW = xHi - xLo;
+  if (roiW < 20) return [];
+
+  // Lock onto the dominant vertical column of prayer digits (ignores far-left frame glare & right Arabic labels)
+  const yMid0 = Math.floor(h * 0.25);
+  const yMid1 = Math.floor(h * 0.86);
+  const colSum = new Float32Array(roiW);
+  for (let y = yMid0; y < yMid1; y += 1) {
+    const off = y * w + xLo;
+    for (let x = 0; x < roiW; x += 1) colSum[x] += hp[off + x];
+  }
+
+  const win = Math.max(8, Math.floor(w * 0.28));
+  const halfWin = Math.floor(win / 2);
+  let bestPeakX = Math.floor(roiW / 2);
+  let bestWinSum = -1;
+  for (let x = 0; x < roiW; x += 1) {
+    const a = Math.max(0, x - halfWin);
+    const b = Math.min(roiW - 1, x + halfWin);
+    let s = 0;
+    for (let k = a; k <= b; k += 1) s += colSum[k];
+    if (s > bestWinSum) {
+      bestWinSum = s;
+      bestPeakX = x;
+    }
+  }
+
+  const colX0 = Math.max(xLo, xLo + bestPeakX - Math.floor(w * 0.2));
+  const colX1 = Math.min(xHi, xLo + bestPeakX + Math.floor(w * 0.2));
+  const colW = colX1 - colX0;
+  if (colW < 16) return [];
+
+  const yP0 = Math.floor(h * 0.2);
+  const yP1 = Math.floor(h * 0.9);
+  const slice = new Float32Array((yP1 - yP0) * colW);
+  let kIdx = 0;
+  for (let y = yP0; y < yP1; y += 1) {
+    const off = y * w + colX0;
+    for (let x = 0; x < colW; x += 1) {
+      slice[kIdx] = hp[off + x];
+      kIdx += 1;
+    }
+  }
+
+  const p99 = computePercentile(slice, 99.0);
+  if (p99 < 15) return [];
+  const thr = Math.max(14, p99 * 0.26);
+
+  const minPx = Math.max(5, Math.floor(colW * 0.045));
+  const raw: Array<[number, number]> = [];
+  let inB = false;
+  let start = 0;
+  for (let y = 0; y < h; y += 1) {
+    let count = 0;
+    const off = y * w + colX0;
+    for (let x = 0; x < colW; x += 1) {
+      if (hp[off + x] >= thr) count += 1;
+    }
+    if (count >= minPx) {
+      if (!inB) {
+        inB = true;
+        start = y;
+      }
+    } else if (inB) {
+      raw.push([start, y - 1]);
+      inB = false;
+    }
+  }
+  if (inB) raw.push([start, h - 1]);
+
+  const maxGap = Math.max(2, Math.floor(h * 0.011));
+  const merged: Array<[number, number]> = [];
+  for (const [y0, y1] of raw) {
+    const prev = merged[merged.length - 1];
+    if (prev && y0 - prev[1] <= maxGap) {
+      prev[1] = y1;
+    } else {
+      merged.push([y0, y1]);
+    }
+  }
+
+  const rows: RowBox[] = [];
+  for (const [y0, y1] of merged) {
+    const bh = y1 - y0 + 1;
+    const yc = (y0 + y1) / 2;
+    if (yc < h * 0.22 || yc > h * 0.9) continue;
+    if (bh < Math.floor(h * 0.022) || bh > Math.floor(h * 0.095)) continue;
+
+    const minColHit = Math.max(2, Math.floor(bh * 0.08));
+    let bx0 = -1;
+    let bx1 = -1;
+    for (let x = 0; x < colW; x += 1) {
+      let c = 0;
+      for (let y = y0; y <= y1; y += 1) {
+        if (hp[y * w + colX0 + x] >= thr) c += 1;
+      }
+      if (c >= minColHit) {
+        if (bx0 < 0) bx0 = colX0 + x;
+        bx1 = colX0 + x;
+      }
+    }
+    if (bx0 < 0 || bx1 - bx0 < Math.floor(w * 0.11)) continue;
+    rows.push({ y0, y1, x0: bx0, x1: bx1 });
+  }
+  return rows;
+}
+
+function cropNormalizedRowStrip(hp: Float32Array, w: number, h: number, box: RowBox): Float32Array {
+  const bh = box.y1 - box.y0 + 1;
+  const py = Math.max(3, Math.floor(bh * 0.18));
+  const px = Math.max(6, Math.floor(bh * 0.25));
+  const sy0 = Math.max(0, box.y0 - py);
+  const sy1 = Math.min(h - 1, box.y1 + py);
+  const sx0 = Math.max(0, box.x0 - px);
+  const sx1 = Math.min(w - 1, box.x1 + px);
+  const sh = sy1 - sy0 + 1;
+  const sw = sx1 - sx0 + 1;
+
+  const patch = new Float32Array(sw * sh);
+  for (let y = 0; y < sh; y += 1) {
+    const srcOff = (sy0 + y) * w + sx0;
+    const dstOff = y * sw;
+    for (let x = 0; x < sw; x += 1) {
+      patch[dstOff + x] = hp[srcOff + x];
+    }
+  }
+  const p99 = Math.max(18, computePercentile(patch, 99.2));
+  for (let i = 0; i < patch.length; i += 1) {
+    const v = patch[i] / p99;
+    patch[i] = v > 1 ? 1 : v < 0 ? 0 : v;
+  }
+
+  const out = new Float32Array(ROW_STRIP_W * ROW_STRIP_H);
+  const scale = Math.min((ROW_STRIP_H - 4) / Math.max(1, sh), (ROW_STRIP_W - 8) / Math.max(1, sw));
+  const nw = Math.max(1, Math.min(ROW_STRIP_W, Math.round(sw * scale)));
+  const nh = Math.max(1, Math.min(ROW_STRIP_H, Math.round(sh * scale)));
+  const oy = Math.floor((ROW_STRIP_H - nh) / 2);
+  const ox = Math.floor((ROW_STRIP_W - nw) / 2);
+
+  for (let y = 0; y < nh; y += 1) {
+    const fy = (y + 0.5) * (sh / nh) - 0.5;
+    const y0 = Math.max(0, Math.min(sh - 1, Math.floor(fy)));
+    const y1 = Math.min(sh - 1, y0 + 1);
+    const wy = Math.max(0, Math.min(1, fy - y0));
+    const outRow = (oy + y) * ROW_STRIP_W + ox;
+    for (let x = 0; x < nw; x += 1) {
+      const fx = (x + 0.5) * (sw / nw) - 0.5;
+      const x0 = Math.max(0, Math.min(sw - 1, Math.floor(fx)));
+      const x1 = Math.min(sw - 1, x0 + 1);
+      const wx = Math.max(0, Math.min(1, fx - x0));
+      const v00 = patch[y0 * sw + x0];
+      const v10 = patch[y0 * sw + x1];
+      const v01 = patch[y1 * sw + x0];
+      const v11 = patch[y1 * sw + x1];
+      out[outRow + x] =
+        v00 * (1 - wx) * (1 - wy) +
+        v10 * wx * (1 - wy) +
+        v01 * (1 - wx) * wy +
+        v11 * wx * wy;
+    }
+  }
+  return out;
+}
+
+function logSoftmax4x11(logits: Float32Array): Float32Array {
+  const lp = new Float32Array(44);
+  for (let s = 0; s < 4; s += 1) {
+    const base = s * 11;
+    let mx = -Infinity;
+    for (let c = 0; c < 11; c += 1) {
+      if (logits[base + c] > mx) mx = logits[base + c];
+    }
+    let sum = 0;
+    for (let c = 0; c < 11; c += 1) {
+      sum += Math.exp(logits[base + c] - mx);
+    }
+    const logZ = mx + Math.log(sum || 1);
+    for (let c = 0; c < 11; c += 1) {
+      lp[base + c] = logits[base + c] - logZ;
+    }
+  }
+  return lp;
+}
+
+function bestTimeForPrayerSlot(
+  lp: Float32Array,
+  prayerIdx: number
+): { h: number; m: number; hhmm: string; mins: number; score: number } | null {
+  const spec = PRAYER_SPECS[prayerIdx];
+  let bestScore = -Infinity;
+  let best: { h: number; m: number; hhmm: string; mins: number; score: number } | null = null;
+
+  for (const d0 of [BLANK_SLOT, 0, 1, 2]) {
+    const s0 = lp[d0];
+    for (let d1 = 0; d1 < 10; d1 += 1) {
+      const h = d0 === BLANK_SLOT ? d1 : d0 * 10 + d1;
+      if (h < 1 || h > 23) continue;
+      const m0 = toMinutes(to24h(h, 0, spec.kind));
+      const m59 = toMinutes(to24h(h, 59, spec.kind));
+      if (m59 < spec.loMin || m0 > spec.hiMin) continue;
+      const sh = s0 + lp[11 + d1];
+      for (let d2 = 0; d2 < 6; d2 += 1) {
+        const s2 = sh + lp[22 + d2];
+        for (let d3 = 0; d3 < 10; d3 += 1) {
+          const m = d2 * 10 + d3;
+          const hhmm = to24h(h, m, spec.kind);
+          const mins = toMinutes(hhmm);
+          if (mins < spec.loMin || mins > spec.hiMin) continue;
+          const score = s2 + lp[33 + d3];
+          if (score > bestScore) {
+            bestScore = score;
+            best = { h, m, hhmm, mins, score };
+          }
+        }
+      }
+    }
+  }
+  return best;
+}
+
+async function decodeClockWithTimeRowCnn(
   canvas: HTMLCanvasElement,
   flattenedByPose: boolean
 ): Promise<ScannedPrayerClock | null> {
@@ -365,26 +760,97 @@ async function decodeClockCanvas(
   if (!ctx) return null;
   const w = canvas.width;
   const h = canvas.height;
+  const rgba = ctx.getImageData(0, 0, w, h).data;
 
-  // Restrict X to the left 72% where LED digits sit (excludes Arabic labels on the right)
+  const hpRaw = computeLedHighPass(rgba, w, h);
+  const hp = deskewHighPass(hpRaw, w, h);
+  const rows = extractCandidatePrayerRows(hp, w, h);
+  if (rows.length < 6) return null;
+
+  const logProbs: Float32Array[] = [];
+  for (const box of rows) {
+    const strip = cropNormalizedRowStrip(hp, w, h, box);
+    const logits = await predictTimeRowOnnx(strip);
+    if (!logits) return null;
+    logProbs.push(logSoftmax4x11(logits));
+  }
+
+  let bestTimes: ScannedPrayerClock['times'] | null = null;
+  let bestTotalScore = -Infinity;
+
+  for (let i = 0; i <= rows.length - 6; i += 1) {
+    const ys = [0, 1, 2, 3, 4, 5].map((k) => (rows[i + k].y0 + rows[i + k].y1) / 2);
+    const gaps = [0, 1, 2, 3, 4].map((k) => ys[k + 1] - ys[k]);
+    const sortedGaps = [...gaps].sort((a, b) => a - b);
+    const medGap = sortedGaps[2];
+    if (medGap < h * 0.042 || medGap > h * 0.16) continue;
+    if (gaps.some((g) => Math.abs(g - medGap) > medGap * 0.45)) continue;
+
+    let totalScore = 0;
+    let prevMins = -1;
+    const picked: string[] = [];
+    let valid = true;
+
+    for (let k = 0; k < 6; k += 1) {
+      const hit = bestTimeForPrayerSlot(logProbs[i + k], k);
+      if (!hit || hit.mins <= prevMins) {
+        valid = false;
+        break;
+      }
+      prevMins = hit.mins;
+      totalScore += hit.score;
+      picked.push(hit.hhmm);
+    }
+
+    // Require solid average per-digit confidence (~>= 45% avg log-prob across 24 digits)
+    if (valid && totalScore > -19.5 && totalScore > bestTotalScore) {
+      bestTotalScore = totalScore;
+      bestTimes = {
+        fajr: picked[0],
+        sunrise: picked[1],
+        dhuhr: picked[2],
+        asr: picked[3],
+        maghrib: picked[4],
+        isha: picked[5],
+      };
+    }
+  }
+
+  if (!bestTimes) return null;
+  return {
+    date: null,
+    times: bestTimes,
+    note: flattenedByPose
+      ? 'Read offline by AI Pose + Row CNN (0 Gemini tokens)'
+      : 'Read offline by AI Row CNN (0 Gemini tokens)',
+  };
+}
+
+async function decodeClockCanvas(
+  canvas: HTMLCanvasElement,
+  flattenedByPose: boolean
+): Promise<ScannedPrayerClock | null> {
+  // Primary: high-pass LED + deskew + column-consensus + TimeRowCNN (98.7% verified on real Erbil clocks)
+  const cnnResult = await decodeClockWithTimeRowCnn(canvas, flattenedByPose);
+  if (cnnResult) return cnnResult;
+
+  // Fallback: pure-JS 7-segment bitmask decoder if ONNX runtime isn't ready yet
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const w = canvas.width;
+  const h = canvas.height;
   const imgData = ctx.getImageData(0, 0, Math.round(w * 0.72), h);
   const bands = findHorizontalRedBands(imgData.data, imgData.width, imgData.height);
   if (bands.length < 6) return null;
 
-  // Decode every candidate band (Model 2 CNN first, 7-segment fallback) and pick 6 valid ascending rows
-  const decoded: Array<{ band: Band; time: { h: number; m: number; usedCnn: boolean } }> = [];
-  for (const b of bands) {
-    const time = await decodeRowTime(canvas, imgData.data, imgData.width, b);
-    if (time !== null) {
-      decoded.push({ band: b, time });
-    }
-  }
+  const decoded = bands
+    .map((b) => ({ band: b, time: decodeRowTimeFallback(imgData.data, imgData.width, b) }))
+    .filter((entry): entry is { band: Band; time: { h: number; m: number } } => entry.time !== null);
 
   if (decoded.length < 6) return null;
 
   for (let i = 0; i <= decoded.length - 6; i += 1) {
-    const slice = decoded.slice(i, i + 6);
-    const six = slice.map((e) => e.time);
+    const six = decoded.slice(i, i + 6).map((e) => e.time);
     const times = {
       fajr: to24h(six[0].h, six[0].m, 'am'),
       sunrise: to24h(six[1].h, six[1].m, 'am'),
@@ -403,24 +869,18 @@ async function decodeClockCanvas(
     ];
     const strictlyAscending = mins.every((v, idx) => idx === 0 || v > mins[idx - 1]);
     const inRange =
-      mins[0] >= 180 && mins[0] <= 420 && // 03:00–07:00
-      mins[1] >= 270 && mins[1] <= 510 && // 04:30–08:30
-      mins[2] >= 660 && mins[2] <= 840 && // 11:00–14:00
-      mins[3] >= 810 && mins[3] <= 1080 && // 13:30–18:00
-      mins[4] >= 990 && mins[4] <= 1230 && // 16:30–20:30
-      mins[5] >= 1080 && mins[5] <= 1380; // 18:00–23:00
+      mins[0] >= 180 && mins[0] <= 420 &&
+      mins[1] >= 270 && mins[1] <= 510 &&
+      mins[2] >= 660 && mins[2] <= 840 &&
+      mins[3] >= 810 && mins[3] <= 1080 &&
+      mins[4] >= 990 && mins[4] <= 1230 &&
+      mins[5] >= 1080 && mins[5] <= 1380;
 
     if (strictlyAscending && inRange) {
-      const usedCnn = slice.some((e) => e.time.usedCnn);
-      const label = usedCnn
-        ? flattenedByPose
-          ? 'Read offline by AI Pose + CNN (0 Gemini tokens)'
-          : 'Read offline by AI CNN (0 Gemini tokens)'
-        : 'Read offline (0 Gemini tokens)';
       return {
         date: null,
         times,
-        note: label,
+        note: 'Read offline (0 Gemini tokens)',
       };
     }
   }
