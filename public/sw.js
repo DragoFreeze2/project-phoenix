@@ -1,5 +1,5 @@
-const CACHE_NAME = 'project-phoenix-v122';
-const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1', 'phoenix-quran-fonts-v1', 'phoenix-models-v2']);
+const CACHE_NAME = 'project-phoenix-v123';
+const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1', 'phoenix-quran-fonts-v1', 'phoenix-models-v3']);
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -30,10 +30,10 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  // Cache ONNX Runtime Web WASM/MJS binaries in phoenix-models-v2 so Airplane Mode scans work 100% offline
+  // Cache ONNX Runtime Web WASM/MJS binaries in phoenix-models-v3 so Airplane Mode scans work 100% offline
   if (url.origin === 'https://cdn.jsdelivr.net' && url.pathname.startsWith('/npm/onnxruntime-web@')) {
     event.respondWith(
-      caches.open('phoenix-models-v2').then((cache) =>
+      caches.open('phoenix-models-v3').then((cache) =>
         cache.match(request).then((cached) => {
           if (cached) return cached;
           return fetch(request).then((response) => {

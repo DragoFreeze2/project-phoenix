@@ -17,7 +17,7 @@ export interface ClockPoseDetection {
 
 const MODEL_URL = './models/clock-pose.onnx';
 const DIGIT_MODEL_URL = './models/digits.onnx';
-const MODEL_CACHE_NAME = 'phoenix-models-v2';
+const MODEL_CACHE_NAME = 'phoenix-models-v3';
 const ORT_WASM_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const DEFAULT_POSE_INPUT_SIZE = 640;
 export const ROW_STRIP_W = 128;
