@@ -1,4 +1,4 @@
-const CACHE_NAME = 'project-phoenix-v120';
+const CACHE_NAME = 'project-phoenix-v121';
 const PRESERVED_CACHES = new Set([CACHE_NAME, 'phoenix-moodle-files-v1', 'phoenix-quran-fonts-v1', 'phoenix-models-v1']);
 const CORE_ASSETS = [
   './',
@@ -29,6 +29,25 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+
+  // Cache ONNX Runtime Web WASM/MJS binaries in phoenix-models-v1 so Airplane Mode scans work 100% offline
+  if (url.origin === 'https://cdn.jsdelivr.net' && url.pathname.startsWith('/npm/onnxruntime-web@')) {
+    event.respondWith(
+      caches.open('phoenix-models-v1').then((cache) =>
+        cache.match(request).then((cached) => {
+          if (cached) return cached;
+          return fetch(request).then((response) => {
+            if (response && response.status === 200) {
+              cache.put(request, response.clone()).catch(() => {});
+            }
+            return response;
+          });
+        })
+      )
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
   // Never pollute cache with transient Web Share Target or Moodle notification deep-link URLs

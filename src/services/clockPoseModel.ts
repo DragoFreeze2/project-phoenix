@@ -19,7 +19,7 @@ const MODEL_URL = './models/clock-pose.onnx';
 const DIGIT_MODEL_URL = './models/digits.onnx';
 const MODEL_CACHE_NAME = 'phoenix-models-v1';
 const ORT_WASM_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-const INPUT_SIZE = 640;
+const DEFAULT_POSE_INPUT_SIZE = 640;
 const DIGIT_W = 32;
 const DIGIT_H = 48;
 
@@ -29,6 +29,7 @@ type OrtSession = import('onnxruntime-web').InferenceSession;
 let ortPromise: Promise<OrtModule> | null = null;
 let sessionPromise: Promise<OrtSession | null> | null = null;
 let digitSessionPromise: Promise<OrtSession | null> | null = null;
+let poseInputSize = DEFAULT_POSE_INPUT_SIZE;
 let inputCanvas: HTMLCanvasElement | null = null;
 let inputCtx: CanvasRenderingContext2D | null = null;
 let inputBuffer: Float32Array | null = null;
@@ -68,6 +69,24 @@ async function getOrt(): Promise<OrtModule> {
   return ort;
 }
 
+function resolveSessionInputSize(session: OrtSession): number {
+  try {
+    const meta = (
+      session as unknown as {
+        inputMetadata?: Array<{ shape?: Array<number | string> }>;
+      }
+    ).inputMetadata?.[0];
+    const h = meta?.shape?.[2];
+    const w = meta?.shape?.[3];
+    if (typeof h === 'number' && typeof w === 'number' && h === w && h >= 160 && h <= 1280) {
+      return h;
+    }
+  } catch {
+    // Fall back to default
+  }
+  return DEFAULT_POSE_INPUT_SIZE;
+}
+
 export function loadClockPoseSession(): Promise<OrtSession | null> {
   if (sessionPromise) return sessionPromise;
 
@@ -75,10 +94,29 @@ export function loadClockPoseSession(): Promise<OrtSession | null> {
     try {
       const ort = await getOrt();
       const modelBytes = await fetchModelBytes(MODEL_URL);
-      return await ort.InferenceSession.create(modelBytes, {
-        executionProviders: ['wasm'],
-        graphOptimizationLevel: 'all',
-      });
+      const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator;
+      let session: OrtSession;
+      if (hasWebGpu) {
+        try {
+          // Offload heavy YOLOv11n-pose inference to iPhone GPU via WebGPU when supported
+          session = await ort.InferenceSession.create(modelBytes, {
+            executionProviders: ['webgpu', 'wasm'],
+            graphOptimizationLevel: 'all',
+          });
+        } catch {
+          session = await ort.InferenceSession.create(modelBytes, {
+            executionProviders: ['wasm'],
+            graphOptimizationLevel: 'all',
+          });
+        }
+      } else {
+        session = await ort.InferenceSession.create(modelBytes, {
+          executionProviders: ['wasm'],
+          graphOptimizationLevel: 'all',
+        });
+      }
+      poseInputSize = resolveSessionInputSize(session);
+      return session;
     } catch {
       return null;
     }
@@ -94,6 +132,7 @@ export function loadDigitModelSession(): Promise<OrtSession | null> {
     try {
       const ort = await getOrt();
       const modelBytes = await fetchModelBytes(DIGIT_MODEL_URL);
+      // Tiny 32x48 CNN runs in <2ms on WASM without GPU upload/readback overhead
       return await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
@@ -219,20 +258,21 @@ export async function detectClockPose(
   const cropW = sw && sw > 0 ? sw : srcW;
   const cropH = sh && sh > 0 ? sh : srcH;
 
-  if (!inputCanvas) {
+  const inputSize = poseInputSize;
+  if (!inputCanvas || inputCanvas.width !== inputSize || inputCanvas.height !== inputSize) {
     inputCanvas = document.createElement('canvas');
-    inputCanvas.width = INPUT_SIZE;
-    inputCanvas.height = INPUT_SIZE;
+    inputCanvas.width = inputSize;
+    inputCanvas.height = inputSize;
     inputCtx = inputCanvas.getContext('2d', { willReadFrequently: true });
-    inputBuffer = new Float32Array(3 * INPUT_SIZE * INPUT_SIZE);
+    inputBuffer = new Float32Array(3 * inputSize * inputSize);
   }
   if (!inputCtx || !inputBuffer) return null;
 
-  // Match Roboflow's `Stretch to 640x640` preprocessing exactly
-  inputCtx.drawImage(source, sx, sy, cropW, cropH, 0, 0, INPUT_SIZE, INPUT_SIZE);
-  const rgba = inputCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data;
+  // Match Roboflow's `Stretch to NxN` preprocessing exactly
+  inputCtx.drawImage(source, sx, sy, cropW, cropH, 0, 0, inputSize, inputSize);
+  const rgba = inputCtx.getImageData(0, 0, inputSize, inputSize).data;
 
-  const plane = INPUT_SIZE * INPUT_SIZE;
+  const plane = inputSize * inputSize;
   for (let i = 0; i < plane; i += 1) {
     const p = i * 4;
     inputBuffer[i] = rgba[p] / 255;
@@ -240,7 +280,7 @@ export async function detectClockPose(
     inputBuffer[plane * 2 + i] = rgba[p + 2] / 255;
   }
 
-  const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, INPUT_SIZE, INPUT_SIZE]);
+  const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, inputSize, inputSize]);
   const outputs = await session.run({ [session.inputNames[0]]: tensor });
   const out = outputs[session.outputNames[0]];
   const data = out.data as Float32Array;
@@ -261,16 +301,16 @@ export async function detectClockPose(
   }
   if (bestIdx < 0) return null;
 
-  const cx = data[bestIdx] / INPUT_SIZE;
-  const cy = data[anchors + bestIdx] / INPUT_SIZE;
-  const bw = data[2 * anchors + bestIdx] / INPUT_SIZE;
-  const bh = data[3 * anchors + bestIdx] / INPUT_SIZE;
+  const cx = data[bestIdx] / inputSize;
+  const cy = data[anchors + bestIdx] / inputSize;
+  const bw = data[2 * anchors + bestIdx] / inputSize;
+  const bh = data[3 * anchors + bestIdx] / inputSize;
 
   const rawCorners: NormPoint[] = [];
   for (let k = 0; k < 4; k += 1) {
     const base = (5 + k * 3) * anchors + bestIdx;
-    const kx = Math.max(0, Math.min(1, data[base] / INPUT_SIZE));
-    const ky = Math.max(0, Math.min(1, data[base + anchors] / INPUT_SIZE));
+    const kx = Math.max(0, Math.min(1, data[base] / inputSize));
+    const ky = Math.max(0, Math.min(1, data[base + anchors] / inputSize));
     const kv = data[base + 2 * anchors];
     rawCorners.push({ x: kx, y: ky, v: kv });
   }
@@ -375,20 +415,40 @@ export function warpClockPerspective(
   const outImg = octx.createImageData(outW, outH);
   const dst = outImg.data;
 
+  const maxX = sw - 1;
+  const maxY = sh - 1;
   for (let y = 0; y < outH; y += 1) {
     for (let x = 0; x < outW; x += 1) {
       const denom = H[6] * x + H[7] * y + H[8];
       if (denom === 0) continue;
       const sx = (H[0] * x + H[1] * y + H[2]) / denom;
       const sy = (H[3] * x + H[4] * y + H[5]) / denom;
-      const xi = Math.round(sx);
-      const yi = Math.round(sy);
       const outIdx = (y * outW + x) * 4;
-      if (xi >= 0 && xi < sw && yi >= 0 && yi < sh) {
-        const srcIdx = (yi * sw + xi) * 4;
-        dst[outIdx] = srcData[srcIdx];
-        dst[outIdx + 1] = srcData[srcIdx + 1];
-        dst[outIdx + 2] = srcData[srcIdx + 2];
+      if (sx >= 0 && sx < maxX && sy >= 0 && sy < maxY) {
+        const x0 = Math.floor(sx);
+        const y0 = Math.floor(sy);
+        const fx = sx - x0;
+        const fy = sy - y0;
+        const w00 = (1 - fx) * (1 - fy);
+        const w10 = fx * (1 - fy);
+        const w01 = (1 - fx) * fy;
+        const w11 = fx * fy;
+        const i00 = (y0 * sw + x0) * 4;
+        const i10 = i00 + 4;
+        const i01 = i00 + sw * 4;
+        const i11 = i01 + 4;
+        dst[outIdx] =
+          srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11;
+        dst[outIdx + 1] =
+          srcData[i00 + 1] * w00 +
+          srcData[i10 + 1] * w10 +
+          srcData[i01 + 1] * w01 +
+          srcData[i11 + 1] * w11;
+        dst[outIdx + 2] =
+          srcData[i00 + 2] * w00 +
+          srcData[i10 + 2] * w10 +
+          srcData[i01 + 2] * w01 +
+          srcData[i11 + 2] * w11;
         dst[outIdx + 3] = 255;
       } else {
         dst[outIdx + 3] = 255;

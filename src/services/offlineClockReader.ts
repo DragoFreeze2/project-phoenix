@@ -1,5 +1,9 @@
 import type { ScannedPrayerClock } from './prayerClockScanner';
-import { predictDigitOnnx } from './clockPoseModel';
+import {
+  detectClockPose,
+  predictDigitOnnx,
+  warpClockPerspective,
+} from './clockPoseModel';
 
 export interface DetectedClockBox {
   /** Normalized 0..1 coordinates in the sampled image */
@@ -353,10 +357,80 @@ function toMinutes(hhmm: string): number {
   return h * 60 + m;
 }
 
+async function decodeClockCanvas(
+  canvas: HTMLCanvasElement,
+  flattenedByPose: boolean
+): Promise<ScannedPrayerClock | null> {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // Restrict X to the left 72% where LED digits sit (excludes Arabic labels on the right)
+  const imgData = ctx.getImageData(0, 0, Math.round(w * 0.72), h);
+  const bands = findHorizontalRedBands(imgData.data, imgData.width, imgData.height);
+  if (bands.length < 6) return null;
+
+  // Decode every candidate band (Model 2 CNN first, 7-segment fallback) and pick 6 valid ascending rows
+  const decoded: Array<{ band: Band; time: { h: number; m: number; usedCnn: boolean } }> = [];
+  for (const b of bands) {
+    const time = await decodeRowTime(canvas, imgData.data, imgData.width, b);
+    if (time !== null) {
+      decoded.push({ band: b, time });
+    }
+  }
+
+  if (decoded.length < 6) return null;
+
+  for (let i = 0; i <= decoded.length - 6; i += 1) {
+    const slice = decoded.slice(i, i + 6);
+    const six = slice.map((e) => e.time);
+    const times = {
+      fajr: to24h(six[0].h, six[0].m, 'am'),
+      sunrise: to24h(six[1].h, six[1].m, 'am'),
+      dhuhr: to24h(six[2].h, six[2].m, 'dhuhr'),
+      asr: to24h(six[3].h, six[3].m, 'pm'),
+      maghrib: to24h(six[4].h, six[4].m, 'pm'),
+      isha: to24h(six[5].h, six[5].m, 'pm'),
+    };
+    const mins = [
+      toMinutes(times.fajr),
+      toMinutes(times.sunrise),
+      toMinutes(times.dhuhr),
+      toMinutes(times.asr),
+      toMinutes(times.maghrib),
+      toMinutes(times.isha),
+    ];
+    const strictlyAscending = mins.every((v, idx) => idx === 0 || v > mins[idx - 1]);
+    const inRange =
+      mins[0] >= 180 && mins[0] <= 420 && // 03:00–07:00
+      mins[1] >= 270 && mins[1] <= 510 && // 04:30–08:30
+      mins[2] >= 660 && mins[2] <= 840 && // 11:00–14:00
+      mins[3] >= 810 && mins[3] <= 1080 && // 13:30–18:00
+      mins[4] >= 990 && mins[4] <= 1230 && // 16:30–20:30
+      mins[5] >= 1080 && mins[5] <= 1380; // 18:00–23:00
+
+    if (strictlyAscending && inRange) {
+      const usedCnn = slice.some((e) => e.time.usedCnn);
+      const label = usedCnn
+        ? flattenedByPose
+          ? 'Read offline by AI Pose + CNN (0 Gemini tokens)'
+          : 'Read offline by AI CNN (0 Gemini tokens)'
+        : 'Read offline (0 Gemini tokens)';
+      return {
+        date: null,
+        times,
+        note: label,
+      };
+    }
+  }
+  return null;
+}
+
 /**
- * Pure-JS offline 7-segment LED prayer clock reader.
- * Returns ScannedPrayerClock when all 6 ascending prayer times are decoded cleanly,
- * otherwise returns null so the caller can fall back to Gemini.
+ * Offline prayer clock reader powered by custom YOLOv11n-pose (unwarp) + digits.onnx CNN
+ * (with 7-segment bitmask fallback). Returns null if all 6 ascending times aren't validated
+ * so the caller can fall back to Gemini.
  */
 export async function readPrayerClockOffline(file: File): Promise<ScannedPrayerClock | null> {
   if (typeof document === 'undefined' || typeof createImageBitmap !== 'function') {
@@ -371,7 +445,7 @@ export async function readPrayerClockOffline(file: File): Promise<ScannedPrayerC
   }
 
   try {
-    const maxDim = 960;
+    const maxDim = 1280;
     const scale = Math.min(1, maxDim / Math.max(bitmap.width, bitmap.height));
     const w = Math.max(1, Math.round(bitmap.width * scale));
     const h = Math.max(1, Math.round(bitmap.height * scale));
@@ -382,60 +456,21 @@ export async function readPrayerClockOffline(file: File): Promise<ScannedPrayerC
     if (!ctx) return null;
     ctx.drawImage(bitmap, 0, 0, w, h);
 
-    // Restrict X to the left 68% where LED digits sit (excludes Arabic labels on the right)
-    const imgData = ctx.getImageData(0, 0, Math.round(w * 0.72), h);
-    const bands = findHorizontalRedBands(imgData.data, imgData.width, imgData.height);
-    if (bands.length < 6) return null;
-
-    // Decode every candidate band (Model 2 CNN first, 7-segment fallback) and pick 6 valid ascending rows
-    const decoded: Array<{ band: Band; time: { h: number; m: number; usedCnn: boolean } }> = [];
-    for (const b of bands) {
-      const time = await decodeRowTime(canvas, imgData.data, imgData.width, b);
-      if (time !== null) {
-        decoded.push({ band: b, time });
+    // If this photo isn't already a pre-flattened 540x900 crop from live camera pose lock,
+    // run Model 1 (YOLOv11n-pose) to locate the 4 corners and flatten tilted gallery photos too.
+    const alreadyFlattened = w === 540 && h === 900;
+    if (!alreadyFlattened) {
+      const pose = await detectClockPose(canvas, 0, 0, w, h, 0.45);
+      if (pose && (pose.w < 0.92 || pose.h < 0.92)) {
+        const warped = warpClockPerspective(canvas, pose.corners, 540, 900);
+        if (warped) {
+          const hit = await decodeClockCanvas(warped, true);
+          if (hit) return hit;
+        }
       }
     }
 
-    if (decoded.length < 6) return null;
-
-    for (let i = 0; i <= decoded.length - 6; i += 1) {
-      const slice = decoded.slice(i, i + 6);
-      const six = slice.map((e) => e.time);
-      const times = {
-        fajr: to24h(six[0].h, six[0].m, 'am'),
-        sunrise: to24h(six[1].h, six[1].m, 'am'),
-        dhuhr: to24h(six[2].h, six[2].m, 'dhuhr'),
-        asr: to24h(six[3].h, six[3].m, 'pm'),
-        maghrib: to24h(six[4].h, six[4].m, 'pm'),
-        isha: to24h(six[5].h, six[5].m, 'pm'),
-      };
-      const mins = [
-        toMinutes(times.fajr),
-        toMinutes(times.sunrise),
-        toMinutes(times.dhuhr),
-        toMinutes(times.asr),
-        toMinutes(times.maghrib),
-        toMinutes(times.isha),
-      ];
-      const strictlyAscending = mins.every((v, idx) => idx === 0 || v > mins[idx - 1]);
-      const inRange =
-        mins[0] >= 180 && mins[0] <= 420 && // 03:00–07:00
-        mins[1] >= 270 && mins[1] <= 510 && // 04:30–08:30
-        mins[2] >= 660 && mins[2] <= 840 && // 11:00–14:00
-        mins[3] >= 810 && mins[3] <= 1080 && // 13:30–18:00
-        mins[4] >= 990 && mins[4] <= 1230 && // 16:30–20:30
-        mins[5] >= 1080 && mins[5] <= 1380; // 18:00–23:00
-
-      if (strictlyAscending && inRange) {
-        const usedCnn = slice.some((e) => e.time.usedCnn);
-        return {
-          date: null,
-          times,
-          note: usedCnn ? 'Read offline by AI CNN (0 Gemini tokens)' : 'Read offline (0 Gemini tokens)',
-        };
-      }
-    }
-    return null;
+    return await decodeClockCanvas(canvas, alreadyFlattened);
   } finally {
     bitmap.close();
   }
