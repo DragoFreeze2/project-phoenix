@@ -2,13 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'glisse';
 import {
   AlertTriangle,
+  Download,
   Film,
   Link2,
   Loader2,
+  Music,
   Plus,
   RefreshCw,
   Search,
   Settings,
+  Share2,
   Smartphone,
   Sparkles,
   WifiOff,
@@ -16,12 +19,20 @@ import {
 } from 'lucide-react';
 import {
   CINEMA_CATEGORIES,
+  MAX_IN_MEMORY_SHARE_BYTES,
+  canShareMediaFile,
   detectMediaPlatform,
+  fetchCinemaDownloadFile,
+  formatMediaBytes,
   getCinemaHealth,
   ingestCinemaUrl,
   listCinemaItems,
+  prepareCinemaDownload,
   syncCinemaTelegram,
+  triggerDirectDownload,
+  type CinemaDownloadFormat,
   type CinemaHealthResult,
+  type CinemaPreparedDownload,
 } from '../../services/cinemaApi';
 import { triggerHaptic } from '../../services/haptics';
 import { usePhoenix } from '../../store/phoenixContext';
@@ -80,12 +91,19 @@ export const CinemaPanel: React.FC<CinemaPanelProps> = ({
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
 
-  // Quick Save / Ingest
+  // Quick Save / Ingest & Direct Download
   const [ingestUrl, setIngestUrl] = useState('');
   const [ingestNote, setIngestNote] = useState('');
   const [ingesting, setIngesting] = useState(false);
   const [ingestError, setIngestError] = useState<string | null>(null);
   const [ingestWarning, setIngestWarning] = useState<string | null>(null);
+  const [quickDlBusy, setQuickDlBusy] = useState<CinemaDownloadFormat | null>(null);
+  const [quickDlPhase, setQuickDlPhase] = useState<'preparing' | 'fetching' | null>(null);
+  const [quickDlReady, setQuickDlReady] = useState<{
+    info: CinemaPreparedDownload;
+    file: File | null;
+    canShare: boolean;
+  } | null>(null);
 
   // Sync & Modal
   const [syncing, setSyncing] = useState(false);
@@ -94,6 +112,7 @@ export const CinemaPanel: React.FC<CinemaPanelProps> = ({
 
   const requestSeqRef = useRef(0);
   const syncTimerRef = useRef<number | null>(null);
+  const quickDlAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
@@ -101,6 +120,7 @@ export const CinemaPanel: React.FC<CinemaPanelProps> = ({
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
       }
+      quickDlAbortRef.current?.abort();
     };
   }, []);
 
@@ -302,6 +322,82 @@ export const CinemaPanel: React.FC<CinemaPanelProps> = ({
       setTotal((prev) => prev + 1);
     }
     void refreshHealth();
+  };
+
+  const handleQuickDownload = async (format: CinemaDownloadFormat) => {
+    if (!hasToken || ingesting || quickDlBusy) return;
+    setIngestError(null);
+    setIngestWarning(null);
+
+    const raw = ingestUrl.trim();
+    const extracted = extractFirstUrl(raw) || sanitizeHttpUrl(raw);
+    if (!extracted) {
+      setIngestError('Paste a valid Instagram, YouTube, TikTok, or http(s) URL first.');
+      return;
+    }
+
+    quickDlAbortRef.current?.abort();
+    const controller = new AbortController();
+    quickDlAbortRef.current = controller;
+
+    triggerHaptic('light');
+    setQuickDlBusy(format);
+    setQuickDlPhase('preparing');
+    setQuickDlReady(null);
+
+    const res = await prepareCinemaDownload(
+      vpsUrl,
+      cleanToken,
+      { url: extracted, format },
+      controller.signal
+    );
+
+    if (controller.signal.aborted) return;
+
+    if (!res.ok || !res.download) {
+      setQuickDlBusy(null);
+      setQuickDlPhase(null);
+      setIngestError(res.error ?? `Failed to download ${format.toUpperCase()}.`);
+      return;
+    }
+
+    const prepared = res.download;
+    let file: File | null = null;
+    const supportsNativeShare =
+      typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+    if (supportsNativeShare && prepared.sizeBytes <= MAX_IN_MEMORY_SHARE_BYTES) {
+      setQuickDlPhase('fetching');
+      file = await fetchCinemaDownloadFile(prepared, controller.signal);
+      if (controller.signal.aborted) return;
+    }
+
+    const canShare = canShareMediaFile(file);
+    triggerHaptic('success');
+    setQuickDlBusy(null);
+    setQuickDlPhase(null);
+    setQuickDlReady({ info: prepared, file, canShare });
+
+    if (!canShare) {
+      triggerDirectDownload(prepared.signedUrl, prepared.filename);
+    }
+  };
+
+  const handleShareQuickDownload = async () => {
+    if (!quickDlReady) return;
+    triggerHaptic('light');
+    if (quickDlReady.canShare && quickDlReady.file) {
+      try {
+        await navigator.share({
+          files: [quickDlReady.file],
+          title: quickDlReady.info.filename,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    triggerDirectDownload(quickDlReady.info.signedUrl, quickDlReady.info.filename);
   };
 
   const handleItemUpdated = useCallback((updated: CinemaMediaItem) => {
@@ -570,26 +666,133 @@ export const CinemaPanel: React.FC<CinemaPanelProps> = ({
 
           <div className="cin-ingest-footer">
             <span className="cin-ingest-hint">
-              Extracts frames &amp; audio via FFmpeg, summarized by Gemini.
+              Save to vault with Gemini, or download MP4 / MP3 via VPS yt-dlp.
             </span>
-            <GlassButton
-              type="submit"
-              variant="filled"
-              size="lg"
-              tint="#f43f5e"
-              loading={ingesting}
-              disabled={!hasToken || ingesting || !ingestUrl.trim()}
-              icon={<Sparkles size={15} aria-hidden="true" />}
-              style={{ minHeight: 44 }}
-            >
-              Analyze &amp; Save
-            </GlassButton>
+            <div className="cin-ingest-btn-row">
+              <button
+                type="button"
+                className="cin-action-btn cin-action-btn--dl"
+                disabled={!hasToken || ingesting || quickDlBusy !== null || !ingestUrl.trim()}
+                onClick={() => void handleQuickDownload('mp4')}
+                title="Download video (MP4) without saving"
+              >
+                {quickDlBusy === 'mp4' ? (
+                  <Loader2 size={14} className="cin-spin" aria-hidden="true" />
+                ) : (
+                  <Download size={14} aria-hidden="true" />
+                )}
+                {quickDlBusy === 'mp4'
+                  ? quickDlPhase === 'fetching'
+                    ? 'Loading…'
+                    : 'MP4…'
+                  : 'MP4'}
+              </button>
+
+              <button
+                type="button"
+                className="cin-action-btn cin-action-btn--audio"
+                disabled={!hasToken || ingesting || quickDlBusy !== null || !ingestUrl.trim()}
+                onClick={() => void handleQuickDownload('mp3')}
+                title="Download audio (MP3) without saving"
+              >
+                {quickDlBusy === 'mp3' ? (
+                  <Loader2 size={14} className="cin-spin" aria-hidden="true" />
+                ) : (
+                  <Music size={14} aria-hidden="true" />
+                )}
+                {quickDlBusy === 'mp3'
+                  ? quickDlPhase === 'fetching'
+                    ? 'Loading…'
+                    : 'MP3…'
+                  : 'MP3'}
+              </button>
+
+              <GlassButton
+                type="submit"
+                variant="filled"
+                size="lg"
+                tint="#f43f5e"
+                loading={ingesting}
+                disabled={!hasToken || ingesting || quickDlBusy !== null || !ingestUrl.trim()}
+                icon={<Sparkles size={15} aria-hidden="true" />}
+                style={{ minHeight: 44 }}
+              >
+                Analyze &amp; Save
+              </GlassButton>
+            </div>
           </div>
 
           {ingesting && (
             <div className="cin-progress-row" role="status" aria-live="polite">
               <Loader2 size={16} className="cin-spin" aria-hidden="true" />
               <span>Downloading &amp; analyzing with FFmpeg + Gemini…</span>
+            </div>
+          )}
+
+          {quickDlBusy && (
+            <div className="cin-progress-row" role="status" aria-live="polite">
+              <Loader2 size={16} className="cin-spin" aria-hidden="true" />
+              <span>
+                {quickDlPhase === 'fetching'
+                  ? `Fetching ${quickDlBusy.toUpperCase()} for your iPhone…`
+                  : `Running yt-dlp + FFmpeg on your VPS (${quickDlBusy.toUpperCase()})…`}
+              </span>
+            </div>
+          )}
+
+          {quickDlReady && (
+            <div className="cin-dl-ready" role="status" aria-live="polite">
+              <div className="cin-dl-ready-info">
+                <span className="cin-dl-ready-badge">{quickDlReady.info.format.toUpperCase()}</span>
+                <span className="cin-dl-ready-meta" title={quickDlReady.info.filename}>
+                  {quickDlReady.info.filename} · {formatMediaBytes(quickDlReady.info.sizeBytes)}
+                </span>
+              </div>
+              <div className="cin-dl-ready-actions">
+                {quickDlReady.canShare && quickDlReady.file ? (
+                  <>
+                    <button
+                      type="button"
+                      className="cin-dl-primary-btn"
+                      onClick={() => void handleShareQuickDownload()}
+                    >
+                      <Share2 size={14} aria-hidden="true" />
+                      Save / Share
+                    </button>
+                    <a
+                      className="cin-dl-link-btn"
+                      href={quickDlReady.info.signedUrl}
+                      download={quickDlReady.info.filename}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => triggerHaptic('light')}
+                    >
+                      <Download size={14} aria-hidden="true" />
+                      Direct
+                    </a>
+                  </>
+                ) : (
+                  <a
+                    className="cin-dl-primary-btn"
+                    href={quickDlReady.info.signedUrl}
+                    download={quickDlReady.info.filename}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => triggerHaptic('light')}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    Download {quickDlReady.info.format.toUpperCase()}
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className="cin-dl-dismiss-btn"
+                  aria-label="Dismiss download"
+                  onClick={() => setQuickDlReady(null)}
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
 

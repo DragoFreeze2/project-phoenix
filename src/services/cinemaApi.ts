@@ -52,9 +52,30 @@ export interface CinemaIngestResult {
   error?: string;
 }
 
+export type CinemaDownloadFormat = 'mp4' | 'mp3';
+
+export interface CinemaPreparedDownload {
+  downloadId: string;
+  format: CinemaDownloadFormat;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  expiresAt: string;
+  signedUrl: string;
+  usedFallbackCache?: boolean;
+}
+
+export interface CinemaDownloadResult {
+  ok: boolean;
+  download?: CinemaPreparedDownload;
+  error?: string;
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const ANALYSIS_TIMEOUT_MS = 120_000;
-const BLOB_TIMEOUT_MS = 30_000;
+const DOWNLOAD_PREPARE_TIMEOUT_MS = 195_000;
+const BLOB_TIMEOUT_MS = 45_000;
+export const MAX_IN_MEMORY_SHARE_BYTES = 45 * 1024 * 1024;
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 const MISSING_TOKEN_ERROR =
@@ -622,6 +643,149 @@ function truncateText(text: string, maxLen: number): string {
   if (!text) return '';
   if (text.length <= maxLen) return text;
   return `${text.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+export function formatMediaBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export async function prepareCinemaDownload(
+  vpsUrl: string,
+  token: string,
+  payload: { itemId?: string; url?: string; format: CinemaDownloadFormat; title?: string },
+  externalSignal?: AbortSignal
+): Promise<CinemaDownloadResult> {
+  const cleanToken = token.trim();
+  if (!cleanToken) return { ok: false, error: MISSING_TOKEN_ERROR };
+
+  const itemId = payload.itemId?.trim() || '';
+  const url = payload.url?.trim() || '';
+  if (!itemId && !url) {
+    return { ok: false, error: 'Provide a saved item or valid URL to download.' };
+  }
+
+  const base = normalizeVpsBaseUrl(vpsUrl);
+  const { signal, cleanup } = createTimedSignal(DOWNLOAD_PREPARE_TIMEOUT_MS, externalSignal);
+  try {
+    const res = await fetch(`${base}/media/download`, {
+      method: 'POST',
+      credentials: 'omit',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cleanToken}`,
+      },
+      body: JSON.stringify({
+        format: payload.format,
+        ...(itemId ? { itemId } : {}),
+        ...(url ? { url } : {}),
+        ...(payload.title?.trim() ? { title: payload.title.trim() } : {}),
+      }),
+      signal,
+    });
+    const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error:
+          typeof data?.error === 'string'
+            ? data.error
+            : `Download failed (HTTP ${res.status}). Make sure your VPS telegram container is updated.`,
+      };
+    }
+
+    const signedPath = typeof data.signedPath === 'string' ? data.signedPath : '';
+    const downloadId = typeof data.downloadId === 'string' ? data.downloadId : '';
+    const filename =
+      typeof data.filename === 'string' && data.filename.trim()
+        ? data.filename.trim()
+        : `phoenix_media.${payload.format}`;
+    const mimeType =
+      typeof data.mimeType === 'string' && data.mimeType.trim()
+        ? data.mimeType.trim()
+        : payload.format === 'mp3'
+          ? 'audio/mpeg'
+          : 'video/mp4';
+    const sizeBytes = typeof data.sizeBytes === 'number' && Number.isFinite(data.sizeBytes) ? data.sizeBytes : 0;
+    const expiresAt = typeof data.expiresAt === 'string' ? data.expiresAt : '';
+
+    if (!downloadId || !signedPath) {
+      return { ok: false, error: 'VPS returned incomplete download metadata.' };
+    }
+
+    const signedUrl = signedPath.startsWith('http://') || signedPath.startsWith('https://')
+      ? signedPath
+      : `${base}${signedPath.startsWith('/') ? '' : '/'}${signedPath}`;
+
+    return {
+      ok: true,
+      download: {
+        downloadId,
+        format: data.format === 'mp3' ? 'mp3' : 'mp4',
+        filename,
+        mimeType,
+        sizeBytes,
+        expiresAt,
+        signedUrl,
+        usedFallbackCache: Boolean(data.usedFallbackCache),
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: formatFetchError(err, 'Network error preparing download.') };
+  } finally {
+    cleanup();
+  }
+}
+
+export async function fetchCinemaDownloadFile(
+  download: CinemaPreparedDownload,
+  externalSignal?: AbortSignal
+): Promise<File | null> {
+  if (download.sizeBytes > MAX_IN_MEMORY_SHARE_BYTES) return null;
+  const { signal, cleanup } = createTimedSignal(BLOB_TIMEOUT_MS, externalSignal);
+  try {
+    const res = await fetch(download.signedUrl, {
+      method: 'GET',
+      credentials: 'omit',
+      signal,
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) return null;
+    return new File([blob], download.filename, { type: download.mimeType || blob.type });
+  } catch {
+    return null;
+  } finally {
+    cleanup();
+  }
+}
+
+export function canShareMediaFile(file: File | null): boolean {
+  if (!file || typeof navigator === 'undefined') return false;
+  if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+    return false;
+  }
+  try {
+    return navigator.canShare({ files: [file] });
+  } catch {
+    return false;
+  }
+}
+
+export function triggerDirectDownload(signedUrl: string, filename: string): void {
+  if (typeof document === 'undefined' || !signedUrl) return;
+  const a = document.createElement('a');
+  a.href = signedUrl;
+  a.download = filename;
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  window.setTimeout(() => {
+    a.remove();
+  }, 1500);
 }
 
 export function toLightweightMediaCard(item: CinemaMediaItem): ChatMediaCard {

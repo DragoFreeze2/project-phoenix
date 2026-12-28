@@ -7,6 +7,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import socket
 import sqlite3
@@ -25,6 +26,7 @@ PORT = int(os.environ.get("PORT", "8789"))
 VPS_TOKEN = os.environ.get("VPS_TOKEN", "").strip()
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 MEDIA_DIR = os.path.join(DATA_DIR, "media")
+DOWNLOAD_CACHE_DIR = os.path.join(tempfile.gettempdir(), "phoenix_downloads")
 CONFIG_PATH = os.path.join(DATA_DIR, "telegram_config.json")
 SESSION_PATH = os.path.join(DATA_DIR, "phoenix_telegram")
 DB_PATH = os.path.join(DATA_DIR, "ig_links.db")
@@ -39,6 +41,13 @@ MAX_AUDIO_BYTES = 4 * 1024 * 1024
 MAX_THUMB_BYTES = 2 * 1024 * 1024
 MAX_BODY_BYTES = 65536
 STREAM_CHUNK_BYTES = 65536
+
+DOWNLOAD_TTL_SEC = 1200
+DOWNLOAD_MAX_CACHE_BYTES = 300 * 1024 * 1024
+DOWNLOAD_MAX_VIDEO_FILESIZE = "150M"
+DOWNLOAD_MAX_AUDIO_FILESIZE = "100M"
+DOWNLOAD_MAX_VIDEO_DURATION_SEC = 1800
+DOWNLOAD_MAX_AUDIO_DURATION_SEC = 3600
 
 CATEGORIES = [
     "Gym & Fitness",
@@ -67,16 +76,20 @@ TT_VIDEO_PATH_RE = re.compile(
 )
 MEDIA_ITEM_SUBROUTE_RE = re.compile(r"^/media/items/([^/]+)/(thumb|video|reanalyze|update)$")
 MEDIA_ITEM_RE = re.compile(r"^/media/items/([^/]+)$")
+MEDIA_DOWNLOAD_FILE_RE = re.compile(r"^/media/downloads/([A-Za-z0-9_-]{8,64})$")
 
 if not VPS_TOKEN:
     raise SystemExit("[phoenix-telegram] FATAL: VPS_TOKEN env var is required.")
 
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(MEDIA_DIR, exist_ok=True)
+os.makedirs(DOWNLOAD_CACHE_DIR, exist_ok=True)
 
 sync_lock = threading.Lock()
 # Serialize all yt-dlp and ffmpeg executions so the 1 GiB RAM VM never OOMs.
 media_sem = threading.Semaphore(1)
+download_registry_lock = threading.Lock()
+download_registry: dict[str, dict] = {}
 sync_state = {
     "syncing": False,
     "lastSyncAt": None,
@@ -904,6 +917,485 @@ def download_and_extract_media(
     return result
 
 
+def _sign_download_id(dl_id: str, exp: int) -> str:
+    msg = f"dl:{dl_id}:{exp}".encode("utf-8")
+    return hmac.new(VPS_TOKEN.encode("utf-8"), msg, hashlib.sha256).hexdigest()[:32]
+
+
+def _verify_download_sig(dl_id: str, exp_str: str, sig: str) -> bool:
+    if not dl_id or not exp_str or not sig:
+        return False
+    try:
+        exp = int(exp_str)
+    except ValueError:
+        return False
+    if exp < int(time.time()):
+        return False
+    expected = _sign_download_id(dl_id, exp)
+    return hmac.compare_digest(sig.strip(), expected)
+
+
+def _sanitize_download_filename(title: str, ext: str, fallback: str = "phoenix_media") -> str:
+    cleaned = html_lib.unescape(str(title or "")).strip()
+    cleaned = re.sub(r"[^\w\s-]", "", cleaned, flags=re.ASCII)
+    cleaned = re.sub(r"[\s_-]+", "_", cleaned).strip("_")
+    if not cleaned:
+        cleaned = fallback
+    cleaned = cleaned[:72].rstrip("_") or fallback
+    safe_ext = "mp3" if ext == "mp3" else "mp4"
+    return f"{cleaned}.{safe_ext}"
+
+
+def _prune_download_cache() -> None:
+    now = time.time()
+    os.makedirs(DOWNLOAD_CACHE_DIR, exist_ok=True)
+    with download_registry_lock:
+        expired_ids = [
+            dl_id
+            for dl_id, entry in download_registry.items()
+            if entry.get("expires_at", 0) <= now or not os.path.isfile(str(entry.get("path") or ""))
+        ]
+        for dl_id in expired_ids:
+            entry = download_registry.pop(dl_id, None)
+            if entry and entry.get("path"):
+                try:
+                    os.remove(entry["path"])
+                except OSError:
+                    pass
+
+        # Remove untracked orphan files older than TTL
+        tracked_paths = {os.path.abspath(str(e.get("path") or "")) for e in download_registry.values()}
+        try:
+            for name in os.listdir(DOWNLOAD_CACHE_DIR):
+                full = os.path.abspath(os.path.join(DOWNLOAD_CACHE_DIR, name))
+                if not os.path.isfile(full):
+                    continue
+                if full not in tracked_paths:
+                    try:
+                        if now - os.path.getmtime(full) > DOWNLOAD_TTL_SEC:
+                            os.remove(full)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+        # Enforce total rolling cache cap by evicting oldest entries
+        entries = sorted(download_registry.items(), key=lambda kv: kv[1].get("created_at", 0))
+        total_bytes = sum(int(e.get("size_bytes", 0)) for _, e in entries)
+        while total_bytes > DOWNLOAD_MAX_CACHE_BYTES and len(entries) > 1:
+            old_id, old_entry = entries.pop(0)
+            download_registry.pop(old_id, None)
+            total_bytes -= int(old_entry.get("size_bytes", 0))
+            if old_entry.get("path"):
+                try:
+                    os.remove(old_entry["path"])
+                except OSError:
+                    pass
+
+
+def _probe_media_codecs(file_path: str) -> tuple[str, str]:
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return "", ""
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_name",
+                "-of",
+                "json",
+                file_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout.strip():
+            return "", ""
+        data = json.loads(proc.stdout)
+        vcodec = ""
+        acodec = ""
+        for stream in data.get("streams") or []:
+            stype = str(stream.get("codec_type") or "")
+            sname = str(stream.get("codec_name") or "").lower()
+            if stype == "video" and not vcodec:
+                vcodec = sname
+            elif stype == "audio" and not acodec:
+                acodec = sname
+        return vcodec, acodec
+    except Exception:
+        return "", ""
+
+
+def _read_ytdlp_info_title(tmpdir: str) -> str:
+    try:
+        for entry in sorted(os.listdir(tmpdir)):
+            if entry.endswith(".info.json"):
+                full = os.path.join(tmpdir, entry)
+                with open(full, "r", encoding="utf-8", errors="ignore") as f:
+                    info = json.load(f)
+                if isinstance(info, dict):
+                    title = str(info.get("title") or "").strip()
+                    uploader = str(info.get("uploader") or info.get("channel") or "").strip()
+                    if title and uploader and uploader.lower() not in title.lower():
+                        return f"{uploader}_{title}"
+                    return title or uploader
+    except Exception:
+        pass
+    return ""
+
+
+def prepare_media_download(
+    fmt: str,
+    url: str = "",
+    item_id: str = "",
+    title_hint: str = "",
+) -> tuple[dict | None, str | None]:
+    """Download video (iPhone-ready H.264 MP4) or extract audio (192k MP3) via yt-dlp + FFmpeg."""
+    norm_fmt = (fmt or "").strip().lower()
+    if norm_fmt not in ("mp4", "mp3"):
+        return None, "Format must be 'mp4' or 'mp3'."
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        return None, "FFmpeg is not available on this VPS."
+
+    clean_url = (url or "").strip()
+    clean_item_id = (item_id or "").strip()
+    clean_title = (title_hint or "").strip()
+    cached_video_path: str | None = None
+
+    if clean_item_id:
+        if not is_valid_id(clean_item_id):
+            return None, "Invalid item id."
+        conn = get_db()
+        try:
+            row = conn.execute(
+                "SELECT url, title, creator, video_path FROM ig_links WHERE shortcode = ?",
+                (clean_item_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+        if not row:
+            return None, "Cinema item not found."
+        if not clean_url:
+            clean_url = str(row["url"] or "").strip()
+        if not clean_title:
+            row_title = str(row["title"] or "").strip()
+            row_creator = str(row["creator"] or "").strip()
+            clean_title = row_title or (f"{row_creator}_{clean_item_id}" if row_creator else clean_item_id)
+        cached_video_path = resolve_media_file(clean_item_id, str(row["video_path"] or ""), ("mp4", "webm"))
+
+    can_use_local_only = norm_fmt == "mp3" and bool(cached_video_path)
+    if not can_use_local_only:
+        if not clean_url or not _is_safe_fetch_url(clean_url):
+            if cached_video_path and norm_fmt == "mp4":
+                pass
+            else:
+                return None, "Invalid or blocked URL."
+
+    _prune_download_cache()
+    used_fallback = False
+    dl_error: str | None = None
+
+    with media_sem:
+        with tempfile.TemporaryDirectory(prefix="phoenix_export_") as tmpdir:
+            final_tmp: str | None = None
+
+            if norm_fmt == "mp3":
+                mp3_out = os.path.join(tmpdir, "export.mp3")
+                if cached_video_path:
+                    # Extract directly from locally cached Cinema preview — fast & resilient
+                    cmd = [
+                        ffmpeg_bin,
+                        "-y",
+                        "-i",
+                        cached_video_path,
+                        "-vn",
+                        "-c:a",
+                        "libmp3lame",
+                        "-b:a",
+                        "192k",
+                        "-threads",
+                        "1",
+                        "-loglevel",
+                        "error",
+                        mp3_out,
+                    ]
+                    if clean_title:
+                        cmd[4:4] = ["-metadata", f"title={clean_title[:120]}"]
+                    try:
+                        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, check=False)
+                        if proc.returncode == 0 and os.path.isfile(mp3_out) and os.path.getsize(mp3_out) > 0:
+                            final_tmp = mp3_out
+                        else:
+                            dl_error = (proc.stderr or "").strip().splitlines()[-1][:240] if proc.stderr else None
+                    except subprocess.TimeoutExpired:
+                        dl_error = "FFmpeg audio extraction timed out."
+                    except Exception as exc:
+                        dl_error = str(exc)[:240]
+
+                if not final_tmp and clean_url and _is_safe_fetch_url(clean_url):
+                    out_tpl = os.path.join(tmpdir, "audio.%(ext)s")
+                    cmd = [
+                        "yt-dlp",
+                        "--no-playlist",
+                        "--no-warnings",
+                        "--write-info-json",
+                        "--max-filesize",
+                        DOWNLOAD_MAX_AUDIO_FILESIZE,
+                        "--match-filter",
+                        f"duration <= {DOWNLOAD_MAX_AUDIO_DURATION_SEC}",
+                        "-f",
+                        "ba[ext=m4a]/ba/b",
+                        "-x",
+                        "--audio-format",
+                        "mp3",
+                        "--audio-quality",
+                        "192K",
+                        "--embed-metadata",
+                        "-o",
+                        out_tpl,
+                        "--",
+                        clean_url,
+                    ]
+                    try:
+                        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=150, check=False)
+                        if proc.returncode != 0 and proc.stderr.strip():
+                            dl_error = proc.stderr.strip().splitlines()[-1][:240]
+                    except subprocess.TimeoutExpired:
+                        dl_error = "yt-dlp audio download timed out."
+                    except Exception as exc:
+                        dl_error = str(exc)[:240]
+
+                    if not clean_title:
+                        clean_title = _read_ytdlp_info_title(tmpdir)
+
+                    produced_audio: str | None = None
+                    for entry in sorted(os.listdir(tmpdir)):
+                        full = os.path.join(tmpdir, entry)
+                        low = entry.lower()
+                        if not os.path.isfile(full) or low.endswith((".part", ".json", ".ytdl")):
+                            continue
+                        if low.endswith(".mp3"):
+                            produced_audio = full
+                            break
+                        if low.endswith((".m4a", ".webm", ".opus", ".ogg", ".wav", ".aac", ".mp4", ".mkv")):
+                            produced_audio = full
+
+                    if produced_audio and produced_audio.lower().endswith(".mp3") and os.path.getsize(produced_audio) > 0:
+                        final_tmp = produced_audio
+                    elif produced_audio:
+                        try:
+                            proc = subprocess.run(
+                                [
+                                    ffmpeg_bin,
+                                    "-y",
+                                    "-i",
+                                    produced_audio,
+                                    "-vn",
+                                    "-c:a",
+                                    "libmp3lame",
+                                    "-b:a",
+                                    "192k",
+                                    "-threads",
+                                    "1",
+                                    "-loglevel",
+                                    "error",
+                                    mp3_out,
+                                ],
+                                capture_output=True,
+                                text=True,
+                                timeout=90,
+                                check=False,
+                            )
+                            if proc.returncode == 0 and os.path.isfile(mp3_out) and os.path.getsize(mp3_out) > 0:
+                                final_tmp = mp3_out
+                        except Exception as exc:
+                            dl_error = str(exc)[:240]
+            else:
+                # MP4 video download (prefer iPhone-native H.264 + AAC up to 1080p)
+                raw_video: str | None = None
+                if clean_url and _is_safe_fetch_url(clean_url):
+                    out_tpl = os.path.join(tmpdir, "video.%(ext)s")
+                    cmd = [
+                        "yt-dlp",
+                        "--no-playlist",
+                        "--no-warnings",
+                        "--write-info-json",
+                        "--max-filesize",
+                        DOWNLOAD_MAX_VIDEO_FILESIZE,
+                        "--match-filter",
+                        f"duration <= {DOWNLOAD_MAX_VIDEO_DURATION_SEC}",
+                        "-S",
+                        "vcodec:h264,res:1080,acodec:m4a,ext:mp4:m4a",
+                        "-f",
+                        "bv*[height<=1080][vcodec^=avc1]+ba[acodec^=mp4a]/bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/bv*[height<=1080]+ba/b[height<=1080]/b",
+                        "--merge-output-format",
+                        "mp4",
+                        "-o",
+                        out_tpl,
+                        "--",
+                        clean_url,
+                    ]
+                    try:
+                        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180, check=False)
+                        if proc.returncode != 0 and proc.stderr.strip():
+                            dl_error = proc.stderr.strip().splitlines()[-1][:240]
+                    except subprocess.TimeoutExpired:
+                        dl_error = "yt-dlp video download timed out."
+                    except Exception as exc:
+                        dl_error = str(exc)[:240]
+
+                    if not clean_title:
+                        clean_title = _read_ytdlp_info_title(tmpdir)
+
+                    for entry in sorted(os.listdir(tmpdir)):
+                        full = os.path.join(tmpdir, entry)
+                        low = entry.lower()
+                        if not os.path.isfile(full) or low.endswith((".part", ".json", ".ytdl")):
+                            continue
+                        if low.endswith((".mp4", ".mkv", ".webm", ".mov")) and os.path.getsize(full) > 0:
+                            raw_video = full
+                            break
+
+                if not raw_video and cached_video_path:
+                    raw_video = cached_video_path
+                    used_fallback = True
+                    dl_error = None
+
+                if raw_video:
+                    mp4_out = os.path.join(tmpdir, "export.mp4")
+                    vcodec, acodec = _probe_media_codecs(raw_video)
+                    if vcodec in ("h264", "hevc") and acodec in ("aac", "mp3", ""):
+                        ff_cmd = [
+                            ffmpeg_bin,
+                            "-y",
+                            "-i",
+                            raw_video,
+                            "-c",
+                            "copy",
+                            "-movflags",
+                            "+faststart",
+                            "-loglevel",
+                            "error",
+                            mp4_out,
+                        ]
+                        if vcodec == "hevc":
+                            ff_cmd[6:6] = ["-tag:v", "hvc1"]
+                    elif vcodec in ("h264", "hevc"):
+                        ff_cmd = [
+                            ffmpeg_bin,
+                            "-y",
+                            "-i",
+                            raw_video,
+                            "-c:v",
+                            "copy",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "160k",
+                            "-movflags",
+                            "+faststart",
+                            "-threads",
+                            "1",
+                            "-loglevel",
+                            "error",
+                            mp4_out,
+                        ]
+                        if vcodec == "hevc":
+                            ff_cmd[6:6] = ["-tag:v", "hvc1"]
+                    else:
+                        ff_cmd = [
+                            ffmpeg_bin,
+                            "-y",
+                            "-i",
+                            raw_video,
+                            "-c:v",
+                            "libx264",
+                            "-preset",
+                            "veryfast",
+                            "-crf",
+                            "23",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-c:a",
+                            "aac",
+                            "-b:a",
+                            "160k",
+                            "-movflags",
+                            "+faststart",
+                            "-threads",
+                            "1",
+                            "-loglevel",
+                            "error",
+                            mp4_out,
+                        ]
+                    try:
+                        proc = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=180, check=False)
+                        if proc.returncode == 0 and os.path.isfile(mp4_out) and os.path.getsize(mp4_out) > 0:
+                            final_tmp = mp4_out
+                        elif raw_video.lower().endswith(".mp4"):
+                            final_tmp = raw_video
+                        else:
+                            dl_error = (proc.stderr or "").strip().splitlines()[-1][:240] if proc.stderr else "FFmpeg MP4 remux failed."
+                    except subprocess.TimeoutExpired:
+                        if raw_video.lower().endswith(".mp4"):
+                            final_tmp = raw_video
+                        else:
+                            dl_error = "FFmpeg MP4 conversion timed out."
+                    except Exception as exc:
+                        dl_error = str(exc)[:240]
+
+            if not final_tmp or not os.path.isfile(final_tmp) or os.path.getsize(final_tmp) == 0:
+                return None, dl_error or "Could not download media (link may be private, expired, or over the size/duration limit)."
+
+            dl_id = secrets.token_urlsafe(12)
+            dest_path = os.path.join(DOWNLOAD_CACHE_DIR, f"{dl_id}.{norm_fmt}")
+            os.makedirs(DOWNLOAD_CACHE_DIR, exist_ok=True)
+            if os.path.abspath(final_tmp) == os.path.abspath(cached_video_path or ""):
+                shutil.copy2(final_tmp, dest_path)
+            else:
+                shutil.move(final_tmp, dest_path)
+
+            file_size = os.path.getsize(dest_path)
+            now = time.time()
+            exp = int(now + DOWNLOAD_TTL_SEC)
+            safe_filename = _sanitize_download_filename(
+                clean_title,
+                norm_fmt,
+                fallback=f"phoenix_{clean_item_id or dl_id[:8]}",
+            )
+            mime_type = "audio/mpeg" if norm_fmt == "mp3" else "video/mp4"
+            sig = _sign_download_id(dl_id, exp)
+
+            with download_registry_lock:
+                download_registry[dl_id] = {
+                    "path": dest_path,
+                    "filename": safe_filename,
+                    "mime_type": mime_type,
+                    "size_bytes": file_size,
+                    "created_at": now,
+                    "expires_at": exp,
+                }
+
+    _prune_download_cache()
+    return {
+        "downloadId": dl_id,
+        "format": norm_fmt,
+        "filename": safe_filename,
+        "mimeType": mime_type,
+        "sizeBytes": file_size,
+        "expiresAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(exp)),
+        "signedPath": f"/media/downloads/{dl_id}?exp={exp}&sig={sig}",
+        "usedFallbackCache": used_fallback,
+    }, None
+
+
 def classify_keyword(text: str) -> tuple[str, str]:
     low = text.lower()
     rules = [
@@ -1529,6 +2021,10 @@ def _content_type_for_path(path: str) -> str:
         return "video/mp4"
     if low.endswith(".webm"):
         return "video/webm"
+    if low.endswith(".mp3"):
+        return "audio/mpeg"
+    if low.endswith(".m4a"):
+        return "audio/mp4"
     return "application/octet-stream"
 
 
@@ -1580,7 +2076,10 @@ class TelegramHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Range")
-        self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
+        self.send_header(
+            "Access-Control-Expose-Headers",
+            "Content-Range, Accept-Ranges, Content-Length, Content-Disposition",
+        )
         self.send_header("Access-Control-Max-Age", "86400")
 
     def _send_json(self, status: int, data: dict) -> None:
@@ -1621,7 +2120,13 @@ class TelegramHandler(BaseHTTPRequestHandler):
             raise ValueError("JSON body must be an object")
         return parsed
 
-    def _serve_file(self, file_path: str, support_range: bool = False) -> None:
+    def _serve_file(
+        self,
+        file_path: str,
+        support_range: bool = False,
+        download_filename: str | None = None,
+        cache_control: str = "private, max-age=3600",
+    ) -> None:
         try:
             file_size = os.path.getsize(file_path)
         except OSError:
@@ -1656,7 +2161,10 @@ class TelegramHandler(BaseHTTPRequestHandler):
         self._cors()
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(length))
-        self.send_header("Cache-Control", "private, max-age=3600")
+        self.send_header("Cache-Control", cache_control)
+        if download_filename:
+            safe_ascii = re.sub(r'[^A-Za-z0-9._-]', "_", download_filename)[:96] or "download"
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_ascii}"')
         if support_range:
             self.send_header("Accept-Ranges", "bytes")
             if status == 206:
@@ -1841,6 +2349,36 @@ class TelegramHandler(BaseHTTPRequestHandler):
             resp["analysisError"] = analysis_error
         self._send_json(200, resp)
 
+    def _handle_download(self) -> None:
+        try:
+            body = self._read_json()
+        except _PayloadTooLargeError as exc:
+            self._send_json(413, {"ok": False, "error": str(exc)})
+            return
+        except Exception as exc:
+            self._send_json(400, {"ok": False, "error": str(exc)})
+            return
+
+        fmt = str(body.get("format") or "mp4").strip().lower()
+        item_id = str(body.get("itemId") or body.get("id") or "").strip()
+        raw_url = str(body.get("url") or "").strip()
+        title_hint = str(body.get("title") or "").strip()
+
+        if not item_id and not raw_url:
+            self._send_json(400, {"ok": False, "error": "Provide an itemId or url to download."})
+            return
+
+        info, err = prepare_media_download(
+            fmt=fmt,
+            url=raw_url,
+            item_id=item_id,
+            title_hint=title_hint,
+        )
+        if not info:
+            self._send_json(400, {"ok": False, "error": err or "Download failed."})
+            return
+        self._send_json(200, {"ok": True, **info})
+
     def do_OPTIONS(self) -> None:
         self.send_response(204)
         self._cors()
@@ -1852,6 +2390,29 @@ class TelegramHandler(BaseHTTPRequestHandler):
 
         if path in ("/telegram/health", "/media/health"):
             self._send_json(200, get_stats())
+            return
+
+        dl_m = MEDIA_DOWNLOAD_FILE_RE.match(path)
+        if dl_m:
+            dl_id = dl_m.group(1)
+            qs = urllib.parse.parse_qs(parsed_url.query)
+            exp_str = (qs.get("exp", [""])[0] or "").strip()
+            sig = (qs.get("sig", [""])[0] or "").strip()
+            if not self._check_auth() and not _verify_download_sig(dl_id, exp_str, sig):
+                self._send_json(401, {"ok": False, "error": "Unauthorized or expired download link."})
+                return
+            _prune_download_cache()
+            with download_registry_lock:
+                entry = download_registry.get(dl_id)
+            if not entry or not os.path.isfile(str(entry.get("path") or "")):
+                self._send_json(404, {"ok": False, "error": "Download expired or not found. Please prepare again."})
+                return
+            self._serve_file(
+                str(entry["path"]),
+                support_range=True,
+                download_filename=str(entry.get("filename") or f"{dl_id}.mp4"),
+                cache_control="private, no-store",
+            )
             return
 
         if not self._require_auth():
@@ -1979,6 +2540,10 @@ class TelegramHandler(BaseHTTPRequestHandler):
 
         if path == "/media/ingest":
             self._handle_ingest()
+            return
+
+        if path == "/media/download":
+            self._handle_download()
             return
 
         sub_m = MEDIA_ITEM_SUBROUTE_RE.match(path)

@@ -3,22 +3,34 @@ import { Button as GlassButton } from 'glisse';
 import {
   ChevronDown,
   ChevronUp,
+  Download,
   ExternalLink,
   Film,
   Loader2,
+  Music,
   Pencil,
   Play,
   RefreshCw,
+  Share2,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   CINEMA_CATEGORIES,
+  MAX_IN_MEMORY_SHARE_BYTES,
+  canShareMediaFile,
   deleteCinemaItem,
   extractYouTubeEmbedUrl,
+  fetchCinemaDownloadFile,
   fetchCinemaMediaBlobUrl,
+  formatMediaBytes,
+  prepareCinemaDownload,
   reanalyzeCinemaItem,
+  triggerDirectDownload,
   updateCinemaItem,
+  type CinemaDownloadFormat,
+  type CinemaPreparedDownload,
 } from '../../services/cinemaApi';
 import { triggerHaptic } from '../../services/haptics';
 import type { CinemaMediaItem, MediaPlatform } from '../../types/phoenix';
@@ -88,6 +100,7 @@ export const CinemaVideoCard: React.FC<CinemaVideoCardProps> = ({
 }) => {
   const cardRef = useRef<HTMLElement | null>(null);
   const videoAbortRef = useRef<AbortController | null>(null);
+  const downloadAbortRef = useRef<AbortController | null>(null);
 
   const [isVisible, setIsVisible] = useState(
     () => compact || typeof IntersectionObserver === 'undefined'
@@ -108,7 +121,17 @@ export const CinemaVideoCard: React.FC<CinemaVideoCardProps> = ({
   const [reanalyzing, setReanalyzing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [dlState, setDlState] = useState<{
+    itemId: string;
+    busyFormat: CinemaDownloadFormat | null;
+    phase: 'preparing' | 'fetching' | null;
+    ready: { info: CinemaPreparedDownload; file: File | null; canShare: boolean } | null;
+  }>({ itemId: item.id, busyFormat: null, phase: null, ready: null });
   const [cardError, setCardError] = useState<string | null>(null);
+
+  const activeDlBusy = dlState.itemId === item.id ? dlState.busyFormat : null;
+  const activeDlPhase = dlState.itemId === item.id ? dlState.phase : null;
+  const activeDlReady = dlState.itemId === item.id ? dlState.ready : null;
 
   const cleanToken = vpsToken.trim();
   const thumbKey = `${item.id}|${vpsUrl}|${cleanToken}|${item.hasThumb ? 1 : 0}`;
@@ -193,10 +216,11 @@ export const CinemaVideoCard: React.FC<CinemaVideoCardProps> = ({
     };
   }, [activeBlobUrl]);
 
-  // Abort any in-flight video fetch when item ID changes
+  // Abort any in-flight video or download fetch when item ID changes
   useEffect(() => {
     return () => {
       videoAbortRef.current?.abort();
+      downloadAbortRef.current?.abort();
     };
   }, [item.id]);
 
@@ -310,6 +334,75 @@ export const CinemaVideoCard: React.FC<CinemaVideoCardProps> = ({
     }
     triggerHaptic('success');
     onDeleted?.(item.id);
+  };
+
+  const handleDownload = async (format: CinemaDownloadFormat) => {
+    if (!cleanToken || activeDlBusy) return;
+    setCardError(null);
+    setConfirmDelete(false);
+    triggerHaptic('light');
+
+    downloadAbortRef.current?.abort();
+    const controller = new AbortController();
+    downloadAbortRef.current = controller;
+
+    setDlState({ itemId: item.id, busyFormat: format, phase: 'preparing', ready: null });
+
+    const res = await prepareCinemaDownload(
+      vpsUrl,
+      cleanToken,
+      { itemId: item.id, format, title: displayTitle },
+      controller.signal
+    );
+
+    if (controller.signal.aborted) return;
+
+    if (!res.ok || !res.download) {
+      setDlState({ itemId: item.id, busyFormat: null, phase: null, ready: null });
+      setCardError(res.error ?? `Could not prepare ${format.toUpperCase()} download.`);
+      return;
+    }
+
+    const prepared = res.download;
+    let file: File | null = null;
+    const supportsNativeShare =
+      typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
+    if (supportsNativeShare && prepared.sizeBytes <= MAX_IN_MEMORY_SHARE_BYTES) {
+      setDlState({ itemId: item.id, busyFormat: format, phase: 'fetching', ready: null });
+      file = await fetchCinemaDownloadFile(prepared, controller.signal);
+      if (controller.signal.aborted) return;
+    }
+
+    const canShare = canShareMediaFile(file);
+    triggerHaptic('success');
+    setDlState({
+      itemId: item.id,
+      busyFormat: null,
+      phase: null,
+      ready: { info: prepared, file, canShare },
+    });
+
+    if (!canShare) {
+      triggerDirectDownload(prepared.signedUrl, prepared.filename);
+    }
+  };
+
+  const handleShareReadyFile = async () => {
+    if (!activeDlReady) return;
+    triggerHaptic('light');
+    if (activeDlReady.canShare && activeDlReady.file) {
+      try {
+        await navigator.share({
+          files: [activeDlReady.file],
+          title: displayTitle,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    triggerDirectDownload(activeDlReady.info.signedUrl, activeDlReady.info.filename);
   };
 
   const categoryOptions = CINEMA_CATEGORIES.includes(draftCategory)
@@ -518,9 +611,106 @@ export const CinemaVideoCard: React.FC<CinemaVideoCardProps> = ({
 
         {cardError && <div className="cin-inline-msg cin-inline-msg--error">{cardError}</div>}
 
+        {activeDlReady && !isEditing && (
+          <div className="cin-dl-ready" role="status" aria-live="polite">
+            <div className="cin-dl-ready-info">
+              <span className="cin-dl-ready-badge">{activeDlReady.info.format.toUpperCase()}</span>
+              <span className="cin-dl-ready-meta">
+                Ready · {formatMediaBytes(activeDlReady.info.sizeBytes)}
+                {activeDlReady.info.usedFallbackCache ? ' (cached)' : ''}
+              </span>
+            </div>
+            <div className="cin-dl-ready-actions">
+              {activeDlReady.canShare && activeDlReady.file ? (
+                <>
+                  <button
+                    type="button"
+                    className="cin-dl-primary-btn"
+                    onClick={() => void handleShareReadyFile()}
+                  >
+                    <Share2 size={14} aria-hidden="true" />
+                    Save / Share
+                  </button>
+                  <a
+                    className="cin-dl-link-btn"
+                    href={activeDlReady.info.signedUrl}
+                    download={activeDlReady.info.filename}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => triggerHaptic('light')}
+                  >
+                    <Download size={14} aria-hidden="true" />
+                    Direct
+                  </a>
+                </>
+              ) : (
+                <a
+                  className="cin-dl-primary-btn"
+                  href={activeDlReady.info.signedUrl}
+                  download={activeDlReady.info.filename}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => triggerHaptic('light')}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  Download {activeDlReady.info.format.toUpperCase()}
+                </a>
+              )}
+              <button
+                type="button"
+                className="cin-dl-dismiss-btn"
+                aria-label="Dismiss download"
+                onClick={() =>
+                  setDlState({ itemId: item.id, busyFormat: null, phase: null, ready: null })
+                }
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Actions */}
         {!isEditing && (
           <div className="cin-actions">
+            <button
+              type="button"
+              className="cin-action-btn cin-action-btn--dl"
+              disabled={!cleanToken || activeDlBusy !== null}
+              onClick={() => void handleDownload('mp4')}
+              title="Download video (MP4)"
+            >
+              {activeDlBusy === 'mp4' ? (
+                <Loader2 size={14} className="cin-spin" aria-hidden="true" />
+              ) : (
+                <Download size={14} aria-hidden="true" />
+              )}
+              {activeDlBusy === 'mp4'
+                ? activeDlPhase === 'fetching'
+                  ? 'Loading…'
+                  : 'Preparing…'
+                : 'MP4'}
+            </button>
+
+            <button
+              type="button"
+              className="cin-action-btn cin-action-btn--audio"
+              disabled={!cleanToken || activeDlBusy !== null}
+              onClick={() => void handleDownload('mp3')}
+              title="Download audio (MP3)"
+            >
+              {activeDlBusy === 'mp3' ? (
+                <Loader2 size={14} className="cin-spin" aria-hidden="true" />
+              ) : (
+                <Music size={14} aria-hidden="true" />
+              )}
+              {activeDlBusy === 'mp3'
+                ? activeDlPhase === 'fetching'
+                  ? 'Loading…'
+                  : 'Extracting…'
+                : 'MP3'}
+            </button>
+
             <button
               type="button"
               className="cin-action-btn"
