@@ -30,6 +30,8 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   const hwZoomRef = useRef<{ min: number; max: number } | null>(null);
   const pinchStartRef = useRef<{ dist: number; zoom: number } | null>(null);
   const manualZoomRef = useRef(false);
+  const zoomRef = useRef(1);
+  const autoZoomSettlingUntilRef = useRef(0);
   const smoothBoxRef = useRef<DetectedClockBox | null>(null);
   const poseBusyRef = useRef(false);
   const poseActiveUntilRef = useRef(0);
@@ -68,6 +70,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
 
   const applyZoom = (nextRaw: number) => {
     const clamped = Math.min(8, Math.max(1, Math.round(nextRaw * 10) / 10));
+    zoomRef.current = clamped;
     setZoom(clamped);
     const track = streamRef.current?.getVideoTracks()[0];
     const hw = hwZoomRef.current;
@@ -84,6 +87,9 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
       stopStream();
       return;
     }
+    manualZoomRef.current = false;
+    zoomRef.current = 1;
+    autoZoomSettlingUntilRef.current = 0;
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       return;
     }
@@ -227,7 +233,35 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               setTrackedBox(next);
               setPoseCorners(nextCorners);
 
+              // Smooth pre-scan auto-zoom: bring distant clocks up to ~70% of viewport height
+              // before locking auto-capture so captured digits are crisp & full-resolution.
+              const nowMs = Date.now();
+              let isAutoZooming = false;
+              if (
+                !autoFiredRef.current &&
+                !manualZoomRef.current &&
+                pose.confidence >= 0.48 &&
+                next.h > 0.08 &&
+                next.h < 0.62 &&
+                zoomRef.current < 3.9
+              ) {
+                const desiredZoom = Math.min(
+                  4,
+                  Math.max(zoomRef.current, zoomRef.current * (0.72 / next.h))
+                );
+                if (desiredZoom - zoomRef.current >= 0.14) {
+                  isAutoZooming = true;
+                  const stepped = zoomRef.current + (desiredZoom - zoomRef.current) * 0.24;
+                  const rounded = Math.min(4, Math.max(1, Math.round(stepped * 10) / 10));
+                  if (Math.abs(rounded - zoomRef.current) >= 0.1 || rounded >= 3.9) {
+                    applyZoom(rounded);
+                  }
+                  autoZoomSettlingUntilRef.current = nowMs + 260;
+                }
+              }
+
               // Snappy QR-style auto-capture: fire after 0.4s of steady high-confidence pose lock
+              // (waiting until smooth auto-zoom has finished settling)
               const maxDrift = prevCorners
                 ? Math.max(
                     ...prevCorners.map((pc, idx) =>
@@ -235,8 +269,13 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
                     )
                   )
                 : 0;
-              if (!autoFiredRef.current && pose.confidence >= 0.56 && maxDrift <= 0.05) {
-                const nowMs = Date.now();
+              const zoomSettled = !isAutoZooming && nowMs >= autoZoomSettlingUntilRef.current;
+              if (
+                !autoFiredRef.current &&
+                zoomSettled &&
+                pose.confidence >= 0.56 &&
+                maxDrift <= 0.05
+              ) {
                 if (steadySinceRef.current === null) {
                   steadySinceRef.current = nowMs;
                 }
@@ -500,7 +539,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           objectFit: 'cover',
           transform: digitalScale > 1 ? `scale(${digitalScale})` : undefined,
           transformOrigin: 'center center',
-          transition: isPinching ? 'none' : 'transform 160ms ease-out',
+          transition: isPinching ? 'none' : 'transform 280ms cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       />
 
