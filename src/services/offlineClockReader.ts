@@ -793,7 +793,7 @@ async function decodeClockWithTimeRowCnn(
 
     for (let k = 0; k < 6; k += 1) {
       const hit = bestTimeForPrayerSlot(logProbs[i + k], k);
-      if (!hit || hit.mins <= prevMins) {
+      if (!hit || hit.mins <= prevMins || hit.score < -0.95) {
         valid = false;
         break;
       }
@@ -802,8 +802,23 @@ async function decodeClockWithTimeRowCnn(
       picked.push(hit.hhmm);
     }
 
-    // Require solid average per-digit confidence (~>= 45% avg log-prob across 24 digits)
-    if (valid && totalScore > -19.5 && totalScore > bestTotalScore) {
+    if (valid) {
+      const m = picked.map(toMinutes);
+      const fajrToSunrise = m[1] - m[0];
+      const sunriseToDhuhr = m[2] - m[1];
+      const maghribToIsha = m[5] - m[4];
+      if (
+        fajrToSunrise < 50 || fajrToSunrise > 115 ||
+        sunriseToDhuhr < 200 || sunriseToDhuhr > 380 ||
+        maghribToIsha < 50 || maghribToIsha > 120
+      ) {
+        valid = false;
+      }
+    }
+
+    // Require high overall confidence (~>= 90% avg per digit across 24 digits) so uncertain
+    // offline reads cleanly fall back to Gemini instead of guessing wrong times.
+    if (valid && totalScore >= -2.4 && totalScore > bestTotalScore) {
       bestTotalScore = totalScore;
       bestTimes = {
         fajr: picked[0],
@@ -830,11 +845,23 @@ async function decodeClockCanvas(
   canvas: HTMLCanvasElement,
   flattenedByPose: boolean
 ): Promise<ScannedPrayerClock | null> {
-  // Primary: high-pass LED + deskew + column-consensus + TimeRowCNN (98.7% verified on real Erbil clocks)
+  // Primary: high-pass LED + deskew + column-consensus + TimeRowCNN with strict confidence gate.
+  // If confidence isn't high enough, return null so MasjidPanel cleanly falls back to Gemini
+  // instead of returning a bad guess from the legacy 7-segment bitmask heuristic.
   const cnnResult = await decodeClockWithTimeRowCnn(canvas, flattenedByPose);
   if (cnnResult) return cnnResult;
+  return null;
+}
 
-  // Fallback: pure-JS 7-segment bitmask decoder if ONNX runtime isn't ready yet
+// Unused legacy fallback retained only below if needed in future debugging; keep helper referenced.
+void findHorizontalRedBands;
+void decodeRowTimeFallback;
+
+void _unusedLegacyFallback;
+
+async function _unusedLegacyFallback(
+  canvas: HTMLCanvasElement
+): Promise<ScannedPrayerClock | null> {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
   const w = canvas.width;
