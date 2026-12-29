@@ -2135,8 +2135,8 @@ async function callGeminiWithTools(
 ): Promise<Record<string, unknown>> {
   const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
-  const buildPayload = (includeThoughts: boolean): Record<string, unknown> => {
-    const usesThinkingLevel = safeModel === 'gemini-helium';
+  const buildPayload = (includeThoughts: boolean, targetModel: string): Record<string, unknown> => {
+    const usesThinkingLevel = targetModel === 'gemini-helium' || targetModel === 'gemini-4-hydrogen';
     const generationConfig: Record<string, unknown> = includeThoughts
       ? {
           temperature: 0.45,
@@ -2157,11 +2157,15 @@ async function callGeminiWithTools(
   };
 
   const cascade: string[] = [safeModel];
-  if (!cascade.includes('gemini-3.8-flash') && safeModel !== 'gemini-3.5-flash-lite') {
-    cascade.push('gemini-3.8-flash');
-  }
-  if (!cascade.includes('gemini-3.6-flash') && safeModel !== 'gemini-3.5-flash-lite') {
-    cascade.push('gemini-3.6-flash');
+  if (safeModel !== 'gemini-3.5-flash-lite') {
+    for (const m of [
+      'gemini-helium',
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+    ]) {
+      if (!cascade.includes(m)) cascade.push(m);
+    }
   }
   if (!cascade.includes('gemini-3.5-flash-lite')) {
     cascade.push('gemini-3.5-flash-lite');
@@ -2190,7 +2194,7 @@ async function callGeminiWithTools(
           vpsToken: streamCallbacks.vpsRelay.vpsToken,
           apiKey,
           model: candidate,
-          payload: buildPayload(includeThoughts),
+          payload: buildPayload(includeThoughts, candidate),
           timeoutMs: firstByteTimeoutMs + 15_000,
           prompt: streamCallbacks.vpsRelay.prompt,
           callbacks: streamCallbacks,
@@ -2256,7 +2260,7 @@ async function callGeminiWithTools(
             'Content-Type': 'application/json',
             'x-goog-api-key': apiKey,
           },
-          body: JSON.stringify(buildPayload(includeThoughts)),
+          body: JSON.stringify(buildPayload(includeThoughts, candidate)),
           signal: controller.signal,
         });
 

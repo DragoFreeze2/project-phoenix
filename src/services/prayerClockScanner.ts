@@ -171,6 +171,7 @@ export async function scanPrayerClockPhoto(opts: {
   for (const m of [
     safeModel,
     'gemini-helium',
+    'gemini-4-hydrogen',
     'gemini-3.8-flash',
     'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
