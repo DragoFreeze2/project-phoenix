@@ -1784,7 +1784,7 @@ const BACKGROUND_NETWORK_ERR_RE =
   /load failed|network connection was lost|failed to fetch|networkerror|internet connection appears to be offline/i;
 
 function getModelTimeoutMs(modelName: string): number {
-  if (modelName === 'gemini-4-hydrogen' || modelName === 'gemini-4-carbon') return 30000;
+  if (modelName === 'gemini-helium' || modelName === 'gemini-4-hydrogen' || modelName === 'gemini-4-carbon') return 30000;
   if (modelName === 'gemini-3.8-flash' || modelName === 'gemini-3.6-flash') return 24000;
   return 18000;
 }
@@ -2136,8 +2136,14 @@ async function callGeminiWithTools(
   const safeModel = model.replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
   const buildPayload = (includeThoughts: boolean): Record<string, unknown> => {
+    const usesThinkingLevel = safeModel === 'gemini-helium';
     const generationConfig: Record<string, unknown> = includeThoughts
-      ? { temperature: 0.45, thinkingConfig: { includeThoughts: true, thinkingBudget: 1024 } }
+      ? {
+          temperature: 0.45,
+          thinkingConfig: usesThinkingLevel
+            ? { includeThoughts: true, thinkingLevel: 'low' }
+            : { includeThoughts: true, thinkingBudget: 1024 },
+        }
       : { temperature: 0.45 };
     const payload: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
