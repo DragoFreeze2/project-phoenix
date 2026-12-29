@@ -758,12 +758,52 @@ export function mergePhoenixState(
       ? Math.min(100_000, Math.max(100, rawRate))
       : base.vault.usdToIqdRate;
 
+  let cashStash: VaultState['cashStash'] = undefined;
+  if (isPlainRecord(incomingVault.cashStash)) {
+    const rawStash = incomingVault.cashStash;
+    const cleanBillMap = (raw: unknown, allowed: readonly number[]): Record<string, number> => {
+      const out: Record<string, number> = {};
+      if (!isPlainRecord(raw)) return out;
+      for (const denom of allowed) {
+        const key = String(denom);
+        const val = raw[key];
+        if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
+          out[key] = Math.min(1_000_000, Math.floor(val));
+        }
+      }
+      return out;
+    };
+    const iqdBills = cleanBillMap(rawStash.iqdBills, [250, 500, 1000, 5000, 10000, 25000, 50000]);
+    const usdBills = cleanBillMap(rawStash.usdBills, [1, 2, 5, 10, 20, 50, 100]);
+    const iqdExtra =
+      typeof rawStash.iqdExtra === 'number' && Number.isFinite(rawStash.iqdExtra) && rawStash.iqdExtra > 0
+        ? Math.min(100_000_000_000, Math.round(rawStash.iqdExtra))
+        : 0;
+    const usdExtra =
+      typeof rawStash.usdExtra === 'number' && Number.isFinite(rawStash.usdExtra) && rawStash.usdExtra > 0
+        ? Math.min(100_000_000, Math.round(rawStash.usdExtra * 100) / 100)
+        : 0;
+    const note = cleanVaultStr(rawStash.note, 200);
+    const updatedAt = typeof rawStash.updatedAt === 'string' && rawStash.updatedAt.trim()
+      ? rawStash.updatedAt.trim().slice(0, 40)
+      : undefined;
+    cashStash = {
+      iqdBills,
+      usdBills,
+      iqdExtra,
+      usdExtra,
+      ...(note ? { note } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+    };
+  }
+
   const finalVault: VaultState = {
     transactions: finalVaultTransactions,
     savingsGoals: finalVaultGoals,
     ious: finalVaultIous,
     usdToIqdRate,
     defaultCurrency: normalizeVaultCurrency(incomingVault.defaultCurrency),
+    ...(cashStash ? { cashStash } : {}),
   };
 
   return {

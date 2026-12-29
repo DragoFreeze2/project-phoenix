@@ -3,6 +3,7 @@ import { Button as GlassButton, SegmentedControl as GlassSegmented } from 'gliss
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Banknote,
   Check,
   ChevronDown,
   ChevronUp,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import { triggerHaptic } from '../../services/haptics';
 import type {
+  VaultCashStash,
   VaultCurrency,
   VaultIou,
   VaultSavingsGoal,
@@ -32,6 +34,7 @@ import {
   VAULT_EXPENSE_CATEGORIES,
   VAULT_INCOME_CATEGORIES,
   applyIouPayment,
+  computeCashStashTotals,
   computeVaultTotals,
   formatMoney,
   getIouPaidAmount,
@@ -42,6 +45,7 @@ import {
   toggleIouPaid,
   validateIouInput,
 } from '../../utils/vaultHelpers';
+import { CashStashModal } from '../vault/CashStashModal';
 import { IouSignModal } from '../vault/IouSignModal';
 import '../vault/vault.css';
 
@@ -142,8 +146,20 @@ export function VaultPanel({
     Record<string, { amount: string; note: string; error?: string }>
   >({});
   const [signingIouId, setSigningIouId] = useState<string | null>(null);
+  const [cashStashOpen, setCashStashOpen] = useState(false);
 
   const activeRate = useMemo(() => normalizeExchangeRate(vault.usdToIqdRate), [vault.usdToIqdRate]);
+  const cashStashTotals = useMemo(() => computeCashStashTotals(vault.cashStash), [vault.cashStash]);
+
+  const handleSaveCashStash = useCallback(
+    (nextStash: VaultCashStash) => {
+      onUpdateVault((prev) => ({
+        ...prev,
+        cashStash: nextStash,
+      }));
+    },
+    [onUpdateVault]
+  );
 
   useEffect(() => {
     if (!rateSavedFlash) return;
@@ -655,6 +671,40 @@ export function VaultPanel({
                 </div>
               </div>
             </section>
+
+            {/* Cash Stash (Tucked Away / On Hand — separate from Income) */}
+            <button
+              type="button"
+              className="vlt-stash-entry-card"
+              onClick={() => {
+                triggerHaptic('light');
+                setCashStashOpen(true);
+              }}
+              aria-label="Edit Cash Stash — money currently tucked away"
+            >
+              <div className="vlt-stash-entry-left">
+                <div className="vlt-stash-entry-icon" aria-hidden="true">
+                  <Banknote size={19} color="#34d399" />
+                </div>
+                <div className="vlt-stash-entry-copy">
+                  <span className="vlt-stash-entry-eyebrow">TUCKED AWAY · NOT INCOME</span>
+                  <span className="vlt-stash-entry-vals">
+                    {formatMoney(cashStashTotals.iqdTotal, 'IQD')}
+                    <span className="vlt-stash-entry-dot">·</span>
+                    {formatMoney(cashStashTotals.usdTotal, 'USD')}
+                  </span>
+                  <span className="vlt-stash-entry-sub">
+                    {cashStashTotals.iqdCount + cashStashTotals.usdCount > 0
+                      ? `${cashStashTotals.iqdCount + cashStashTotals.usdCount} bill${
+                          cashStashTotals.iqdCount + cashStashTotals.usdCount === 1 ? '' : 's'
+                        } counted`
+                      : 'Tap to count bills or set cash on hand'}
+                    {vault.cashStash?.note ? ` · ${vault.cashStash.note}` : ''}
+                  </span>
+                </div>
+              </div>
+              <span className="vlt-stash-entry-cta">Count</span>
+            </button>
 
             {/* 2x2 KPI Summary */}
             <section className="vlt-kpi-grid" aria-label="Vault summary">
@@ -1589,6 +1639,15 @@ export function VaultPanel({
       {signingIou && (
         <IouSignModal iou={signingIou} onClose={() => setSigningIouId(null)} />
       )}
+
+      <CashStashModal
+        open={cashStashOpen}
+        initialCurrency={vault.defaultCurrency || 'IQD'}
+        cashStash={vault.cashStash}
+        usdToIqdRate={activeRate}
+        onSave={handleSaveCashStash}
+        onClose={() => setCashStashOpen(false)}
+      />
     </div>
   );
 }

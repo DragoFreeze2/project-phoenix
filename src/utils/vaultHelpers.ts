@@ -1,4 +1,5 @@
 import type {
+  VaultCashStash,
   VaultCurrency,
   VaultIou,
   VaultIouPayment,
@@ -7,6 +8,20 @@ import type {
 } from '../types/phoenix';
 
 export const DEFAULT_USD_TO_IQD_RATE = 1500;
+
+export const IQD_BILL_DENOMINATIONS = [250, 500, 1000, 5000, 10000, 25000, 50000] as const;
+export const USD_BILL_DENOMINATIONS = [1, 2, 5, 10, 20, 50, 100] as const;
+
+export interface CashStashTotals {
+  iqdBillsTotal: number;
+  usdBillsTotal: number;
+  iqdExtra: number;
+  usdExtra: number;
+  iqdTotal: number;
+  usdTotal: number;
+  iqdCount: number;
+  usdCount: number;
+}
 
 export const VAULT_EXPENSE_CATEGORIES: readonly string[] = [
   'Food & Dining',
@@ -36,6 +51,7 @@ export const VAULT_INCOME_CATEGORIES: readonly string[] = [
 export interface VaultCurrencyTotals {
   income: number;
   expense: number;
+  cashOnHand: number;
   net: number;
   savings: number;
 }
@@ -196,8 +212,58 @@ export function getSavingsProgress(goal: VaultSavingsGoal): { pct: number; remai
   return { pct, remaining };
 }
 
+export function createEmptyCashStash(): VaultCashStash {
+  return {
+    iqdBills: {},
+    usdBills: {},
+    iqdExtra: 0,
+    usdExtra: 0,
+  };
+}
+
+export function computeCashStashTotals(stash?: VaultCashStash): CashStashTotals {
+  let iqdBillsTotal = 0;
+  let iqdCount = 0;
+  for (const denom of IQD_BILL_DENOMINATIONS) {
+    const raw = stash?.iqdBills?.[String(denom)];
+    const count = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+    iqdBillsTotal += denom * count;
+    iqdCount += count;
+  }
+
+  let usdBillsTotal = 0;
+  let usdCount = 0;
+  for (const denom of USD_BILL_DENOMINATIONS) {
+    const raw = stash?.usdBills?.[String(denom)];
+    const count = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+    usdBillsTotal += denom * count;
+    usdCount += count;
+  }
+
+  const iqdExtra =
+    typeof stash?.iqdExtra === 'number' && Number.isFinite(stash.iqdExtra) && stash.iqdExtra > 0
+      ? roundMoney(stash.iqdExtra, 'IQD')
+      : 0;
+  const usdExtra =
+    typeof stash?.usdExtra === 'number' && Number.isFinite(stash.usdExtra) && stash.usdExtra > 0
+      ? roundMoney(stash.usdExtra, 'USD')
+      : 0;
+
+  return {
+    iqdBillsTotal: roundMoney(iqdBillsTotal, 'IQD'),
+    usdBillsTotal: roundMoney(usdBillsTotal, 'USD'),
+    iqdExtra,
+    usdExtra,
+    iqdTotal: roundMoney(iqdBillsTotal + iqdExtra, 'IQD'),
+    usdTotal: roundMoney(usdBillsTotal + usdExtra, 'USD'),
+    iqdCount,
+    usdCount,
+  };
+}
+
 export function computeVaultTotals(vault: VaultState): VaultTotals {
   const rate = normalizeExchangeRate(vault.usdToIqdRate);
+  const cashTotals = computeCashStashTotals(vault.cashStash);
 
   let iqdIncome = 0;
   let iqdExpense = 0;
@@ -239,14 +305,16 @@ export function computeVaultTotals(vault: VaultState): VaultTotals {
   const iqd: VaultCurrencyTotals = {
     income: roundMoney(iqdIncome, 'IQD'),
     expense: roundMoney(iqdExpense, 'IQD'),
-    net: roundMoney(iqdIncome - iqdExpense, 'IQD'),
+    cashOnHand: cashTotals.iqdTotal,
+    net: roundMoney(cashTotals.iqdTotal + iqdIncome - iqdExpense, 'IQD'),
     savings: roundMoney(iqdSavings, 'IQD'),
   };
 
   const usd: VaultCurrencyTotals = {
     income: roundMoney(usdIncome, 'USD'),
     expense: roundMoney(usdExpense, 'USD'),
-    net: roundMoney(usdIncome - usdExpense, 'USD'),
+    cashOnHand: cashTotals.usdTotal,
+    net: roundMoney(cashTotals.usdTotal + usdIncome - usdExpense, 'USD'),
     savings: roundMoney(usdSavings, 'USD'),
   };
 

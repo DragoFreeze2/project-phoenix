@@ -560,12 +560,22 @@ export interface VaultIou {
   createdAt: string;
 }
 
+export interface VaultCashStash {
+  iqdBills: Record<string, number>;
+  usdBills: Record<string, number>;
+  iqdExtra: number;
+  usdExtra: number;
+  note?: string;
+  updatedAt?: string; // ISO
+}
+
 export interface VaultState {
   transactions: VaultTransaction[];
   savingsGoals: VaultSavingsGoal[];
   ious: VaultIou[];
   usdToIqdRate: number; // default 1500, user-editable
   defaultCurrency: VaultCurrency; // default 'IQD'
+  cashStash?: VaultCashStash; // cash currently tucked away / on hand (separate from income)
 }
 
 /* ---- AI Chat & Settings ---- */

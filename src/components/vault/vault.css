@@ -1068,3 +1068,332 @@
     height: 124px;
   }
 }
+
+/* ---- Cash Stash (Tucked Away / Bill Counter) ---- */
+.vlt-stash-entry-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border-radius: 20px;
+  corner-shape: squircle;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(17, 17, 20, 0.94));
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  color: #f4f1ea;
+  text-align: left;
+  cursor: pointer;
+  min-height: 64px;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.vlt-stash-entry-card:active {
+  transform: scale(0.985);
+}
+
+.vlt-stash-entry-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vlt-stash-entry-icon {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 13px;
+  corner-shape: squircle;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vlt-stash-entry-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vlt-stash-entry-eyebrow {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #6ee7b7;
+}
+
+.vlt-stash-entry-vals {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vlt-stash-entry-dot {
+  margin: 0 6px;
+  color: #636366;
+}
+
+.vlt-stash-entry-sub {
+  font-size: 11.5px;
+  color: #a1a1aa;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vlt-stash-entry-cta {
+  flex-shrink: 0;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #042419;
+  background: #34d399;
+  padding: 7px 13px;
+  border-radius: 999px;
+}
+
+.vlt-stash-sheet {
+  width: min(100%, 540px);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow: hidden;
+}
+
+.vlt-stash-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.vlt-stash-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+}
+
+.vlt-stash-total-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  corner-shape: squircle;
+  background: rgba(16, 185, 129, 0.11);
+  border: 1px solid rgba(52, 211, 153, 0.25);
+  flex-shrink: 0;
+}
+
+.vlt-stash-total-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vlt-stash-total-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a7f3d0;
+}
+
+.vlt-stash-total-val {
+  font-size: 22px;
+  font-weight: 800;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.vlt-stash-combined {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fbbf24;
+  white-space: nowrap;
+}
+
+.vlt-stash-seg-wrap {
+  flex-shrink: 0;
+}
+
+.vlt-stash-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 6px;
+}
+
+.vlt-stash-extra-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  corner-shape: squircle;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.vlt-stash-extra-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #d4d4d8;
+}
+
+.vlt-stash-note-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+
+.vlt-bill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 360px) {
+  .vlt-bill-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vlt-bill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 16px;
+  corner-shape: squircle;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  min-width: 0;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.vlt-bill-card.is-active {
+  background: rgba(16, 185, 129, 0.11);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.vlt-bill-img-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2.15 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #18181b;
+}
+
+.vlt-bill-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.vlt-bill-denom-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(9, 9, 11, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  backdrop-filter: blur(6px);
+}
+
+.vlt-bill-sub-badge {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.92);
+  color: #032116;
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.vlt-bill-controls {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 5px;
+}
+
+.vlt-bill-step-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f4f1ea;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.vlt-bill-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.vlt-bill-step-btn--plus {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(52, 211, 153, 0.42);
+  color: #a7f3d0;
+}
+
+.vlt-bill-qty-input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  border-radius: 12px;
+  corner-shape: squircle;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(9, 9, 11, 0.65);
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+
+.vlt-stash-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-top: 4px;
+}
+
