@@ -24,6 +24,10 @@ import { formatHijriDate } from '../../services/masjidApi';
 import { DEFAULT_IQAMA_OFFSETS, computePrayerSchedule, resolvePrayerTimeZone } from '../../services/prayers';
 import { readPrayerClockOffline } from '../../services/offlineClockReader';
 import {
+  flushClockSampleQueue,
+  saveClockSampleForTraining,
+} from '../../services/clockDatasetCollector';
+import {
   computeCalibratedOffsets,
   scanPrayerClockPhoto,
   type ScannedPrayerClock,
@@ -414,15 +418,36 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     });
   };
 
+  // Silently flush any prayer-clock training photos queued while offline
+  useEffect(() => {
+    const vpsUrl = state.settings.vpsUrl;
+    const vpsToken = state.settings.vpsToken;
+    if (!vpsToken?.trim()) return;
+    void flushClockSampleQueue(vpsUrl, vpsToken);
+    const onOnline = () => void flushClockSampleQueue(vpsUrl, vpsToken);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [state.settings.vpsUrl, state.settings.vpsToken]);
+
   const scanClockFile = async (file: File) => {
     setScanError(null);
     setShowApiKeyBanner(false);
     setIsScanning(true);
+    const vpsUrl = state.settings.vpsUrl;
+    const vpsToken = state.settings.vpsToken;
 
     try {
       // 1. Try 100% offline 7-segment LED reader first (0 Gemini tokens, works in airplane mode)
       const offline = await readPrayerClockOffline(file);
       if (offline) {
+        saveClockSampleForTraining({
+          file,
+          source: 'offline_onnx',
+          times: offline.times,
+          note: offline.note ?? undefined,
+          vpsUrl,
+          vpsToken,
+        });
         triggerHaptic('success');
         setScannedClock(offline);
         return;
@@ -431,12 +456,14 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
       // 2. Fallback to Gemini Vision if glare / angle / printed timetable tripped offline reader
       const apiKey = state.settings.geminiApiKey?.trim() ?? '';
       if (!apiKey) {
+        saveClockSampleForTraining({ file, source: 'failed', times: null, note: 'no_api_key', vpsUrl, vpsToken });
         setScanError(
           'Could not read the LED clock offline. Hold steady closer to the clock, or add a Gemini API key in Settings for AI fallback.'
         );
         return;
       }
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        saveClockSampleForTraining({ file, source: 'failed', times: null, note: 'offline_no_hit', vpsUrl, vpsToken });
         setScanError(
           'Could not read the LED clock offline, and you have no internet connection for AI fallback. Try stepping closer or zooming in.'
         );
@@ -448,8 +475,24 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
         apiKey,
         model: state.settings.geminiModel,
       });
+      saveClockSampleForTraining({
+        file,
+        source: 'gemini',
+        times: result.times,
+        note: result.note ?? undefined,
+        vpsUrl,
+        vpsToken,
+      });
       setScannedClock(result);
     } catch (err) {
+      saveClockSampleForTraining({
+        file,
+        source: 'failed',
+        times: null,
+        note: err instanceof Error ? err.message.slice(0, 120) : 'scan_error',
+        vpsUrl,
+        vpsToken,
+      });
       setScanError(err instanceof Error ? err.message : 'Failed to read masjid clock photo.');
     } finally {
       setIsScanning(false);

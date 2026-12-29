@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from telethon import TelegramClient
@@ -26,6 +27,7 @@ PORT = int(os.environ.get("PORT", "8789"))
 VPS_TOKEN = os.environ.get("VPS_TOKEN", "").strip()
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 MEDIA_DIR = os.path.join(DATA_DIR, "media")
+CLOCK_SAMPLES_DIR = os.path.join(DATA_DIR, "clock_samples")
 DOWNLOAD_CACHE_DIR = os.path.join(tempfile.gettempdir(), "phoenix_downloads")
 CONFIG_PATH = os.path.join(DATA_DIR, "telegram_config.json")
 SESSION_PATH = os.path.join(DATA_DIR, "phoenix_telegram")
@@ -40,6 +42,9 @@ MAX_SAVED_VIDEO_BYTES = 20 * 1024 * 1024
 MAX_AUDIO_BYTES = 4 * 1024 * 1024
 MAX_THUMB_BYTES = 2 * 1024 * 1024
 MAX_BODY_BYTES = 65536
+CLOCK_SAMPLE_MAX_BODY_BYTES = 6 * 1024 * 1024
+CLOCK_SAMPLES_MAX_FILES = 500
+CLOCK_SAMPLES_MAX_BYTES = 150 * 1024 * 1024
 STREAM_CHUNK_BYTES = 65536
 
 DOWNLOAD_TTL_SEC = 1200
@@ -83,6 +88,7 @@ if not VPS_TOKEN:
 
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(MEDIA_DIR, exist_ok=True)
+os.makedirs(CLOCK_SAMPLES_DIR, exist_ok=True)
 os.makedirs(DOWNLOAD_CACHE_DIR, exist_ok=True)
 
 sync_lock = threading.Lock()
@@ -2102,7 +2108,7 @@ class TelegramHandler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _read_json(self) -> dict:
+    def _read_json(self, max_bytes: int = MAX_BODY_BYTES) -> dict:
         raw_len = self.headers.get("Content-Length", "0") or "0"
         try:
             length = int(raw_len)
@@ -2112,7 +2118,7 @@ class TelegramHandler(BaseHTTPRequestHandler):
             raise ValueError("Invalid Content-Length")
         if length == 0:
             return {}
-        if length > MAX_BODY_BYTES:
+        if length > max_bytes:
             raise _PayloadTooLargeError("Payload too large")
         raw = self.rfile.read(length).decode("utf-8")
         parsed = json.loads(raw)
@@ -2418,6 +2424,58 @@ class TelegramHandler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
 
+        if path == "/media/clock-samples":
+            os.makedirs(CLOCK_SAMPLES_DIR, exist_ok=True)
+            items = []
+            total_bytes = 0
+            for name in sorted(os.listdir(CLOCK_SAMPLES_DIR), reverse=True):
+                if not name.endswith(".json"):
+                    continue
+                meta_path = os.path.join(CLOCK_SAMPLES_DIR, name)
+                try:
+                    with open(meta_path, "r", encoding="utf-8") as f:
+                        meta = json.load(f)
+                    img_name = str(meta.get("filename") or "")
+                    img_path = os.path.join(CLOCK_SAMPLES_DIR, os.path.basename(img_name))
+                    if os.path.isfile(img_path):
+                        total_bytes += os.path.getsize(img_path)
+                    items.append(meta)
+                except Exception:
+                    continue
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "count": len(items),
+                    "totalBytes": total_bytes,
+                    "samples": items[:200],
+                },
+            )
+            return
+
+        if path == "/media/clock-samples/export":
+            os.makedirs(CLOCK_SAMPLES_DIR, exist_ok=True)
+            with tempfile.NamedTemporaryFile(prefix="phoenix_clocks_", suffix=".zip", delete=False) as tf:
+                zip_path = tf.name
+            try:
+                with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_STORED) as zf:
+                    for name in sorted(os.listdir(CLOCK_SAMPLES_DIR)):
+                        full = os.path.join(CLOCK_SAMPLES_DIR, name)
+                        if os.path.isfile(full) and name.endswith((".jpg", ".jpeg", ".png", ".webp", ".json")):
+                            zf.write(full, arcname=name)
+                self._serve_file(
+                    zip_path,
+                    support_range=False,
+                    download_filename="phoenix_clock_samples.zip",
+                    cache_control="private, no-store",
+                )
+            finally:
+                try:
+                    os.remove(zip_path)
+                except OSError:
+                    pass
+            return
+
         if path == "/media/items":
             qs = urllib.parse.parse_qs(parsed_url.query)
             q = (qs.get("q", [""])[0] or "").strip()
@@ -2470,6 +2528,88 @@ class TelegramHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urllib.parse.urlparse(self.path).path
         if not self._require_auth():
+            return
+
+        if path == "/media/clock-samples":
+            try:
+                body = self._read_json(max_bytes=CLOCK_SAMPLE_MAX_BODY_BYTES)
+            except _PayloadTooLargeError as exc:
+                self._send_json(413, {"ok": False, "error": str(exc)})
+                return
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
+
+            b64 = str(body.get("imageBase64") or "").strip()
+            if "," in b64 and b64.startswith("data:"):
+                b64 = b64.split(",", 1)[1].strip()
+            if not b64:
+                self._send_json(400, {"ok": False, "error": "imageBase64 is required"})
+                return
+            try:
+                img_bytes = base64.b64decode(b64, validate=True)
+            except Exception:
+                self._send_json(400, {"ok": False, "error": "Invalid base64 image"})
+                return
+            if not img_bytes or len(img_bytes) > 4 * 1024 * 1024:
+                self._send_json(400, {"ok": False, "error": "Image must be between 1 byte and 4 MB"})
+                return
+
+            os.makedirs(CLOCK_SAMPLES_DIR, exist_ok=True)
+            # Prune oldest samples if cap exceeded
+            existing_imgs = sorted(
+                [
+                    (os.path.getmtime(os.path.join(CLOCK_SAMPLES_DIR, n)), n)
+                    for n in os.listdir(CLOCK_SAMPLES_DIR)
+                    if n.endswith((".jpg", ".jpeg", ".png", ".webp"))
+                ]
+            )
+            total_sz = sum(os.path.getsize(os.path.join(CLOCK_SAMPLES_DIR, n)) for _, n in existing_imgs)
+            while (len(existing_imgs) >= CLOCK_SAMPLES_MAX_FILES or total_sz + len(img_bytes) > CLOCK_SAMPLES_MAX_BYTES) and existing_imgs:
+                _, old_name = existing_imgs.pop(0)
+                old_img = os.path.join(CLOCK_SAMPLES_DIR, old_name)
+                old_stem = os.path.splitext(old_name)[0]
+                old_json = os.path.join(CLOCK_SAMPLES_DIR, f"{old_stem}.json")
+                try:
+                    total_sz -= os.path.getsize(old_img)
+                    os.remove(old_img)
+                except OSError:
+                    pass
+                try:
+                    if os.path.isfile(old_json):
+                        os.remove(old_json)
+                except OSError:
+                    pass
+
+            mime = str(body.get("mimeType") or "image/jpeg").lower()
+            ext = "webp" if "webp" in mime else "png" if "png" in mime else "jpg"
+            sample_id = f"clk_{time.strftime('%Y%m%d_%H%M%S', time.gmtime())}_{secrets.token_hex(3)}"
+            img_name = f"{sample_id}.{ext}"
+            img_path = os.path.join(CLOCK_SAMPLES_DIR, img_name)
+            meta_path = os.path.join(CLOCK_SAMPLES_DIR, f"{sample_id}.json")
+
+            source = str(body.get("source") or "unknown").strip()[:32]
+            times = body.get("times") if isinstance(body.get("times"), dict) else None
+            captured_at = str(body.get("capturedAt") or now_utc_iso())[:40]
+            note = str(body.get("note") or "").strip()[:240]
+
+            with open(img_path, "wb") as f:
+                f.write(img_bytes)
+            meta = {
+                "id": sample_id,
+                "filename": img_name,
+                "bytes": len(img_bytes),
+                "source": source,
+                "times": times,
+                "capturedAt": captured_at,
+                "savedAt": now_utc_iso(),
+            }
+            if note:
+                meta["note"] = note
+            with open(meta_path, "w", encoding="utf-8") as f:
+                json.dump(meta, f, ensure_ascii=False, indent=2)
+
+            self._send_json(200, {"ok": True, "sample": meta})
             return
 
         if path in ("/telegram/sync-now", "/media/sync-now"):
