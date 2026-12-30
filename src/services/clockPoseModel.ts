@@ -239,8 +239,17 @@ export async function detectClockPose(
   }
   if (!inputCtx || !inputBuffer) return null;
 
-  // Match Roboflow's `Stretch to NxN` preprocessing exactly
-  inputCtx.drawImage(source, sx, sy, cropW, cropH, 0, 0, inputSize, inputSize);
+  // Aspect-preserving letterbox with YOLO gray (114, 114, 114) padding so tall iPhone
+  // viewports don't horizontally squish the clock and tank detection confidence.
+  const scale = Math.min(inputSize / cropW, inputSize / cropH);
+  const drawW = Math.max(1, Math.round(cropW * scale));
+  const drawH = Math.max(1, Math.round(cropH * scale));
+  const padX = Math.floor((inputSize - drawW) / 2);
+  const padY = Math.floor((inputSize - drawH) / 2);
+
+  inputCtx.fillStyle = 'rgb(114, 114, 114)';
+  inputCtx.fillRect(0, 0, inputSize, inputSize);
+  inputCtx.drawImage(source, sx, sy, cropW, cropH, padX, padY, drawW, drawH);
   const rgba = inputCtx.getImageData(0, 0, inputSize, inputSize).data;
 
   const plane = inputSize * inputSize;
@@ -251,9 +260,14 @@ export async function detectClockPose(
     inputBuffer[plane * 2 + i] = rgba[p + 2] / 255;
   }
 
-  const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, inputSize, inputSize]);
-  const outputs = await session.run({ [session.inputNames[0]]: tensor });
-  const out = outputs[session.outputNames[0]];
+  let out: import('onnxruntime-web').Tensor;
+  try {
+    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, inputSize, inputSize]);
+    const outputs = await session.run({ [session.inputNames[0]]: tensor });
+    out = outputs[session.outputNames[0]];
+  } catch {
+    return null;
+  }
   const data = out.data as Float32Array;
   const dims = out.dims;
   if (dims.length !== 3 || dims[1] < 17) return null;
@@ -272,16 +286,17 @@ export async function detectClockPose(
   }
   if (bestIdx < 0) return null;
 
-  const cx = data[bestIdx] / inputSize;
-  const cy = data[anchors + bestIdx] / inputSize;
-  const bw = data[2 * anchors + bestIdx] / inputSize;
-  const bh = data[3 * anchors + bestIdx] / inputSize;
+  // Un-pad letterbox pixel coordinates back into normalized 0..1 viewport coordinates
+  const cx = (data[bestIdx] - padX) / drawW;
+  const cy = (data[anchors + bestIdx] - padY) / drawH;
+  const bw = data[2 * anchors + bestIdx] / drawW;
+  const bh = data[3 * anchors + bestIdx] / drawH;
 
   const rawCorners: NormPoint[] = [];
   for (let k = 0; k < 4; k += 1) {
     const base = (5 + k * 3) * anchors + bestIdx;
-    const kx = Math.max(0, Math.min(1, data[base] / inputSize));
-    const ky = Math.max(0, Math.min(1, data[base + anchors] / inputSize));
+    const kx = Math.max(0, Math.min(1, (data[base] - padX) / drawW));
+    const ky = Math.max(0, Math.min(1, (data[base + anchors] - padY) / drawH));
     const kv = data[base + 2 * anchors];
     rawCorners.push({ x: kx, y: ky, v: kv });
   }
