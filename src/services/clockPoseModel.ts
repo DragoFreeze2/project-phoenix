@@ -15,9 +15,9 @@ export interface ClockPoseDetection {
   corners: [NormPoint, NormPoint, NormPoint, NormPoint];
 }
 
-const MODEL_URL = './models/clock-pose.onnx';
-const DIGIT_MODEL_URL = './models/digits.onnx';
-const MODEL_CACHE_NAME = 'phoenix-models-v3';
+const MODEL_URL = './models/clock-pose.onnx?v=4';
+const DIGIT_MODEL_URL = './models/digits.onnx?v=4';
+const MODEL_CACHE_NAME = 'phoenix-models-v4';
 const ORT_WASM_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const DEFAULT_POSE_INPUT_SIZE = 640;
 export const ROW_STRIP_W = 128;
@@ -34,15 +34,20 @@ let inputCanvas: HTMLCanvasElement | null = null;
 let inputCtx: CanvasRenderingContext2D | null = null;
 let inputBuffer: Float32Array | null = null;
 
-async function fetchModelBytes(url: string): Promise<ArrayBuffer> {
+async function fetchModelBytes(url: string, forceReload = false): Promise<ArrayBuffer> {
+  const fetchMode: RequestCache = forceReload ? 'reload' : 'no-cache';
   if (typeof caches !== 'undefined') {
     try {
       const cache = await caches.open(MODEL_CACHE_NAME);
-      const cached = await cache.match(url);
-      if (cached && cached.ok) {
-        return await cached.arrayBuffer();
+      if (!forceReload) {
+        const cached = await cache.match(url);
+        if (cached && cached.ok) {
+          return await cached.arrayBuffer();
+        }
+      } else {
+        await cache.delete(url).catch(() => {});
       }
-      const fresh = await fetch(url, { cache: 'force-cache' });
+      const fresh = await fetch(url, { cache: fetchMode });
       if (!fresh.ok) throw new Error(`HTTP ${fresh.status}`);
       await cache.put(url, fresh.clone()).catch(() => {});
       return await fresh.arrayBuffer();
@@ -50,7 +55,7 @@ async function fetchModelBytes(url: string): Promise<ArrayBuffer> {
       // Fall through to plain fetch
     }
   }
-  const res = await fetch(url, { cache: 'force-cache' });
+  const res = await fetch(url, { cache: fetchMode });
   if (!res.ok) throw new Error(`Failed to fetch model ${url} (HTTP ${res.status})`);
   return res.arrayBuffer();
 }
@@ -122,6 +127,21 @@ export function loadClockPoseSession(): Promise<OrtSession | null> {
   return sessionPromise;
 }
 
+function isValidTimeRowSession(session: OrtSession): boolean {
+  try {
+    const meta = (
+      session as unknown as {
+        inputMetadata?: Array<{ shape?: Array<number | string> }>;
+      }
+    ).inputMetadata?.[0];
+    const h = meta?.shape?.[2];
+    const w = meta?.shape?.[3];
+    return h === ROW_STRIP_H && w === ROW_STRIP_W;
+  } catch {
+    return true;
+  }
+}
+
 export function loadDigitModelSession(): Promise<OrtSession | null> {
   if (digitSessionPromise) return digitSessionPromise;
 
@@ -130,10 +150,22 @@ export function loadDigitModelSession(): Promise<OrtSession | null> {
       const ort = await getOrt();
       const modelBytes = await fetchModelBytes(DIGIT_MODEL_URL);
       // Compact 128x48 TimeRowCNN runs in ~10-20ms on WASM without GPU upload/readback overhead
-      return await ort.InferenceSession.create(modelBytes, {
+      let session = await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
       });
+      if (!isValidTimeRowSession(session)) {
+        // Auto-recover if an older single-digit 48x32 digits.onnx was stuck in cache
+        const freshBytes = await fetchModelBytes(DIGIT_MODEL_URL, true);
+        session = await ort.InferenceSession.create(freshBytes, {
+          executionProviders: ['wasm'],
+          graphOptimizationLevel: 'all',
+        });
+        if (!isValidTimeRowSession(session)) {
+          return null;
+        }
+      }
+      return session;
     } catch {
       return null;
     }
@@ -153,14 +185,18 @@ export function preloadClockPoseModel(): void {
  */
 export async function predictTimeRowOnnx(strip128x48: Float32Array): Promise<Float32Array | null> {
   if (strip128x48.length !== ROW_STRIP_W * ROW_STRIP_H) return null;
-  const session = await loadDigitModelSession();
-  if (!session) return null;
-  const ort = await getOrt();
+  try {
+    const session = await loadDigitModelSession();
+    if (!session) return null;
+    const ort = await getOrt();
 
-  const tensor = new ort.Tensor('float32', strip128x48, [1, 1, ROW_STRIP_H, ROW_STRIP_W]);
-  const outputs = await session.run({ [session.inputNames[0]]: tensor });
-  const logits = outputs[session.outputNames[0]].data as Float32Array;
-  return logits.length >= 44 ? logits : null;
+    const tensor = new ort.Tensor('float32', strip128x48, [1, 1, ROW_STRIP_H, ROW_STRIP_W]);
+    const outputs = await session.run({ [session.inputNames[0]]: tensor });
+    const logits = outputs[session.outputNames[0]].data as Float32Array;
+    return logits.length >= 44 ? logits : null;
+  } catch {
+    return null;
+  }
 }
 
 function sortCornersClockwise(pts: NormPoint[]): [NormPoint, NormPoint, NormPoint, NormPoint] {
