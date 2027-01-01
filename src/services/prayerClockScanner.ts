@@ -157,13 +157,15 @@ export async function scanPrayerClockPhoto(opts: {
   file: File;
   apiKey: string;
   model?: string;
+  onStatus?: (status: string) => void;
 }): Promise<ScannedPrayerClock> {
   const apiKey = opts.apiKey.trim();
   if (!apiKey) {
     throw new Error('Add your Gemini API key in Settings (Phoenix | % → ⚙) first.');
   }
 
-  const base64 = await resizeImageToJpegBase64(opts.file, 1280);
+  // Smaller 960px JPEG uploads much faster on weak masjid LTE while keeping LED digits crisp
+  const base64 = await resizeImageToJpegBase64(opts.file, 960);
   const safeModel =
     (opts.model || DEFAULT_GEMINI_MODEL).replace(/[^a-zA-Z0-9._-]/g, '') || DEFAULT_GEMINI_MODEL;
 
@@ -172,11 +174,7 @@ export async function scanPrayerClockPhoto(opts: {
     safeModel,
     'gemini-helium',
     'gemini-4-hydrogen',
-    'gemini-3.8-flash',
-    'gemini-3.6-flash',
     'gemini-3.5-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-2.5-flash-lite',
   ]) {
     if (m && !cascade.includes(m)) cascade.push(m);
   }
@@ -185,8 +183,9 @@ export async function scanPrayerClockPhoto(opts: {
   let lastErrMsg = '';
   for (let i = 0; i < cascade.length; i += 1) {
     const candidate = cascade[i];
+    opts.onStatus?.(`Checking with Gemini (${candidate})…`);
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 20000);
+    const timer = window.setTimeout(() => controller.abort(), 8000);
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(candidate)}:generateContent`;
       res = await fetch(endpoint, {
@@ -249,7 +248,7 @@ export async function scanPrayerClockPhoto(opts: {
       throw new Error(lastErrMsg);
     }
     if (i < cascade.length - 1) {
-      await new Promise((r) => window.setTimeout(r, 250));
+      await new Promise((r) => window.setTimeout(r, 150));
     }
   }
 

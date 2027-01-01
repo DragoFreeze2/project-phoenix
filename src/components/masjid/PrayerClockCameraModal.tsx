@@ -47,6 +47,10 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
   );
   const [ready, setReady] = useState(false);
   const [orientation, setOrientation] = useState<'portrait' | 'wide'>('portrait');
+  const orientationRef = useRef<'portrait' | 'wide'>('portrait');
+  useEffect(() => {
+    orientationRef.current = orientation;
+  }, [orientation]);
   const [zoom, setZoom] = useState(1);
   const [usingHwZoom, setUsingHwZoom] = useState(false);
   const [isPinching, setIsPinching] = useState(false);
@@ -182,6 +186,15 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
           .then((pose) => {
             if (cancelled) return;
             if (pose) {
+              // Shape guard: reject square/wrong-orientation false positives (e.g. tables at w/h ≈ 1.0)
+              const boxPixelRatio = (pose.w * visW) / Math.max(1, pose.h * visH);
+              const isValidShape =
+                orientationRef.current === 'portrait'
+                  ? boxPixelRatio >= 0.32 && boxPixelRatio <= 0.85
+                  : boxPixelRatio >= 1.05 && boxPixelRatio <= 2.4;
+              if (!isValidShape) {
+                return;
+              }
               misses = 0;
               poseActiveUntilRef.current = Date.now() + 1400;
               const prev = smoothBoxRef.current;
@@ -273,7 +286,7 @@ export const PrayerClockCameraModal: React.FC<PrayerClockCameraModalProps> = ({
               if (
                 !autoFiredRef.current &&
                 zoomSettled &&
-                pose.confidence >= 0.56 &&
+                pose.confidence >= 0.66 &&
                 maxDrift <= 0.05
               ) {
                 if (steadySinceRef.current === null) {

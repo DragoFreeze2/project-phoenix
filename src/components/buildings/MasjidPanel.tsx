@@ -192,6 +192,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
   const [cameraOpen, setCameraOpen] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
   const [isScanning, setIsScanning] = useState(false);
+  const [scanStatus, setScanStatus] = useState('Reading masjid clock…');
   const [scanError, setScanError] = useState<string | null>(null);
   const [showApiKeyBanner, setShowApiKeyBanner] = useState(false);
   const [scannedClock, setScannedClock] = useState<ScannedPrayerClock | null>(null);
@@ -433,6 +434,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
     setScanError(null);
     setShowApiKeyBanner(false);
     setIsScanning(true);
+    setScanStatus('Trying offline reader…');
     const vpsUrl = state.settings.vpsUrl;
     const vpsToken = state.settings.vpsToken;
 
@@ -470,10 +472,12 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
         return;
       }
 
+      setScanStatus('Offline unsure — checking Gemini…');
       const result = await scanPrayerClockPhoto({
         file,
         apiKey,
         model: state.settings.geminiModel,
+        onStatus: setScanStatus,
       });
       saveClockSampleForTraining({
         file,
@@ -940,7 +944,7 @@ export const MasjidPanel: React.FC<MasjidPanelProps> = ({ now, onClose }) => {
                   />
                 </path>
               </svg>
-              <span>Reading masjid clock...</span>
+              <span>{scanStatus}</span>
             </div>
           )}
 
